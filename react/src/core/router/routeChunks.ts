@@ -200,8 +200,10 @@ let idlePrefetchScheduled = false;
 
 export function scheduleIdleMediaPrefetch(): void {
   if (idlePrefetchScheduled || typeof window === 'undefined') return;
-  const conn = (navigator as { connection?: { saveData?: boolean } }).connection;
+  const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
   if (conn?.saveData) return;
+  if (conn?.effectiveType && ['slow-2g', '2g', '3g'].includes(conn.effectiveType)) return;
+  if (window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth < 900) return;
   idlePrefetchScheduled = true;
   const targets = ['/cinema', '/anime', '/manga', '/books'];
   let idx = 0;

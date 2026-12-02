@@ -445,6 +445,51 @@ async function readLimitedText(response, maxBytes) {
   return out;
 }
 
+async function readBytesOrPassthrough(response, maxBytes) {
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    return { bytes, stream: null };
+  }
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value || !value.byteLength) continue;
+    total += value.byteLength;
+    chunks.push(value);
+    if (total > maxBytes) {
+      let idx = 0;
+      const stream = new ReadableStream({
+        async pull(controller) {
+          if (idx < chunks.length) {
+            controller.enqueue(chunks[idx++]);
+            return;
+          }
+          const next = await reader.read();
+          if (next.done) {
+            controller.close();
+            return;
+          }
+          if (next.value && next.value.byteLength) controller.enqueue(next.value);
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+      return { bytes: null, stream };
+    }
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes: out, stream: null };
+}
+
 const DISALLOWED_MEDIA_CT_RE =
   /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|text\/javascript|application\/javascript|text\/ecmascript|application\/ecmascript)$/;
 
@@ -654,11 +699,12 @@ async function handleProxyHls(request, env, ctx) {
   let body = consumed !== null ? consumed : upstream.body;
   const rawCl = Number.parseInt(upstream.headers.get('content-length') || '', 10);
   const isMp4Ct = baseCt === 'video/mp4' || baseCt === 'audio/mp4';
-  const sizeAllowsTsFilter = !Number.isFinite(rawCl) || (rawCl >= 376 && rawCl <= 16 * 1024 * 1024);
+  const maxTsFilterBytes = 16 * 1024 * 1024;
+  const sizeAllowsTsFilter = !Number.isFinite(rawCl) || (rawCl >= 376 && rawCl <= maxTsFilterBytes);
   if (audioLang && consumed === null && !isMp4Ct && sizeAllowsTsFilter && (mediaStatus === 200 || mediaStatus === 206)) {
     try {
-      const bytes = new Uint8Array(await upstream.arrayBuffer());
-      body = filterTsPmtAudio(bytes, audioLang);
+      const loaded = await readBytesOrPassthrough(upstream, maxTsFilterBytes);
+      body = loaded.bytes ? filterTsPmtAudio(loaded.bytes, audioLang) : loaded.stream;
     } catch (e) {
       console.warn(`[proxyMegavidHls] ts audio filter failed (${parsed.hostname}):`, e.message);
       return jsonResponse({ error: 'Upstream read failed' }, 502, request);

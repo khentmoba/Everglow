@@ -325,6 +325,7 @@ const DEMO_SOURCE = 'https://raw.githubusercontent.com/mediaelement/mediaelement
 class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>> {
   private initialized = false;
   private lastPositionSave = 0;
+  private positionDirty = false;
 
   constructor() {
     super({});
@@ -825,15 +826,31 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
   updatePlaybackPosition(id: string, positionSeconds: number, immediate = false) {
     const item = this.value[id];
     if (!item) return;
-    this.put({ ...item, lastPositionSeconds: positionSeconds });
+    if (item.lastPositionSeconds === positionSeconds) {
+      if (immediate && this.positionDirty) {
+        this.positionDirty = false;
+        this.lastPositionSave = Date.now();
+        this.save();
+      }
+      return;
+    }
     const now = Date.now();
     if (immediate || now - this.lastPositionSave >= 10000) {
+      this.positionDirty = false;
+      this.put({ ...item, lastPositionSeconds: positionSeconds });
       this.lastPositionSave = now;
       this.save();
+    } else {
+      item.lastPositionSeconds = positionSeconds;
+      this.positionDirty = true;
     }
   }
 
   flushPlaybackPosition() {
+    if (this.positionDirty) {
+      this.positionDirty = false;
+      this.value = { ...this.value };
+    }
     this.save();
   }
 
