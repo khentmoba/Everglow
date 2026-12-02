@@ -172,7 +172,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   showPageIndicator: true,
   showModeToast: true,
   hideChromeOnScroll: true,
-  showChromeOnScrollUp: true,
+  showChromeOnScrollUp: false,
   scrollHideSensitivity: 'medium',
   autoHideChrome: true,
   autoHideDelayMs: 5000,

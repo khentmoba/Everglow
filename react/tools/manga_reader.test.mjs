@@ -324,6 +324,106 @@ test('Celestial manga reader works end-to-end in Chrome on phone and tablet', as
   }
 });
 
+test('Webtoon scroll-up keeps HUD hidden without resizing viewport, tap toggles HUD, and next chapter resets to top', async (t) => {
+  const chrome = findChrome();
+  if (!chrome) {
+    t.skip('No Chromium/Chrome executable found');
+    return;
+  }
+  const { server, baseUrl } = await serveDist();
+  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(350);
+
+    const readState = () =>
+      page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+        const hudOpacity = closeBtn && closeBtn.parentElement ? getComputedStyle(closeBtn.parentElement).opacity : 'none';
+        const footer = Array.from(document.querySelectorAll('div'))
+          .reverse()
+          .find((d) => (d.firstElementChild?.textContent ?? '').includes('End of Chapter'));
+        const footerAnchor = footer ? getComputedStyle(footer).overflowAnchor : 'none';
+        return {
+          scrollTop: scroller?.scrollTop ?? -1,
+          clientHeight: scroller?.clientHeight ?? -1,
+          hudOpacity,
+          footerAnchor,
+          c43Count: document.querySelectorAll('[data-chapter-id="c43"]').length,
+          live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+        };
+      });
+
+    // 1. Advancing to next chapter from a scrolled position when c43 is NOT yet appended resets scrollTop to 0 (page 1)
+    const beforeNext = await readState();
+    assert.ok(beforeNext.scrollTop > 0, `expected scrolled initial position, got ${beforeNext.scrollTop}`);
+    assert.equal(beforeNext.c43Count, 0, 'expected c43 not yet appended before clicking Next chapter');
+    assert.equal(beforeNext.footerAnchor, 'none', 'end-of-chapter footer must disable CSS scroll anchoring');
+
+    await page.locator('button[aria-label="Next chapter"]').click();
+    await page.waitForFunction(
+      () => /Chapter 43.*1 \/ 6/.test(document.querySelector('div[aria-live="polite"]')?.textContent ?? ''),
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(300);
+    const afterNext = await readState();
+    assert.equal(afterNext.scrollTop, 0, `expected Chapter 43 to start at scrollTop 0, got ${afterNext.scrollTop}`);
+    assert.match(afterNext.live, /Chapter 43.*1 \/ 6/);
+
+    // 2. Scroll down hides HUD; scroll up must NOT reveal HUD; clientHeight never resizes
+    const initialHeight = afterNext.clientHeight;
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) scroller.scrollTop = 700;
+    });
+    await page.waitForTimeout(350);
+    const afterScrollDown = await readState();
+    assert.equal(afterScrollDown.hudOpacity, '0', 'scrolling down should hide HUD');
+    assert.equal(afterScrollDown.clientHeight, initialHeight, 'hiding HUD must not resize webtoon scroller');
+
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) scroller.scrollTop = 300;
+    });
+    await page.waitForTimeout(350);
+    const afterScrollUp = await readState();
+    assert.equal(afterScrollUp.hudOpacity, '0', 'scrolling up must NOT reveal HUD');
+    assert.equal(afterScrollUp.clientHeight, initialHeight, 'scrolling up must not resize webtoon scroller');
+
+    // 3. Tapping the reader stage reveals HUD without resizing the scroll viewport
+    await page.mouse.click(206, 446);
+    await page.waitForFunction(
+      () => {
+        const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+        return Boolean(closeBtn?.parentElement && Number(getComputedStyle(closeBtn.parentElement).opacity) >= 0.99);
+      },
+      null,
+      { timeout: 3000 },
+    );
+    const afterTap = await readState();
+    assert.ok(Number(afterTap.hudOpacity) >= 0.99, `tapping the reader should reveal HUD, got ${afterTap.hudOpacity}`);
+    assert.equal(afterTap.clientHeight, initialHeight, 'showing HUD via tap must not resize webtoon scroller');
+
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('Webtoon Next chapter button advances even after seamless next-chapter append, and Currently Reading removal works', async (t) => {
   const chrome = findChrome();
   if (!chrome) {
