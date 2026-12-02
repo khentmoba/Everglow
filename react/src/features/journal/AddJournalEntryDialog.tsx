@@ -313,8 +313,7 @@ function AddJournalEntryDialog({ author, existing, close }: { author: string; ex
           <input
             ref={datePicker}
             type="date"
-            tabIndex={-1}
-            aria-hidden
+            aria-label="Memory date"
             min="1900-01-01"
             max={today}
             value={isoDay(memoryDate)}
@@ -323,7 +322,7 @@ function AddJournalEntryDialog({ author, existing, close }: { author: string; ex
               if (!y || !m || !d) return;
               setMemoryDate((prev) => new Date(y, m - 1, d, prev.getHours(), prev.getMinutes()));
             }}
-            style={{ position: 'absolute', left: 0, bottom: 0, width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
           />
         </button>
         <div style={{ height: sectionGap }} />

@@ -1128,7 +1128,16 @@ class PlayerController {
     if (!needsReload) return;
     ++this.restoreRevision;
     this.setState();
-    if (!this.isOfflinePlayback) {
+    if (this.isOfflinePlayback) {
+      if (this.playerHost) {
+        const offlineSwitched = this.tryPlayOfflineEpisode(this.currentSeason, this.currentEpisode);
+        if (!offlineSwitched) {
+          this.restartLoadTimer();
+          if (this.p.isAnime) void this.bootstrapAnime();
+          else this.loadProvider(this.selectedProvider);
+        }
+      }
+    } else {
       this.restartLoadTimer();
       this.loadProvider(this.selectedProvider);
     }

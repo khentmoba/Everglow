@@ -32,6 +32,12 @@ class GuardianController {
   private moodCacheAt = 0;
   private idlePaused = false;
 
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.addEventListener('everglow:logout', () => this.pauseIdle());
+    }
+  }
+
   toggleAIMode() {
     const next = !this.isAIMode.value;
     this.isAIMode.value = next;
@@ -128,6 +134,14 @@ class GuardianController {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
+    }
+    if (this.welcomeTimer) {
+      clearTimeout(this.welcomeTimer);
+      this.welcomeTimer = null;
+    }
+    if (this.dismissTimer) {
+      clearTimeout(this.dismissTimer);
+      this.dismissTimer = null;
     }
   }
 

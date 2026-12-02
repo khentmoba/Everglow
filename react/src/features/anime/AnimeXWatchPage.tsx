@@ -196,6 +196,9 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     s.current = init;
   }
   const st = s.current;
+  const [slowStart, setSlowStart] = useState(false);
+  const [upNextLeft, setUpNextLeft] = useState(0);
+  const playerWatchRef = useRef(0);
   const setState = (fn?: () => void) => {
     fn?.();
     if (st.mounted) bump();
@@ -396,6 +399,13 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     st.lastKnownPosition = p.positionSeconds;
     st.playbackDuration = p.durationSeconds;
     st.hasUnsavedProgress = true;
+    playerWatchRef.current = p.positionSeconds;
+    if (p.positionSeconds > 0) setSlowStart(false);
+    const left =
+      p.durationSeconds > 0 && p.positionSeconds > 0
+        ? Math.ceil(p.durationSeconds - p.positionSeconds)
+        : 0;
+    setUpNextLeft(left > 0 && left <= 20 ? left : 0);
     scheduleProgressSave();
   };
 
@@ -963,11 +973,11 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
   // A source that never starts must not be a silent dead end: after 9s with no
   // playback, say so and offer the two ways out. The clock is measured against
   // a mount time, so re-renders and server switches cannot reset it.
-  const [slowStart, setSlowStart] = useState(false);
-  const playerWatchRef = useRef(st.playbackPosition ?? 0);
+  const reportsProgress = Boolean(st.offlineBlobUrl) || Boolean(currentServer()?.supportsResume);
   playerWatchRef.current = st.playbackPosition ?? 0;
   useEffect(() => {
-    if (!st.ready || !url) return;
+    setSlowStart(false);
+    if (!st.ready || !url || !reportsProgress) return;
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
       if (playerWatchRef.current > 0) {
@@ -982,16 +992,18 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     }, 1000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [st.selectedEpisode, Boolean(st.ready)]);
+  }, [st.selectedEpisode, st.serverIndex, st.audio, url, reportsProgress, Boolean(st.ready)]);
   // The last stretch of an episode is the one moment a binge needs a control on
   // the video itself. Driven by the real timeline, never by a decorative timer.
   const [upNextDismissed, setUpNextDismissed] = useState(false);
   useEffect(() => {
     setUpNextDismissed(false);
+    setUpNextLeft(0);
   }, [st.selectedEpisode]);
   const playedSeconds = st.playbackPosition ?? 0;
   const totalSeconds = st.playbackDuration ?? 0;
-  const secondsLeft = totalSeconds > 0 && playedSeconds > 0 ? Math.ceil(totalSeconds - playedSeconds) : 0;
+  const computedLeft = totalSeconds > 0 && playedSeconds > 0 ? Math.ceil(totalSeconds - playedSeconds) : 0;
+  const secondsLeft = upNextLeft > 0 ? upNextLeft : computedLeft;
   const nextEpisode = st.episodes.find((e) => e.number === st.selectedEpisode + 1);
   const showUpNext =
     Boolean(next) &&

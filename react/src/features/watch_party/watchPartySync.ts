@@ -68,10 +68,15 @@ export class WatchPartyClock {
   observe(serverDate: Date | undefined, receivedAtMs = Date.now()): void {
     if (!serverDate) return;
     const sample = serverDate.getTime() - receivedAtMs;
-    if (Math.abs(sample) <= WatchPartyClock.PENDING_EPSILON_MS) return;
     const stale =
       this.sampledAtMs == null ||
       receivedAtMs - this.sampledAtMs > WatchPartyClock.MAX_SAMPLE_AGE_MS;
+    if (Math.abs(sample) <= WatchPartyClock.PENDING_EPSILON_MS) {
+      if (!stale && this.offsetMs >= -WatchPartyClock.PENDING_EPSILON_MS) return;
+      this.offsetMs = 0;
+      this.sampledAtMs = receivedAtMs;
+      return;
+    }
     if (stale || sample > this.offsetMs) {
       this.offsetMs = Math.max(
         -WatchPartyClock.MAX_OFFSET_MS,

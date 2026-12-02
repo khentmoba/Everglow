@@ -21,7 +21,7 @@ import { MaterialIconButton } from '../../shared/widgets/MaterialFields';
 import { openSharedMemory } from '../journal/openSharedMemory';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
-import { displayGalleryUrl, galleryService, gridPhotoUrl, type MemoryPhoto } from './galleryService';
+import { anniversaryDayDiff, displayGalleryUrl, galleryService, gridPhotoUrl, type MemoryPhoto } from './galleryService';
 
 type TabIdx = 0 | 1 | 2;
 
@@ -835,13 +835,13 @@ function ThisWeekView({ photos, loading }: { photos: MemoryPhoto[]; loading: boo
     );
   }
   const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   return (
     <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 16px 16px' }}>
       {photos.map((p) => {
         const at = p.uploadedAt;
         const yearsAgo = now.getFullYear() - at.getFullYear();
-        const dayDiff = Math.trunc((new Date(now.getFullYear(), at.getMonth(), at.getDate()).getTime() - today) / 86_400_000);
+        const dayDiff = anniversaryDayDiff(at, today);
         const label =
           dayDiff === 0
             ? `Today • ${yearsAgo} ${yearsAgo === 1 ? 'year' : 'years'} ago`
@@ -986,7 +986,7 @@ function ZoomableImage({ photo }: { photo: MemoryPhoto }) {
     const prev = pointers.current.get(e.pointerId);
     if (!prev) return;
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.current.size === 2 && pinch.current) {
+    if (pointers.current.size === 2 && pinch.current && pinch.current.dist > 0) {
       const [a, b] = [...pointers.current.values()];
       const scale = Math.min(4, Math.max(0.5, (pinch.current.scale * Math.hypot(a.x - b.x, a.y - b.y)) / pinch.current.dist));
       setView((v) => ({ ...v, scale }));

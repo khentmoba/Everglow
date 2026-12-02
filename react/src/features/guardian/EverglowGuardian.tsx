@@ -42,9 +42,12 @@ export function EverglowGuardian() {
   }, [reduced]);
 
   useEffect(() => {
+    guardianController.resumeIdle();
     guardianController.welcome();
     return () => {
+      guardianController.pauseIdle();
       if (particleTimer.current) clearTimeout(particleTimer.current);
+      if (longPressTimer.current) clearTimeout(longPressTimer.current);
     };
   }, []);
 
@@ -192,6 +195,9 @@ export function EverglowGuardian() {
           if (longPressTimer.current) clearTimeout(longPressTimer.current);
         }}
         onPointerCancel={() => {
+          if (longPressTimer.current) clearTimeout(longPressTimer.current);
+        }}
+        onPointerLeave={() => {
           if (longPressTimer.current) clearTimeout(longPressTimer.current);
         }}
         onClick={handleTap}

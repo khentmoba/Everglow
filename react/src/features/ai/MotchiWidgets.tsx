@@ -606,12 +606,14 @@ export function MessageBubble({
   const { width } = useViewport();
   const [showReasoning, setShowReasoning] = useState(true);
   const [speaking, setSpeaking] = useState(false);
+  const speakingRef = useRef(false);
+  speakingRef.current = speaking;
 
   useEffect(() => {
     return () => {
-      if (speaking) WebTts.stop();
+      if (speakingRef.current) WebTts.stop();
     };
-  }, [speaking]);
+  }, []);
 
   const bubbleText = isUser ? text : text.trimStart();
   const cleanText = isUser

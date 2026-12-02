@@ -171,6 +171,17 @@ async function deleteStorageObject(imageUrl: string): Promise<void> {
   }
 }
 
+export function anniversaryDayDiff(uploadedAt: Date, today: Date): number {
+  const year = today.getFullYear();
+  let best = Infinity;
+  for (const candidateYear of [year - 1, year, year + 1]) {
+    const anniv = new Date(candidateYear, uploadedAt.getMonth(), uploadedAt.getDate());
+    const diff = Math.round((anniv.getTime() - today.getTime()) / 86_400_000);
+    if (Math.abs(diff) < Math.abs(best)) best = diff;
+  }
+  return best;
+}
+
 class GalleryService {
   private demoPhotos: MemoryPhoto[] | null = null;
   private demoChanges = new Changes(() => [...(this.demoPhotos ?? AgentFixtures.demoPhotos())]);
@@ -303,9 +314,7 @@ class GalleryService {
       .map(mapDoc)
       .filter((p) => {
         if (p.uploadedAt.getFullYear() === now.getFullYear()) return false;
-        const anniv = new Date(now.getFullYear(), p.uploadedAt.getMonth(), p.uploadedAt.getDate());
-        const diff = Math.abs(Math.round((anniv.getTime() - today.getTime()) / 86_400_000));
-        return diff <= 3;
+        return Math.abs(anniversaryDayDiff(p.uploadedAt, today)) <= 3;
       })
       .sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
   }

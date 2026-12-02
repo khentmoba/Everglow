@@ -15,6 +15,7 @@ let chunks: string[] = [];
 let chunkOffsets: number[] = [];
 let chunkIdx = 0;
 let current: SpeechSynthesisUtterance | null = null;
+let activeOnComplete: (() => void) | undefined;
 let session = 0;
 let currentSession = 0;
 let active = false;
@@ -46,6 +47,8 @@ function clearWatchdog() {
 }
 
 function stopInternal() {
+  const prevOnComplete = activeOnComplete;
+  activeOnComplete = undefined;
   active = false;
   session++;
   chunks = [];
@@ -54,6 +57,7 @@ function stopInternal() {
   current = null;
   clearWatchdog();
   if (supported()) window.speechSynthesis.cancel();
+  prevOnComplete?.();
 }
 
 function finishChunk(opts: SpeakOptions, token: number) {
@@ -64,6 +68,7 @@ function finishChunk(opts: SpeakOptions, token: number) {
   } else {
     active = false;
     current = null;
+    activeOnComplete = undefined;
     clearWatchdog();
     opts.onComplete?.();
   }
@@ -142,6 +147,7 @@ export const WebTts = {
     }
     chunkIdx = 0;
     active = true;
+    activeOnComplete = opts.onComplete;
     speakCurrent(opts);
     startWatchdog(opts);
   },

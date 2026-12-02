@@ -127,7 +127,14 @@ export function StudyPage() {
     void persistSession(nextSources, turns, sessionId);
   };
 
+  const sessionGenRef = useRef(0);
+
   const newStudy = () => {
+    sessionGenRef.current++;
+    if (sending) {
+      aiChat.cancelCurrentReply();
+      setSending(false);
+    }
     if (sources.length === 0 && turns.length === 0) {
       setHistoryOpen(false);
       return;
@@ -142,10 +149,16 @@ export function StudyPage() {
 
   const restoreSession = async (session: StudySession) => {
     if (restoring) return;
+    const gen = ++sessionGenRef.current;
+    if (sending) {
+      aiChat.cancelCurrentReply();
+      setSending(false);
+    }
     setRestoring(true);
     setHistoryOpen(false);
     try {
       const full = (await studyHistory.loadSession(session.id)) ?? session;
+      if (gen !== sessionGenRef.current) return;
       setSessionId(full.id);
       setSources(full.sources);
       setTurns(full.turns);
@@ -158,6 +171,7 @@ export function StudyPage() {
   const ask = async (prompt: string) => {
     const question = prompt.trim();
     if (!question || sources.length === 0 || sending) return;
+    const gen = sessionGenRef.current;
     const prior = turns.map((t) => ({ role: t.fromUser ? 'user' : 'assistant', content: t.text }));
     const block = buildSourcesBlock(sources);
     const nextTurnsWithUser: StudyTurn[] = [...turns, { fromUser: true, text: question }];
@@ -176,6 +190,7 @@ export function StudyPage() {
         callerName: auth.currentUser,
         canvasEnabled: useCanvas,
       });
+      if (gen !== sessionGenRef.current) return;
       if (!reply.trim()) {
         snack('Motchi came back empty-handed — try asking another way.');
         return;
@@ -185,9 +200,11 @@ export function StudyPage() {
       scrollToBottom(true);
       void persistSession(sources, finalTurns, sessionId);
     } catch {
-      snack('Motchi had trouble — check connection and retry.', true);
+      if (gen === sessionGenRef.current) {
+        snack('Motchi had trouble — check connection and retry.', true);
+      }
     } finally {
-      setSending(false);
+      if (gen === sessionGenRef.current) setSending(false);
     }
   };
 

@@ -72,17 +72,22 @@ function SoloStudy({ questions: initial, category, topic }: { questions: Academy
 
   const practiceAgain = async () => {
     setIsReloading(true);
-    const fresh = await studySetService.buildSoloSet(category, topic);
-    if (!mounted.current) return;
-    setQuestions(fresh.length > 0 ? fresh : initial);
-    setCurrentIndex(0);
-    setScore(0);
-    setIsAnswered(false);
-    setIsCorrect(null);
-    setLastChosen(null);
-    setFinished(false);
-    setIsNewBest(false);
-    setIsReloading(false);
+    try {
+      const fresh = await studySetService.buildSoloSet(category, topic);
+      if (!mounted.current) return;
+      setQuestions(fresh.length > 0 ? fresh : initial);
+      setCurrentIndex(0);
+      setScore(0);
+      setIsAnswered(false);
+      setIsCorrect(null);
+      setLastChosen(null);
+      setFinished(false);
+      setIsNewBest(false);
+    } catch {
+      // Keep the finished view accessible if loading new questions fails.
+    } finally {
+      if (mounted.current) setIsReloading(false);
+    }
   };
 
   const finishSet = async (finalScore: number) => {

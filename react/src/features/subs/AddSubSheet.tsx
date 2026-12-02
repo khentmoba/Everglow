@@ -255,8 +255,7 @@ export function AddSubSheet({ createdBy, existing, close }: { createdBy: string;
             <input
               ref={dateInput}
               type="date"
-              tabIndex={-1}
-              aria-hidden
+              aria-label="Renewal date"
               min={toInputDate(first)}
               max={toInputDate(last)}
               value={toInputDate(renewalDate ?? today)}
@@ -264,7 +263,7 @@ export function AddSubSheet({ createdBy, existing, close }: { createdBy: string;
                 const [y, m, d] = e.target.value.split('-').map(Number);
                 if (y && m && d) setRenewalDate(new Date(y, m - 1, d));
               }}
-              style={{ position: 'absolute', inset: 0, opacity: 0, pointerEvents: 'none' }}
+              style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
             />
           </div>
         </div>

@@ -22,14 +22,15 @@ export function openAddPollDialog(): Promise<boolean | null> {
 export function PollsTab() {
   const auth = useAuth();
   const currentUser = auth.currentUser ?? '';
+  const [retry, setRetry] = useState(0);
   return (
     <EverglowStreamView<DatePoll[]>
       source={() => calendarPollService.watchAll()}
-      sourceKey={[]}
+      sourceKey={[retry]}
       label="calendar-polls"
       errorMessage="Could not load polls"
       errorIcon="poll_outlined"
-      onRetry={() => undefined}
+      onRetry={() => setRetry((r) => r + 1)}
       loadingView={
         <div style={{ padding: 20 }}>
           <EverglowSkeleton height={100} radius={16} />
@@ -460,13 +461,12 @@ function AddPollDialog({ close }: { close: (saved: boolean | null) => void }) {
           <input
             ref={picker}
             type="datetime-local"
-            tabIndex={-1}
-            aria-hidden
+            aria-label="Add proposed date"
             min={`${iso(now)}T00:00`}
             max={`${iso(new Date(now.getTime() + 180 * 86_400_000))}T23:59`}
             defaultValue={`${iso(new Date(now.getTime() + 86_400_000))}T19:00`}
             onChange={(e) => addDate(e.target.value)}
-            style={{ position: 'absolute', inset: 0, opacity: 0, pointerEvents: 'none' }}
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer' }}
           />
         </div>
       </div>
