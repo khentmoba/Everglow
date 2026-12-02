@@ -3670,3 +3670,18 @@ test('handleProxyHls streams oversized chunked audio-filtered responses through 
     globalThis.fetch = origFetch;
   }
 });
+
+test('hlsPlayerHtml handles cinesrc sync commands, emits cinesrc events, and preserves 0% touch volume', () => {
+  const html = hlsPlayerHtml('https://everglow-stream.khentplaysmoba.workers.dev/proxyMegavidHls?t=1', {
+    title: 'Sync Anime',
+    episode: 1,
+    origin: 'https://everglow-stream.khentplaysmoba.workers.dev',
+  });
+  assert.match(html, /d\.type==="cinesrc:command"/);
+  assert.match(html, /type:"cinesrc:ready"/);
+  assert.match(html, /type:"cinesrc:play"/);
+  assert.match(html, /type:"cinesrc:pause"/);
+  assert.match(html, /type:"cinesrc:seeked"/);
+  assert.match(html, /if\(!syncMode\)tryPlay\(\);else showPausedReady\(\);/);
+  assert.match(html, /startVol:Number\.isFinite\(v\.volume\)\?v\.volume:1/);
+});

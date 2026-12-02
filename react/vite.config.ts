@@ -202,6 +202,7 @@ const NOTIF_ROUTES = {
   daily_digest: "/motchi-today",
   night_recap: "/motchi-today",
   gallery_photo: "/gallery",
+  manga_update: "/manga",
 };
 
 self.addEventListener("notificationclick", function(event) {
@@ -209,7 +210,13 @@ self.addEventListener("notificationclick", function(event) {
   const data = (event.notification && event.notification.data) || {};
   const basePath = NOTIF_ROUTES[data.type] || "/";
   const roomId = data.type === "watch_party_invite" && typeof data.roomId === "string" ? data.roomId.trim() : "";
-  const targetPath = roomId ? \`\${basePath}?room=\${encodeURIComponent(roomId)}\` : basePath;
+  let targetPath = roomId ? \`\${basePath}?room=\${encodeURIComponent(roomId)}\` : basePath;
+  if (data.type === "manga_update") {
+    const slug = typeof data.slug === "string" ? data.slug.trim() : "";
+    const chapterId = typeof data.chapterId === "string" ? data.chapterId.trim() : "";
+    if (slug && chapterId) targetPath = "/manga/series/" + encodeURIComponent(slug) + "/" + encodeURIComponent(chapterId);
+    else if (slug) targetPath = "/manga/series/" + encodeURIComponent(slug);
+  }
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then(function(clientList) {
       for (const client of clientList) {

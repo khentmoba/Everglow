@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+
+const root = resolve(import.meta.dirname, '..');
+const read = (rel) => readFileSync(resolve(root, rel), 'utf8');
+
+test('WatchPartyClock clears stale negative offset when an accurate live sample arrives', async () => {
+  const src = read('src/features/watch_party/watchPartySync.ts');
+  // Exercise WatchPartyClock logic directly in isolation (no Firebase runtime needed).
+  const match = src.match(/export class WatchPartyClock \{[\s\S]*?\n\}/);
+  assert.ok(match, 'WatchPartyClock class should exist');
+  const js = match[0]
+    .replace(/^export\s+/, '')
+    .replace(/private static readonly /g, 'static ')
+    .replace(/private /g, '')
+    .replace(/:\s*number\s*\|\s*null/g, '')
+    .replace(/:\s*number/g, '')
+    .replace(/:\s*Date\s*\|\s*undefined/g, '')
+    .replace(/:\s*WatchPartyRoom/g, '')
+    .replace(/:\s*void/g, '');
+  const WatchPartyClock = new Function(`${js}; return WatchPartyClock;`)();
+
+  const clock = new WatchPartyClock();
+  const baseMs = 1_700_000_000_000;
+  // Simulate an old stale offset (-180s).
+  clock.observe(new Date(baseMs - 180_000), baseMs);
+  assert.equal(clock.offset, -180_000);
+  // A live sample within ±100ms of local clock must clear the stale negative offset.
+  clock.observe(new Date(baseMs + 5_000), baseMs + 5_020);
+  assert.equal(clock.offset, 0);
+});
+
+test('anniversaryDayDiff handles Dec/Jan year-boundary memories', () => {
+  const src = read('src/features/gallery/galleryService.ts');
+  const match = src.match(/export function anniversaryDayDiff[\s\S]*?\n\}/);
+  assert.ok(match, 'anniversaryDayDiff helper should exist');
+  const fnJs = match[0]
+    .replace(/^export\s+/, '')
+    .replace(/:\s*Date/g, '')
+    .replace(/\):\s*number/, ')');
+  const anniversaryDayDiff = new Function(`${fnJs}; return anniversaryDayDiff;`)();
+
+  // Dec 31, 2024 viewed on Jan 1, 2026 -> -1 day (within ±3 days)
+  assert.equal(anniversaryDayDiff(new Date(2024, 11, 31), new Date(2026, 0, 1)), -1);
+  // Jan 2, 2025 viewed on Dec 30, 2026 -> +3 days (within ±3 days)
+  assert.equal(anniversaryDayDiff(new Date(2025, 0, 2), new Date(2026, 11, 30)), 3);
+  // Jul 15, 2024 viewed on Jan 1, 2026 -> far outside ±3 days
+  assert.ok(Math.abs(anniversaryDayDiff(new Date(2024, 6, 15), new Date(2026, 0, 1))) > 30);
+});
+
+test('BookReaderPage guards unmount progress save until book text has loaded and saves page-turn progress', () => {
+  const src = read('src/features/books/BookReaderPage.tsx');
+  assert.match(src, /const loadedRef = useRef\(false\)/);
+  assert.match(src, /if \(loadedRef\.current\) saveProgressNow\(chapterRef\.current, scrollFracRef\.current\)/);
+  assert.match(src, /const goToPage = \(nextPage: number\) =>/);
+  assert.match(src, /goToPage\(safePageIdx \+ 1\)/);
+});
+
+test('CanvasPage does not render pointer-capture overlay over EverglowErrorState', () => {
+  const src = read('src/features/canvas/CanvasPage.tsx');
+  assert.match(src, /\{saved\.error == null && \(\s*<div\s+onPointerDown=\{onDown\}/);
+});
+
+test('iOS Safari date/time inputs are directly interactive instead of pointerEvents: none', () => {
+  for (const rel of [
+    'src/features/calendar/PollsTab.tsx',
+    'src/features/subs/AddSubSheet.tsx',
+    'src/features/trips/TripListPage.tsx',
+    'src/features/journal/AddJournalEntryDialog.tsx',
+  ]) {
+    const src = read(rel);
+    assert.doesNotMatch(src, /type="(?:date|time|datetime-local)"[\s\S]{0,400}pointerEvents:\s*'none'/, `${rel} should not block touch with pointerEvents: none`);
+  }
+});
+
+test('AnimeXWatchPage updates playerWatchRef in onPlayerProgress and resets slowStart on server switch', () => {
+  const src = read('src/features/anime/AnimeXWatchPage.tsx');
+  assert.match(src, /playerWatchRef\.current = p\.positionSeconds;/);
+  assert.match(src, /if \(p\.positionSeconds > 0\) setSlowStart\(false\);/);
+  assert.match(src, /const reportsProgress = Boolean\(st\.offlineBlobUrl\) \|\| Boolean\(currentServer\(\)\?\.supportsResume\);/);
+});
+
+test('WatchPartyPage pauses with currentTime on pagehide, ignores initial/older stale clock anchors, and syncs on embed ready', () => {
+  const src = read('src/features/watch_party/WatchPartyPage.tsx');
+  assert.match(src, /lastObservedAnchorMsRef/);
+  assert.match(src, /if \(anchorMs > prev\)/);
+  assert.match(src, /if \(!currentRoom \|\| currentRoom\.state !== 'playing'\) return;\s*void patchRoom\(\{\s*state: 'paused',\s*currentTime: clock\.expectedPosition\(currentRoom\)/);
+  assert.match(src, /if \(ev\.name === 'ready'\)/);
+});
+
+test('aiChat.cancelCurrentReply does not write temporary replies into main assistant conversation', () => {
+  const src = read('src/features/ai/aiChat.ts');
+  assert.match(src, /private activeRequestTemporary = false;/);
+  assert.match(src, /const conv = wasTemporary \? null : this\.repo\.get\('assistant'\);/);
+});
+
+test('EverglowGuardian pauses idle timer and clears longPressTimer on unmount', () => {
+  const guardian = read('src/features/guardian/EverglowGuardian.tsx');
+  const controller = read('src/features/guardian/guardianController.ts');
+  assert.match(guardian, /guardianController\.pauseIdle\(\)/);
+  assert.match(guardian, /onPointerLeave=/);
+  assert.match(controller, /everglow:logout/);
+});
+
+test('Service worker notificationclick handles manga_update deep links', () => {
+  const vite = read('vite.config.ts');
+  assert.match(vite, /manga_update:\s*"\/manga"/);
+  assert.match(vite, /if \(data\.type === "manga_update"\)/);
+});
+
+test('SoloStudyPage and AddBucketItemSheet reset loading state on error', () => {
+  const solo = read('src/features/academy/SoloStudyPage.tsx');
+  const bucket = read('src/features/bucket_list/AddBucketItemSheet.tsx');
+  assert.match(solo, /finally \{\s*if \(mounted\.current\) setIsReloading\(false\);/);
+  assert.match(bucket, /catch \{\s*setSaving\(false\);/);
+});
+
+test('WebTts notifies previous onComplete when interrupted and MotchiWidgets only stops on unmount', () => {
+  const tts = read('src/core/system/webTts.ts');
+  const widgets = read('src/features/ai/MotchiWidgets.tsx');
+  assert.match(tts, /const prevOnComplete = activeOnComplete;/);
+  assert.match(widgets, /if \(speakingRef\.current\) WebTts\.stop\(\);/);
+});

@@ -687,6 +687,7 @@ export class AIChatService {
 
   private currentSession: string | null = null;
   private activeRequest = 0;
+  private activeRequestTemporary = false;
   private actionScope: string | null = null;
   private cancellation: AbortController | null = null;
 
@@ -840,6 +841,7 @@ export class AIChatService {
     if (this.isNavigating) throw new Error('Wait for the conversation to finish opening.');
     this.isLoading = true;
     this.activeRequest++;
+    this.activeRequestTemporary = false;
     const myRequest = this.activeRequest;
     const requestOwner = chatOwner();
     const isCurrent = () => myRequest === this.activeRequest && requestOwner === chatOwner();
@@ -946,6 +948,7 @@ export class AIChatService {
   }): Promise<AIMessage> {
     this.isLoading = true;
     this.activeRequest++;
+    this.activeRequestTemporary = true;
     const myRequest = this.activeRequest;
     const requestOwner = chatOwner();
     const isCurrent = () => myRequest === this.activeRequest && requestOwner === chatOwner();
@@ -987,9 +990,11 @@ export class AIChatService {
 
   cancelCurrentReply(): boolean {
     if (!this.isLoading || this.activeRequest === 0) return false;
+    const wasTemporary = this.activeRequestTemporary;
+    this.activeRequestTemporary = false;
     this.activeRequest++;
     this.cancellation?.abort();
-    const conv = this.repo.get('assistant');
+    const conv = wasTemporary ? null : this.repo.get('assistant');
     const partial = visibleText(this.draftResponse).trimStart();
     const details = detailsFromResults(this.toolResults, true, this.activeTools);
     if (conv && (partial !== '' || details.steps.length > 0)) {
@@ -1025,6 +1030,7 @@ export class AIChatService {
   }): Promise<string> {
     this.isLoading = true;
     this.activeRequest++;
+    this.activeRequestTemporary = true;
     const myRequest = this.activeRequest;
     const requestOwner = chatOwner();
     const isCurrent = () => myRequest === this.activeRequest && requestOwner === chatOwner();

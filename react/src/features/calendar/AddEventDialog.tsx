@@ -212,14 +212,22 @@ export function AddEventDialog({
           <input
             ref={timeInput}
             type="time"
-            tabIndex={-1}
-            aria-hidden
+            aria-label="Event time"
+            disabled={allDay}
             value={`${String(time.h).padStart(2, '0')}:${String(time.m).padStart(2, '0')}`}
             onChange={(e) => {
               const [h, m] = e.target.value.split(':').map(Number);
               if (!Number.isNaN(h) && !Number.isNaN(m)) setTime({ h, m });
             }}
-            style={{ position: 'absolute', inset: 0, opacity: 0, pointerEvents: 'none' }}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              opacity: 0,
+              cursor: allDay ? 'default' : 'pointer',
+              pointerEvents: allDay ? 'none' : 'auto',
+            }}
           />
         </div>
         <div style={{ width: 10 }} />

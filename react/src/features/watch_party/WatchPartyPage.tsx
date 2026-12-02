@@ -1160,16 +1160,35 @@ function WatchPartyRoomView({
       ? sendCommunityRoomChatMessage(roomId, myUid, myName, text)
       : sendRoomChatMessage(roomId, myUid, myName, text);
 
+  const lastObservedAnchorMsRef = useRef<number | null>(null);
   useEffect(() => {
     if (!room) return;
-    clock.observe(room.positionAt ?? room.updatedAt);
+    const anchor = room.positionAt ?? room.updatedAt;
+    if (!anchor) return;
+    const anchorMs = anchor.getTime();
+    const prev = lastObservedAnchorMsRef.current;
+    if (prev === null) {
+      lastObservedAnchorMsRef.current = anchorMs;
+      if (anchorMs > Date.now()) clock.observe(anchor);
+      return;
+    }
+    if (anchorMs > prev) {
+      lastObservedAnchorMsRef.current = anchorMs;
+      clock.observe(anchor);
+    }
   }, [room, clock]);
 
   // Tab-close cleanup: pause room if host leaves the browser tab.
   useEffect(() => {
     if (!room || room.hostUid !== myUid) return;
     const onUnload = () => {
-      void patchRoom({ state: 'paused', updatedBy: myUid }).catch(() => {});
+      const currentRoom = roomRef.current;
+      if (!currentRoom || currentRoom.state !== 'playing') return;
+      void patchRoom({
+        state: 'paused',
+        currentTime: clock.expectedPosition(currentRoom),
+        updatedBy: myUid,
+      }).catch(() => {});
     };
     window.addEventListener('pagehide', onUnload);
     window.addEventListener('beforeunload', onUnload);
@@ -1177,7 +1196,7 @@ function WatchPartyRoomView({
       window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('beforeunload', onUnload);
     };
-  }, [room?.id, room?.hostUid, myUid, isHub]);
+  }, [room?.id, room?.hostUid, myUid, isHub, clock]);
 
   // CineSrc postMessage bridge for embed playback sync.
   const isEmbedMode = Boolean(room && room.serverType !== 'hls');
@@ -1196,7 +1215,14 @@ function WatchPartyRoomView({
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.serverType === 'hls') return;
       const ev = parseCinesrcEvent(e.data);
-      if (!ev || Date.now() < suppressEmbedEventsUntil.current) return;
+      if (!ev) return;
+      if (ev.name === 'ready') {
+        const expected = clock.expectedPosition(currentRoom);
+        postEmbedCommand('seek', [expected]);
+        postEmbedCommand(currentRoom.state === 'playing' ? 'play' : 'pause');
+        return;
+      }
+      if (Date.now() < suppressEmbedEventsUntil.current) return;
       if (ev.name === 'play' && currentRoom.state !== 'playing') {
         void patchRoom({
           state: 'playing',
@@ -1370,7 +1396,7 @@ function WatchPartyRoomView({
   const everglowEmbed = BUILTIN_WATCH_PARTY_SERVERS.find((s) => s.type === 'embed');
   const embedSrc = hasMedia
     ? room.isAnime
-      ? `https://everglow-stream.khentplaysmoba.workers.dev/proxyAnime?source=everglow&malId=${room.malId ?? room.tmdbId}&ep=${room.mediaType === 'movie' ? 1 : (room.episode ?? 1)}&audio=sub`
+      ? `https://everglow-stream.khentplaysmoba.workers.dev/proxyAnime?source=everglow&malId=${room.malId ?? room.tmdbId}&ep=${room.mediaType === 'movie' ? 1 : (room.episode ?? 1)}&audio=sub&sync=1`
       : `https://everglow-1c6db.web.app/embed.html?source=cinema&type=${room.mediaType}&tmdbId=${room.tmdbId}${room.mediaType === 'tv' ? `&s=${room.season ?? 1}&e=${room.episode ?? 1}` : ''}&title=${encodeURIComponent(room.title)}`
     : '';
 

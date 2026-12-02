@@ -98,6 +98,7 @@ function WatchPartyMediaPickerSheet({
         }
       } catch (e) {
         Logger.e('WatchPartyMediaPicker: initial anime trending load failed', e);
+        if (alive) setLoading(false);
       }
     })();
     return () => {

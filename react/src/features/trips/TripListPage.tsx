@@ -263,7 +263,7 @@ function DateChip({ label, value, onPick }: { label: string; value: Date | null;
               e.stopPropagation();
               onPick(null);
             }}
-            style={{ display: 'flex' }}
+            style={{ display: 'flex', position: 'relative', zIndex: 2 }}
           >
             <Icon name="close" size={14} color={withAlpha(AppColors.petalWhite, 0.4)} />
           </span>
@@ -272,8 +272,7 @@ function DateChip({ label, value, onPick }: { label: string; value: Date | null;
       <input
         ref={input}
         type="date"
-        tabIndex={-1}
-        aria-hidden
+        aria-label={label}
         min="2020-01-01"
         max="2040-12-31"
         value={toInputDate(value ?? new Date())}
@@ -281,7 +280,7 @@ function DateChip({ label, value, onPick }: { label: string; value: Date | null;
           const [y, m, d] = e.target.value.split('-').map(Number);
           if (y && m && d) onPick(new Date(y, m - 1, d));
         }}
-        style={{ position: 'absolute', inset: 0, opacity: 0, pointerEvents: 'none' }}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: 'pointer', zIndex: 1 }}
       />
     </div>
   );

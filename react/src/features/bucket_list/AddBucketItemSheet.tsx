@@ -55,18 +55,22 @@ function AddBucketItemSheet({ createdBy, close }: { createdBy: string; close: ()
     const t = title.trim();
     if (t === '' || saving) return;
     setSaving(true);
-    await bucketListService.add({
-      title: t,
-      description: desc.trim(),
-      category,
-      status: 'wish',
-      createdBy,
-      createdAt: new Date(),
-      priority,
-      assignedTo,
-      dueDate,
-    });
-    close();
+    try {
+      await bucketListService.add({
+        title: t,
+        description: desc.trim(),
+        category,
+        status: 'wish',
+        createdBy,
+        createdAt: new Date(),
+        priority,
+        assignedTo,
+        dueDate,
+      });
+      close();
+    } catch {
+      setSaving(false);
+    }
   };
 
   const pickDue = async () => {

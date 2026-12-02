@@ -467,13 +467,15 @@ export function CanvasPage() {
             )}
           </>
         )}
-        <div
-          onPointerDown={onDown}
-          onPointerMove={onMove}
-          onPointerUp={onUp}
-          onPointerCancel={onUp}
-          style={{ position: 'absolute', inset: 0, touchAction: 'none', userSelect: 'none' }}
-        />
+        {saved.error == null && (
+          <div
+            onPointerDown={onDown}
+            onPointerMove={onMove}
+            onPointerUp={onUp}
+            onPointerCancel={onUp}
+            style={{ position: 'absolute', inset: 0, touchAction: 'none', userSelect: 'none' }}
+          />
+        )}
         <div
           style={{
             position: 'absolute',

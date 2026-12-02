@@ -203,6 +203,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const activeChapterRef = useRef<HTMLButtonElement>(null);
   const chapterRef = useRef(0);
   const scrollFracRef = useRef(0);
+  const loadedRef = useRef(false);
   const lastScrollSaveRef = useRef(0);
   const sleepTimerRef = useRef<number | null>(null);
   const syncedOnceRef = useRef('');
@@ -316,6 +317,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
       setError(book.iaId ? null : 'No plain-text source available for this book.');
       return;
     }
+    loadedRef.current = false;
     setLoading(true);
     setError(null);
     setWebEdition(false);
@@ -329,10 +331,20 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         const sourceText = sample ? `${rawText.split('\n\n').slice(0, 4).join('\n\n')}\n\n*** END OF SAMPLE ***` : rawText;
         const list = splitBookChapters(sourceText, book.title);
         const initial = saved && saved.chapter < list.length ? saved.chapter : 0;
+        const initParas = list[initial] ? toParagraphs(list[initial].body) : [];
+        const initPerPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
+        const initPageCount = Math.max(1, Math.ceil(initParas.length / initPerPage));
+        const restoredScroll = saved && saved.chapter === initial ? saved.scroll : 0;
+        const restoredPage =
+          restoredScroll > 0 && initPageCount > 1
+            ? Math.min(initPageCount - 1, Math.max(0, Math.round(restoredScroll * (initPageCount - 1))))
+            : 0;
         setChapters(list);
         setChapterIdx(initial);
-        setPageIdx(0);
+        setPageIdx(restoredPage);
         chapterRef.current = initial;
+        scrollFracRef.current = restoredScroll;
+        loadedRef.current = true;
         setBookmarks(loadBookmarks(book.workKey));
         setHighlights(loadHighlights(book.workKey));
         window.requestAnimationFrame(() => {
@@ -370,7 +382,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
       window.clearTimeout(slowTimer);
       WebTts.stop();
       if (sleepTimerRef.current != null) window.clearTimeout(sleepTimerRef.current);
-      saveProgressNow(chapterRef.current, scrollFracRef.current);
+      if (loadedRef.current) saveProgressNow(chapterRef.current, scrollFracRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book, startListening, retryKey]);
@@ -470,6 +482,14 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const minutesLeft = Math.max(1, Math.round(wordsLeft / 200));
   const theme = THEME_TOKENS[settings.theme];
   const measure = '66ch';
+
+  const goToPage = (nextPage: number) => {
+    const clamped = Math.max(0, Math.min(pageCount - 1, nextPage));
+    setPageIdx(clamped);
+    const frac = pageCount > 1 ? clamped / (pageCount - 1) : 0;
+    scrollFracRef.current = frac;
+    saveProgressNow(chapterRef.current, frac);
+  };
 
   const selectChapter = (nextIdx: number) => {
     if (nextIdx < 0 || nextIdx >= chapters.length) return;
@@ -717,12 +737,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
                 const rel = (e.clientX - rect.left) / rect.width;
                 if (settings.pageTurn) {
                   if (rel < 0.2) {
-                    if (safePageIdx > 0) setPageIdx(safePageIdx - 1);
+                    if (safePageIdx > 0) goToPage(safePageIdx - 1);
                     else if (chapters.length > 1) selectChapter(chapterIdx - 1);
                     return;
                   }
                   if (rel > 0.8) {
-                    if (safePageIdx < pageCount - 1) setPageIdx(safePageIdx + 1);
+                    if (safePageIdx < pageCount - 1) goToPage(safePageIdx + 1);
                     else if (chapters.length > 1) selectChapter(chapterIdx + 1);
                     return;
                   }
@@ -756,9 +776,9 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
             </article>
             {settings.pageTurn && pageCount > 1 && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 24 }}>
-                <button type="button" className="bare-button" disabled={safePageIdx === 0} onClick={() => setPageIdx(Math.max(0, safePageIdx - 1))} style={{ minHeight: 44, padding: '0 16px', borderRadius: 12, border: `1px solid ${withAlpha(theme.fg, 0.2)}`, color: theme.fg, opacity: safePageIdx === 0 ? 0.35 : 1, fontWeight: 700, fontSize: 13 }}>← Page</button>
+                <button type="button" className="bare-button" disabled={safePageIdx === 0} onClick={() => goToPage(safePageIdx - 1)} style={{ minHeight: 44, padding: '0 16px', borderRadius: 12, border: `1px solid ${withAlpha(theme.fg, 0.2)}`, color: theme.fg, opacity: safePageIdx === 0 ? 0.35 : 1, fontWeight: 700, fontSize: 13 }}>← Page</button>
                 <span style={{ fontSize: 12, color: withAlpha(theme.fg, 0.8) }}>{Math.round(chapterProgress * 100)}% of chapter · {overallPct}% of book</span>
-                <button type="button" className="bare-button" disabled={safePageIdx >= pageCount - 1} onClick={() => setPageIdx(Math.min(pageCount - 1, safePageIdx + 1))} style={{ minHeight: 44, padding: '0 16px', borderRadius: 12, border: `1px solid ${withAlpha(theme.fg, 0.2)}`, color: theme.fg, opacity: safePageIdx >= pageCount - 1 ? 0.35 : 1, fontWeight: 700, fontSize: 13 }}>Page →</button>
+                <button type="button" className="bare-button" disabled={safePageIdx >= pageCount - 1} onClick={() => goToPage(safePageIdx + 1)} style={{ minHeight: 44, padding: '0 16px', borderRadius: 12, border: `1px solid ${withAlpha(theme.fg, 0.2)}`, color: theme.fg, opacity: safePageIdx >= pageCount - 1 ? 0.35 : 1, fontWeight: 700, fontSize: 13 }}>Page →</button>
               </div>
             )}
             {chapters.length > 1 && (
