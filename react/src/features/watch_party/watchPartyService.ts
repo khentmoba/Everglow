@@ -270,11 +270,15 @@ export async function getWatchPartyRooms(uid: string): Promise<WatchPartyRoom[]>
     return [...demoRooms.values()].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   }
   const map = new Map<string, WatchPartyRoom>();
-  for (const field of ['hostUid', 'partnerUid']) {
-    const s = await withGetTimeout(
-      getDocs(query(collection(db, 'watch_party_rooms'), where(field, '==', uid), orderBy('updatedAt', 'desc'), limit(20))),
-      'watch party rooms',
-    );
+  const snaps = await Promise.all(
+    (['hostUid', 'partnerUid'] as const).map((field) =>
+      withGetTimeout(
+        getDocs(query(collection(db, 'watch_party_rooms'), where(field, '==', uid), orderBy('updatedAt', 'desc'), limit(20))),
+        'watch party rooms',
+      ),
+    ),
+  );
+  for (const s of snaps) {
     for (const d of s.docs) map.set(d.id, fromFirestoreRoom(d.data(), d.id));
   }
   return [...map.values()].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());

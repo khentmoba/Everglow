@@ -306,3 +306,46 @@ test('startDownloadMedia marks timed-out downloads as failed instead of stuck do
     offlineMedia.value = next;
   }
 });
+
+test('updatePlaybackPosition throttles store notifications between saves and publishes on flush', () => {
+  const id = 'throttle-pos-movie';
+  offlineMedia.value = {
+    ...offlineMedia.value,
+    [id]: {
+      id,
+      type: 'movie',
+      mediaId: '777',
+      title: 'Throttle Test',
+      subtitle: 'Movie',
+      coverUrl: '',
+      status: 'completed',
+      progress: 1,
+      totalBytes: 1000,
+      downloadedBytes: 1000,
+      downloadedAt: new Date().toISOString(),
+      lastPositionSeconds: 0,
+      pageUrls: [],
+      blobKey: id,
+    },
+  };
+
+  try {
+    offlineMedia.updatePlaybackPosition(id, 10, true);
+    const afterSave = offlineMedia.value;
+    assert.equal(afterSave[id]?.lastPositionSeconds, 10);
+
+    offlineMedia.updatePlaybackPosition(id, 10);
+    offlineMedia.updatePlaybackPosition(id, 11);
+    offlineMedia.updatePlaybackPosition(id, 12);
+    assert.equal(offlineMedia.value, afterSave);
+    assert.equal(offlineMedia.getItem(id)?.lastPositionSeconds, 12);
+
+    offlineMedia.flushPlaybackPosition();
+    assert.notEqual(offlineMedia.value, afterSave);
+    assert.equal(offlineMedia.getItem(id)?.lastPositionSeconds, 12);
+  } finally {
+    const next = { ...offlineMedia.value };
+    delete next[id];
+    offlineMedia.value = next;
+  }
+});

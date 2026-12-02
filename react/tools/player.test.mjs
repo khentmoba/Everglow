@@ -228,7 +228,7 @@ test('OfflineVideoHud mounts over cached offline video and drives playback, sett
       };
       const done = new Promise((r) => (rec.onstop = r));
       rec.start(50);
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 16; i++) {
         ctx.fillStyle = i % 2 === 0 ? '#221133' : '#441166';
         ctx.fillRect(0, 0, 64, 36);
         track.requestFrame?.();
@@ -260,7 +260,7 @@ test('OfflineVideoHud mounts over cached offline video and drives playback, sett
         downloadedBytes: blob.size,
         downloadedAt: new Date().toISOString(),
         durationSeconds: 1,
-        lastPositionSeconds: 0,
+        lastPositionSeconds: 0.25,
         pageUrls: [],
         blobKey: 'test_blob_1399',
       };
@@ -272,6 +272,14 @@ test('OfflineVideoHud mounts over cached offline video and drives playback, sett
     });
 
     await page.waitForSelector('video', { timeout: 15_000 });
+    await page.waitForFunction(
+      () => {
+        const v = document.querySelector('video');
+        return Boolean(v && v.readyState >= 1 && v.currentTime >= 0.2);
+      },
+      null,
+      { timeout: 10_000 },
+    );
     await page.waitForSelector('div[role="slider"][aria-label="Seek"]', { timeout: 20_000 });
     const hasNativeControls = await page.evaluate(() => Boolean(document.querySelector('video')?.controls));
     assert.equal(hasNativeControls, false, 'offline <video> should disable native browser controls when OfflineVideoHud is active');

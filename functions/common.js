@@ -122,7 +122,7 @@ async function fetchPublicUrl(target, { method = 'GET', headers, signal, httpsOn
         headers: reqHeaders, signal,
         agent: url.protocol === 'https:' ? _httpsAgent : _httpAgent,
         lookup: (_host, options, callback) => {
-          callback(null, options.all ? [records[0]] : records[0].address, records[0].family);
+          callback(null, options.all ? records : records[0].address, records[0].family);
         },
       }, resolve);
       request.on('error', reject);

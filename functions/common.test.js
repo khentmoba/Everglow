@@ -98,7 +98,7 @@ test('fetchPublicUrl pins a public DNS result and streams successful responses',
   });
   const result = await fetchPublicUrl('https://public.test/watch', {});
   assert.equal(lookups, 1);
-  assert.deepEqual(pinned, [{ address: '8.8.8.8', family: 4 }]);
+  assert.deepEqual(pinned, [{ address: '8.8.8.8', family: 4 }, { address: '1.1.1.1', family: 4 }]);
   assert.equal(result.ok, true);
   assert.equal(result.headers.get('content-type'), 'video/mp4');
   assert.equal(await new Response(result.body).text(), 'video');
@@ -177,4 +177,22 @@ test('external cache refreshes LRU recency on hit', () => {
   _setExternalCache('lru:overflow', 'new');
   assert.equal(_getExternalCache('lru:hot', 60_000), 'keep-me');
   assert.equal(_getExternalCache('lru:fill:0', 60_000), null);
+});
+
+test('fetchPublicUrl passes all verified DNS records when lookup requests all', async (t) => {
+  const records = [
+    { address: '2606:4700:4700::1111', family: 6 },
+    { address: '1.1.1.1', family: 4 },
+  ];
+  t.mock.method(dns, 'lookup', async () => records);
+  let lookedUp = null;
+  mockGet(https, (_url, options, callback) => {
+    options.lookup('dualstack.test', { all: true }, (_err, addresses) => {
+      lookedUp = addresses;
+    });
+    callback(response(200, { 'content-type': 'text/plain' }, 'ok'));
+  });
+  const res = await fetchPublicUrl('https://dualstack.test/ok', { httpsOnly: true });
+  assert.equal(res.status, 200);
+  assert.deepEqual(lookedUp, records);
 });

@@ -72,6 +72,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   const latest = useRef(props);
   latest.current = props;
   const loadedRef = useRef(false);
+  const lastAppliedSeekRef = useRef<string | null>(null);
 
   const isDirectVideo = url.endsWith('.mp4') || url.endsWith('.webm') || url.startsWith('blob:') || url.startsWith('offline:');
   const sandboxed = sandbox && EmbedPolicy.sandboxAllowed(url);
@@ -80,6 +81,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   useLayoutEffect(() => {
     loadedRef.current = false;
     contentError.current = false;
+    lastAppliedSeekRef.current = null;
     setLoaded(false);
   }, [url]);
 
@@ -97,6 +99,28 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
     const seconds = latest.current.seekSeconds;
     if (!loadedRef.current || seconds == null || seconds < 0 || !isAnimeXProxyPlayerUrl(latest.current.url)) return;
     post({ type: 'animex-seek', seconds });
+  };
+
+  const applyDirectVideoSeek = () => {
+    const video = videoRef.current;
+    const p = latest.current;
+    if (!video || !isDirectVideo) return;
+    const seconds = p.seekSeconds;
+    if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return;
+    if (seconds === 0 && !p.seekRequest) return;
+    if (video.readyState < 1) return;
+    const key = `${p.url}|${seconds}|${p.seekRequest ?? 0}`;
+    if (lastAppliedSeekRef.current === key) return;
+    lastAppliedSeekRef.current = key;
+    try {
+      const target =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? Math.min(seconds, Math.max(0, video.duration - 1))
+          : seconds;
+      video.currentTime = target;
+    } catch {
+      // Ignore seek errors on unready media elements.
+    }
   };
 
   const sendPlayerState = () => {
@@ -181,8 +205,9 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
 
   useEffect(() => {
     sendSeek();
+    applyDirectVideoSeek();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.seekSeconds, props.seekRequest]);
+  }, [props.seekSeconds, props.seekRequest, isDirectVideo, url]);
   useEffect(() => {
     sendPlayerState();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -246,6 +271,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
           controls={false}
           autoPlay
           playsInline
+          onLoadedMetadata={() => applyDirectVideoSeek()}
           onLoadedData={() => setLoaded(true)}
           onTimeUpdate={(ev) => {
             const v = ev.currentTarget;

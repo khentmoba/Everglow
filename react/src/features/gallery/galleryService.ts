@@ -239,15 +239,16 @@ class GalleryService {
   }
 
   private async readAllPhotos(): Promise<MemoryPhoto[]> {
+    const pageSize = 250;
     const photos: MemoryPhoto[] = [];
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
     do {
       const base = query(collection(db, COLLECTION), orderBy('uploadedAt', 'desc'));
       const snap: QuerySnapshot<DocumentData> = await getDocs(
-        cursor ? query(base, startAfter(cursor), limit(40)) : query(base, limit(40)),
+        cursor ? query(base, startAfter(cursor), limit(pageSize)) : query(base, limit(pageSize)),
       );
       photos.push(...snap.docs.map(mapDoc));
-      cursor = snap.docs.length < 40 ? null : snap.docs[snap.docs.length - 1];
+      cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
     } while (cursor);
     return photos;
   }

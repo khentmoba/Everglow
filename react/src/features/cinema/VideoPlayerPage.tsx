@@ -499,7 +499,22 @@ class PlayerController {
         video.src = url;
         if (prevSrc && prevSrc !== url) offlineMedia.revokeBlobUrl(prevSrc);
         const start = this.resolvedStartSeconds ?? item.lastPositionSeconds ?? 0;
-        if (start > 0) video.currentTime = start;
+        if (start > 0) {
+          const applyStart = () => {
+            if (!this.mounted || this.video !== video || video.src !== url) return;
+            try {
+              const target =
+                Number.isFinite(video.duration) && video.duration > 0
+                  ? Math.min(start, Math.max(0, video.duration - 1))
+                  : start;
+              if (target > 0) video.currentTime = target;
+            } catch {
+              // Ignore seek errors if the browser rejects seeking before metadata is ready.
+            }
+          };
+          if (video.readyState >= 1) applyStart();
+          else video.addEventListener('loadedmetadata', applyStart, { once: true });
+        }
         void video.play().catch(() => undefined);
       } else {
         this.mountOnlineIframe(host);

@@ -37,6 +37,7 @@ import {
   parseTsAudioTracks,
   filterTsPmtAudio,
   sealTarget,
+  sealedUrl,
   selectAnimeSubtitleTracks,
   selectCinemaSubtitleTracks,
   validateAnimeParams,
@@ -3623,4 +3624,49 @@ test('selectCinemaSubtitleTracks accepts untyped proxied https subtitle URLs', (
     tracks.map((t) => t.label),
     ['English', 'Spanish'],
   );
+});
+
+test('handleProxyHls streams oversized chunked audio-filtered responses through without unbounded buffering', async () => {
+  const origFetch = globalThis.fetch;
+  const key = 'test-stamp-key-oversized-ts';
+  const target = 'https://cdn.example.com/seg.ts';
+  const sealed = await sealedUrl(target, 'https://worker.example/proxyMegavidHls', 'megavid', key, 'en');
+  let chunksRead = 0;
+  const totalChunks = 10;
+  const chunkSize = 2 * 1024 * 1024;
+  globalThis.fetch = async () => {
+    const stream = new ReadableStream({
+      pull(controller) {
+        if (chunksRead >= totalChunks) {
+          controller.close();
+          return;
+        }
+        const chunk = new Uint8Array(chunkSize);
+        chunk[0] = chunksRead;
+        chunksRead++;
+        controller.enqueue(chunk);
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { 'Content-Type': 'video/mp2t' },
+    });
+  };
+  try {
+    const res = await handleProxyHls(new Request(sealed), { CDN_STAMP_KEY: key }, {});
+    assert.equal(res.status, 200);
+    const reader = res.body.getReader();
+    let received = 0;
+    const firstBytes = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      firstBytes.push(value[0]);
+    }
+    assert.equal(received, totalChunks * chunkSize);
+    assert.deepEqual(firstBytes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

@@ -290,7 +290,16 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       }
       if (url) {
         const prev = st.offlineBlobUrl;
-        setState(() => (st.offlineBlobUrl = url));
+        const savedOfflinePos =
+          offlineItem.lastPositionSeconds != null && offlineItem.lastPositionSeconds > 0
+            ? offlineItem.lastPositionSeconds
+            : undefined;
+        setState(() => {
+          st.offlineBlobUrl = url;
+          if (st.startSeconds == null && savedOfflinePos != null) {
+            st.startSeconds = savedOfflinePos;
+          }
+        });
         if (prev && prev !== url) offlineMedia.revokeBlobUrl(prev);
         return;
       }
@@ -932,6 +941,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       title={`${displayTitle} · Episode ${st.selectedEpisode}`}
       onContentError={handleContentError}
       onProgress={onPlayerProgress}
+      seekSeconds={st.offlineBlobUrl ? st.startSeconds : undefined}
       skipTimes={stores.skipIntro ? st.skipTimes : null}
       nextToken={next?.token}
       nextIsSeason={next?.isSeason ?? false}

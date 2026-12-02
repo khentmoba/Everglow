@@ -211,12 +211,15 @@ export function TimelineView() {
   }, [cancelGlide, updateCardFocus]);
 
   const carouselInViewRef = useRef(true);
+  const [carouselInView, setCarouselInView] = useState(true);
 
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined' || !scrollerRef.current) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        carouselInViewRef.current = entries[0]?.isIntersecting ?? true;
+        const visible = entries[0]?.isIntersecting ?? true;
+        carouselInViewRef.current = visible;
+        setCarouselInView(visible);
       },
       { threshold: 0 },
     );
@@ -331,6 +334,7 @@ export function TimelineView() {
                     <MilestoneCarouselCard
                       milestone={m}
                       reduceAmbient={reduceAmbient}
+                      inView={carouselInView}
                       onTap={() => {
                         setModalPhotoIdx(0);
                         setSelected(m);
@@ -522,10 +526,12 @@ export function TimelineView() {
 function MilestoneCarouselCard({
   milestone,
   reduceAmbient,
+  inView,
   onTap,
 }: {
   milestone: Milestone;
   reduceAmbient: boolean;
+  inView: boolean;
   onTap: () => void;
 }) {
   const meta = MILESTONE_META[milestone.category];
@@ -538,7 +544,7 @@ function MilestoneCarouselCard({
   }, [milestone.id]);
 
   useEffect(() => {
-    if (reduceAmbient || hovered || count <= 1) return;
+    if (reduceAmbient || hovered || !inView || count <= 1) return;
     let id = 0;
     const start = () => {
       if (id || document.hidden) return;
@@ -561,7 +567,7 @@ function MilestoneCarouselCard({
       stop();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [count, reduceAmbient, hovered]);
+  }, [count, reduceAmbient, hovered, inView]);
 
   const activePhotoIdx = count > 0 ? imgIndex % count : 0;
 
