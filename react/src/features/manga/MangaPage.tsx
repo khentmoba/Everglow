@@ -2362,8 +2362,19 @@ export function MangaPage() {
           />
         </div>
       ) : (
-        <div style={{ flex: 1, overflowY: 'auto', padding: '16px 16px max(96px, env(safe-area-inset-bottom))' }}>
-          <div style={{ maxWidth: 1380, margin: '0 auto' }}>
+        <div style={{ flex: 1, overflowY: 'auto' }}>
+          <div
+            style={{
+              minHeight: '100%',
+              padding: '16px 16px max(96px, env(safe-area-inset-bottom))',
+              backgroundImage:
+                detailSlug && !detailLoading && detail
+                  ? `radial-gradient(ellipse 85% 460px at 22% 0%, ${withAlpha(detailCoverAccent.accent, themeMode === 'dark' ? 0.22 : 0.14)}, transparent 72%)`
+                  : undefined,
+              backgroundRepeat: 'no-repeat',
+            }}
+          >
+            <div style={{ maxWidth: 1380, margin: '0 auto' }}>
             {detailSlug ? (
               detailLoading ? (
                 <KatanaSkeletonList count={3} />
@@ -2466,7 +2477,6 @@ export function MangaPage() {
                     });
                   };
 
-                  const seriesAccent = detailCoverAccent;
                   const alertsEnabled =
                     isBookmarked &&
                     (typeof detailBm?.notifyOnUpdate === 'boolean'
@@ -2480,10 +2490,8 @@ export function MangaPage() {
                       <div
                         style={{
                           position: 'relative',
-                          overflow: 'hidden',
-                          margin: desktop ? '0 0 20px' : '-16px -16px 12px',
-                          padding: tablet ? '22px 24px 20px' : '16px 16px 18px',
-                          backgroundImage: `radial-gradient(ellipse 85% 75% at 22% 0%, ${withAlpha(seriesAccent.accent, themeMode === 'dark' ? 0.22 : 0.14)}, transparent 72%)`,
+                          marginBottom: desktop ? 24 : 18,
+                          padding: tablet ? '8px 0 12px' : '2px 0 8px',
                         }}
                       >
                         <div
@@ -8093,6 +8101,7 @@ export function MangaPage() {
             ) : homeLoading ? (
               desktop ? <KatanaSkeletonGrid count={8} columns={4} /> : <KatanaSkeletonList count={4} />
             ) : null}
+            </div>
           </div>
         </div>
       )}
