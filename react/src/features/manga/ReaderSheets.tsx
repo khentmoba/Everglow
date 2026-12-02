@@ -1665,12 +1665,6 @@ export function ReaderSettingsSheet({
                   onChange={(v) => onUpdateSettings({ hideChromeOnScroll: v })}
                 />
                 <ToggleRow
-                  label="Reveal bars when scrolling up"
-                  hint="Bring top & bottom HUD back on upward scroll"
-                  checked={settings.showChromeOnScrollUp}
-                  onChange={(v) => onUpdateSettings({ showChromeOnScrollUp: v })}
-                />
-                <ToggleRow
                   label="Auto-hide HUD after idle"
                   hint="Fades controls out after 4 seconds of reading"
                   checked={settings.autoHideChrome}
