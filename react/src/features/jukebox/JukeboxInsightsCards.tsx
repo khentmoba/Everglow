@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from '../../core/services/auth';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, linear } from '../../core/theme/paint';
@@ -7,6 +8,8 @@ import { Icon } from '../../shared/widgets/Icon';
 import {
   fetchLovedTracks,
   fetchOnThisDayMusic,
+  getCachedLovedTracks,
+  getCachedOnThisDayMusic,
   LASTFM_USER_CLAIR,
   LASTFM_USER_KHENT,
   type LovedTrack,
@@ -95,20 +98,29 @@ function TrackRow({
 }
 
 export function OnThisDayMusicCard() {
-  const [data, setData] = useState<OnThisDayMusicData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [mode, setMode] = useState<'today' | 'anniversary'>('today');
+  const auth = useAuth();
+  const [data, setData] = useState<OnThisDayMusicData | null>(() => getCachedOnThisDayMusic());
+  const [loading, setLoading] = useState(() => getCachedOnThisDayMusic() === null);
+  const [mode, setMode] = useState<'today' | 'anniversary'>(() => {
+    const initial = getCachedOnThisDayMusic();
+    if (!initial) return 'today';
+    const hasToday = initial.khentOnThisDay.length > 0 || initial.clairOnThisDay.length > 0;
+    const hasAnn = initial.khentAnniversary.length > 0 || initial.clairAnniversary.length > 0;
+    return !hasToday && hasAnn ? 'anniversary' : 'today';
+  });
 
   useEffect(() => {
     let alive = true;
     void fetchOnThisDayMusic()
       .then((res) => {
         if (!alive) return;
-        setData(res);
+        if (res) {
+          setData(res);
+          const hasToday = res.khentOnThisDay.length > 0 || res.clairOnThisDay.length > 0;
+          const hasAnn = res.khentAnniversary.length > 0 || res.clairAnniversary.length > 0;
+          if (!hasToday && hasAnn) setMode('anniversary');
+        }
         setLoading(false);
-        const hasToday = res.khentOnThisDay.length > 0 || res.clairOnThisDay.length > 0;
-        const hasAnn = res.khentAnniversary.length > 0 || res.clairAnniversary.length > 0;
-        if (!hasToday && hasAnn) setMode('anniversary');
       })
       .catch(() => {
         if (alive) setLoading(false);
@@ -116,9 +128,9 @@ export function OnThisDayMusicCard() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [auth.uid]);
 
-  if (loading) {
+  if (loading && !data) {
     return (
       <div
         style={{
@@ -256,18 +268,25 @@ export function OnThisDayMusicCard() {
 }
 
 export function LovedTracksCard() {
-  const [khentLoved, setKhentLoved] = useState<LovedTrack[]>([]);
-  const [clairLoved, setClairLoved] = useState<LovedTrack[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<'khent' | 'clair'>('clair');
+  const auth = useAuth();
+  const [khentLoved, setKhentLoved] = useState<LovedTrack[]>(() => getCachedLovedTracks(LASTFM_USER_KHENT) ?? []);
+  const [clairLoved, setClairLoved] = useState<LovedTrack[]>(() => getCachedLovedTracks(LASTFM_USER_CLAIR) ?? []);
+  const [loading, setLoading] = useState(
+    () => !(getCachedLovedTracks(LASTFM_USER_KHENT)?.length || getCachedLovedTracks(LASTFM_USER_CLAIR)?.length),
+  );
+  const [selected, setSelected] = useState<'khent' | 'clair'>(() => {
+    const k = getCachedLovedTracks(LASTFM_USER_KHENT) ?? [];
+    const c = getCachedLovedTracks(LASTFM_USER_CLAIR) ?? [];
+    return c.length === 0 && k.length > 0 ? 'khent' : 'clair';
+  });
 
   useEffect(() => {
     let alive = true;
     void Promise.all([fetchLovedTracks(LASTFM_USER_KHENT, 10), fetchLovedTracks(LASTFM_USER_CLAIR, 10)])
       .then(([k, c]) => {
         if (!alive) return;
-        setKhentLoved(k);
-        setClairLoved(c);
+        if (k.length > 0) setKhentLoved(k);
+        if (c.length > 0) setClairLoved(c);
         if (c.length === 0 && k.length > 0) setSelected('khent');
         setLoading(false);
       })
@@ -277,9 +296,11 @@ export function LovedTracksCard() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [auth.uid]);
 
-  if (loading || (khentLoved.length === 0 && clairLoved.length === 0)) return null;
+  if ((loading && khentLoved.length === 0 && clairLoved.length === 0) || (khentLoved.length === 0 && clairLoved.length === 0)) {
+    return null;
+  }
 
   const activeList = selected === 'khent' ? khentLoved : clairLoved;
   const activeName = selected === 'khent' ? 'Khent' : 'Clair';

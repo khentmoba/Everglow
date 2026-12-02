@@ -5,7 +5,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { resolvedSpotifyUrl } from './jukeboxPure';
-import { FUNCTIONS_BASE_URL, fetchLastfmJson, getIdToken, pickLastfmImageUrl, type MusicStatus } from './jukeboxService';
+import { FUNCTIONS_BASE_URL, fetchLastfmJson, functionEndpointUrl, getIdToken, pickLastfmImageUrl, type MusicStatus } from './jukeboxService';
 
 export { resolvedSpotifyUrl };
 export const hasSpotifyTrack = (s: MusicStatus) => !!s.spotifyTrackId;
@@ -41,13 +41,8 @@ export async function resolveSpotify(status: MusicStatus): Promise<MusicStatus> 
     const qs = new URLSearchParams({ artist: status.artistName, track: status.trackName }).toString();
     const get = (url: string) =>
       fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
-    const res = await get(`${FUNCTIONS_BASE_URL}/proxySpotifySearch?${qs}`);
-    if (res.status !== 200) {
-      if (['localhost', '127.0.0.1', '0.0.0.0'].includes(window.location.hostname)) return status;
-      const res2 = await get(`/api/proxySpotifySearch?${qs}`);
-      if (res2.status !== 200) return status;
-      return applyResolved(status, await res2.json());
-    }
+    const res = await get(`${functionEndpointUrl('proxySpotifySearch')}?${qs}`);
+    if (res.status !== 200) return status;
     return applyResolved(status, await res.json());
   } catch (e) {
     Logger.w(`SpotifyResolve error: ${String(e)}`);
@@ -147,7 +142,7 @@ async function spotifyMeta(artist: string, track: string): Promise<TrackMeta | n
   if (!token) return null;
   try {
     const qs = new URLSearchParams({ artist, track }).toString();
-    const res = await fetch(`${FUNCTIONS_BASE_URL}/proxySpotifySearch?${qs}`, {
+    const res = await fetch(`${functionEndpointUrl('proxySpotifySearch')}?${qs}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(15000),
     });
