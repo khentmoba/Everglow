@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { AgentMode } from '../../core/agent/agentMode';
+import { useAuth } from '../../core/services/auth';
 import { AppColors } from '../../core/theme/colors';
 import { AppBreakpoint } from '../../core/theme/layout';
 import { RandomizerCard } from '../date_randomizer/RandomizerCard';
 import { ArtistShowdownCard, JukeboxWidget, MusicStatsSection } from '../jukebox/JukeboxCards';
 import { LovedTracksCard, OnThisDayMusicCard } from '../jukebox/JukeboxInsightsCards';
+import { prefetchMusicData } from '../jukebox/jukeboxService';
 import { StarlightJarWidget } from '../starlight_jar/StarlightJarWidget';
 import { WatchPartyCard } from '../watch_party/WatchPartyCard';
 import { CalendarPreview } from './CalendarPreview';
@@ -89,6 +92,23 @@ export function DashboardLowerZones({
   scrollRoot?: RefObject<HTMLDivElement | null>;
   requestedZone?: string | null;
 }) {
+  const auth = useAuth();
+
+  useEffect(() => {
+    if (!auth.uid || !auth.isCoupleUser || AgentMode.demo) return;
+    const warm = () => prefetchMusicData(auth.currentUser);
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(warm, { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(warm, 800);
+    return () => window.clearTimeout(timer);
+  }, [auth.uid, auth.isCoupleUser, auth.currentUser]);
+
   return (
     <>
       <LazyZone

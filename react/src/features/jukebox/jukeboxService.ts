@@ -20,11 +20,20 @@ import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import {
+  deserializeLovedTracks,
+  deserializeMusicStats,
+  deserializeOnThisDay,
+  hasAnyMusicStats,
+  mergeMusicStats,
   mergeRecentTracks,
+  mergeShowdownArtwork,
   musicStatusToMap,
   musicStatusTrackKey,
   normTrackText,
   pickPreferredMusicStatus,
+  serializeLovedTracks,
+  serializeMusicStats,
+  serializeOnThisDay,
   shouldSyncPartnerStatus,
 } from './jukeboxPure';
 
@@ -32,16 +41,17 @@ export const LASTFM_USER_KHENT = 'khentsgdz';
 export const LASTFM_USER_CLAIR = 'clairjassen';
 export const DEFAULT_SHOWDOWN_ARTIST = 'Ethel Cain';
 
-function lastfmProxyUrl(): string {
+export const FUNCTIONS_BASE_URL = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
+
+export function functionEndpointUrl(endpoint: string): string {
   if (typeof window !== 'undefined') {
     const host = window.location.hostname;
     if (host !== 'localhost' && host !== '127.0.0.1' && host !== '0.0.0.0') {
-      return '/api/proxyLastfm';
+      return `/api/${endpoint}`;
     }
   }
-  return 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyLastfm';
+  return `${FUNCTIONS_BASE_URL}/${endpoint}`;
 }
-export const FUNCTIONS_BASE_URL = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
 
 export interface MusicStatus {
   username: string;
@@ -189,20 +199,50 @@ export async function getIdToken(): Promise<string | null> {
   }
 }
 
+let cacheGeneration = 0;
+
+function currentSessionUid(): string {
+  return auth.currentUser?.uid ?? '';
+}
+
+function isCurrentSession(gen: number, uid: string): boolean {
+  return gen === cacheGeneration && uid !== '' && auth.currentUser?.uid === uid;
+}
+
+const lastfmInFlight = new Map<string, Promise<Record<string, unknown> | null>>();
+clearOnLogout(lastfmInFlight);
+
 export async function fetchLastfmJson(params: Record<string, string>): Promise<Record<string, unknown> | null> {
-  const token = await getIdToken();
-  if (!token) return null;
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  if (!uid) return null;
+  const sortedEntries = Object.entries({ ...params, format: 'json' }).sort(([a], [b]) => a.localeCompare(b));
+  const qs = new URLSearchParams(sortedEntries).toString();
+  const key = `${gen}|${uid}|${qs}`;
+  const existing = lastfmInFlight.get(key);
+  if (existing) return existing;
+
+  const task = (async (): Promise<Record<string, unknown> | null> => {
+    const token = await getIdToken();
+    if (!token || !isCurrentSession(gen, uid)) return null;
+    try {
+      const resp = await fetch(`${functionEndpointUrl('proxyLastfm')}?${qs}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!resp.ok) return null;
+      return (await resp.json()) as Record<string, unknown>;
+    } catch (e) {
+      Logger.w(`Last.fm proxy fetch failed: ${String(e)}`);
+      return null;
+    }
+  })();
+
+  lastfmInFlight.set(key, task);
   try {
-    const qs = new URLSearchParams({ ...params, format: 'json' });
-    const resp = await fetch(`${lastfmProxyUrl()}?${qs.toString()}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!resp.ok) return null;
-    return (await resp.json()) as Record<string, unknown>;
-  } catch (e) {
-    Logger.w(`Last.fm proxy fetch failed: ${String(e)}`);
-    return null;
+    return await task;
+  } finally {
+    if (lastfmInFlight.get(key) === task) lastfmInFlight.delete(key);
   }
 }
 
@@ -369,12 +409,15 @@ export async function handleSpotifyCallback(code: string, state?: string | null)
         body,
         signal: AbortSignal.timeout(12000),
       });
+    const primaryUrl = functionEndpointUrl('spotifyExchange');
+    const fallbackUrl =
+      primaryUrl.startsWith('/api/') ? `${FUNCTIONS_BASE_URL}/spotifyExchange` : '/api/spotifyExchange';
     let res: Response;
     try {
-      res = await post(`${FUNCTIONS_BASE_URL}/spotifyExchange`);
+      res = await post(primaryUrl);
       if (res.status === 404) throw new Error('404');
     } catch {
-      res = await post('/api/spotifyExchange');
+      res = await post(fallbackUrl);
     }
     if (res.status !== 200) {
       Logger.e(`spotifyExchange failed ${res.status}: ${await res.text()}`);
@@ -472,47 +515,70 @@ function mapSpotifyTrackPayload(raw: Record<string, unknown>, username: string):
   };
 }
 
+const SPOTIFY_PLAYBACK_TTL_MS = 10_000;
+const spotifyPlaybackInFlight = new Map<string, Promise<SpotifyPlaybackResult | null>>();
+const spotifyPlaybackCache = new Map<string, { at: number; value: SpotifyPlaybackResult }>();
+clearOnLogout(spotifyPlaybackInFlight, spotifyPlaybackCache);
+
 export async function fetchSpotifyPlayback(
   includeRecent: boolean,
   username: string,
 ): Promise<SpotifyPlaybackResult | null> {
-  const token = await getIdToken();
-  if (!token) return null;
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  if (!uid) return null;
+  const cacheKey = `${gen}|${uid}|${username}|${includeRecent ? '1' : '0'}`;
+  const cached = spotifyPlaybackCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < SPOTIFY_PLAYBACK_TTL_MS) {
+    return cached.value;
+  }
+  const existing = spotifyPlaybackInFlight.get(cacheKey);
+  if (existing) return existing;
+
   const qs = includeRecent ? '?includeRecent=1' : '';
-  const get = (url: string) =>
-    fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10000),
-    });
-  try {
-    let resp: Response;
+  const task = (async (): Promise<SpotifyPlaybackResult | null> => {
+    const token = await getIdToken();
+    if (!token || !isCurrentSession(gen, uid)) return null;
     try {
-      resp = await get(`${FUNCTIONS_BASE_URL}/spotifyCurrentlyPlaying${qs}`);
-      if (resp.status === 404) throw new Error('404');
-    } catch {
-      resp = await get(`/api/spotifyCurrentlyPlaying${qs}`);
+      const resp = await fetch(`${functionEndpointUrl('spotifyCurrentlyPlaying')}${qs}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as Record<string, unknown>;
+      if (data.connected !== true) {
+        const res: SpotifyPlaybackResult = { connected: false, isPlaying: false, current: null, recentTracks: [] };
+        if (isCurrentSession(gen, uid)) spotifyPlaybackCache.set(cacheKey, { at: Date.now(), value: res });
+        return res;
+      }
+      const current = mapSpotifyTrackPayload(data, username);
+      const recentTracks = Array.isArray(data.recentTracks)
+        ? data.recentTracks
+            .map((item) =>
+              item && typeof item === 'object' ? mapSpotifyTrackPayload(item as Record<string, unknown>, username) : null,
+            )
+            .filter((item): item is MusicStatus => item !== null)
+        : [];
+      const res: SpotifyPlaybackResult = {
+        connected: true,
+        isPlaying: data.isPlaying === true,
+        current,
+        recentTracks,
+        needsRecentScope: data.needsRecentScope === true,
+      };
+      if (isCurrentSession(gen, uid)) spotifyPlaybackCache.set(cacheKey, { at: Date.now(), value: res });
+      return res;
+    } catch (e) {
+      Logger.w(`Spotify playback fetch failed: ${String(e)}`);
+      return null;
     }
-    if (!resp.ok) return null;
-    const data = (await resp.json()) as Record<string, unknown>;
-    if (data.connected !== true) return { connected: false, isPlaying: false, current: null, recentTracks: [] };
-    const current = mapSpotifyTrackPayload(data, username);
-    const recentTracks = Array.isArray(data.recentTracks)
-      ? data.recentTracks
-          .map((item) =>
-            item && typeof item === 'object' ? mapSpotifyTrackPayload(item as Record<string, unknown>, username) : null,
-          )
-          .filter((item): item is MusicStatus => item !== null)
-      : [];
-    return {
-      connected: true,
-      isPlaying: data.isPlaying === true,
-      current,
-      recentTracks,
-      needsRecentScope: data.needsRecentScope === true,
-    };
-  } catch (e) {
-    Logger.w(`Spotify playback fetch failed: ${String(e)}`);
-    return null;
+  })();
+
+  spotifyPlaybackInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    if (spotifyPlaybackInFlight.get(cacheKey) === task) spotifyPlaybackInFlight.delete(cacheKey);
   }
 }
 
@@ -578,18 +644,261 @@ export async function syncMusicStatusPoll(
   return Boolean(status?.isPlaying || partnerLastfm?.isPlaying);
 }
 
-export async function fetchMusicStats(currentUsername?: string): Promise<MusicStatsData> {
+const JUKEBOX_CACHE_PREFIX = 'jukebox_cache_';
+const STATS_CACHE_KEY = `${JUKEBOX_CACHE_PREFIX}stats_v1`;
+const TRACK_META_PERSIST_KEY = `${JUKEBOX_CACHE_PREFIX}track_meta_v1`;
+const ARTIST_IMG_PERSIST_KEY = `${JUKEBOX_CACHE_PREFIX}artist_img_v1`;
+const SHOWDOWN_PERSIST_KEY = `${JUKEBOX_CACHE_PREFIX}showdown_v1`;
+const LOVED_PERSIST_KEY = `${JUKEBOX_CACHE_PREFIX}loved_v1`;
+const OTD_PERSIST_KEY = `${JUKEBOX_CACHE_PREFIX}otd_v1`;
+
+const MUSIC_STATS_TTL_MS = 15_000;
+const SHOWDOWN_TTL_MS = 5 * 60_000;
+const SHOWDOWN_CACHE_MAX = 8;
+const INSIGHTS_TTL_MS = 10 * 60_000;
+
+export interface ShowdownResult {
+  khentTotal: number;
+  clairTotal: number;
+  tracks: ShowdownTrack[];
+}
+
+export interface TrackMetadata {
+  artworkUrl: string | null;
+  albumName: string | null;
+}
+
+const TRACK_META_CACHE_MAX = 120;
+const ARTIST_IMAGE_CACHE_MAX = 60;
+const trackMetadataCache = new Map<string, Promise<TrackMetadata | null>>();
+const artistImageCache = new Map<string, Promise<string | null>>();
+const resolvedTrackMeta = new Map<string, TrackMetadata>();
+const resolvedArtistImages = new Map<string, string>();
+let trackMetaHydrated = false;
+let artistImgHydrated = false;
+
+let musicStatsMem: { at: number; user: string; data: MusicStatsData } | null = null;
+let musicStatsInFlight: { gen: number; uid: string; user: string; promise: Promise<MusicStatsData | null> } | null = null;
+
+const showdownMem = new Map<string, { at: number; data: ShowdownResult }>();
+const showdownInFlight = new Map<string, Promise<ShowdownResult>>();
+let showdownHydrated = false;
+
+const lovedMem = new Map<string, { at: number; data: LovedTrack[] }>();
+const lovedInFlight = new Map<string, Promise<LovedTrack[]>>();
+let lovedHydrated = false;
+
+let otdMem: { at: number; dateKey: string; data: OnThisDayMusicData } | null = null;
+let otdInFlight: { gen: number; uid: string; promise: Promise<OnThisDayMusicData | null> } | null = null;
+
+function todayDateKey(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function hydrateTrackMetaCache(): void {
+  if (trackMetaHydrated || AgentMode.demo) return;
+  trackMetaHydrated = true;
+  const saved = Prefs.get(TRACK_META_PERSIST_KEY);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue;
+    const rec = v as Record<string, unknown>;
+    const artworkUrl = typeof rec.artworkUrl === 'string' && rec.artworkUrl ? rec.artworkUrl : null;
+    const albumName = typeof rec.albumName === 'string' && rec.albumName ? rec.albumName : null;
+    if (artworkUrl || albumName) {
+      setBoundedCache(resolvedTrackMeta, k, { artworkUrl, albumName }, TRACK_META_CACHE_MAX);
+    }
+  }
+}
+
+function persistTrackMetaCache(): void {
+  if (AgentMode.demo) return;
+  const obj: Record<string, TrackMetadata> = {};
+  for (const [k, v] of resolvedTrackMeta.entries()) obj[k] = v;
+  Prefs.set(TRACK_META_PERSIST_KEY, obj);
+}
+
+function hydrateArtistImgCache(): void {
+  if (artistImgHydrated || AgentMode.demo) return;
+  artistImgHydrated = true;
+  const saved = Prefs.get(ARTIST_IMG_PERSIST_KEY);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
+    if (typeof v === 'string' && v) {
+      setBoundedCache(resolvedArtistImages, k, v, ARTIST_IMAGE_CACHE_MAX);
+    }
+  }
+}
+
+function persistArtistImgCache(): void {
+  if (AgentMode.demo) return;
+  const obj: Record<string, string> = {};
+  for (const [k, v] of resolvedArtistImages.entries()) obj[k] = v;
+  Prefs.set(ARTIST_IMG_PERSIST_KEY, obj);
+}
+
+function hydrateShowdownCache(): void {
+  if (showdownHydrated || AgentMode.demo) return;
+  showdownHydrated = true;
+  const saved = Prefs.get(SHOWDOWN_PERSIST_KEY);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
+    if (!v || typeof v !== 'object') continue;
+    const rec = v as Record<string, unknown>;
+    const khentTotal = typeof rec.khentTotal === 'number' && Number.isFinite(rec.khentTotal) ? rec.khentTotal : 0;
+    const clairTotal = typeof rec.clairTotal === 'number' && Number.isFinite(rec.clairTotal) ? rec.clairTotal : 0;
+    const tracks = Array.isArray(rec.tracks)
+      ? rec.tracks
+          .filter((t): t is ShowdownTrack => Boolean(t && typeof t === 'object' && typeof (t as ShowdownTrack).trackName === 'string'))
+          .map((t) => ({
+            trackName: t.trackName,
+            khentPlays: Number(t.khentPlays) || 0,
+            clairPlays: Number(t.clairPlays) || 0,
+            imageUrl: typeof t.imageUrl === 'string' && t.imageUrl ? t.imageUrl : null,
+            spotifyUrl: typeof t.spotifyUrl === 'string' ? t.spotifyUrl : '',
+            mbid: typeof t.mbid === 'string' ? t.mbid : null,
+          }))
+      : [];
+    if (khentTotal > 0 || clairTotal > 0 || tracks.length > 0) {
+      setBoundedCache(showdownMem, k, { at: 0, data: { khentTotal, clairTotal, tracks } }, SHOWDOWN_CACHE_MAX);
+    }
+  }
+}
+
+function persistShowdownCache(): void {
+  if (AgentMode.demo) return;
+  const obj: Record<string, ShowdownResult> = {};
+  for (const [k, v] of showdownMem.entries()) obj[k] = v.data;
+  Prefs.set(SHOWDOWN_PERSIST_KEY, obj);
+}
+
+function hydrateLovedCache(): void {
+  if (lovedHydrated || AgentMode.demo) return;
+  lovedHydrated = true;
+  const saved = Prefs.get(LOVED_PERSIST_KEY);
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+  for (const [user, rawList] of Object.entries(saved as Record<string, unknown>)) {
+    const parsed = deserializeLovedTracks(rawList);
+    if (parsed && parsed.length > 0) {
+      lovedMem.set(user, { at: 0, data: parsed });
+    }
+  }
+}
+
+function persistLovedCache(): void {
+  if (AgentMode.demo) return;
+  const obj: Record<string, unknown> = {};
+  for (const [user, entry] of lovedMem.entries()) {
+    obj[user] = serializeLovedTracks(entry.data);
+  }
+  Prefs.set(LOVED_PERSIST_KEY, obj);
+}
+
+clearOnLogout(trackMetadataCache, artistImageCache, resolvedTrackMeta, resolvedArtistImages, showdownMem, showdownInFlight, lovedMem, lovedInFlight);
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    cacheGeneration++;
+    musicStatsMem = null;
+    musicStatsInFlight = null;
+    otdMem = null;
+    otdInFlight = null;
+    trackMetaHydrated = false;
+    artistImgHydrated = false;
+    showdownHydrated = false;
+    lovedHydrated = false;
+    for (const key of Prefs.keysWithPrefix(JUKEBOX_CACHE_PREFIX)) {
+      Prefs.remove(key);
+    }
+  });
+}
+
+function trackMetaKey(artist: string, track: string): string {
+  return `${artist.trim().toLowerCase()}\u0000${track.trim().toLowerCase()}`;
+}
+
+export function getCachedTrackMetadata(artist: string, track: string): TrackMetadata | null {
+  if (AgentMode.demo) return null;
+  hydrateTrackMetaCache();
+  return resolvedTrackMeta.get(trackMetaKey(artist, track)) ?? null;
+}
+
+export function getCachedArtistImage(artist: string): string | null {
+  const trimmed = artist.trim();
+  if (!trimmed) return null;
+  if (AgentMode.demo) return '/images/demo/poster-2.jpg';
+  hydrateArtistImgCache();
+  return resolvedArtistImages.get(trimmed.toLowerCase()) ?? null;
+}
+
+function applyCachedTrackArtwork<T extends { artistName: string; trackName: string; imageUrl: string | null; albumName?: string | null }>(
+  list: T[],
+): T[] {
+  if (AgentMode.demo || list.length === 0) return list;
+  hydrateTrackMetaCache();
+  if (resolvedTrackMeta.size === 0) return list;
+  return list.map((item) => {
+    if (item.imageUrl && item.albumName) return item;
+    const hit = resolvedTrackMeta.get(trackMetaKey(item.artistName, item.trackName));
+    if (!hit) return item;
+    return {
+      ...item,
+      imageUrl: item.imageUrl ?? hit.artworkUrl,
+      albumName: item.albumName || hit.albumName || item.albumName,
+    };
+  });
+}
+
+function applyCachedShowdownArtwork(artist: string, tracks: ShowdownTrack[]): ShowdownTrack[] {
+  if (AgentMode.demo || tracks.length === 0) return tracks;
+  hydrateTrackMetaCache();
+  if (resolvedTrackMeta.size === 0) return tracks;
+  return tracks.map((t) => {
+    if (t.imageUrl) return t;
+    const hit = resolvedTrackMeta.get(trackMetaKey(artist, t.trackName));
+    return hit?.artworkUrl ? { ...t, imageUrl: hit.artworkUrl } : t;
+  });
+}
+
+export function getCachedMusicStats(): MusicStatsData | null {
   if (AgentMode.demo) return demoMusicStats();
-  const empty: MusicStatsData = {
-    topTracks: [],
-    recentTracks: [],
-    clairTopTracks: [],
-    clairRecentTracks: [],
-    khentTotalPlays: 0,
-    clairTotalPlays: 0,
-  };
-  const token = await getIdToken();
-  if (!token) return empty;
+  if (musicStatsMem) return musicStatsMem.data;
+  const saved = deserializeMusicStats(Prefs.get(STATS_CACHE_KEY));
+  if (saved) {
+    musicStatsMem = { at: 0, user: '', data: saved };
+    return saved;
+  }
+  return null;
+}
+
+export function saveCachedMusicStats(data: MusicStatsData): void {
+  if (AgentMode.demo || !hasAnyMusicStats(data) || !currentSessionUid()) return;
+  musicStatsMem = { at: musicStatsMem?.at ?? 0, user: musicStatsMem?.user ?? '', data };
+  Prefs.set(STATS_CACHE_KEY, serializeMusicStats(data));
+}
+
+export async function fetchMusicStats(
+  currentUsername?: string,
+  options?: { force?: boolean },
+): Promise<MusicStatsData | null> {
+  if (AgentMode.demo) return demoMusicStats();
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  if (!uid) return getCachedMusicStats();
+  const userKey = currentUsername ?? '';
+  if (!options?.force && musicStatsMem && musicStatsMem.at > 0 && Date.now() - musicStatsMem.at < MUSIC_STATS_TTL_MS) {
+    if (!userKey || musicStatsMem.user === userKey) {
+      return musicStatsMem.data;
+    }
+  }
+  if (
+    musicStatsInFlight &&
+    musicStatsInFlight.gen === gen &&
+    musicStatsInFlight.uid === uid &&
+    (!userKey || musicStatsInFlight.user === userKey || !musicStatsInFlight.user)
+  ) {
+    return musicStatsInFlight.promise;
+  }
 
   const parseTop = (data: Record<string, unknown> | null): TopMusicTrack[] => {
     const raw = asArray<Record<string, unknown>>((data?.toptracks as Record<string, unknown> | undefined)?.track);
@@ -624,46 +933,61 @@ export async function fetchMusicStats(currentUsername?: string): Promise<MusicSt
 
   const isCoupleUser = currentUsername === LASTFM_USER_KHENT || currentUsername === LASTFM_USER_CLAIR;
 
-  const [kTop, kRec, cTop, cRec, kInfo, cInfo, spotify] = await Promise.all([
-    fetchLastfmJson({ method: 'user.gettoptracks', user: LASTFM_USER_KHENT, period: 'overall', limit: '10', page: '1' }),
-    fetchLastfmJson({ method: 'user.getrecenttracks', user: LASTFM_USER_KHENT, limit: '5' }),
-    fetchLastfmJson({ method: 'user.gettoptracks', user: LASTFM_USER_CLAIR, period: 'overall', limit: '10', page: '1' }),
-    fetchLastfmJson({ method: 'user.getrecenttracks', user: LASTFM_USER_CLAIR, limit: '5' }),
-    fetchLastfmJson({ method: 'user.getinfo', user: LASTFM_USER_KHENT }),
-    fetchLastfmJson({ method: 'user.getinfo', user: LASTFM_USER_CLAIR }),
-    isCoupleUser && currentUsername ? fetchSpotifyPlayback(true, currentUsername) : Promise.resolve(null),
-  ]);
+  const promise = (async (): Promise<MusicStatsData | null> => {
+    const token = await getIdToken();
+    if (!token || !isCurrentSession(gen, uid)) return null;
 
-  const kLastfmRecent = parseRecent(kRec, LASTFM_USER_KHENT);
-  const cLastfmRecent = parseRecent(cRec, LASTFM_USER_CLAIR);
+    const [kTop, kRec, cTop, cRec, kInfo, cInfo, spotify] = await Promise.all([
+      fetchLastfmJson({ method: 'user.gettoptracks', user: LASTFM_USER_KHENT, period: 'overall', limit: '10', page: '1' }),
+      fetchLastfmJson({ method: 'user.getrecenttracks', user: LASTFM_USER_KHENT, limit: '5' }),
+      fetchLastfmJson({ method: 'user.gettoptracks', user: LASTFM_USER_CLAIR, period: 'overall', limit: '10', page: '1' }),
+      fetchLastfmJson({ method: 'user.getrecenttracks', user: LASTFM_USER_CLAIR, limit: '5' }),
+      fetchLastfmJson({ method: 'user.getinfo', user: LASTFM_USER_KHENT }),
+      fetchLastfmJson({ method: 'user.getinfo', user: LASTFM_USER_CLAIR }),
+      isCoupleUser && currentUsername ? fetchSpotifyPlayback(true, currentUsername) : Promise.resolve(null),
+    ]);
+    if (!isCurrentSession(gen, uid)) return null;
 
-  return {
-    topTracks: parseTop(kTop),
-    recentTracks:
-      currentUsername === LASTFM_USER_KHENT && spotify
-        ? mergeRecentTracks(kLastfmRecent, spotify.current, spotify.recentTracks, 5)
-        : kLastfmRecent,
-    clairTopTracks: parseTop(cTop),
-    clairRecentTracks:
-      currentUsername === LASTFM_USER_CLAIR && spotify
-        ? mergeRecentTracks(cLastfmRecent, spotify.current, spotify.recentTracks, 5)
-        : cLastfmRecent,
-    khentTotalPlays: parseUserTotal(kInfo),
-    clairTotalPlays: parseUserTotal(cInfo),
-    needsSpotifyRecentScope: spotify?.needsRecentScope === true,
-  };
+    const kLastfmRecent = parseRecent(kRec, LASTFM_USER_KHENT);
+    const cLastfmRecent = parseRecent(cRec, LASTFM_USER_CLAIR);
+
+    const fresh: MusicStatsData = {
+      topTracks: applyCachedTrackArtwork(parseTop(kTop)),
+      recentTracks: applyCachedTrackArtwork(
+        currentUsername === LASTFM_USER_KHENT && spotify
+          ? mergeRecentTracks(kLastfmRecent, spotify.current, spotify.recentTracks, 5)
+          : kLastfmRecent,
+      ),
+      clairTopTracks: applyCachedTrackArtwork(parseTop(cTop)),
+      clairRecentTracks: applyCachedTrackArtwork(
+        currentUsername === LASTFM_USER_CLAIR && spotify
+          ? mergeRecentTracks(cLastfmRecent, spotify.current, spotify.recentTracks, 5)
+          : cLastfmRecent,
+      ),
+      khentTotalPlays: parseUserTotal(kInfo),
+      clairTotalPlays: parseUserTotal(cInfo),
+      needsSpotifyRecentScope: spotify?.needsRecentScope === true,
+    };
+
+    const prev = getCachedMusicStats();
+    if (!hasAnyMusicStats(fresh)) {
+      return prev;
+    }
+    const merged = mergeMusicStats(prev, fresh);
+    if (isCurrentSession(gen, uid)) {
+      musicStatsMem = { at: Date.now(), user: userKey, data: merged };
+      Prefs.set(STATS_CACHE_KEY, serializeMusicStats(merged));
+    }
+    return merged;
+  })();
+
+  musicStatsInFlight = { gen, uid, user: userKey, promise };
+  try {
+    return await promise;
+  } finally {
+    if (musicStatsInFlight?.promise === promise) musicStatsInFlight = null;
+  }
 }
-
-export interface TrackMetadata {
-  artworkUrl: string | null;
-  albumName: string | null;
-}
-
-const TRACK_META_CACHE_MAX = 120;
-const ARTIST_IMAGE_CACHE_MAX = 60;
-const trackMetadataCache = new Map<string, Promise<TrackMetadata | null>>();
-const artistImageCache = new Map<string, Promise<string | null>>();
-clearOnLogout(trackMetadataCache, artistImageCache);
 
 const normText = normTrackText;
 
@@ -728,7 +1052,7 @@ async function fetchSpotifyTrackMeta(artist: string, track: string): Promise<Tra
   if (!token) return null;
   try {
     const qs = new URLSearchParams({ artist, track, type: 'track' });
-    const resp = await fetch(`${FUNCTIONS_BASE_URL}/proxySpotifySearch?${qs.toString()}`, {
+    const resp = await fetch(`${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`, {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(8000),
     });
@@ -748,11 +1072,18 @@ export function fetchTrackMetadata(opts: {
   mbid?: string | null;
 }): Promise<TrackMetadata | null> {
   if (AgentMode.demo) return Promise.resolve(null);
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  if (!uid) return Promise.resolve(null);
   const artist = opts.artist.trim();
   const track = opts.track.trim();
   if (!artist || !track) return Promise.resolve(null);
-  const key = `${artist.toLowerCase()}\u0000${track.toLowerCase()}`;
-  const cached = trackMetadataCache.get(key);
+  const key = trackMetaKey(artist, track);
+  const inFlightKey = `${gen}|${uid}|${key}`;
+  hydrateTrackMetaCache();
+  const persisted = resolvedTrackMeta.get(key);
+  if (persisted?.artworkUrl) return Promise.resolve(persisted);
+  const cached = trackMetadataCache.get(inFlightKey);
   if (cached) return cached;
 
   const pending = (async (): Promise<TrackMetadata | null> => {
@@ -774,10 +1105,13 @@ export function fetchTrackMetadata(opts: {
     }
     return lfm ?? itunes ?? spotify;
   })();
-  setBoundedCache(trackMetadataCache, key, pending, TRACK_META_CACHE_MAX);
+  setBoundedCache(trackMetadataCache, inFlightKey, pending, TRACK_META_CACHE_MAX);
   void pending.then((val) => {
-    if (!val && trackMetadataCache.get(key) === pending) {
-      trackMetadataCache.delete(key);
+    if (val && isCurrentSession(gen, uid)) {
+      setBoundedCache(resolvedTrackMeta, key, val, TRACK_META_CACHE_MAX);
+      persistTrackMetaCache();
+    } else if (trackMetadataCache.get(inFlightKey) === pending) {
+      trackMetadataCache.delete(inFlightKey);
     }
   });
   return pending;
@@ -787,16 +1121,23 @@ export function fetchArtistImage(artist: string): Promise<string | null> {
   const trimmed = artist.trim();
   if (!trimmed) return Promise.resolve(null);
   if (AgentMode.demo) return Promise.resolve('/images/demo/poster-2.jpg');
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  if (!uid) return Promise.resolve(null);
   const key = trimmed.toLowerCase();
-  const cached = artistImageCache.get(key);
+  const inFlightKey = `${gen}|${uid}|${key}`;
+  hydrateArtistImgCache();
+  const persisted = resolvedArtistImages.get(key);
+  if (persisted) return Promise.resolve(persisted);
+  const cached = artistImageCache.get(inFlightKey);
   if (cached) return cached;
 
   const pending = (async (): Promise<string | null> => {
     const token = await getIdToken();
-    if (!token) return null;
+    if (!token || !isCurrentSession(gen, uid)) return null;
     try {
       const qs = new URLSearchParams({ artist: trimmed, type: 'artist' });
-      const resp = await fetch(`${FUNCTIONS_BASE_URL}/proxySpotifySearch?${qs.toString()}`, {
+      const resp = await fetch(`${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(8000),
       });
@@ -807,20 +1148,21 @@ export function fetchArtistImage(artist: string): Promise<string | null> {
       return null;
     }
   })();
-  setBoundedCache(artistImageCache, key, pending, ARTIST_IMAGE_CACHE_MAX);
+  setBoundedCache(artistImageCache, inFlightKey, pending, ARTIST_IMAGE_CACHE_MAX);
   void pending.then((val) => {
-    if (!val && artistImageCache.get(key) === pending) {
-      artistImageCache.delete(key);
+    if (val && isCurrentSession(gen, uid)) {
+      setBoundedCache(resolvedArtistImages, key, val, ARTIST_IMAGE_CACHE_MAX);
+      persistArtistImgCache();
+    } else if (artistImageCache.get(inFlightKey) === pending) {
+      artistImageCache.delete(inFlightKey);
     }
   });
   return pending;
 }
 
-export async function fetchArtistShowdown(artist: string): Promise<{
-  khentTotal: number;
-  clairTotal: number;
-  tracks: ShowdownTrack[];
-}> {
+export function getCachedArtistShowdown(artist: string): ShowdownResult | null {
+  const key = artist.trim().toLowerCase();
+  if (!key) return null;
   if (AgentMode.demo) {
     return {
       khentTotal: 113,
@@ -836,32 +1178,61 @@ export async function fetchArtistShowdown(artist: string): Promise<{
       ],
     };
   }
-  const token = await getIdToken();
-  if (!token || !artist.trim()) {
+  hydrateShowdownCache();
+  return showdownMem.get(key)?.data ?? null;
+}
+
+export function saveCachedArtistShowdown(artist: string, data: ShowdownResult): void {
+  const key = artist.trim().toLowerCase();
+  if (!key || AgentMode.demo || !currentSessionUid()) return;
+  const prevAt = showdownMem.get(key)?.at ?? 0;
+  setBoundedCache(showdownMem, key, { at: prevAt, data }, SHOWDOWN_CACHE_MAX);
+  persistShowdownCache();
+}
+
+export async function fetchArtistShowdown(
+  artist: string,
+  options?: { force?: boolean },
+): Promise<ShowdownResult> {
+  if (AgentMode.demo) {
+    return getCachedArtistShowdown(artist)!;
+  }
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  const trimmed = artist.trim();
+  const cacheKey = trimmed.toLowerCase();
+  if (!trimmed) {
     return { khentTotal: 0, clairTotal: 0, tracks: [] };
   }
+  hydrateShowdownCache();
+  const cached = showdownMem.get(cacheKey);
+  if (!uid) {
+    return cached?.data ?? { khentTotal: 0, clairTotal: 0, tracks: [] };
+  }
+  if (!options?.force && cached && cached.at > 0 && Date.now() - cached.at < SHOWDOWN_TTL_MS) {
+    return cached.data;
+  }
+  const inFlightKey = `${gen}|${uid}|${cacheKey}`;
+  const existing = showdownInFlight.get(inFlightKey);
+  if (existing) return existing;
 
   const fetchUserArtistCounts = async (
     user: string,
-  ): Promise<Map<string, { name: string; count: number; image: string | null; mbid: string | null }>> => {
+  ): Promise<Map<string, { name: string; count: number; image: string | null; mbid: string | null }> | null> => {
     const out = new Map<string, { name: string; count: number; image: string | null; mbid: string | null }>();
-    const targetLower = artist.trim().toLowerCase();
-    for (let page = 1; page <= 2; page++) {
-      const data = await fetchLastfmJson({
-        method: 'user.gettoptracks',
-        user,
-        period: 'overall',
-        limit: '200',
-        page: String(page),
-      });
+    const pages = await Promise.all([
+      fetchLastfmJson({ method: 'user.gettoptracks', user, period: 'overall', limit: '200', page: '1' }),
+      fetchLastfmJson({ method: 'user.gettoptracks', user, period: 'overall', limit: '200', page: '2' }),
+    ]);
+    if (pages.some((data) => data === null)) return null;
+    for (const data of pages) {
       const raw = asArray<Record<string, unknown>>((data?.toptracks as Record<string, unknown> | undefined)?.track);
-      if (raw.length === 0) break;
       for (const t of raw) {
         const artistObj = t.artist as Record<string, unknown> | string | undefined;
         const aName = (typeof artistObj === 'object' ? String(artistObj?.name ?? '') : String(artistObj ?? ''))
           .trim()
           .toLowerCase();
-        if (aName !== targetLower) continue;
+        if (aName !== cacheKey) continue;
         const trackName = String(t.name ?? '').trim();
         const key = trackName.toLowerCase();
         const count = Number(t.playcount ?? 0) || 0;
@@ -874,36 +1245,62 @@ export async function fetchArtistShowdown(artist: string): Promise<{
           mbid: prev?.mbid ?? mbid,
         });
       }
-      if (raw.length < 200) break;
     }
     return out;
   };
 
-  const [kMap, cMap] = await Promise.all([fetchUserArtistCounts(LASTFM_USER_KHENT), fetchUserArtistCounts(LASTFM_USER_CLAIR)]);
+  const task = (async (): Promise<ShowdownResult> => {
+    const token = await getIdToken();
+    if (!token || !isCurrentSession(gen, uid)) {
+      return cached?.data ?? { khentTotal: 0, clairTotal: 0, tracks: [] };
+    }
+    const [kMap, cMap] = await Promise.all([
+      fetchUserArtistCounts(LASTFM_USER_KHENT),
+      fetchUserArtistCounts(LASTFM_USER_CLAIR),
+    ]);
+    if (!kMap || !cMap || !isCurrentSession(gen, uid)) {
+      return cached?.data ?? { khentTotal: 0, clairTotal: 0, tracks: [] };
+    }
 
-  const keys = new Set([...kMap.keys(), ...cMap.keys()]);
-  const tracks: ShowdownTrack[] = [];
-  let khentTotal = 0;
-  let clairTotal = 0;
-  for (const key of keys) {
-    const k = kMap.get(key);
-    const c = cMap.get(key);
-    const kp = k?.count ?? 0;
-    const cp = c?.count ?? 0;
-    khentTotal += kp;
-    clairTotal += cp;
-    const trackName = k?.name ?? c?.name ?? key;
-    tracks.push({
-      trackName,
-      khentPlays: kp,
-      clairPlays: cp,
-      imageUrl: k?.image ?? c?.image ?? null,
-      mbid: k?.mbid ?? c?.mbid ?? null,
-      spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${trackName}`)}`,
-    });
+    const keys = new Set([...kMap.keys(), ...cMap.keys()]);
+    const rawTracks: ShowdownTrack[] = [];
+    let khentTotal = 0;
+    let clairTotal = 0;
+    for (const key of keys) {
+      const k = kMap.get(key);
+      const c = cMap.get(key);
+      const kp = k?.count ?? 0;
+      const cp = c?.count ?? 0;
+      khentTotal += kp;
+      clairTotal += cp;
+      const trackName = k?.name ?? c?.name ?? key;
+      rawTracks.push({
+        trackName,
+        khentPlays: kp,
+        clairPlays: cp,
+        imageUrl: k?.image ?? c?.image ?? null,
+        mbid: k?.mbid ?? c?.mbid ?? null,
+        spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(`${trimmed} ${trackName}`)}`,
+      });
+    }
+    rawTracks.sort((a, b) => b.khentPlays + b.clairPlays - (a.khentPlays + a.clairPlays));
+    const prevTracks = cached?.data.tracks ?? [];
+    const tracks = applyCachedShowdownArtwork(trimmed, mergeShowdownArtwork(prevTracks, rawTracks));
+    const result: ShowdownResult = { khentTotal, clairTotal, tracks };
+    if ((khentTotal > 0 || clairTotal > 0 || tracks.length > 0) && isCurrentSession(gen, uid)) {
+      setBoundedCache(showdownMem, cacheKey, { at: Date.now(), data: result }, SHOWDOWN_CACHE_MAX);
+      persistShowdownCache();
+      return result;
+    }
+    return cached?.data ?? result;
+  })();
+
+  showdownInFlight.set(inFlightKey, task);
+  try {
+    return await task;
+  } finally {
+    if (showdownInFlight.get(inFlightKey) === task) showdownInFlight.delete(inFlightKey);
   }
-  tracks.sort((a, b) => b.khentPlays + b.clairPlays - (a.khentPlays + a.clairPlays));
-  return { khentTotal, clairTotal, tracks };
 }
 
 export async function fetchArtistShowdownHistory(artist: string): Promise<{
@@ -970,44 +1367,80 @@ export interface OnThisDayMusicData {
   clairAnniversary: MusicStatus[];
 }
 
+function demoLovedTracks(user: string): LovedTrack[] {
+  const isKhent = user === LASTFM_USER_KHENT;
+  return isKhent
+    ? [
+        { name: 'Pink + White', artist: 'Frank Ocean', imageUrl: '/images/demo/poster-3.jpg', lovedAt: new Date(2026, 1, 14) },
+        { name: 'Lover', artist: 'Taylor Swift', imageUrl: '/images/demo/poster-1.jpg', lovedAt: new Date(2026, 0, 20) },
+        { name: 'About You', artist: 'The 1975', imageUrl: '/images/demo/poster-2.jpg', lovedAt: new Date(2025, 11, 5) },
+      ]
+    : [
+        { name: 'Glue Song', artist: 'beabadoobee', imageUrl: '/images/demo/poster-4.jpg', lovedAt: new Date(2026, 1, 14) },
+        { name: 'From The Start', artist: 'Laufey', imageUrl: '/images/demo/poster-2.jpg', lovedAt: new Date(2026, 1, 2) },
+        { name: 'Soft Spot', artist: 'keshi', imageUrl: '/images/demo/poster-1.jpg', lovedAt: new Date(2025, 10, 18) },
+      ];
+}
+
+export function getCachedLovedTracks(user: string): LovedTrack[] | null {
+  if (AgentMode.demo) return demoLovedTracks(user);
+  hydrateLovedCache();
+  return lovedMem.get(user)?.data ?? null;
+}
+
 export async function fetchLovedTracks(user: string, limit = 12): Promise<LovedTrack[]> {
-  if (AgentMode.demo) {
-    const isKhent = user === LASTFM_USER_KHENT;
-    return isKhent
-      ? [
-          { name: 'Pink + White', artist: 'Frank Ocean', imageUrl: '/images/demo/poster-3.jpg', lovedAt: new Date(2026, 1, 14) },
-          { name: 'Lover', artist: 'Taylor Swift', imageUrl: '/images/demo/poster-1.jpg', lovedAt: new Date(2026, 0, 20) },
-          { name: 'About You', artist: 'The 1975', imageUrl: '/images/demo/poster-2.jpg', lovedAt: new Date(2025, 11, 5) },
-        ]
-      : [
-          { name: 'Glue Song', artist: 'beabadoobee', imageUrl: '/images/demo/poster-4.jpg', lovedAt: new Date(2026, 1, 14) },
-          { name: 'From The Start', artist: 'Laufey', imageUrl: '/images/demo/poster-2.jpg', lovedAt: new Date(2026, 1, 2) },
-          { name: 'Soft Spot', artist: 'keshi', imageUrl: '/images/demo/poster-1.jpg', lovedAt: new Date(2025, 10, 18) },
-        ];
+  if (AgentMode.demo) return demoLovedTracks(user);
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  hydrateLovedCache();
+  const cached = lovedMem.get(user);
+  if (!uid) return cached?.data ?? [];
+  if (cached && cached.at > 0 && Date.now() - cached.at < INSIGHTS_TTL_MS) {
+    return cached.data.slice(0, limit);
   }
-  const data = await fetchLastfmJson({
-    method: 'user.getlovedtracks',
-    user,
-    limit: String(limit),
-  });
-  const raw = asArray<Record<string, unknown>>(
-    (data?.lovedtracks as Record<string, unknown> | undefined)?.track,
-  );
-  return raw
-    .map((t): LovedTrack => {
-      const artistObj = t.artist as Record<string, unknown> | string | undefined;
-      const artist = typeof artistObj === 'string' ? artistObj : String(artistObj?.name ?? '');
-      const dateObj = t.date as Record<string, unknown> | undefined;
-      const uts = Number(dateObj?.uts ?? 0);
-      return {
-        name: String(t.name ?? ''),
-        artist,
-        imageUrl: pickLastfmImageUrl(t.image) ?? '',
-        lovedAt: uts > 0 ? new Date(uts * 1000) : undefined,
-        url: typeof t.url === 'string' ? t.url : undefined,
-      };
-    })
-    .filter((t) => t.name.length > 0);
+  const inFlightKey = `${gen}|${uid}|${user}`;
+  const existing = lovedInFlight.get(inFlightKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<LovedTrack[]> => {
+    const data = await fetchLastfmJson({
+      method: 'user.getlovedtracks',
+      user,
+      limit: String(limit),
+    });
+    if (!data || !isCurrentSession(gen, uid)) return cached?.data ?? [];
+    const raw = asArray<Record<string, unknown>>(
+      (data.lovedtracks as Record<string, unknown> | undefined)?.track,
+    );
+    const list = raw
+      .map((t): LovedTrack => {
+        const artistObj = t.artist as Record<string, unknown> | string | undefined;
+        const artist = typeof artistObj === 'string' ? artistObj : String(artistObj?.name ?? '');
+        const dateObj = t.date as Record<string, unknown> | undefined;
+        const uts = Number(dateObj?.uts ?? 0);
+        return {
+          name: String(t.name ?? ''),
+          artist,
+          imageUrl: pickLastfmImageUrl(t.image) ?? '',
+          lovedAt: uts > 0 ? new Date(uts * 1000) : undefined,
+          url: typeof t.url === 'string' ? t.url : undefined,
+        };
+      })
+      .filter((t) => t.name.length > 0);
+    if (list.length > 0 && isCurrentSession(gen, uid)) {
+      lovedMem.set(user, { at: Date.now(), data: list });
+      persistLovedCache();
+      return list;
+    }
+    return cached?.data ?? [];
+  })();
+
+  lovedInFlight.set(inFlightKey, task);
+  try {
+    return await task;
+  } finally {
+    if (lovedInFlight.get(inFlightKey) === task) lovedInFlight.delete(inFlightKey);
+  }
 }
 
 async function fetchWindowTracks(user: string, startSec: number, endSec: number, limit = 6): Promise<MusicStatus[]> {
@@ -1024,38 +1457,102 @@ async function fetchWindowTracks(user: string, startSec: number, endSec: number,
   return raw.map((t) => parseRecentTrackJson(t, user)).filter((t) => t.trackName.length > 0);
 }
 
-export async function fetchOnThisDayMusic(): Promise<OnThisDayMusicData> {
-  if (AgentMode.demo) {
-    const lastYear = new Date();
-    lastYear.setFullYear(lastYear.getFullYear() - 1);
-    const annDate = new Date(lastYear.getFullYear(), 1, 14, 20, 0);
-    return {
-      khentOnThisDay: [
-        { username: LASTFM_USER_KHENT, trackName: 'Sparks', artistName: 'Coldplay', albumName: 'Parachutes', imageUrl: '/images/demo/poster-3.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: lastYear },
-      ],
-      clairOnThisDay: [
-        { username: LASTFM_USER_CLAIR, trackName: 'Valentine', artistName: 'Laufey', albumName: 'Everything I Know About Love', imageUrl: '/images/demo/poster-1.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: lastYear },
-      ],
-      khentAnniversary: [
-        { username: LASTFM_USER_KHENT, trackName: 'Lover', artistName: 'Taylor Swift', albumName: 'Lover', imageUrl: '/images/demo/poster-2.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: annDate },
-      ],
-      clairAnniversary: [
-        { username: LASTFM_USER_CLAIR, trackName: 'Glue Song', artistName: 'beabadoobee', albumName: 'Glue Song', imageUrl: '/images/demo/poster-4.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: annDate },
-      ],
-    };
-  }
-  const now = new Date();
-  const lastYearStart = Math.floor(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate(), 0, 0, 0).getTime() / 1000);
-  const lastYearEnd = lastYearStart + 86400;
-  const annYear = now.getMonth() > 1 || (now.getMonth() === 1 && now.getDate() >= 14) ? now.getFullYear() : now.getFullYear() - 1;
-  const annStart = Math.floor(new Date(annYear, 1, 14, 0, 0, 0).getTime() / 1000);
-  const annEnd = annStart + 86400;
+function demoOnThisDayMusic(): OnThisDayMusicData {
+  const lastYear = new Date();
+  lastYear.setFullYear(lastYear.getFullYear() - 1);
+  const annDate = new Date(lastYear.getFullYear(), 1, 14, 20, 0);
+  return {
+    khentOnThisDay: [
+      { username: LASTFM_USER_KHENT, trackName: 'Sparks', artistName: 'Coldplay', albumName: 'Parachutes', imageUrl: '/images/demo/poster-3.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: lastYear },
+    ],
+    clairOnThisDay: [
+      { username: LASTFM_USER_CLAIR, trackName: 'Valentine', artistName: 'Laufey', albumName: 'Everything I Know About Love', imageUrl: '/images/demo/poster-1.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: lastYear },
+    ],
+    khentAnniversary: [
+      { username: LASTFM_USER_KHENT, trackName: 'Lover', artistName: 'Taylor Swift', albumName: 'Lover', imageUrl: '/images/demo/poster-2.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: annDate },
+    ],
+    clairAnniversary: [
+      { username: LASTFM_USER_CLAIR, trackName: 'Glue Song', artistName: 'beabadoobee', albumName: 'Glue Song', imageUrl: '/images/demo/poster-4.jpg', isPlaying: false, spotifyUrl: 'https://open.spotify.com', timestamp: annDate },
+    ],
+  };
+}
 
-  const [khentOnThisDay, clairOnThisDay, khentAnniversary, clairAnniversary] = await Promise.all([
-    fetchWindowTracks(LASTFM_USER_KHENT, lastYearStart, lastYearEnd, 4),
-    fetchWindowTracks(LASTFM_USER_CLAIR, lastYearStart, lastYearEnd, 4),
-    fetchWindowTracks(LASTFM_USER_KHENT, annStart, annEnd, 4),
-    fetchWindowTracks(LASTFM_USER_CLAIR, annStart, annEnd, 4),
-  ]);
-  return { khentOnThisDay, clairOnThisDay, khentAnniversary, clairAnniversary };
+export function getCachedOnThisDayMusic(): OnThisDayMusicData | null {
+  if (AgentMode.demo) return demoOnThisDayMusic();
+  const key = todayDateKey();
+  if (otdMem && otdMem.dateKey === key) return otdMem.data;
+  const saved = Prefs.get(OTD_PERSIST_KEY);
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    const rec = saved as Record<string, unknown>;
+    if (rec.dateKey === key) {
+      const parsed = deserializeOnThisDay(rec.data);
+      if (parsed) {
+        otdMem = { at: 0, dateKey: key, data: parsed };
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
+
+export async function fetchOnThisDayMusic(): Promise<OnThisDayMusicData | null> {
+  if (AgentMode.demo) return demoOnThisDayMusic();
+  const gen = cacheGeneration;
+  const uid = currentSessionUid();
+  if (!uid) return getCachedOnThisDayMusic();
+  const key = todayDateKey();
+  if (otdMem && otdMem.dateKey === key && otdMem.at > 0 && Date.now() - otdMem.at < INSIGHTS_TTL_MS) {
+    return otdMem.data;
+  }
+  if (otdInFlight && otdInFlight.gen === gen && otdInFlight.uid === uid) return otdInFlight.promise;
+
+  const task = (async (): Promise<OnThisDayMusicData | null> => {
+    const token = await getIdToken();
+    if (!token || !isCurrentSession(gen, uid)) return null;
+
+    const now = new Date();
+    const lastYearStart = Math.floor(new Date(now.getFullYear() - 1, now.getMonth(), now.getDate(), 0, 0, 0).getTime() / 1000);
+    const lastYearEnd = lastYearStart + 86400;
+    const annYear = now.getMonth() > 1 || (now.getMonth() === 1 && now.getDate() >= 14) ? now.getFullYear() : now.getFullYear() - 1;
+    const annStart = Math.floor(new Date(annYear, 1, 14, 0, 0, 0).getTime() / 1000);
+    const annEnd = annStart + 86400;
+
+    const [khentOnThisDay, clairOnThisDay, khentAnniversary, clairAnniversary] = await Promise.all([
+      fetchWindowTracks(LASTFM_USER_KHENT, lastYearStart, lastYearEnd, 4),
+      fetchWindowTracks(LASTFM_USER_CLAIR, lastYearStart, lastYearEnd, 4),
+      fetchWindowTracks(LASTFM_USER_KHENT, annStart, annEnd, 4),
+      fetchWindowTracks(LASTFM_USER_CLAIR, annStart, annEnd, 4),
+    ]);
+    if (!isCurrentSession(gen, uid)) return null;
+    const fresh: OnThisDayMusicData = { khentOnThisDay, clairOnThisDay, khentAnniversary, clairAnniversary };
+    const hasFresh =
+      khentOnThisDay.length > 0 ||
+      clairOnThisDay.length > 0 ||
+      khentAnniversary.length > 0 ||
+      clairAnniversary.length > 0;
+    const prev = getCachedOnThisDayMusic();
+    if (!hasFresh && prev) return prev;
+    if (isCurrentSession(gen, uid)) {
+      otdMem = { at: Date.now(), dateKey: key, data: fresh };
+      if (hasFresh) {
+        Prefs.set(OTD_PERSIST_KEY, { dateKey: key, data: serializeOnThisDay(fresh) });
+      }
+    }
+    return fresh;
+  })();
+
+  otdInFlight = { gen, uid, promise: task };
+  try {
+    return await task;
+  } finally {
+    if (otdInFlight?.promise === task) otdInFlight = null;
+  }
+}
+
+export function prefetchMusicData(currentUsername?: string | null): void {
+  if (AgentMode.demo) return;
+  if (!auth.currentUser) return;
+  void fetchMusicStats(currentUsername ?? undefined);
+  void fetchArtistShowdown(DEFAULT_SHOWDOWN_ARTIST);
+  void fetchArtistImage(DEFAULT_SHOWDOWN_ARTIST);
 }

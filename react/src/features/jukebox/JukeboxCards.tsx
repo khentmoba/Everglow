@@ -9,6 +9,7 @@ import { AppTypography, Fonts } from '../../core/theme/typography';
 import { useSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
+import { hasAnyMusicStats, mergeMusicStats, trackLookupKey } from './jukeboxPure';
 import {
   DEFAULT_SHOWDOWN_ARTIST,
   LASTFM_USER_CLAIR,
@@ -20,8 +21,13 @@ import {
   fetchArtistShowdownHistory,
   fetchMusicStats,
   fetchTrackMetadata,
+  getCachedArtistImage,
+  getCachedArtistShowdown,
+  getCachedMusicStats,
   linkSpotify,
   musicStatusSource,
+  saveCachedArtistShowdown,
+  saveCachedMusicStats,
   searchLastfmArtists,
   spotifyTokenSource,
   syncMusicStatusPoll,
@@ -899,125 +905,113 @@ function RecentTrackRow({ status }: { status: MusicStatus }) {
   );
 }
 
+type ArtworkPatch = { trackKey: string; imageUrl: string; albumName: string | null };
+
 async function enrichTrackListArtwork<T extends { artistName?: string; trackName: string; imageUrl: string | null; mbid?: string | null }>(
   list: T[],
   artistFallback: string | undefined,
-  onPatch: (index: number, imageUrl: string, albumName?: string | null) => void,
+  onBatch: (patches: ArtworkPatch[]) => void,
   isAlive: () => boolean,
 ): Promise<void> {
-  const missing = list
-    .map((item, index) => ({ item, index }))
-    .filter(({ item }) => !item.imageUrl);
+  const missing = list.filter((item) => !item.imageUrl);
   const concurrency = 4;
   for (let i = 0; i < missing.length; i += concurrency) {
     if (!isAlive()) return;
     const chunk = missing.slice(i, i + concurrency);
     const results = await Promise.all(
-      chunk.map(async ({ item, index }) => {
+      chunk.map(async (item) => {
         const artist = item.artistName ?? artistFallback ?? '';
         if (!artist) return null;
         const meta = await fetchTrackMetadata({ artist, track: item.trackName, mbid: item.mbid });
-        return meta?.artworkUrl ? { index, artworkUrl: meta.artworkUrl, albumName: meta.albumName } : null;
+        return meta?.artworkUrl
+          ? { trackKey: trackLookupKey(artist, item.trackName), imageUrl: meta.artworkUrl, albumName: meta.albumName }
+          : null;
       }),
     );
     if (!isAlive()) return;
-    for (const r of results) {
-      if (r) onPatch(r.index, r.artworkUrl, r.albumName);
-    }
+    const patches = results.filter((r): r is ArtworkPatch => r !== null);
+    if (patches.length > 0) onBatch(patches);
   }
+}
+
+function patchTrackList<T extends { artistName?: string; trackName: string; imageUrl: string | null; albumName?: string | null }>(
+  list: T[],
+  patches: ArtworkPatch[],
+  includeAlbum: boolean,
+  artistFallback?: string,
+): T[] {
+  const byKey = new Map(patches.map((p) => [p.trackKey, p]));
+  return list.map((t) => {
+    const artist = t.artistName ?? artistFallback ?? '';
+    const u = byKey.get(trackLookupKey(artist, t.trackName));
+    if (!u) return t;
+    return includeAlbum ? { ...t, imageUrl: u.imageUrl, albumName: u.albumName ?? t.albumName } : { ...t, imageUrl: u.imageUrl };
+  });
 }
 
 export function MusicStatsSection() {
   const auth = useAuth();
   const { width } = useViewport();
-  const [data, setData] = useState<MusicStatsData | null>(null);
+  const [data, setData] = useState<MusicStatsData | null>(() => getCachedMusicStats());
 
   useEffect(() => {
     let alive = true;
     let lastLoadAt = 0;
     let inFlight = false;
 
-    const load = () => {
+    const load = (force: boolean) => {
       if (!alive || inFlight || document.visibilityState === 'hidden') return;
       inFlight = true;
       lastLoadAt = Date.now();
-      void fetchMusicStats(auth.currentUser ?? undefined)
+      void fetchMusicStats(auth.currentUser ?? undefined, { force })
         .then((res) => {
-          if (!alive) return;
-          setData(res);
-          const topUpdates = new Map<number, { imageUrl: string; albumName?: string | null }>();
-          const clairTopUpdates = new Map<number, { imageUrl: string; albumName?: string | null }>();
-          const recentUpdates = new Map<number, string>();
-          const clairRecentUpdates = new Map<number, string>();
+          if (!alive || !res) return;
+          setData((prev) => {
+            if (!hasAnyMusicStats(res) && hasAnyMusicStats(prev)) return prev;
+            return mergeMusicStats(prev, res);
+          });
+
+          const applyAndPersist = (updater: (prev: MusicStatsData) => MusicStatsData) => {
+            if (!alive) return;
+            setData((prev) => {
+              if (!prev) return prev;
+              const next = updater(prev);
+              saveCachedMusicStats(next);
+              return next;
+            });
+          };
 
           void Promise.allSettled([
             enrichTrackListArtwork(
               res.topTracks,
               undefined,
-              (idx, imageUrl, albumName) => {
-                topUpdates.set(idx, { imageUrl, albumName });
-              },
+              (patches) => applyAndPersist((prev) => ({ ...prev, topTracks: patchTrackList(prev.topTracks, patches, true) })),
               () => alive,
             ),
             enrichTrackListArtwork(
               res.clairTopTracks,
               undefined,
-              (idx, imageUrl, albumName) => {
-                clairTopUpdates.set(idx, { imageUrl, albumName });
-              },
+              (patches) =>
+                applyAndPersist((prev) => ({ ...prev, clairTopTracks: patchTrackList(prev.clairTopTracks, patches, true) })),
               () => alive,
             ),
             enrichTrackListArtwork(
               res.recentTracks,
               undefined,
-              (idx, imageUrl) => {
-                recentUpdates.set(idx, imageUrl);
-              },
+              (patches) => applyAndPersist((prev) => ({ ...prev, recentTracks: patchTrackList(prev.recentTracks, patches, false) })),
               () => alive,
             ),
             enrichTrackListArtwork(
               res.clairRecentTracks,
               undefined,
-              (idx, imageUrl) => {
-                clairRecentUpdates.set(idx, imageUrl);
-              },
+              (patches) =>
+                applyAndPersist((prev) => ({
+                  ...prev,
+                  clairRecentTracks: patchTrackList(prev.clairRecentTracks, patches, false),
+                })),
               () => alive,
             ),
-          ]).then(() => {
-            if (!alive) return;
-            if (!topUpdates.size && !clairTopUpdates.size && !recentUpdates.size && !clairRecentUpdates.size) return;
-            setData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    topTracks: topUpdates.size
-                      ? prev.topTracks.map((t, i) => {
-                          const u = topUpdates.get(i);
-                          return u ? { ...t, imageUrl: u.imageUrl, albumName: u.albumName ?? t.albumName } : t;
-                        })
-                      : prev.topTracks,
-                    clairTopTracks: clairTopUpdates.size
-                      ? prev.clairTopTracks.map((t, i) => {
-                          const u = clairTopUpdates.get(i);
-                          return u ? { ...t, imageUrl: u.imageUrl, albumName: u.albumName ?? t.albumName } : t;
-                        })
-                      : prev.clairTopTracks,
-                    recentTracks: recentUpdates.size
-                      ? prev.recentTracks.map((t, i) => {
-                          const imageUrl = recentUpdates.get(i);
-                          return imageUrl ? { ...t, imageUrl } : t;
-                        })
-                      : prev.recentTracks,
-                    clairRecentTracks: clairRecentUpdates.size
-                      ? prev.clairRecentTracks.map((t, i) => {
-                          const imageUrl = clairRecentUpdates.get(i);
-                          return imageUrl ? { ...t, imageUrl } : t;
-                        })
-                      : prev.clairRecentTracks,
-                  }
-                : prev,
-            );
-          });
+          ]);
         })
         .finally(() => {
           inFlight = false;
@@ -1027,7 +1021,7 @@ export function MusicStatsSection() {
     let interval = 0;
     const startPolling = () => {
       if (interval || document.hidden) return;
-      interval = window.setInterval(load, 60_000);
+      interval = window.setInterval(() => load(true), 60_000);
     };
     const stopPolling = () => {
       if (!interval) return;
@@ -1040,13 +1034,13 @@ export function MusicStatsSection() {
         return;
       }
       if (Date.now() - lastLoadAt > 30_000) {
-        load();
+        load(true);
       }
       startPolling();
     };
 
     if (!document.hidden) {
-      load();
+      load(false);
       startPolling();
     }
     document.addEventListener('visibilitychange', onVisibility);
@@ -1380,35 +1374,65 @@ function EmptyStats() {
   );
 }
 
+function extractQuickArtists(stats: MusicStatsData | null): string[] {
+  const seen = new Set<string>([DEFAULT_SHOWDOWN_ARTIST.toLowerCase()]);
+  const picks = [DEFAULT_SHOWDOWN_ARTIST];
+  if (stats) {
+    for (const tr of [...stats.topTracks, ...stats.clairTopTracks]) {
+      const name = tr.artistName.trim();
+      const key = name.toLowerCase();
+      if (!name || key === 'unknown artist' || seen.has(key)) continue;
+      seen.add(key);
+      picks.push(name);
+    }
+  }
+  return picks.slice(0, 12);
+}
+
 export function ArtistShowdownCard() {
   const auth = useAuth();
   const { width } = useViewport();
   const [artist, setArtist] = useState(DEFAULT_SHOWDOWN_ARTIST);
-  const [artistImage, setArtistImage] = useState<string | null>(null);
+  const [artistImage, setArtistImage] = useState<string | null>(() => getCachedArtistImage(DEFAULT_SHOWDOWN_ARTIST));
   const [queryStr, setQueryStr] = useState('');
   const [suggestions, setSuggestions] = useState<ArtistSuggestion[]>([]);
-  const [quickArtists, setQuickArtists] = useState<string[]>([DEFAULT_SHOWDOWN_ARTIST]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [quickArtists, setQuickArtists] = useState<string[]>(() => extractQuickArtists(getCachedMusicStats()));
+  const initialShowdownRef = useRef(getCachedArtistShowdown(DEFAULT_SHOWDOWN_ARTIST));
+  const [isLoading, setIsLoading] = useState(() => !initialShowdownRef.current);
   const [expanded, setExpanded] = useState(false);
-  const [khentTotal, setKhentTotal] = useState(0);
-  const [clairTotal, setClairTotal] = useState(0);
-  const [tracks, setTracks] = useState<ShowdownTrack[]>([]);
+  const [khentTotal, setKhentTotal] = useState(() => initialShowdownRef.current?.khentTotal ?? 0);
+  const [clairTotal, setClairTotal] = useState(() => initialShowdownRef.current?.clairTotal ?? 0);
+  const [tracks, setTracks] = useState<ShowdownTrack[]>(() => initialShowdownRef.current?.tracks ?? []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const reqIdRef = useRef(0);
 
-  const loadArtist = async (target: string) => {
+  const loadArtist = async (target: string, force = false) => {
     const trimmed = target.trim();
     if (!trimmed) return;
     const reqId = ++reqIdRef.current;
+    const cachedShowdown = getCachedArtistShowdown(trimmed);
+    const cachedImg = getCachedArtistImage(trimmed);
     setArtist(trimmed);
-    setArtistImage(null);
+    setArtistImage(cachedImg);
     setSuggestions([]);
     setExpanded(false);
-    setIsLoading(true);
-    void fetchArtistImage(trimmed).then((img) => {
-      if (reqId === reqIdRef.current) setArtistImage(img);
-    });
-    const res = await fetchArtistShowdown(trimmed);
+    if (cachedShowdown) {
+      setKhentTotal(cachedShowdown.khentTotal);
+      setClairTotal(cachedShowdown.clairTotal);
+      setTracks(cachedShowdown.tracks);
+      setIsLoading(force);
+    } else {
+      setKhentTotal(0);
+      setClairTotal(0);
+      setTracks([]);
+      setIsLoading(true);
+    }
+    if (!cachedImg || force) {
+      void fetchArtistImage(trimmed).then((img) => {
+        if (reqId === reqIdRef.current && img) setArtistImage(img);
+      });
+    }
+    const res = await fetchArtistShowdown(trimmed, { force });
     if (reqId !== reqIdRef.current) return;
     setKhentTotal(res.khentTotal);
     setClairTotal(res.clairTotal);
@@ -1417,34 +1441,29 @@ export function ArtistShowdownCard() {
     void enrichTrackListArtwork(
       res.tracks,
       trimmed,
-      (idx, imageUrl) => {
+      (patches) => {
         if (reqId !== reqIdRef.current) return;
-        setTracks((prev) => prev.map((t, i) => (i === idx ? { ...t, imageUrl } : t)));
+        setTracks((prev) => {
+          const next = patchTrackList(prev, patches, false, trimmed);
+          saveCachedArtistShowdown(trimmed, { khentTotal: res.khentTotal, clairTotal: res.clairTotal, tracks: next });
+          return next;
+        });
       },
       () => reqId === reqIdRef.current,
     );
   };
 
   useEffect(() => {
-    void loadArtist(DEFAULT_SHOWDOWN_ARTIST);
+    void loadArtist(DEFAULT_SHOWDOWN_ARTIST, false);
     let alive = true;
-    void fetchMusicStats().then((stats) => {
-      if (!alive) return;
-      const seen = new Set<string>([DEFAULT_SHOWDOWN_ARTIST.toLowerCase()]);
-      const picks = [DEFAULT_SHOWDOWN_ARTIST];
-      for (const tr of [...stats.topTracks, ...stats.clairTopTracks]) {
-        const name = tr.artistName.trim();
-        const key = name.toLowerCase();
-        if (!name || key === 'unknown artist' || seen.has(key)) continue;
-        seen.add(key);
-        picks.push(name);
-      }
-      setQuickArtists(picks.slice(0, 12));
+    void fetchMusicStats(auth.currentUser ?? undefined).then((stats) => {
+      if (!alive || !stats) return;
+      setQuickArtists(extractQuickArtists(stats));
     });
     return () => {
       alive = false;
     };
-  }, [auth.uid]);
+  }, [auth.uid, auth.currentUser]);
 
   useEffect(() => {
     const q = queryStr.trim();
@@ -1543,7 +1562,7 @@ export function ArtistShowdownCard() {
         <button
           type="button"
           className="bare-button"
-          onClick={() => void loadArtist(artist)}
+          onClick={() => void loadArtist(artist, true)}
           style={{
             padding: isCompact ? '6px 8px' : '6px 10px',
             borderRadius: 99,
@@ -1553,6 +1572,7 @@ export function ArtistShowdownCard() {
             alignItems: 'center',
             gap: 5,
             color: AppColors.blushGold,
+            opacity: isLoading ? 0.65 : 1,
           }}
         >
           <Icon name="refresh" size={14} color={AppColors.blushGold} />
@@ -1748,7 +1768,7 @@ export function ArtistShowdownCard() {
           <button
             type="button"
             className="bare-button"
-            onClick={() => void loadArtist(artist)}
+            onClick={() => void loadArtist(artist, true)}
             style={{
               padding: '6px 14px',
               borderRadius: 99,

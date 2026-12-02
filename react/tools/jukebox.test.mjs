@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  deserializeLovedTracks,
+  deserializeMusicStats,
+  deserializeOnThisDay,
+  hasAnyMusicStats,
+  mergeMusicStats,
   mergeRecentTracks,
+  mergeShowdownArtwork,
   musicStatusToMap,
   musicStatusTrackKey,
   pickPreferredMusicStatus,
   resolvedSpotifyUrl,
+  serializeLovedTracks,
+  serializeMusicStats,
+  serializeOnThisDay,
   shouldSyncPartnerStatus,
 } from '../src/features/jukebox/jukeboxPure.ts';
 import { dedupeMilestones } from '../src/features/dashboard/milestonePure.ts';
@@ -180,4 +189,130 @@ test('resolvedSpotifyUrl encodes track IDs and rejects non-http fallback URLs', 
     resolvedSpotifyUrl(track({ spotifyTrackId: null, spotifyUrl: 'https://open.spotify.com/search/test' })),
     'https://open.spotify.com/search/test',
   );
+});
+
+test('mergeMusicStats preserves valid data on partial failure and carries forward artwork', () => {
+  const prev = {
+    topTracks: [
+      {
+        rank: 1,
+        trackName: 'American Teenager',
+        artistName: 'Ethel Cain',
+        albumName: "Preacher's Daughter",
+        playCount: 120,
+        imageUrl: 'https://cdn.example/art.jpg',
+        spotifyUrl: 'https://open.spotify.com/track/1',
+      },
+    ],
+    clairTopTracks: [
+      {
+        rank: 1,
+        trackName: 'Strangers',
+        artistName: 'Ethel Cain',
+        albumName: "Preacher's Daughter",
+        playCount: 95,
+        imageUrl: 'https://cdn.example/art2.jpg',
+        spotifyUrl: 'https://open.spotify.com/track/2',
+      },
+    ],
+    recentTracks: [track({ trackName: 'Recent A', artistName: 'Artist A', imageUrl: 'https://cdn.example/rec.jpg' })],
+    clairRecentTracks: [track({ username: 'clairjassen', trackName: 'Recent B', artistName: 'Artist B' })],
+    khentTotalPlays: 8500,
+    clairTotalPlays: 8300,
+  };
+
+  // Fresh Last.fm response arrives with updated play count, missing artwork, and one failed user (empty clairTopTracks & 0 clairTotalPlays).
+  const incoming = {
+    topTracks: [
+      {
+        rank: 1,
+        trackName: 'American Teenager',
+        artistName: 'Ethel Cain',
+        playCount: 122,
+        imageUrl: null,
+        spotifyUrl: 'https://open.spotify.com/search/ethel',
+      },
+    ],
+    clairTopTracks: [],
+    recentTracks: [track({ trackName: 'Recent A', artistName: 'Artist A', imageUrl: null })],
+    clairRecentTracks: [],
+    khentTotalPlays: 8502,
+    clairTotalPlays: 0,
+  };
+
+  const merged = mergeMusicStats(prev, incoming);
+  assert.equal(merged.topTracks[0].playCount, 122);
+  assert.equal(merged.topTracks[0].imageUrl, 'https://cdn.example/art.jpg');
+  assert.equal(merged.topTracks[0].albumName, "Preacher's Daughter");
+  assert.equal(merged.clairTopTracks.length, 1);
+  assert.equal(merged.clairTopTracks[0].trackName, 'Strangers');
+  assert.equal(merged.recentTracks[0].imageUrl, 'https://cdn.example/rec.jpg');
+  assert.equal(merged.clairRecentTracks.length, 1);
+  assert.equal(merged.khentTotalPlays, 8502);
+  assert.equal(merged.clairTotalPlays, 8300);
+});
+
+test('serializeMusicStats and deserializeMusicStats round-trip dates and clear stale live flags', () => {
+  const ts = new Date('2026-11-20T09:30:00.000Z');
+  const stats = {
+    topTracks: [
+      {
+        rank: 1,
+        trackName: 'Thoroughfare',
+        artistName: 'Ethel Cain',
+        albumName: "Preacher's Daughter",
+        playCount: 80,
+        imageUrl: 'https://cdn.example/t.jpg',
+        spotifyUrl: 'https://open.spotify.com',
+      },
+    ],
+    clairTopTracks: [],
+    recentTracks: [track({ trackName: 'Live Track', isPlaying: true, timestamp: ts })],
+    clairRecentTracks: [],
+    khentTotalPlays: 500,
+    clairTotalPlays: 400,
+    needsSpotifyRecentScope: true,
+  };
+
+  const raw = JSON.parse(JSON.stringify(serializeMusicStats(stats)));
+  const restored = deserializeMusicStats(raw);
+  assert.ok(restored);
+  assert.equal(hasAnyMusicStats(restored), true);
+  assert.equal(restored.topTracks[0].imageUrl, 'https://cdn.example/t.jpg');
+  assert.equal(restored.recentTracks[0].isPlaying, false);
+  assert.equal(restored.recentTracks[0].timestamp?.toISOString(), ts.toISOString());
+  assert.equal(restored.needsSpotifyRecentScope, true);
+  assert.equal(deserializeMusicStats({ topTracks: [], clairTopTracks: [], recentTracks: [], clairRecentTracks: [], khentTotalPlays: 0, clairTotalPlays: 0 }), null);
+});
+
+test('mergeShowdownArtwork preserves artwork and insights serializers round-trip', () => {
+  const merged = mergeShowdownArtwork(
+    [{ trackName: 'Crush', khentPlays: 10, clairPlays: 20, imageUrl: 'https://cdn.example/crush.jpg', spotifyUrl: 'https://open.spotify.com' }],
+    [{ trackName: 'Crush', khentPlays: 12, clairPlays: 22, imageUrl: null, spotifyUrl: 'https://open.spotify.com' }],
+  );
+  assert.equal(merged[0].khentPlays, 12);
+  assert.equal(merged[0].imageUrl, 'https://cdn.example/crush.jpg');
+
+  const lovedTs = new Date('2026-02-14T12:00:00.000Z');
+  const loved = deserializeLovedTracks(
+    JSON.parse(JSON.stringify(serializeLovedTracks([{ name: 'Lover', artist: 'Taylor Swift', imageUrl: 'https://cdn.example/l.jpg', lovedAt: lovedTs }]))),
+  );
+  assert.equal(loved?.length, 1);
+  assert.equal(loved?.[0].lovedAt?.toISOString(), lovedTs.toISOString());
+
+  const otd = deserializeOnThisDay(
+    JSON.parse(
+      JSON.stringify(
+        serializeOnThisDay({
+          khentOnThisDay: [track({ trackName: 'Sparks', isPlaying: true, timestamp: lovedTs })],
+          clairOnThisDay: [],
+          khentAnniversary: [],
+          clairAnniversary: [],
+        }),
+      ),
+    ),
+  );
+  assert.equal(otd?.khentOnThisDay.length, 1);
+  assert.equal(otd?.khentOnThisDay[0].isPlaying, false);
+  assert.equal(otd?.khentOnThisDay[0].timestamp?.toISOString(), lovedTs.toISOString());
 });
