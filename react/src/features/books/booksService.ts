@@ -238,7 +238,7 @@ export async function fetchPopularBooks(limitCount = 12, offset = 0): Promise<Bo
     catalogGet('gutendex', 'books', { sort: 'popular' }),
   ]);
   const gutDocs = Array.isArray(gut?.results)
-    ? (gut.results as Record<string, unknown>[]).slice(offset, offset + limitCount).map(mapGutendexBook).filter((x) => x.title)
+    ? (gut.results as Record<string, unknown>[]).slice(0, offset + limitCount).map(mapGutendexBook).filter((x) => x.title)
     : [];
   const merged = mergeResults([...olDocs(ol), ...gutDocs]);
   merged.sort((a, b) => (b.ratingCount ?? 0) - (a.ratingCount ?? 0));
