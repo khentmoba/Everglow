@@ -22,11 +22,56 @@ export function HlsServerPlayer({
   onFallbackToEmbed: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const roomRef = useRef(room);
+  roomRef.current = room;
   const suppressEventsUntil = useRef(0);
   const pendingSyncSeek = useRef<{ target: number; expiresAt: number } | null>(null);
+  const needsTapToSyncRef = useRef(false);
+  const [needsTapToSync, setNeedsTapToSync] = useState(false);
   const [stream, setStream] = useState<WatchPartyStream | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const syncSeek = (v: HTMLVideoElement, expected: number) => {
+    const target = Number.isFinite(v.duration) && v.duration > 0 ? Math.min(expected, v.duration) : expected;
+    suppressEventsUntil.current = Date.now() + 900;
+    pendingSyncSeek.current = { target, expiresAt: Date.now() + 10_000 };
+    try {
+      v.currentTime = target;
+    } catch {
+      pendingSyncSeek.current = null;
+    }
+  };
+
+  const trySyncPlay = (v: HTMLVideoElement) => {
+    suppressEventsUntil.current = Date.now() + 900;
+    const p = v.play();
+    if (!p || typeof p.then !== 'function') return;
+    void p.then(
+      () => {
+        needsTapToSyncRef.current = false;
+        setNeedsTapToSync(false);
+      },
+      (err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (roomRef.current.state !== 'playing') return;
+        needsTapToSyncRef.current = true;
+        setNeedsTapToSync(true);
+      },
+    );
+  };
+
+  const handleTapToSync = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    needsTapToSyncRef.current = false;
+    setNeedsTapToSync(false);
+    const expected = clock.expectedPosition(roomRef.current);
+    if (Math.abs(v.currentTime - expected) > 1.0) {
+      syncSeek(v, expected);
+    }
+    trySyncPlay(v);
+  };
 
   const mediaKey = `${room.isAnime ? 'a' : 'c'}:${room.mediaType}:${room.tmdbId}:${room.malId ?? ''}:${room.season ?? 1}:${room.episode ?? 1}`;
 
@@ -36,6 +81,8 @@ export function HlsServerPlayer({
     setLoading(true);
     setError(null);
     setStream(null);
+    needsTapToSyncRef.current = false;
+    setNeedsTapToSync(false);
     void resolveWatchPartyStream(room, ctrl.signal)
       .then((s) => {
         if (!alive) return;
@@ -138,23 +185,35 @@ export function HlsServerPlayer({
     if (!v || !stream) return;
     const expected = clock.expectedPosition(room);
     if (Math.abs(v.currentTime - expected) > 2.2) {
-      suppressEventsUntil.current = Date.now() + 900;
-      pendingSyncSeek.current = { target: expected, expiresAt: Date.now() + 10_000 };
-      try {
-        v.currentTime = expected;
-      } catch {
-        pendingSyncSeek.current = null;
-        // Metadata not loaded yet.
-      }
+      syncSeek(v, expected);
     }
     if (room.state === 'playing' && v.paused) {
-      suppressEventsUntil.current = Date.now() + 900;
-      void v.play().catch(() => {});
-    } else if (room.state !== 'playing' && !v.paused) {
-      suppressEventsUntil.current = Date.now() + 900;
-      v.pause();
+      trySyncPlay(v);
+    } else if (room.state !== 'playing') {
+      needsTapToSyncRef.current = false;
+      setNeedsTapToSync(false);
+      if (!v.paused) {
+        suppressEventsUntil.current = Date.now() + 900;
+        v.pause();
+      }
     }
   }, [stream, room.state, room.currentTime, room.positionAt, room.updatedAt, clock]);
+
+  useEffect(() => {
+    if (!stream || room.state !== 'playing') return;
+    const id = window.setInterval(() => {
+      const v = videoRef.current;
+      const cur = roomRef.current;
+      if (!v || cur.state !== 'playing' || v.paused || v.seeking || v.readyState < 2) return;
+      if (Date.now() < suppressEventsUntil.current) return;
+      const expected = clock.expectedPosition(cur);
+      if (Number.isFinite(v.duration) && v.duration > 0 && expected >= v.duration - 1) return;
+      if (Math.abs(v.currentTime - expected) > 3.0) {
+        syncSeek(v, expected);
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [stream, room.state, clock]);
 
   if (loading) {
     return (
@@ -219,61 +278,103 @@ export function HlsServerPlayer({
   }
 
   return (
-    <video
-      ref={videoRef}
-      controls
-      playsInline
-      crossOrigin="anonymous"
-      onLoadedMetadata={(e) => {
-        const expected = clock.expectedPosition(room);
-        if (expected > 1) {
-          suppressEventsUntil.current = Date.now() + 900;
-          pendingSyncSeek.current = { target: expected, expiresAt: Date.now() + 10_000 };
-          try {
-            e.currentTarget.currentTime = expected;
-          } catch {
-            pendingSyncSeek.current = null;
-            // Seekable range not ready yet.
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <video
+        ref={videoRef}
+        controls
+        playsInline
+        crossOrigin="anonymous"
+        onLoadedMetadata={(e) => {
+          const cur = roomRef.current;
+          const expected = clock.expectedPosition(cur);
+          if (expected > 1) {
+            syncSeek(e.currentTarget, expected);
           }
-        }
-        if (room.state === 'playing') {
-          suppressEventsUntil.current = Date.now() + 900;
-          void e.currentTarget.play().catch(() => {});
-        }
-      }}
-      onPlay={(e) => {
-        if (Date.now() < suppressEventsUntil.current) return;
-        onUserPlay(e.currentTarget.currentTime);
-      }}
-      onPause={(e) => {
-        if (Date.now() < suppressEventsUntil.current) return;
-        onUserPause(e.currentTarget.currentTime);
-      }}
-      onSeeked={(e) => {
-        const now = Date.now();
-        const pending = pendingSyncSeek.current;
-        if (pending) {
-          pendingSyncSeek.current = null;
-          if (now < pending.expiresAt && Math.abs(e.currentTarget.currentTime - pending.target) <= 3.0) {
+          if (cur.state === 'playing') {
+            trySyncPlay(e.currentTarget);
+          }
+        }}
+        onPlay={(e) => {
+          if (needsTapToSyncRef.current || roomRef.current.state === 'playing') {
+            needsTapToSyncRef.current = false;
+            setNeedsTapToSync(false);
+            const expected = clock.expectedPosition(roomRef.current);
+            if (Math.abs(e.currentTarget.currentTime - expected) > 2.2) {
+              syncSeek(e.currentTarget, expected);
+            }
             return;
           }
-        }
-        if (now < suppressEventsUntil.current) return;
-        onUserSeek(e.currentTarget.currentTime);
-      }}
-      onError={() => setError('Video playback failed on this browser — try Embed Sync.')}
-      style={{
-        width: '100%',
-        height: '100%',
-        background: '#000',
-        display: 'block',
-        outline: 'none',
-        border: `1px solid ${withAlpha(AppColors.moonlight, 0.08)}`,
-      }}
-    >
-      {stream.subtitles.map((sub, i) => (
-        <track key={sub.url} kind="subtitles" src={sub.url} label={sub.label} default={i === 0} />
-      ))}
-    </video>
+          if (Date.now() < suppressEventsUntil.current) return;
+          onUserPlay(e.currentTarget.currentTime);
+        }}
+        onPause={(e) => {
+          if (roomRef.current.state !== 'playing') return;
+          if (Date.now() < suppressEventsUntil.current) return;
+          onUserPause(e.currentTarget.currentTime);
+        }}
+        onSeeked={(e) => {
+          const now = Date.now();
+          const pending = pendingSyncSeek.current;
+          if (pending) {
+            pendingSyncSeek.current = null;
+            if (now < pending.expiresAt && Math.abs(e.currentTarget.currentTime - pending.target) <= 3.0) {
+              return;
+            }
+          }
+          if (now < suppressEventsUntil.current) return;
+          onUserSeek(e.currentTarget.currentTime);
+        }}
+        onError={() => setError('Video playback failed on this browser — try Embed Sync.')}
+        style={{
+          width: '100%',
+          height: '100%',
+          background: '#000',
+          display: 'block',
+          outline: 'none',
+          border: `1px solid ${withAlpha(AppColors.moonlight, 0.08)}`,
+        }}
+      >
+        {stream.subtitles.map((sub, i) => (
+          <track key={sub.url} kind="subtitles" src={sub.url} label={sub.label} default={i === 0} />
+        ))}
+      </video>
+      {needsTapToSync && room.state === 'playing' && (
+        <button
+          type="button"
+          className="bare-button"
+          aria-label="Tap to sync and play"
+          onClick={handleTapToSync}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            background: withAlpha(AppColors.inkDeep, 0.62),
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            cursor: 'pointer',
+            zIndex: 5,
+          }}
+        >
+          <div
+            style={{
+              width: 58,
+              height: 58,
+              borderRadius: '50%',
+              background: AppColors.deepRose,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Icon name="play_arrow" size={32} color={AppColors.petalWhite} />
+          </div>
+          <div style={{ ...AppTypography.outfitBold, fontSize: 14, color: AppColors.petalWhite }}>
+            Tap to sync &amp; play
+          </div>
+        </button>
+      )}
+    </div>
   );
 }

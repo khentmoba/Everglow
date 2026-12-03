@@ -457,6 +457,8 @@ test('Restored Flutter features: Creator Studio, Jukebox insights, TV nav, Slow-
     await page.waitForSelector('text=MangaCelestia', { timeout: 5_000 });
 
     await page.goto(`${baseUrl}/watch-party?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('text=Create a room', { timeout: 10_000 });
+    await page.getByRole('tab', { name: 'Watch Party Hub' }).click();
     await page.waitForSelector('text=Host a Watch Party', { timeout: 10_000 });
     await page.getByRole('tab', { name: 'Just Us Rooms' }).click();
     await page.waitForSelector('text=Create a room', { timeout: 10_000 });

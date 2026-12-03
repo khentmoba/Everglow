@@ -123,3 +123,14 @@ test('WebTts notifies previous onComplete when interrupted and MotchiWidgets onl
   assert.match(tts, /const prevOnComplete = activeOnComplete;/);
   assert.match(widgets, /if \(speakingRef\.current\) WebTts\.stop\(\);/);
 });
+
+test('HlsServerPlayer recovers from autoplay blocks without dragging partner back, corrects drift, and WatchParty defaults to couple rooms', () => {
+  const hls = read('src/features/watch_party/HlsServerPlayer.tsx');
+  const page = read('src/features/watch_party/WatchPartyPage.tsx');
+  assert.match(hls, /needsTapToSyncRef\.current = true/);
+  assert.match(hls, /aria-label="Tap to sync and play"/);
+  assert.match(hls, /if \(needsTapToSyncRef\.current \|\| roomRef\.current\.state === 'playing'\) \{[\s\S]*?return;\s*\}/);
+  assert.match(hls, /if \(roomRef\.current\.state !== 'playing'\) return;/);
+  assert.match(hls, /window\.setInterval\(\(\) => \{[\s\S]*?Math\.abs\(v\.currentTime - expected\) > 3\.0/);
+  assert.match(page, /useState<'hub' \| 'couple'>\('couple'\)/);
+});
