@@ -88,8 +88,8 @@ async function exec_get_today_recap(ctx, _args) {
     const recap = composeTodayRecap({
       dateLabel: today,
       moods: moodSnap.docs.map(d => ({
-        uid: d.data().uid || 'someone',
-        mood: d.data().mood || 'okay',
+        uid: d.data().uid || d.data().username || 'someone',
+        mood: d.data().mood || d.data().moodEmoji || 'okay',
       })),
       activities: activitySnap.docs.map(
         d => d.data().activity || d.data().description || ''

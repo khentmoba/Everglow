@@ -1,26 +1,30 @@
 'use strict';
 
 const MOOD_PRESETS = {
+  radiant: { moodEmoji: '✨', moodScore: 5 },
   happy: { moodEmoji: '😊', moodScore: 5 },
   excited: { moodEmoji: '✨', moodScore: 5 },
-  loved: { moodEmoji: '🥰', moodScore: 5 },
-  great: { moodEmoji: '💖', moodScore: 5 },
+  great: { moodEmoji: '✨', moodScore: 5 },
+  loved: { moodEmoji: '💖', moodScore: 4 },
   good: { moodEmoji: '🙂', moodScore: 4 },
   calm: { moodEmoji: '😌', moodScore: 4 },
   peaceful: { moodEmoji: '🌸', moodScore: 4 },
   cozy: { moodEmoji: '🧸', moodScore: 4 },
-  okay: { moodEmoji: '🙂', moodScore: 3 },
+  okay: { moodEmoji: '🌸', moodScore: 3 },
+  ok: { moodEmoji: '🌸', moodScore: 3 },
   neutral: { moodEmoji: '😐', moodScore: 3 },
+  low: { moodEmoji: '☁️', moodScore: 2 },
   tired: { moodEmoji: '😴', moodScore: 2 },
   sleepy: { moodEmoji: '😴', moodScore: 2 },
   stressed: { moodEmoji: '😣', moodScore: 2 },
   anxious: { moodEmoji: '😰', moodScore: 2 },
   overwhelmed: { moodEmoji: '😵‍💫', moodScore: 2 },
+  lonely: { moodEmoji: '🥺', moodScore: 2 },
+  frustrated: { moodEmoji: '😤', moodScore: 2 },
+  heavy: { moodEmoji: '💜', moodScore: 1 },
   sad: { moodEmoji: '😢', moodScore: 1 },
   down: { moodEmoji: '😔', moodScore: 1 },
-  lonely: { moodEmoji: '🥺', moodScore: 2 },
   angry: { moodEmoji: '😠', moodScore: 1 },
-  frustrated: { moodEmoji: '😤', moodScore: 2 },
   sick: { moodEmoji: '🤒', moodScore: 1 },
 };
 
@@ -28,12 +32,13 @@ function resolveMoodUiFields(rawMood) {
   const raw = String(rawMood || '').trim();
   const key = raw.toLowerCase();
   if (MOOD_PRESETS[key]) return MOOD_PRESETS[key];
-  for (const [word, preset] of Object.entries(MOOD_PRESETS)) {
-    if (key.includes(word)) return preset;
+  const words = key.split(/[^a-z]+/).filter(Boolean);
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    if (MOOD_PRESETS[words[i]]) return MOOD_PRESETS[words[i]];
   }
   const emojiMatch = raw.match(/\p{Extended_Pictographic}/u);
   if (emojiMatch) return { moodEmoji: emojiMatch[0], moodScore: 3 };
-  return { moodEmoji: '💖', moodScore: 3 };
+  return { moodEmoji: '🌸', moodScore: 3 };
 }
 
 async function exec_set_mood(ctx, args) {
