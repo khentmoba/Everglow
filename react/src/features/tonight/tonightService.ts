@@ -230,6 +230,25 @@ export function activeTonightDocId(): string {
   return `day_${y}${m}${d}`;
 }
 
+export function buildMovieSuggestionFromDoc(id: string, data: Record<string, unknown>): TonightOption {
+  const rawPoster = typeof data.posterPath === 'string' ? data.posterPath.trim() : '';
+  const poster =
+    rawPoster.startsWith('http://') || rawPoster.startsWith('https://')
+      ? rawPoster
+      : rawPoster.startsWith('/')
+        ? `https://image.tmdb.org/t/p/w500${rawPoster}`
+        : undefined;
+  return {
+    id: `opt_movie_${id}`,
+    type: 'movie',
+    title: String(data.title ?? 'Watchlist Movie'),
+    subtitle: 'From Cinema Watchlist',
+    description: String(data.overview ?? data.synopsis ?? 'From your saved Cinema watchlist.'),
+    ...(poster ? { imageUrl: poster } : {}),
+    targetRoute: `/cinema/video/${data.tmdbId}?type=movie&title=${encodeURIComponent(String(data.title ?? ''))}`,
+  };
+}
+
 class TonightService {
   private demoDecision: TonightDecision | null = null;
   private demoChanges = new Changes(() => this.ensureDemo());
@@ -271,17 +290,7 @@ class TonightService {
       });
       if (movies.length > 0) {
         const picked = movies[Math.floor(Math.random() * movies.length)];
-        const data = picked.data();
-        const poster = typeof data.posterPath === 'string' && data.posterPath.startsWith('/') ? `https://image.tmdb.org/t/p/w500${data.posterPath}` : undefined;
-        return {
-          id: `opt_movie_${picked.id}`,
-          type: 'movie',
-          title: String(data.title ?? 'Watchlist Movie'),
-          subtitle: 'From Cinema Watchlist',
-          description: String(data.overview ?? data.synopsis ?? 'From your saved Cinema watchlist.'),
-          imageUrl: poster,
-          targetRoute: `/cinema/video/${data.tmdbId}?type=movie&title=${encodeURIComponent(String(data.title ?? ''))}`,
-        };
+        return buildMovieSuggestionFromDoc(picked.id, picked.data());
       }
     } catch {
       // fall through

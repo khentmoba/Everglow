@@ -174,7 +174,13 @@ export function SanctuaryPage() {
   }, [messages.length, lastId]);
 
   const markFailed = (id: string, failed: boolean) =>
-    setOptimistic((list) => list.map((m) => (m.id === id ? { ...m, isFailed: failed, isOptimistic: !failed } : m)));
+    setOptimistic((list) =>
+      list.map((m) =>
+        m.id === id
+          ? { ...m, isFailed: failed, isOptimistic: !failed, ...(failed ? {} : { timestamp: new Date() }) }
+          : m,
+      ),
+    );
 
   const sendMessage = () => {
     const words = text.trim();

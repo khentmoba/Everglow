@@ -117,6 +117,75 @@ test('SoloStudyPage and AddBucketItemSheet reset loading state on error', () => 
   assert.match(bucket, /catch \{\s*setSaving\(false\);/);
 });
 
+test('buildMovieSuggestionFromDoc preserves full poster URLs and omits undefined imageUrl for Firestore', () => {
+  const src = read('src/features/tonight/tonightService.ts');
+  const match = src.match(/export function buildMovieSuggestionFromDoc[\s\S]*?\n\}/);
+  assert.ok(match, 'buildMovieSuggestionFromDoc should exist');
+  const fnJs = match[0]
+    .replace(/^export\s+/, '')
+    .replace(/:\s*string/g, '')
+    .replace(/:\s*Record<string,\s*unknown>/g, '')
+    .replace(/\):\s*TonightOption/, ')');
+  const buildMovieSuggestionFromDoc = new Function(`${fnJs}; return buildMovieSuggestionFromDoc;`)();
+
+  const withFullUrl = buildMovieSuggestionFromDoc('m1', {
+    tmdbId: 550,
+    title: 'Fight Club',
+    posterPath: 'https://image.tmdb.org/t/p/w500/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg',
+  });
+  assert.equal(withFullUrl.imageUrl, 'https://image.tmdb.org/t/p/w500/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg');
+
+  const withRelPath = buildMovieSuggestionFromDoc('m2', {
+    tmdbId: 551,
+    title: 'Legacy',
+    posterPath: '/legacy.jpg',
+  });
+  assert.equal(withRelPath.imageUrl, 'https://image.tmdb.org/t/p/w500/legacy.jpg');
+
+  const withEmpty = buildMovieSuggestionFromDoc('m3', {
+    tmdbId: 552,
+    title: 'No Poster',
+    posterPath: '',
+  });
+  assert.equal('imageUrl' in withEmpty, false);
+});
+
+test('BookReaderPage waits for loaded chapters and settled remote sync before saving or applying progress', () => {
+  const src = read('src/features/books/BookReaderPage.tsx');
+  assert.match(src, /const syncedState = useSourceState\(/);
+  assert.match(src, /const syncState = \(\) => \{\s*if \(!book \|\| !remoteSettledRef\.current\) return;/);
+  assert.match(src, /const saveProgressNow = \(chapter: number, scroll: number\) => \{\s*if \(!book \|\| !remoteSettledRef\.current\) return;/);
+  assert.match(src, /if \(rawText\) \{\s*const saved = loadProgress\(book\.workKey\);/);
+  assert.match(src, /if \(!book \|\| syncedState\.loading \|\| chapters\.length === 0 \|\| syncedOnceRef\.current === syncedKey\) return;/);
+  assert.match(src, /const latest = loadProgress\(book\.workKey\);\s*if \(latest && latest\.updatedAt > saved\.updatedAt\) return;/);
+});
+
+test('AnimeXWatchPage error card retries when all servers failed and keeps phone Playback settings visible', () => {
+  const src = read('src/features/anime/AnimeXWatchPage.tsx');
+  assert.match(src, /const handleTryAnotherServer = \(\) => \{[\s\S]*?if \(hasUntried\) \{\s*handleContentError\(\);\s*\} else \{\s*void handleRetry\(\);/);
+  assert.match(src, /<AnimeXPrimaryButton label="Try another server" icon="swap_horiz" onClick=\{handleTryAnotherServer\} \/>/);
+  assert.match(src, /key=\{`player-\$\{url\}-\$\{st\.retrySeq\}`\}/);
+  assert.doesNotMatch(src, /\{!contentError && \(\s*<button[\s\S]{0,200}aria-label="Playback settings"/);
+});
+
+test('SanctuaryPage refreshes optimistic timestamp on retry so mergeMessages deduplicates after >45s', () => {
+  const src = read('src/features/chat/SanctuaryPage.tsx');
+  assert.match(src, /\.\.\.\(failed \? \{\} : \{ timestamp: new Date\(\) \}\)/);
+  const match = src.match(/function mergeMessages[\s\S]*?\n\}/);
+  assert.ok(match, 'mergeMessages should exist');
+  const fnJs = match[0]
+    .replace(/:\s*\{\s*merged:\s*ChatMessage\[\];\s*remaining:\s*ChatMessage\[\]\s*\}/g, '')
+    .replace(/:\s*ChatMessage\[\]/g, '')
+    .replace(/new Set<string>\(\)/g, 'new Set()');
+  const mergeMessages = new Function(`${fnJs}; return mergeMessages;`)();
+  const t0 = 1_700_000_000_000;
+  const server = [{ id: 'srv_1', sender: 'clairjassen', text: 'hi', timestamp: new Date(t0 + 60_000) }];
+  const staleOpt = [{ id: 'opt_1', sender: 'clairjassen', text: 'hi', timestamp: new Date(t0), isOptimistic: true, isFailed: false }];
+  assert.equal(mergeMessages(server, staleOpt).remaining.length, 1);
+  const refreshedOpt = [{ ...staleOpt[0], timestamp: new Date(t0 + 59_500) }];
+  assert.equal(mergeMessages(server, refreshedOpt).remaining.length, 0);
+});
+
 test('WebTts notifies previous onComplete when interrupted and MotchiWidgets only stops on unmount', () => {
   const tts = read('src/core/system/webTts.ts');
   const widgets = read('src/features/ai/MotchiWidgets.tsx');

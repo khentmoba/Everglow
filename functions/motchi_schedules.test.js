@@ -145,3 +145,72 @@ test('collectRecapData skips the watchlist when asked', async () => {
   assert.equal(snaps.watchSnap, null);
   assert.deepEqual(recapData.moods, []);
 });
+
+test('isNegativeMoodDoc matches app moodScore <= 2 and legacy mood labels', () => {
+  assert.equal(schedules.isNegativeMoodDoc({ moodScore: 1, moodEmoji: '💜' }), true);
+  assert.equal(schedules.isNegativeMoodDoc({ moodScore: 2, moodEmoji: '☁️' }), true);
+  assert.equal(schedules.isNegativeMoodDoc({ moodScore: 3, moodEmoji: '🌸' }), false);
+  assert.equal(schedules.isNegativeMoodDoc({ moodScore: 5, moodEmoji: '✨' }), false);
+  assert.equal(schedules.isNegativeMoodDoc({ moodScore: 0 }), false);
+  assert.equal(schedules.isNegativeMoodDoc({ mood: 'sad' }), true);
+  assert.equal(schedules.isNegativeMoodDoc({ moodLabel: 'heavy' }), true);
+  assert.equal(schedules.isNegativeMoodDoc({}), false);
+});
+
+test('motchiMoodCheckIn sends mood_trend_nudge when app logs 3+ low moodScore docs', async (t) => {
+  const admin = getAdmin();
+  const sent = [];
+  const lowMoodDocs = [
+    { username: 'clairjassen', uid: 'clairjassen', moodScore: 1, moodEmoji: '💜' },
+    { username: 'clairjassen', uid: 'clairjassen', moodScore: 2, moodEmoji: '☁️' },
+    { username: 'clairjassen', uid: 'clairjassen', moodScore: 1, moodEmoji: '💜' },
+    { username: 'khentsgdz', uid: 'khentsgdz', moodScore: 4, moodEmoji: '💖' },
+  ];
+  const makeQuery = (docs) => {
+    const q = {
+      where() { return q; },
+      orderBy() { return q; },
+      limit() { return q; },
+      get: async () => ({
+        empty: docs.length === 0,
+        docs: docs.map((d) => ({ data: () => d })),
+        forEach(fn) { docs.forEach((d) => fn({ data: () => d })); },
+      }),
+    };
+    return q;
+  };
+  t.mock.method(admin, 'firestore', () => ({
+    runTransaction: async (fn) => fn({
+      get: async () => ({ exists: false, data: () => ({}) }),
+      set: () => {},
+    }),
+    collection: (name) => {
+      if (name === 'moods') return makeQuery(lowMoodDocs);
+      if (name === 'sanctuary_messages') return makeQuery([]);
+      return {
+        doc: (username) => ({
+          collection: () => ({
+            limit() { return this; },
+            get: async () => ({ docs: [{ data: () => ({ token: `tok_${username}` }) }] }),
+          }),
+        }),
+      };
+    },
+  }));
+  t.mock.method(admin, 'messaging', () => ({
+    send: async (msg) => {
+      sent.push(msg);
+      return 'ok';
+    },
+  }));
+
+  await schedules.motchiMoodCheckIn.run();
+  assert.ok(
+    sent.some((m) => m.token === 'tok_clairjassen' && m.data?.type === 'mood_trend_nudge'),
+    'expected mood_trend_nudge for clairjassen',
+  );
+  assert.ok(
+    !sent.some((m) => m.token === 'tok_khentsgdz' && m.data?.type === 'mood_trend_nudge'),
+    'did not expect mood_trend_nudge for khentsgdz',
+  );
+});

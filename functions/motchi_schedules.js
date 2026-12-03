@@ -167,6 +167,17 @@ const motchiNightRecap = onSchedule({
   }
 });
 
+const NEGATIVE_MOODS = new Set(['sad', 'stressed', 'tired', 'anxious', 'down', 'upset', 'angry', 'lonely', 'heavy', 'low']);
+
+function isNegativeMoodDoc(d) {
+  if (!d || typeof d !== 'object') return false;
+  if (typeof d.moodScore === 'number' && Number.isFinite(d.moodScore) && d.moodScore > 0 && d.moodScore <= 2) {
+    return true;
+  }
+  const m = String(d.mood || d.moodEmoji || d.moodLabel || '').trim().toLowerCase();
+  return NEGATIVE_MOODS.has(m);
+}
+
 const motchiMoodCheckIn = onSchedule({
   schedule: '0 20 * * *',
   timeZone: 'Asia/Manila',
@@ -206,13 +217,11 @@ const motchiMoodCheckIn = onSchedule({
     }
     const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const weekMoods = await db.collection('moods').where('timestamp', '>=', weekAgo).limit(100).get();
-    const negative = new Set(['sad', 'stressed', 'tired', 'anxious', 'down', 'upset', 'angry', 'lonely']);
     const byUser = { khentsgdz: 0, clairjassen: 0 };
     weekMoods.forEach(doc => {
       const d = doc.data();
-      const m = String(d.mood || d.moodEmoji || d.moodLabel || '').toLowerCase();
       const uid = String(d.uid || d.username || '').toLowerCase();
-      if (negative.has(m) && Object.hasOwn(byUser, uid)) byUser[uid]++;
+      if (isNegativeMoodDoc(d) && Object.hasOwn(byUser, uid)) byUser[uid]++;
     });
     for (const [uid, count] of Object.entries(byUser)) {
       if (count >= 3) {
@@ -572,4 +581,5 @@ module.exports = {
   motchiMemorySweep,
   collectRecapData,
   subsRenewingSoon,
+  isNegativeMoodDoc,
 };
