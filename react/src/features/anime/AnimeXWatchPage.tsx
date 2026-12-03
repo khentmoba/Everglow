@@ -147,6 +147,7 @@ interface WatchState {
   failedServerIndices: Set<number>;
   showErrorCard: boolean;
   probeSeq: number;
+  retrySeq: number;
   offlineBlobUrl?: string;
   mounted: boolean;
 }
@@ -191,6 +192,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       failedServerIndices: new Set(),
       showErrorCard: false,
       probeSeq: 0,
+      retrySeq: 0,
       mounted: true,
     };
     s.current = init;
@@ -473,12 +475,26 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
   const handleRetry = async () => {
     st.failedServerIndices.clear();
     const preferred = st.servers.findIndex((x) => x.available);
+    setSlowStart(false);
     setState(() => {
       st.showErrorCard = false;
+      st.retrySeq += 1;
       st.serverIndex = preferred >= 0 ? preferred : st.serverIndex;
       st.startSeconds = st.playbackPosition != null ? Math.round(st.playbackPosition) : st.startSeconds;
     });
     await probeCurrentServer(false);
+  };
+
+  const handleTryAnotherServer = () => {
+    if (!st.mounted) return;
+    const available = st.servers.map((x, i) => (x.available ? i : -1)).filter((i) => i >= 0);
+    if (!available.length) return;
+    const hasUntried = available.some((i) => i !== st.serverIndex && !st.failedServerIndices.has(i));
+    if (hasUntried) {
+      handleContentError();
+    } else {
+      void handleRetry();
+    }
   };
 
   const probeCurrentServer = async (autoAdvance = true) => {
@@ -892,7 +908,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
         No server answered just now.
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center', marginTop: 6 }}>
-        <AnimeXPrimaryButton label="Try another server" icon="swap_horiz" onClick={handleContentError} />
+        <AnimeXPrimaryButton label="Try another server" icon="swap_horiz" onClick={handleTryAnotherServer} />
         {next && !next.isSeason && (
           <button
             type="button"
@@ -946,7 +962,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     </div>
   ) : (
     <AnimeXPlayerFrame
-      key={`player-${url}`}
+      key={`player-${url}-${st.retrySeq}`}
       url={url}
       title={`${displayTitle} · Episode ${st.selectedEpisode}`}
       onContentError={handleContentError}
@@ -1432,7 +1448,6 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
               {hasNextSeason ? 'Next season' : 'Next episode'}
             </span>
           </button>
-          {!contentError && (
           <button
             type="button"
             className="bare-button"
@@ -1452,7 +1467,6 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
           >
             <Icon name="tune" size={18} color={T.textPrimary} />
           </button>
-          )}
         </div>
         {failedNote && (
           <>

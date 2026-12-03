@@ -6,7 +6,7 @@ import { useViewport } from '../../core/system/viewport';
 import { WebTts } from '../../core/system/webTts';
 import { AppColors, ReaderPaper, withAlpha } from '../../core/theme/colors';
 import { Fonts } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
 import { Icon } from '../../shared/widgets/Icon';
 import { canPop } from '../../shared/widgets/MaterialFields';
@@ -158,11 +158,13 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const [readerResolveError, setReaderResolveError] = useState(false);
   const [readerRetryKey, setReaderRetryKey] = useState(0);
   const { currentUser } = useAuth();
-  const synced = useSource(
-    () => watchReaderState(currentUser ?? '', book?.workKey ?? ''),
+  const syncedKey = book ? `${currentUser ?? ''}:${book.workKey}` : '';
+  const syncedState = useSourceState(
+    () => (book ? watchReaderState(currentUser ?? '', book.workKey) : null),
     [currentUser ?? '', book?.workKey ?? ''],
     { progress: null, bookmarks: [], highlights: [] },
   );
+  const synced = syncedState.value;
 
   const [settings, setSettings] = useState<ReaderSettings>(() => loadSettings());
   const [chapters, setChapters] = useState<BookChapter[]>([]);
@@ -207,7 +209,11 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const lastScrollSaveRef = useRef(0);
   const sleepTimerRef = useRef<number | null>(null);
   const syncedOnceRef = useRef('');
+  const remoteSettledRef = useRef(false);
   const remoteSaveRef = useRef<number | null>(null);
+  if (syncedState.loading || syncedOnceRef.current !== syncedKey) {
+    remoteSettledRef.current = false;
+  }
 
   const patchSettings = (patch: Partial<ReaderSettings>) => {
     setSettings((prev) => {
@@ -232,11 +238,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   };
 
   const syncState = () => {
-    if (!book) return;
+    if (!book || !remoteSettledRef.current) return;
     const user = currentUser ?? '';
     const key = book.workKey;
     if (remoteSaveRef.current != null) window.clearTimeout(remoteSaveRef.current);
     remoteSaveRef.current = window.setTimeout(() => {
+      if (!remoteSettledRef.current) return;
       void saveReaderState(user, key, {
         progress: loadProgress(key),
         bookmarks: loadBookmarks(key),
@@ -246,7 +253,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   };
 
   const saveProgressNow = (chapter: number, scroll: number) => {
-    if (!book) return;
+    if (!book || !remoteSettledRef.current) return;
     saveProgress({
       workKey: book.workKey,
       chapter,
@@ -310,7 +317,6 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   useEffect(() => {
     if (!book) return;
     let alive = true;
-    const saved = loadProgress(book.workKey);
     const candidates = buildReadCandidates(book);
     if (candidates.length === 0) {
       setLoading(false);
@@ -328,9 +334,10 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
       if (!alive) return;
       const rawText = res.text;
       if (rawText) {
+        const saved = loadProgress(book.workKey);
         const sourceText = sample ? `${rawText.split('\n\n').slice(0, 4).join('\n\n')}\n\n*** END OF SAMPLE ***` : rawText;
         const list = splitBookChapters(sourceText, book.title);
-        const initial = saved && saved.chapter < list.length ? saved.chapter : 0;
+        const initial = saved && saved.chapter >= 0 ? Math.min(saved.chapter, Math.max(0, list.length - 1)) : 0;
         const initParas = list[initial] ? toParagraphs(list[initial].body) : [];
         const initPerPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
         const initPageCount = Math.max(1, Math.ceil(initParas.length / initPerPage));
@@ -342,6 +349,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         setChapters(list);
         setChapterIdx(initial);
         setPageIdx(restoredPage);
+        setScrollPct(restoredScroll);
         chapterRef.current = initial;
         scrollFracRef.current = restoredScroll;
         loadedRef.current = true;
@@ -349,6 +357,8 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         setHighlights(loadHighlights(book.workKey));
         window.requestAnimationFrame(() => {
           if (!alive || !saved || !scrollRef.current) return;
+          const latest = loadProgress(book.workKey);
+          if (latest && latest.updatedAt > saved.updatedAt) return;
           const el = scrollRef.current;
           if (saved.paragraphIndex != null && saved.paragraphIndex >= 0) {
             const target = el.querySelectorAll('article p')[saved.paragraphIndex] as HTMLElement | undefined;
@@ -380,6 +390,10 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     return () => {
       alive = false;
       window.clearTimeout(slowTimer);
+      if (remoteSaveRef.current != null) {
+        window.clearTimeout(remoteSaveRef.current);
+        remoteSaveRef.current = null;
+      }
       WebTts.stop();
       if (sleepTimerRef.current != null) window.clearTimeout(sleepTimerRef.current);
       if (loadedRef.current) saveProgressNow(chapterRef.current, scrollFracRef.current);
@@ -412,14 +426,23 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   }, [book, pendingJump, chapterIdx]);
 
   useEffect(() => {
-    if (!book || !synced.progress || syncedOnceRef.current === book.workKey) return;
+    if (!book || syncedState.loading || chapters.length === 0 || syncedOnceRef.current === syncedKey) return;
+    syncedOnceRef.current = syncedKey;
+    remoteSettledRef.current = true;
     const remote = synced.progress;
-    if (remote.workKey !== book.workKey) return;
-    syncedOnceRef.current = book.workKey;
+    if (!remote || remote.workKey !== book.workKey) return;
     const local = loadProgress(book.workKey);
     if (local && local.updatedAt >= remote.updatedAt) return;
-    const idx = chapters.length ? Math.min(remote.chapter, chapters.length - 1) : remote.chapter;
+    const idx = Math.max(0, Math.min(remote.chapter, chapters.length - 1));
+    const syncParas = chapters[idx] ? toParagraphs(chapters[idx].body) : [];
+    const syncPerPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
+    const syncPageCount = Math.max(1, Math.ceil(syncParas.length / syncPerPage));
+    const syncPage =
+      remote.scroll > 0 && syncPageCount > 1
+        ? Math.min(syncPageCount - 1, Math.max(0, Math.round(remote.scroll * (syncPageCount - 1))))
+        : 0;
     setChapterIdx(idx);
+    setPageIdx(syncPage);
     chapterRef.current = idx;
     setScrollPct(remote.scroll);
     scrollFracRef.current = remote.scroll;
@@ -440,7 +463,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
       }
       el.scrollTop = remote.scroll * Math.max(0, el.scrollHeight - el.clientHeight);
     });
-  }, [synced, book, chapters.length]);
+  }, [syncedState.loading, synced, syncedKey, book, chapters, readerHeight, settings.fontSize, settings.lineHeight]);
 
   if (!book) {
     return (
