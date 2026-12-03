@@ -40,7 +40,7 @@ async function collectRecapData(db, {
     db.collection('ai_memories').doc('shared').collection('facts').orderBy('createdAt', 'desc').limit(150).get(),
     db.collection('subscriptions').limit(20).get(),
   ];
-  if (includeWatchlist) jobs.push(db.collection('our_cinema').limit(5).get());
+  if (includeWatchlist) jobs.push(db.collection('watch_list').where('userName', 'in', ['khentsgdz', 'clairjassen']).limit(5).get());
   const [moodsSnap, activitySnap, starSnap, memorySnap, subsSnap, watchSnap] = await Promise.all(jobs);
   return {
     recapData: {

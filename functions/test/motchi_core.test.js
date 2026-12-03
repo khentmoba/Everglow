@@ -251,7 +251,7 @@ test('buildContextForFeature resolves safely without crashing', async (t) => {
   });
   const ctx = await buildContextForFeature('assistant', 'khentsgdz', 'tell me about our movies');
   assert.equal(typeof ctx, 'string');
-  assert.ok(reads.includes('our_cinema'), 'the watchlist read must exercise the database fallback');
+  assert.ok(reads.includes('watch_list'), 'the watchlist read must exercise the database fallback');
   assert.match(ctx, /Today is/, 'the date context survives an unavailable database');
   assert.doesNotThrow(() => invalidateContextBlock('watchlist'));
   assert.doesNotThrow(() => invalidateContextBlock());

@@ -1,16 +1,55 @@
 'use strict';
 
+const MOOD_PRESETS = {
+  happy: { moodEmoji: '😊', moodScore: 5 },
+  excited: { moodEmoji: '✨', moodScore: 5 },
+  loved: { moodEmoji: '🥰', moodScore: 5 },
+  great: { moodEmoji: '💖', moodScore: 5 },
+  good: { moodEmoji: '🙂', moodScore: 4 },
+  calm: { moodEmoji: '😌', moodScore: 4 },
+  peaceful: { moodEmoji: '🌸', moodScore: 4 },
+  cozy: { moodEmoji: '🧸', moodScore: 4 },
+  okay: { moodEmoji: '🙂', moodScore: 3 },
+  neutral: { moodEmoji: '😐', moodScore: 3 },
+  tired: { moodEmoji: '😴', moodScore: 2 },
+  sleepy: { moodEmoji: '😴', moodScore: 2 },
+  stressed: { moodEmoji: '😣', moodScore: 2 },
+  anxious: { moodEmoji: '😰', moodScore: 2 },
+  overwhelmed: { moodEmoji: '😵‍💫', moodScore: 2 },
+  sad: { moodEmoji: '😢', moodScore: 1 },
+  down: { moodEmoji: '😔', moodScore: 1 },
+  lonely: { moodEmoji: '🥺', moodScore: 2 },
+  angry: { moodEmoji: '😠', moodScore: 1 },
+  frustrated: { moodEmoji: '😤', moodScore: 2 },
+  sick: { moodEmoji: '🤒', moodScore: 1 },
+};
+
+function resolveMoodUiFields(rawMood) {
+  const raw = String(rawMood || '').trim();
+  const key = raw.toLowerCase();
+  if (MOOD_PRESETS[key]) return MOOD_PRESETS[key];
+  for (const [word, preset] of Object.entries(MOOD_PRESETS)) {
+    if (key.includes(word)) return preset;
+  }
+  const emojiMatch = raw.match(/\p{Extended_Pictographic}/u);
+  if (emojiMatch) return { moodEmoji: emojiMatch[0], moodScore: 3 };
+  return { moodEmoji: '💖', moodScore: 3 };
+}
+
 async function exec_set_mood(ctx, args) {
     const today = ctx.phtDateString();
+    const { moodEmoji, moodScore } = resolveMoodUiFields(args.mood);
     await ctx.db.collection('moods').doc(`${ctx.callerUid}_${today}`).set({
       mood: args.mood,
+      moodEmoji,
+      moodScore,
       note: args.note || null,
       uid: ctx.callerUid,
       username: ctx.callerUid,
       date: today,
       timestamp: ctx.admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
-    return JSON.stringify({ success: true, mood: args.mood });
+    return JSON.stringify({ success: true, mood: args.mood, moodEmoji, moodScore });
 }
 
 async function exec_read_chat_messages(ctx, args) {
@@ -199,35 +238,67 @@ async function exec_get_gallery(ctx, args) {
   return JSON.stringify(out);
 }
 
-async function exec_get_garden(ctx, args) {
-    const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 20);
-    const snap = await ctx.db.collection('garden_plants').orderBy('plantedAt', 'desc').limit(limit).get();
-    if (snap.empty) return JSON.stringify({ plants: [], count: 0 });
-    const plants = snap.docs.map(d => {
-      const data = d.data();
-      return {
-        name: data.name || data.plantName || 'Plant',
-        status: data.status || 'growing',
-        plantedBy: data.plantedBy || '',
-        plantedAt: data.plantedAt?.toDate?.()?.toISOString() || null,
-      };
-    });
+async function exec_get_garden(ctx, _args) {
+    const users = ['khentsgdz', 'clairjassen'];
+    const userIds = {};
+    if (users.includes(ctx.callerUid) && ctx.authUid) userIds[ctx.callerUid] = ctx.authUid;
+    const unresolved = users.filter((u) => !userIds[u]);
+    if (unresolved.length) {
+      const usersSnap = await ctx.db.collection('users')
+        .where('username', 'in', unresolved)
+        .get();
+      for (const doc of usersSnap.docs) {
+        const username = String(doc.data()?.username || '').toLowerCase();
+        if (unresolved.includes(username)) userIds[username] = doc.id;
+      }
+    }
+    const plants = [];
+    for (const user of users) {
+      if (!userIds[user]) continue;
+      const snap = await ctx.db.collection('users').doc(userIds[user]).collection('garden_stats').doc('stats').get();
+      if (!snap.exists) continue;
+      const d = snap.data() || {};
+      plants.push({
+        owner: user,
+        plantType: d.plantType || 'lily',
+        currentStage: Number(d.currentStage) || 0,
+        streakCount: Number(d.streakCount) || 0,
+        totalInteractions: Number(d.totalInteractions) || 0,
+        lastVisit: d.lastVisit?.toDate?.()?.toISOString() || null,
+      });
+    }
     return JSON.stringify({ plants, count: plants.length });
 }
 
 async function exec_get_canvas(ctx, args) {
-    const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 20);
-    const snap = await ctx.db.collection('canvas_drawings').orderBy('createdAt', 'desc').limit(limit).get();
-    if (snap.empty) return JSON.stringify({ drawings: [], count: 0 });
-    const drawings = snap.docs.map(d => {
-      const data = d.data();
-      return {
-        title: data.title || 'Untitled',
-        drawnBy: data.drawnBy || data.createdBy || '',
-        createdAt: data.createdAt?.toDate?.()?.toISOString() || null,
-      };
+    const limit = Math.min(Math.max(Number(args.limit) || 20, 1), 50);
+    const snap = await ctx.db.collection('canvas_strokes').orderBy('createdAt', 'desc').limit(limit).get();
+    if (snap.empty) return JSON.stringify({ drawings: [], textNotes: [], strokeCount: 0, count: 0 });
+    const byUser = {};
+    const textNotes = [];
+    let lastDrawnAt = null;
+    for (const d of snap.docs) {
+      const data = d.data() || {};
+      const who = data.userId || 'unknown';
+      byUser[who] = (byUser[who] || 0) + 1;
+      const ts = data.createdAt?.toDate?.()?.toISOString() || null;
+      if (!lastDrawnAt && ts) lastDrawnAt = ts;
+      if (typeof data.text === 'string' && data.text.trim()) {
+        textNotes.push({ text: data.text.trim().slice(0, 120), drawnBy: who, createdAt: ts });
+      }
+    }
+    const drawings = Object.entries(byUser).map(([drawnBy, strokes]) => ({
+      drawnBy,
+      strokes,
+      lastDrawnAt,
+    }));
+    return JSON.stringify({
+      drawings,
+      textNotes,
+      strokeCount: snap.docs.length,
+      count: drawings.length,
+      lastDrawnAt,
     });
-    return JSON.stringify({ drawings, count: drawings.length });
 }
 
 module.exports = {

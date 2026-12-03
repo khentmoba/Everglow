@@ -171,3 +171,126 @@ test('exec_search_everglow cancels non-OK bodies and skips cacheSet on partial f
   assert.equal(cachedWrites, 0);
   assert.ok(cancelledCount >= 3);
 });
+
+test('exec_add_to_watchlist picks exact title match over results[0] and writes to watch_list', async (t) => {
+  const media = require('./motchi_exec_media');
+  let writtenCol = null;
+  let writtenDoc = null;
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    results: [
+      { id: 999, title: 'Dune: Part Two', media_type: 'movie', poster_path: '/p2.jpg' },
+      { id: 438631, title: 'Dune', media_type: 'movie', poster_path: '/p1.jpg' },
+    ],
+  }), { status: 200 }));
+  const ctx = {
+    callerUid: 'clairjassen',
+    cacheGet: () => null,
+    cacheSet: () => {},
+    cacheTTLs: { tmdb: 60_000 },
+    getTmdbKey: () => 'demo-key',
+    admin: { firestore: { FieldValue: { serverTimestamp: () => 'TS' } } },
+    db: {
+      collection: (name) => ({
+        add: async (doc) => {
+          writtenCol = name;
+          writtenDoc = doc;
+          return { id: 'wl-1' };
+        },
+      }),
+    },
+  };
+  const out = JSON.parse(await media.exec_add_to_watchlist(ctx, { title: 'Dune', media_type: 'movie' }));
+  assert.equal(out.success, true);
+  assert.equal(out.tmdbId, 438631);
+  assert.equal(out.title, 'Dune');
+  assert.equal(writtenCol, 'watch_list');
+  assert.equal(writtenDoc.userName, 'clairjassen');
+  assert.equal(writtenDoc.status, 'to-watch');
+  assert.equal(writtenDoc.posterUrl, 'https://image.tmdb.org/t/p/w500/p1.jpg');
+});
+
+test('exec_set_mood writes moodEmoji and moodScore for Heartbeat UI', async () => {
+  const social = require('./motchi_exec_social');
+  let saved = null;
+  const ctx = {
+    callerUid: 'clairjassen',
+    phtDateString: () => '2026-12-03',
+    admin: { firestore: { FieldValue: { serverTimestamp: () => 'TS' } } },
+    db: {
+      collection: () => ({
+        doc: () => ({
+          set: async (data) => { saved = data; },
+        }),
+      }),
+    },
+  };
+  const out = JSON.parse(await social.exec_set_mood(ctx, { mood: 'tired', note: 'long shift' }));
+  assert.equal(out.success, true);
+  assert.equal(saved.mood, 'tired');
+  assert.equal(saved.moodEmoji, '😴');
+  assert.equal(saved.moodScore, 2);
+});
+
+test('exec_get_garden reads users/{uid}/garden_stats/stats and exec_get_canvas reads canvas_strokes', async () => {
+  const social = require('./motchi_exec_social');
+  const ctx = {
+    callerUid: 'clairjassen',
+    authUid: 'uid-clair',
+    db: {
+      collection: (name) => {
+        if (name === 'users') {
+          return {
+            where: () => ({
+              get: async () => ({ docs: [{ id: 'uid-khent', data: () => ({ username: 'khentsgdz' }) }] }),
+            }),
+            doc: (uid) => ({
+              collection: (sub) => {
+                assert.equal(sub, 'garden_stats');
+                return {
+                  doc: (docId) => {
+                    assert.equal(docId, 'stats');
+                    return {
+                      get: async () => ({
+                        exists: true,
+                        data: () => ({
+                          plantType: uid === 'uid-clair' ? 'rose' : 'lily',
+                          currentStage: 4,
+                          streakCount: 7,
+                          totalInteractions: 22,
+                        }),
+                      }),
+                    };
+                  },
+                };
+              },
+            }),
+          };
+        }
+        if (name === 'canvas_strokes') {
+          return {
+            orderBy: () => ({
+              limit: () => ({
+                get: async () => ({
+                  empty: false,
+                  docs: [
+                    { data: () => ({ userId: 'clairjassen', text: 'miss u', createdAt: { toDate: () => new Date('2026-12-03T00:00:00Z') } }) },
+                    { data: () => ({ userId: 'clairjassen', createdAt: { toDate: () => new Date('2026-12-03T00:00:00Z') } }) },
+                  ],
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`unexpected collection ${name}`);
+      },
+    },
+  };
+  const garden = JSON.parse(await social.exec_get_garden(ctx, {}));
+  assert.equal(garden.count, 2);
+  assert.equal(garden.plants.find((p) => p.owner === 'clairjassen').plantType, 'rose');
+
+  const canvas = JSON.parse(await social.exec_get_canvas(ctx, {}));
+  assert.equal(canvas.strokeCount, 2);
+  assert.equal(canvas.textNotes.length, 1);
+  assert.equal(canvas.textNotes[0].text, 'miss u');
+});

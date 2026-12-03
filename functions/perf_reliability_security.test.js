@@ -76,6 +76,7 @@ function makeCtx(overrides = {}) {
     db: {
       collection: () => ({
         add: async () => ({ id: 'doc1' }),
+        where: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }),
         limit: () => ({ get: async () => ({ docs: [] }) }),
       }),
     },
@@ -171,15 +172,18 @@ test('exec_plan_date_night falls back gracefully when weather fetch rejects', as
   });
   const ctx = makeCtx({
     db: {
-      collection: (name) => ({
-        limit: () => ({
-          get: async () => ({
-            docs: name === 'date_ideas'
-              ? [{ data: () => ({ title: 'Stargazing' }) }]
-              : [{ data: () => ({ title: 'Past Lives' }) }],
+      collection: (name) => {
+        const res = {
+          limit: () => ({
+            get: async () => ({
+              docs: name === 'date_ideas'
+                ? [{ data: () => ({ title: 'Stargazing' }) }]
+                : [{ data: () => ({ title: 'Past Lives' }) }],
+            }),
           }),
-        }),
-      }),
+        };
+        return { ...res, where: () => res };
+      },
     },
   });
   const out = JSON.parse(await exec_plan_date_night(ctx, { location: 'Manila' }));
@@ -840,18 +844,23 @@ test('exec_add_trip_pin ignores null, empty, and out-of-range coordinates instea
   assert.equal('lng' in savedPlaces[0], false);
 });
 
-test('watchlist mutation tools bound our_cinema scans with .limit()', async () => {
+test('watchlist mutation tools bound watch_list scans with .limit()', async () => {
   const limits = [];
   const makeDb = () => ({
-    collection: () => ({
-      limit(n) {
-        limits.push(n);
-        return { get: async () => ({ docs: [] }) };
-      },
-      get: async () => {
-        throw new Error('unbounded collection scan');
-      },
-    }),
+    collection: (name) => {
+      assert.equal(name, 'watch_list');
+      return {
+        where: () => ({
+          limit(n) {
+            limits.push(n);
+            return { get: async () => ({ docs: [] }) };
+          },
+          get: async () => {
+            throw new Error('unbounded collection scan');
+          },
+        }),
+      };
+    },
   });
   await exec_mark_watchlist_item_watched(makeCtx({ db: makeDb() }), { title: 'Spirited Away' });
   await exec_remove_from_watchlist(makeCtx({ db: makeDb() }), { title: 'Spirited Away' });
@@ -1457,10 +1466,10 @@ test('getMoodContext queries moods by timestamp desc in parallel and getRecentCh
           }),
         };
       }
-      if (name === 'our_cinema') {
+      if (name === 'watch_list') {
         return {
           where: (field, _op, user) => {
-            assert.equal(field, 'addedBy');
+            assert.equal(field, 'userName');
             return {
               orderBy: (orderField, dir) => {
                 assert.equal(orderField, 'addedAt');
@@ -1469,7 +1478,7 @@ test('getMoodContext queries moods by timestamp desc in parallel and getRecentCh
                   limit: () => ({
                     get: async () => ({
                       empty: false,
-                      docs: [{ data: () => ({ title: `Pick for ${user}`, mediaType: 'movie', status: 'plan_to_watch' }) }],
+                      docs: [{ data: () => ({ title: `Pick for ${user}`, mediaType: 'movie', status: 'to-watch' }) }],
                     }),
                   }),
                 };
@@ -1499,7 +1508,7 @@ test('getMoodContext queries moods by timestamp desc in parallel and getRecentCh
   assert.match(watchText, /Pick for clairjassen/);
 });
 
-test('exec_get_watchlist queries our_cinema by addedBy/addedAt backed by firestore.indexes.json', async () => {
+test('exec_get_watchlist queries watch_list by userName/addedAt backed by firestore.indexes.json', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const indexes = JSON.parse(
@@ -1508,21 +1517,21 @@ test('exec_get_watchlist queries our_cinema by addedBy/addedAt backed by firesto
   assert.ok(
     indexes.some(
       (idx) =>
-        idx.collectionGroup === 'our_cinema' &&
+        idx.collectionGroup === 'watch_list' &&
         idx.fields?.length === 2 &&
-        idx.fields[0].fieldPath === 'addedBy' &&
+        idx.fields[0].fieldPath === 'userName' &&
         idx.fields[0].order === 'ASCENDING' &&
         idx.fields[1].fieldPath === 'addedAt' &&
         idx.fields[1].order === 'DESCENDING',
     ),
-    'firestore.indexes.json must declare our_cinema (addedBy ASC, addedAt DESC)',
+    'firestore.indexes.json must declare watch_list (userName ASC, addedAt DESC)',
   );
 
   const queries = [];
   const ctx = makeCtx({
     db: {
       collection: (name) => {
-        assert.equal(name, 'our_cinema');
+        assert.equal(name, 'watch_list');
         return {
           where: (field, op, value) => ({
             orderBy: (orderField, dir) => {
@@ -1530,7 +1539,7 @@ test('exec_get_watchlist queries our_cinema by addedBy/addedAt backed by firesto
               return {
                 limit: () => ({
                   get: async () => ({
-                    docs: [{ data: () => ({ title: `Saved by ${value}`, mediaType: 'movie', status: 'plan_to_watch' }) }],
+                    docs: [{ data: () => ({ title: `Saved by ${value}`, mediaType: 'movie', status: 'to-watch' }) }],
                   }),
                 }),
               };
@@ -1542,8 +1551,8 @@ test('exec_get_watchlist queries our_cinema by addedBy/addedAt backed by firesto
   });
   const out = JSON.parse(await exec_get_watchlist(ctx, { limit: 10 }));
   assert.deepEqual(queries, [
-    ['addedBy', '==', 'khentsgdz', 'addedAt', 'desc'],
-    ['addedBy', '==', 'clairjassen', 'addedAt', 'desc'],
+    ['userName', '==', 'khentsgdz', 'addedAt', 'desc'],
+    ['userName', '==', 'clairjassen', 'addedAt', 'desc'],
   ]);
   assert.match(out.watchlist, /Saved by khentsgdz/);
   assert.match(out.watchlist, /Saved by clairjassen/);

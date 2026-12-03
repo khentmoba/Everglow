@@ -95,7 +95,7 @@ test('collectRecapData maps snapshots with generous fallbacks', async () => {
     moods: [{ uid: 'khentsgdz', mood: 'happy' }, { username: 'clairjassen', moodLabel: 'calm' }, { username: 'khentsgdz', moodScore: 4, moodEmoji: '😊' }, {}],
     recent_activity: [{ activity: 'Movie night' }, { description: 'Cooked dinner' }, {}],
     starlight_jar: [{ content: 'I love our mornings' }, {}],
-    our_cinema: [{ title: 'Interstellar' }, {}],
+    watch_list: [{ title: 'Interstellar' }, {}],
     ai_memories: [],
   });
   const factsQuery = (() => {

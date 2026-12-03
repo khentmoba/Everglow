@@ -31,14 +31,19 @@ async function exec_add_to_watchlist(ctx, args) {
       }
       const title = detail.title || detail.name || String(args.title || '').trim();
       if (!title) return JSON.stringify({ error: 'No title found for that TMDB ID' });
-      await ctx.db.collection('our_cinema').add({
+      const posterUrl = detail.poster_path ? `https://image.tmdb.org/t/p/w500${detail.poster_path}` : '';
+      await ctx.db.collection('watch_list').add({
         tmdbId: providedId,
         title,
         mediaType: detailType,
-        posterPath: detail.poster_path ? `https://image.tmdb.org/t/p/w500${detail.poster_path}` : null,
+        posterUrl,
+        posterPath: posterUrl || null,
+        userName: ctx.callerUid,
         addedBy: ctx.callerUid,
         addedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
-        status: 'plan_to_watch',
+        status: 'to-watch',
+        source: 'tmdb',
+        isAnime: false,
       });
       return JSON.stringify({ success: true, title, tmdbId: providedId });
     }
@@ -85,15 +90,20 @@ async function exec_add_to_watchlist(ctx, args) {
         candidates,
       });
     }
-    const result = results[0];
-    await ctx.db.collection('our_cinema').add({
+    const result = exact || results[0];
+    const posterUrl = result.poster_path ? `https://image.tmdb.org/t/p/w500${result.poster_path}` : '';
+    await ctx.db.collection('watch_list').add({
       tmdbId: result.id,
       title: result.title || result.name,
       mediaType: result.media_type || mediaType,
-      posterPath: result.poster_path ? `https://image.tmdb.org/t/p/w500${result.poster_path}` : null,
+      posterUrl,
+      posterPath: posterUrl || null,
+      userName: ctx.callerUid,
       addedBy: ctx.callerUid,
       addedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
-      status: 'plan_to_watch',
+      status: 'to-watch',
+      source: 'tmdb',
+      isAnime: false,
     });
     return JSON.stringify({ success: true, title: result.title || result.name, tmdbId: result.id });
 }
@@ -135,8 +145,8 @@ async function exec_get_watchlist(ctx, args) {
     const usernames = ['khentsgdz', 'clairjassen'];
     const snapshots = await Promise.all(
       usernames.map((username) =>
-        ctx.db.collection('our_cinema')
-          .where('addedBy', '==', username)
+        ctx.db.collection('watch_list')
+          .where('userName', '==', username)
           .orderBy('addedAt', 'desc')
           .limit(limit)
           .get(),
@@ -157,7 +167,10 @@ async function exec_get_watchlist(ctx, args) {
 async function exec_mark_watchlist_item_watched(ctx, args) {
     const title = (args.title || '').trim();
     if (!title) return JSON.stringify({ error: 'No title provided' });
-    const snapshot = await ctx.db.collection('our_cinema').limit(200).get();
+    const snapshot = await ctx.db.collection('watch_list')
+      .where('userName', 'in', ['khentsgdz', 'clairjassen'])
+      .limit(200)
+      .get();
     const titleLower = title.toLowerCase();
     const matches = snapshot.docs.filter(d => {
       const t = (d.data().title || '').trim().toLowerCase();
@@ -172,6 +185,7 @@ async function exec_mark_watchlist_item_watched(ctx, args) {
         status: 'watched',
         watchedBy: ctx.callerUid,
         watchedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
+        progressUpdatedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
       });
     }
     await batch.commit();
@@ -188,9 +202,16 @@ async function exec_remove_from_watchlist(ctx, args) {
     if (!title && !tid) return JSON.stringify({ error: 'Provide title or tmdb_id' });
     let snap;
     if (tid) {
-      snap = await ctx.db.collection('our_cinema').where('tmdbId', '==', tid).limit(5).get();
+      snap = await ctx.db.collection('watch_list')
+        .where('tmdbId', '==', tid)
+        .where('userName', 'in', ['khentsgdz', 'clairjassen'])
+        .limit(5)
+        .get();
     } else {
-      snap = await ctx.db.collection('our_cinema').limit(200).get();
+      snap = await ctx.db.collection('watch_list')
+        .where('userName', 'in', ['khentsgdz', 'clairjassen'])
+        .limit(200)
+        .get();
     }
     let matches = snap.docs;
     if (!tid) {
