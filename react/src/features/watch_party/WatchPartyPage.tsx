@@ -66,7 +66,7 @@ export function WatchPartyPage() {
   const myUid = auth.uid ?? '';
   const activeRoomId = params.get('room');
   const scope = params.get('scope') === 'hub' ? 'hub' : 'private';
-  const [hubTab, setHubTab] = useState<'hub' | 'couple'>('hub');
+  const [hubTab, setHubTab] = useState<'hub' | 'couple'>('couple');
 
   if (activeRoomId) {
     return (
@@ -180,8 +180,8 @@ export function WatchPartyPage() {
           >
             {(
               [
-                ['hub', 'Watch Party Hub'],
                 ['couple', 'Just Us Rooms'],
+                ['hub', 'Watch Party Hub'],
               ] as const
             ).map(([id, label]) => {
               const active = hubTab === id;
