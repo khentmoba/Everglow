@@ -26,13 +26,16 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
     const [moods, activity, cinema, stars, memories] = await Promise.all([
       getDocs(query(collection(db, 'moods'), where('date', '==', isoDay(now)), limit(10))),
       getDocs(query(collection(db, 'recent_activity'), orderBy('timestamp', 'desc'), limit(5))),
-      getDocs(query(collection(db, 'our_cinema'), limit(5))),
+      getDocs(query(collection(db, 'watch_list'), where('userName', 'in', ['khentsgdz', 'clairjassen']), limit(5))),
       getDocs(query(collection(db, 'starlight_jar'), orderBy('timestamp', 'desc'), limit(3))),
       getDocs(query(collection(doc(db, 'ai_memories', 'shared'), 'facts'), orderBy('createdAt', 'desc'), limit(300))),
     ]);
     return {
       date: now,
-      moods: moods.docs.map((d) => ({ uid: str(d.data().uid) ?? 'someone', mood: str(d.data().mood) ?? 'okay' })),
+      moods: moods.docs.map((d) => ({
+        uid: str(d.data().uid) ?? str(d.data().username) ?? 'someone',
+        mood: str(d.data().mood) ?? str(d.data().moodEmoji) ?? 'okay',
+      })),
       activities: activity.docs.map((d) => str(d.data().activity) ?? str(d.data().description) ?? '').filter((v) => v !== ''),
       watchlist: cinema.docs.map((d) => str(d.data().title) ?? '').filter((v) => v !== ''),
       starlight: stars.docs.map((d) => str(d.data().content) ?? '').filter((v) => v !== ''),

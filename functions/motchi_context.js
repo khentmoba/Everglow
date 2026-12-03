@@ -158,8 +158,8 @@ async function getWatchContext() {
     const usernames = ['khentsgdz', 'clairjassen'];
     const snapshots = await Promise.all(
       usernames.map((username) =>
-        db.collection('our_cinema')
-          .where('addedBy', '==', username)
+        db.collection('watch_list')
+          .where('userName', '==', username)
           .orderBy('addedAt', 'desc')
           .limit(10)
           .get(),
@@ -318,16 +318,19 @@ async function getMusicContext() {
 async function getGardenContext() {
   try {
     const db = getDb();
-    const snapshot = await db.collection('garden_plants')
-      .orderBy('plantedAt', 'desc')
-      .limit(12)
+    const usersSnap = await db.collection('users')
+      .where('username', 'in', ['khentsgdz', 'clairjassen'])
       .get();
-    if (snapshot.empty) return '';
-    const plants = snapshot.docs.map(doc => {
-      const d = doc.data();
-      return `${d.name || d.plantName || 'Plant'} - ${d.status || 'growing'} (${d.plantedBy || ''})`;
-    }).join('\n');
-    return `Garden:\n${plants}`;
+    if (usersSnap.empty) return '';
+    const lines = [];
+    for (const u of usersSnap.docs) {
+      const uname = String(u.data()?.username || '');
+      const statsSnap = await db.collection('users').doc(u.id).collection('garden_stats').doc('stats').get();
+      if (!statsSnap.exists) continue;
+      const d = statsSnap.data() || {};
+      lines.push(`${uname}: ${d.plantType || 'lily'} (stage ${Number(d.currentStage) || 0}, streak ${Number(d.streakCount) || 0})`);
+    }
+    return lines.length ? `Garden:\n${lines.join('\n')}` : '';
   } catch (_) { return ''; }
 }
 
@@ -350,16 +353,22 @@ async function getRecentActivity() {
 async function getCanvasContext() {
   try {
     const db = getDb();
-    const snapshot = await db.collection('canvas_drawings')
+    const snapshot = await db.collection('canvas_strokes')
       .orderBy('createdAt', 'desc')
-      .limit(10)
+      .limit(20)
       .get();
     if (snapshot.empty) return '';
-    const drawings = snapshot.docs.map(doc => {
-      const d = doc.data();
-      return `${d.title || 'Untitled'} by ${d.drawnBy || d.createdBy || ''}`;
-    }).join('\n');
-    return `Canvas drawings:\n${drawings}`;
+    const byUser = {};
+    const notes = [];
+    for (const doc of snapshot.docs) {
+      const d = doc.data() || {};
+      const who = d.userId || 'unknown';
+      byUser[who] = (byUser[who] || 0) + 1;
+      if (typeof d.text === 'string' && d.text.trim()) notes.push(`"${d.text.trim().slice(0, 80)}" by ${who}`);
+    }
+    const summary = Object.entries(byUser).map(([u, n]) => `${u}: ${n} strokes`).join(', ');
+    const notePart = notes.length ? `; notes: ${notes.slice(0, 3).join(', ')}` : '';
+    return `Canvas activity:\n${summary}${notePart}`;
   } catch (_) { return ''; }
 }
 

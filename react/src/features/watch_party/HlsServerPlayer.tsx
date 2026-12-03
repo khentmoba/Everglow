@@ -23,11 +23,12 @@ export function HlsServerPlayer({
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const suppressEventsUntil = useRef(0);
+  const pendingSyncSeek = useRef<{ target: number; expiresAt: number } | null>(null);
   const [stream, setStream] = useState<WatchPartyStream | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const mediaKey = `${room.isAnime ? 'a' : 'c'}:${room.tmdbId}:${room.malId ?? ''}:${room.season ?? 1}:${room.episode ?? 1}`;
+  const mediaKey = `${room.isAnime ? 'a' : 'c'}:${room.mediaType}:${room.tmdbId}:${room.malId ?? ''}:${room.season ?? 1}:${room.episode ?? 1}`;
 
   useEffect(() => {
     let alive = true;
@@ -138,9 +139,11 @@ export function HlsServerPlayer({
     const expected = clock.expectedPosition(room);
     if (Math.abs(v.currentTime - expected) > 2.2) {
       suppressEventsUntil.current = Date.now() + 900;
+      pendingSyncSeek.current = { target: expected, expiresAt: Date.now() + 10_000 };
       try {
         v.currentTime = expected;
       } catch {
+        pendingSyncSeek.current = null;
         // Metadata not loaded yet.
       }
     }
@@ -225,9 +228,11 @@ export function HlsServerPlayer({
         const expected = clock.expectedPosition(room);
         if (expected > 1) {
           suppressEventsUntil.current = Date.now() + 900;
+          pendingSyncSeek.current = { target: expected, expiresAt: Date.now() + 10_000 };
           try {
             e.currentTarget.currentTime = expected;
           } catch {
+            pendingSyncSeek.current = null;
             // Seekable range not ready yet.
           }
         }
@@ -245,7 +250,15 @@ export function HlsServerPlayer({
         onUserPause(e.currentTarget.currentTime);
       }}
       onSeeked={(e) => {
-        if (Date.now() < suppressEventsUntil.current) return;
+        const now = Date.now();
+        const pending = pendingSyncSeek.current;
+        if (pending) {
+          pendingSyncSeek.current = null;
+          if (now < pending.expiresAt && Math.abs(e.currentTarget.currentTime - pending.target) <= 3.0) {
+            return;
+          }
+        }
+        if (now < suppressEventsUntil.current) return;
         onUserSeek(e.currentTarget.currentTime);
       }}
       onError={() => setError('Video playback failed on this browser — try Embed Sync.')}

@@ -171,3 +171,236 @@ test('exec_search_everglow cancels non-OK bodies and skips cacheSet on partial f
   assert.equal(cachedWrites, 0);
   assert.ok(cancelledCount >= 3);
 });
+
+test('exec_add_to_watchlist picks exact title match over results[0], writes to watch_list, and dedupes repeats', async (t) => {
+  const media = require('./motchi_exec_media');
+  const rows = [];
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    results: [
+      { id: 999, title: 'Dune: Part Two', media_type: 'movie', poster_path: '/p2.jpg' },
+      { id: 438631, title: 'Dune', media_type: 'movie', poster_path: '/p1.jpg' },
+    ],
+  }), { status: 200 }));
+  const makeWhereChain = (filters = []) => ({
+    where: (field, _op, value) => makeWhereChain([...filters, [field, value]]),
+    limit: () => ({
+      get: async () => ({
+        docs: rows
+          .filter((r) => filters.every(([f, v]) => r.data[f] === v))
+          .map((r) => ({
+            id: r.id,
+            data: () => r.data,
+            ref: {
+              update: async (patch) => {
+                Object.assign(r.data, patch);
+              },
+            },
+          })),
+      }),
+    }),
+  });
+  const ctx = {
+    callerUid: 'clairjassen',
+    cacheGet: () => null,
+    cacheSet: () => {},
+    cacheTTLs: { tmdb: 60_000 },
+    getTmdbKey: () => 'demo-key',
+    admin: { firestore: { FieldValue: { serverTimestamp: () => 'TS' } } },
+    db: {
+      collection: (name) => {
+        assert.equal(name, 'watch_list');
+        return {
+          ...makeWhereChain(),
+          add: async (doc) => {
+            const entry = { id: `wl-${rows.length + 1}`, data: { ...doc } };
+            rows.push(entry);
+            return { id: entry.id };
+          },
+        };
+      },
+    },
+  };
+  const first = JSON.parse(await media.exec_add_to_watchlist(ctx, { title: 'Dune', media_type: 'movie' }));
+  assert.equal(first.success, true);
+  assert.equal(first.tmdbId, 438631);
+  assert.equal(first.title, 'Dune');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].data.userName, 'clairjassen');
+  assert.equal(rows[0].data.status, 'to-watch');
+  assert.equal(rows[0].data.posterUrl, 'https://image.tmdb.org/t/p/w500/p1.jpg');
+
+  const second = JSON.parse(await media.exec_add_to_watchlist(ctx, { title: 'Dune', media_type: 'movie' }));
+  assert.equal(second.success, true);
+  assert.equal(second.already_in_watchlist, true);
+  assert.equal(rows.length, 1);
+});
+
+test('mark_watched and remove_from_watchlist prefer exact title matches before substring fallback', async () => {
+  const media = require('./motchi_exec_media');
+  const docs = [
+    { id: '1', data: () => ({ title: 'Dune', userName: 'clairjassen' }), ref: { id: '1' } },
+    { id: '2', data: () => ({ title: 'Dune: Part Two', userName: 'clairjassen' }), ref: { id: '2' } },
+  ];
+  const updated = [];
+  const deleted = [];
+  const ctx = {
+    callerUid: 'clairjassen',
+    admin: { firestore: { FieldValue: { serverTimestamp: () => 'TS' } } },
+    db: {
+      collection: () => ({
+        where: () => ({ limit: () => ({ get: async () => ({ docs }) }) }),
+      }),
+      batch: () => ({
+        update: (ref) => updated.push(ref.id),
+        delete: (ref) => deleted.push(ref.id),
+        commit: async () => {},
+      }),
+    },
+  };
+  const watched = JSON.parse(await media.exec_mark_watchlist_item_watched(ctx, { title: 'Dune' }));
+  assert.equal(watched.updated, 1);
+  assert.deepEqual(updated, ['1']);
+
+  const preview = JSON.parse(await media.exec_remove_from_watchlist(ctx, { title: 'Dune' }));
+  assert.equal(preview.needs_confirmation, true);
+  assert.deepEqual(preview.preview, ['Dune']);
+  assert.equal(preview.count, 1);
+
+  const removed = JSON.parse(await media.exec_remove_from_watchlist(ctx, { title: 'Dune', confirm: true }));
+  assert.equal(removed.count, 1);
+  assert.deepEqual(deleted, ['1']);
+});
+
+test('exec_set_mood aligns with Heartbeat labels/scores and whole-word matching, and recap reads moodEmoji', async () => {
+  const social = require('./motchi_exec_social');
+  const insights = require('./motchi_exec_insights');
+  let saved = null;
+  const ctx = {
+    callerUid: 'clairjassen',
+    phtDateString: () => '2026-12-03',
+    admin: { firestore: { FieldValue: { serverTimestamp: () => 'TS' } } },
+    db: {
+      collection: () => ({
+        doc: () => ({
+          set: async (data) => { saved = data; },
+        }),
+      }),
+    },
+  };
+  await social.exec_set_mood(ctx, { mood: 'low' });
+  assert.equal(saved.moodEmoji, '☁️');
+  assert.equal(saved.moodScore, 2);
+
+  await social.exec_set_mood(ctx, { mood: 'heavy' });
+  assert.equal(saved.moodEmoji, '💜');
+  assert.equal(saved.moodScore, 1);
+
+  await social.exec_set_mood(ctx, { mood: 'loved' });
+  assert.equal(saved.moodEmoji, '💖');
+  assert.equal(saved.moodScore, 4);
+
+  await social.exec_set_mood(ctx, { mood: 'radiant' });
+  assert.equal(saved.moodEmoji, '✨');
+  assert.equal(saved.moodScore, 5);
+
+  await social.exec_set_mood(ctx, { mood: 'slow morning' });
+  assert.equal(saved.moodScore, 3);
+
+  const recapCtx = {
+    phtDateString: () => '2026-12-03',
+    db: {
+      collection: (name) => {
+        if (name === 'moods') {
+          return {
+            where: () => ({
+              get: async () => ({
+                docs: [{ data: () => ({ username: 'clairjassen', moodEmoji: '☁️', moodScore: 2 }) }],
+              }),
+            }),
+          };
+        }
+        if (name === 'ai_memories') {
+          return {
+            doc: () => ({
+              collection: () => ({
+                orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }),
+              }),
+            }),
+          };
+        }
+        const empty = { get: async () => ({ docs: [] }) };
+        return {
+          where: () => ({ limit: () => empty }),
+          orderBy: () => ({ limit: () => empty }),
+          limit: () => empty,
+        };
+      },
+    },
+  };
+  const recap = JSON.parse(await insights.exec_get_today_recap(recapCtx, {}));
+  assert.match(recap.recap, /☁️/);
+});
+
+test('exec_get_garden reads users/{uid}/garden_stats/stats and exec_get_canvas reads canvas_strokes', async () => {
+  const social = require('./motchi_exec_social');
+  const ctx = {
+    callerUid: 'clairjassen',
+    authUid: 'uid-clair',
+    db: {
+      collection: (name) => {
+        if (name === 'users') {
+          return {
+            where: () => ({
+              get: async () => ({ docs: [{ id: 'uid-khent', data: () => ({ username: 'khentsgdz' }) }] }),
+            }),
+            doc: (uid) => ({
+              collection: (sub) => {
+                assert.equal(sub, 'garden_stats');
+                return {
+                  doc: (docId) => {
+                    assert.equal(docId, 'stats');
+                    return {
+                      get: async () => ({
+                        exists: true,
+                        data: () => ({
+                          plantType: uid === 'uid-clair' ? 'rose' : 'lily',
+                          currentStage: 4,
+                          streakCount: 7,
+                          totalInteractions: 22,
+                        }),
+                      }),
+                    };
+                  },
+                };
+              },
+            }),
+          };
+        }
+        if (name === 'canvas_strokes') {
+          return {
+            orderBy: () => ({
+              limit: () => ({
+                get: async () => ({
+                  empty: false,
+                  docs: [
+                    { data: () => ({ userId: 'clairjassen', text: 'miss u', createdAt: { toDate: () => new Date('2026-12-03T00:00:00Z') } }) },
+                    { data: () => ({ userId: 'clairjassen', createdAt: { toDate: () => new Date('2026-12-03T00:00:00Z') } }) },
+                  ],
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`unexpected collection ${name}`);
+      },
+    },
+  };
+  const garden = JSON.parse(await social.exec_get_garden(ctx, {}));
+  assert.equal(garden.count, 2);
+  assert.equal(garden.plants.find((p) => p.owner === 'clairjassen').plantType, 'rose');
+
+  const canvas = JSON.parse(await social.exec_get_canvas(ctx, {}));
+  assert.equal(canvas.strokeCount, 2);
+  assert.equal(canvas.textNotes.length, 1);
+  assert.equal(canvas.textNotes[0].text, 'miss u');
+});

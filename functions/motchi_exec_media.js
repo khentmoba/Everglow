@@ -2,6 +2,53 @@
 
 const { createHash } = require('node:crypto');
 
+async function upsertWatchlistItem(ctx, { tmdbId, title, mediaType, posterUrl }) {
+    const col = ctx.db.collection('watch_list');
+    const existingSnap = await col
+      .where('tmdbId', '==', tmdbId)
+      .where('userName', '==', ctx.callerUid)
+      .limit(10)
+      .get();
+    const existing = (existingSnap.docs || []).find((d) => {
+      const data = d.data() || {};
+      const src = data.source || 'tmdb';
+      const mt = data.mediaType || 'movie';
+      return src === 'tmdb' && mt === mediaType;
+    });
+    if (existing) {
+      await existing.ref.update({
+        title,
+        posterUrl,
+        posterPath: posterUrl || null,
+      });
+      return { alreadyExisted: true };
+    }
+    await col.add({
+      tmdbId,
+      title,
+      mediaType,
+      posterUrl,
+      posterPath: posterUrl || null,
+      userName: ctx.callerUid,
+      addedBy: ctx.callerUid,
+      addedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
+      status: 'to-watch',
+      source: 'tmdb',
+      isAnime: false,
+    });
+    return { alreadyExisted: false };
+}
+
+function matchWatchlistDocs(docs, title) {
+    const qLower = title.trim().toLowerCase();
+    const exact = docs.filter((d) => (d.data().title || '').trim().toLowerCase() === qLower);
+    if (exact.length > 0) return exact;
+    return docs.filter((d) => {
+      const t = (d.data().title || '').trim().toLowerCase();
+      return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
+    });
+}
+
 async function exec_add_to_watchlist(ctx, args) {
     const rawMediaType = String(args.media_type || 'movie').toLowerCase();
     const mediaType = ['movie', 'tv', 'multi'].includes(rawMediaType) ? rawMediaType : 'movie';
@@ -31,16 +78,19 @@ async function exec_add_to_watchlist(ctx, args) {
       }
       const title = detail.title || detail.name || String(args.title || '').trim();
       if (!title) return JSON.stringify({ error: 'No title found for that TMDB ID' });
-      await ctx.db.collection('our_cinema').add({
+      const posterUrl = detail.poster_path ? `https://image.tmdb.org/t/p/w500${detail.poster_path}` : '';
+      const { alreadyExisted } = await upsertWatchlistItem(ctx, {
         tmdbId: providedId,
         title,
         mediaType: detailType,
-        posterPath: detail.poster_path ? `https://image.tmdb.org/t/p/w500${detail.poster_path}` : null,
-        addedBy: ctx.callerUid,
-        addedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
-        status: 'plan_to_watch',
+        posterUrl,
       });
-      return JSON.stringify({ success: true, title, tmdbId: providedId });
+      return JSON.stringify({
+        success: true,
+        title,
+        tmdbId: providedId,
+        ...(alreadyExisted ? { already_in_watchlist: true } : {}),
+      });
     }
     const queryRaw = String(args.title || '').trim();
     if (!queryRaw) return JSON.stringify({ error: 'No title provided' });
@@ -85,17 +135,21 @@ async function exec_add_to_watchlist(ctx, args) {
         candidates,
       });
     }
-    const result = results[0];
-    await ctx.db.collection('our_cinema').add({
+    const result = exact || results[0];
+    const posterUrl = result.poster_path ? `https://image.tmdb.org/t/p/w500${result.poster_path}` : '';
+    const resolvedType = result.media_type || (mediaType === 'multi' ? 'movie' : mediaType);
+    const { alreadyExisted } = await upsertWatchlistItem(ctx, {
       tmdbId: result.id,
       title: result.title || result.name,
-      mediaType: result.media_type || mediaType,
-      posterPath: result.poster_path ? `https://image.tmdb.org/t/p/w500${result.poster_path}` : null,
-      addedBy: ctx.callerUid,
-      addedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
-      status: 'plan_to_watch',
+      mediaType: resolvedType,
+      posterUrl,
     });
-    return JSON.stringify({ success: true, title: result.title || result.name, tmdbId: result.id });
+    return JSON.stringify({
+      success: true,
+      title: result.title || result.name,
+      tmdbId: result.id,
+      ...(alreadyExisted ? { already_in_watchlist: true } : {}),
+    });
 }
 
 async function exec_search_movies(ctx, args) {
@@ -135,8 +189,8 @@ async function exec_get_watchlist(ctx, args) {
     const usernames = ['khentsgdz', 'clairjassen'];
     const snapshots = await Promise.all(
       usernames.map((username) =>
-        ctx.db.collection('our_cinema')
-          .where('addedBy', '==', username)
+        ctx.db.collection('watch_list')
+          .where('userName', '==', username)
           .orderBy('addedAt', 'desc')
           .limit(limit)
           .get(),
@@ -157,12 +211,11 @@ async function exec_get_watchlist(ctx, args) {
 async function exec_mark_watchlist_item_watched(ctx, args) {
     const title = (args.title || '').trim();
     if (!title) return JSON.stringify({ error: 'No title provided' });
-    const snapshot = await ctx.db.collection('our_cinema').limit(200).get();
-    const titleLower = title.toLowerCase();
-    const matches = snapshot.docs.filter(d => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(titleLower) || titleLower.includes(t));
-    });
+    const snapshot = await ctx.db.collection('watch_list')
+      .where('userName', 'in', ['khentsgdz', 'clairjassen'])
+      .limit(200)
+      .get();
+    const matches = matchWatchlistDocs(snapshot.docs, title);
     if (matches.length === 0) {
       return JSON.stringify({ error: `No watchlist item found for "${title}"` });
     }
@@ -172,6 +225,7 @@ async function exec_mark_watchlist_item_watched(ctx, args) {
         status: 'watched',
         watchedBy: ctx.callerUid,
         watchedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
+        progressUpdatedAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
       });
     }
     await batch.commit();
@@ -188,27 +242,35 @@ async function exec_remove_from_watchlist(ctx, args) {
     if (!title && !tid) return JSON.stringify({ error: 'Provide title or tmdb_id' });
     let snap;
     if (tid) {
-      snap = await ctx.db.collection('our_cinema').where('tmdbId', '==', tid).limit(5).get();
+      snap = await ctx.db.collection('watch_list')
+        .where('tmdbId', '==', tid)
+        .where('userName', 'in', ['khentsgdz', 'clairjassen'])
+        .limit(5)
+        .get();
     } else {
-      snap = await ctx.db.collection('our_cinema').limit(200).get();
+      snap = await ctx.db.collection('watch_list')
+        .where('userName', 'in', ['khentsgdz', 'clairjassen'])
+        .limit(200)
+        .get();
     }
     let matches = snap.docs;
     if (!tid) {
-      const qLower = title.toLowerCase();
-      matches = snap.docs.filter(d => {
-        const t = (d.data().title || '').trim().toLowerCase();
-        return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
-      });
+      matches = matchWatchlistDocs(snap.docs, title);
     }
     if (matches.length === 0) return JSON.stringify({ error: `No watchlist item found for "${title || tid}"` });
-    const preview = matches.slice(0, 3).map(d => d.data().title || '');
+    const allTitles = matches.map(d => d.data().title || '');
     if (!args.confirm) {
-      return JSON.stringify({ needs_confirmation: true, message: `Remove from watchlist? ${preview.join(', ')} — re-call remove_from_watchlist with confirm:true to proceed.`, preview, count: preview.length });
+      return JSON.stringify({
+        needs_confirmation: true,
+        message: `Remove from watchlist? ${allTitles.join(', ')} — re-call remove_from_watchlist with confirm:true to proceed.`,
+        preview: allTitles,
+        count: matches.length,
+      });
     }
     const batch = ctx.db.batch();
-    for (const doc of matches.slice(0, 3)) batch.delete(doc.ref);
+    for (const doc of matches) batch.delete(doc.ref);
     await batch.commit();
-    return JSON.stringify({ success: true, removed: preview, count: preview.length });
+    return JSON.stringify({ success: true, removed: allTitles, count: matches.length });
 }
 
 const ANILIST_SEARCH_QUERY = `

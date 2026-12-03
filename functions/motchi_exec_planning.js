@@ -257,7 +257,7 @@ async function exec_plan_date_night(ctx, args) {
     let weatherText = cachedPlanWeather || null;
     const [ideaSnap, watchSnap, fetchedWeather] = await Promise.all([
       ctx.db.collection('date_ideas').limit(100).get(),
-      ctx.db.collection('our_cinema').limit(5).get(),
+      ctx.db.collection('watch_list').where('userName', 'in', ['khentsgdz', 'clairjassen']).limit(5).get(),
       weatherText
         ? Promise.resolve(null)
         : fetch(`https://wttr.in/${encodeURIComponent(location)}?format=%C+%t+%h+%w`, {

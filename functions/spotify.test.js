@@ -169,3 +169,53 @@ test('spotifyCurrentlyPlaying requests limit=50 for recently-played when include
   assert.ok(urls.includes('https://api.spotify.com/v1/me/player/recently-played?limit=50'));
   assert.deepEqual(body.recentTracks.map((t) => t.trackName), ['Song A', 'Song B']);
 });
+
+test('spotifyRefresh uses PKCE client_id in body without conflicting Authorization: Basic header', async (t) => {
+  const prevId = process.env.SPOTIFY_CLIENT_ID;
+  const prevSecret = process.env.SPOTIFY_CLIENT_SECRET;
+  process.env.SPOTIFY_CLIENT_ID = 'fake-public-id';
+  process.env.SPOTIFY_CLIENT_SECRET = 'fake-server-secret';
+  t.after(() => {
+    if (prevId === undefined) delete process.env.SPOTIFY_CLIENT_ID;
+    else process.env.SPOTIFY_CLIENT_ID = prevId;
+    if (prevSecret === undefined) delete process.env.SPOTIFY_CLIENT_SECRET;
+    else process.env.SPOTIFY_CLIENT_SECRET = prevSecret;
+  });
+  const admin = getAdmin();
+  t.mock.method(admin, 'auth', () => ({
+    verifyIdToken: async () => ({ uid: 'uid-clair', username: 'clairjassen', firebase: { sign_in_provider: 'custom' } }),
+  }));
+  t.mock.method(admin, 'firestore', () => ({
+    collection: (name) => ({
+      doc: () => ({
+        get: async () => {
+          if (name === 'spotify_tokens') {
+            return { exists: true, data: () => ({ refresh_token: 'rt-123', scope: 'user-read-currently-playing' }) };
+          }
+          return { exists: true, data: () => ({ username: 'clairjassen' }) };
+        },
+        set: async () => {},
+      }),
+    }),
+  }));
+  let capturedInit;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    capturedInit = init;
+    return new Response(JSON.stringify({ access_token: 'new-tok', expires_in: 3600 }), { status: 200 });
+  });
+  let body;
+  const res = {
+    set() { return this; },
+    status() { return this; },
+    send() {},
+    json(payload) { body = payload; },
+  };
+  await spotifyRefresh(
+    { method: 'POST', headers: { authorization: 'Bearer id-tok' }, get: () => '' },
+    res,
+  );
+  assert.equal(body.ok, true);
+  assert.equal(body.access_token, 'new-tok');
+  assert.equal(capturedInit.headers.Authorization, undefined);
+  assert.match(String(capturedInit.body), /client_id=fake-public-id/);
+});

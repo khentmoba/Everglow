@@ -80,7 +80,7 @@ async function exec_get_today_recap(ctx, _args) {
     const [moodSnap, activitySnap, watchSnap, starSnap, memorySnap] = await Promise.all([
       ctx.db.collection('moods').where('date', '==', today).get(),
       ctx.db.collection('recent_activity').orderBy('timestamp', 'desc').limit(5).get(),
-      ctx.db.collection('our_cinema').limit(5).get(),
+      ctx.db.collection('watch_list').where('userName', 'in', ['khentsgdz', 'clairjassen']).limit(5).get(),
       ctx.db.collection('starlight_jar').orderBy('timestamp', 'desc').limit(3).get(),
       ctx.db.collection('ai_memories').doc('shared').collection('facts')
         .orderBy('createdAt', 'desc').limit(150).get(),
@@ -88,8 +88,8 @@ async function exec_get_today_recap(ctx, _args) {
     const recap = composeTodayRecap({
       dateLabel: today,
       moods: moodSnap.docs.map(d => ({
-        uid: d.data().uid || 'someone',
-        mood: d.data().mood || 'okay',
+        uid: d.data().uid || d.data().username || 'someone',
+        mood: d.data().mood || d.data().moodEmoji || 'okay',
       })),
       activities: activitySnap.docs.map(
         d => d.data().activity || d.data().description || ''

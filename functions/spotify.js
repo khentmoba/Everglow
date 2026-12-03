@@ -232,17 +232,16 @@ const spotifyRefresh = cappedHttps(10, async (req, res) => {
   if (!decoded) return;
   if (!(await requireCoupleUser(decoded, res))) return;
   if (enforceRateLimit(req, res, { endpoint: 'spotifyRefresh', limit: 30, windowMs: 60000, uid: decoded.uid })) return;
-  const { id, secret } = _getSpotifyCreds();
-  if (!id) { res.status(503).json({ error: 'Spotify not configured' }); return; }
-  try {
-    const ref = getAdmin().firestore().collection('spotify_tokens').doc(decoded.uid);
-    const snap = await ref.get();
-    if (!snap.exists || !snap.data().refresh_token) { res.status(404).json({ error: 'No refresh token' }); return; }
-    const rt = snap.data().refresh_token;
-    const params = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: id });
-    const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    if (secret) headers['Authorization'] = 'Basic ' + Buffer.from(id + ':' + secret).toString('base64');
-    const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
+    const { id } = _getSpotifyCreds();
+    if (!id) { res.status(503).json({ error: 'Spotify not configured' }); return; }
+    try {
+      const ref = getAdmin().firestore().collection('spotify_tokens').doc(decoded.uid);
+      const snap = await ref.get();
+      if (!snap.exists || !snap.data().refresh_token) { res.status(404).json({ error: 'No refresh token' }); return; }
+      const rt = snap.data().refresh_token;
+      const params = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: id });
+      const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+      const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
     const text = await r.text();
     if (!r.ok) {
       console.warn('[spotifyRefresh]', r.status, text);
@@ -338,13 +337,12 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
     let token = snap.data().access_token;
     let expiresAt = snap.data().expires_at || 0;
     if (Date.now() > expiresAt - 60000) {
-      const { id, secret } = _getSpotifyCreds();
+      const { id } = _getSpotifyCreds();
       const rt = snap.data().refresh_token;
       if (rt && id) {
         try {
           const params = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: id });
           const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-          if (secret) headers['Authorization'] = 'Basic ' + Buffer.from(id + ':' + secret).toString('base64');
           const rr = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
           if (rr.ok) {
             const dd = await rr.json();
