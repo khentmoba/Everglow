@@ -14,6 +14,8 @@ import {
   DEFAULT_SHOWDOWN_ARTIST,
   LASTFM_USER_CLAIR,
   LASTFM_USER_KHENT,
+  currentManilaYear,
+  defaultLeaderboardScope,
   disconnectSpotify,
   emptyMusicStatus,
   fetchArtistImage,
@@ -24,6 +26,7 @@ import {
   getCachedArtistImage,
   getCachedArtistShowdown,
   getCachedMusicStats,
+  leaderboardScopeOptions,
   linkSpotify,
   musicStatusSource,
   saveCachedArtistShowdown,
@@ -32,6 +35,7 @@ import {
   spotifyTokenSource,
   syncMusicStatusPoll,
   type ArtistSuggestion,
+  type LeaderboardScope,
   type MusicStatsData,
   type MusicStatus,
   type ShowdownTrack,
@@ -250,7 +254,7 @@ function JukeboxHeader({ eitherLive }: { eitherLive: boolean }) {
             letterSpacing: '0.2px',
           }}
         >
-          {eitherLive ? 'Live from Last.fm' : "What we're listening to"}
+          {eitherLive ? 'Live on Spotify' : "What we're listening to"}
         </span>
       </div>
       <div style={{ flex: 1 }} />
@@ -959,10 +963,61 @@ function patchTrackList<T extends { artistName?: string; trackName: string; imag
   });
 }
 
+function LeaderboardScopeBar({
+  scope,
+  onSelect,
+  label,
+}: {
+  scope: LeaderboardScope;
+  onSelect: (next: LeaderboardScope) => void;
+  label?: string;
+}) {
+  const options = leaderboardScopeOptions();
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+      {label && (
+        <span style={{ ...AppTypography.outfitBold, fontSize: 10, letterSpacing: '1.6px', color: AppColors.blushGold }}>
+          {label}
+        </span>
+      )}
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        {options.map((opt) => {
+          const active = opt.id === scope;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              className="bare-button"
+              onClick={() => onSelect(opt.id)}
+              style={{
+                padding: '5px 11px',
+                borderRadius: 99,
+                background: active ? withAlpha(AppColors.blushGold, 0.2) : withAlpha(AppColors.petalWhite, 0.05),
+                border: `1px solid ${active ? withAlpha(AppColors.blushGold, 0.55) : withAlpha(AppColors.petalWhite, 0.1)}`,
+                ...AppTypography.outfitBold,
+                fontSize: 11,
+                color: active ? AppColors.blushGold : Derived.textMedium,
+              }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function MusicStatsSection() {
   const auth = useAuth();
   const { width } = useViewport();
-  const [data, setData] = useState<MusicStatsData | null>(() => getCachedMusicStats());
+  const [scope, setScope] = useState<LeaderboardScope>(() => defaultLeaderboardScope());
+  const [data, setData] = useState<MusicStatsData | null>(() => getCachedMusicStats(defaultLeaderboardScope()));
+
+  const handleScopeChange = (next: LeaderboardScope) => {
+    setScope(next);
+    setData(getCachedMusicStats(next));
+  };
 
   useEffect(() => {
     let alive = true;
@@ -973,11 +1028,11 @@ export function MusicStatsSection() {
       if (!alive || inFlight || document.visibilityState === 'hidden') return;
       inFlight = true;
       lastLoadAt = Date.now();
-      void fetchMusicStats(auth.currentUser ?? undefined, { force })
+      void fetchMusicStats(auth.currentUser ?? undefined, { force, scope })
         .then((res) => {
           if (!alive || !res) return;
           setData((prev) => {
-            if (!hasAnyMusicStats(res) && hasAnyMusicStats(prev)) return prev;
+            if (!hasAnyMusicStats(res)) return res;
             return mergeMusicStats(prev, res);
           });
 
@@ -986,7 +1041,7 @@ export function MusicStatsSection() {
             setData((prev) => {
               if (!prev) return prev;
               const next = updater(prev);
-              saveCachedMusicStats(next);
+              saveCachedMusicStats(next, scope);
               return next;
             });
           };
@@ -1059,7 +1114,7 @@ export function MusicStatsSection() {
       stopPolling();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [auth.uid, auth.currentUser]);
+  }, [auth.uid, auth.currentUser, scope]);
 
   if (!data) {
     return (
@@ -1095,6 +1150,8 @@ export function MusicStatsSection() {
   const isWide = width - 32 >= 720;
   const kLeader = data.khentTotalPlays > 0 && data.khentTotalPlays > data.clairTotalPlays;
   const cLeader = data.clairTotalPlays > 0 && data.clairTotalPlays > data.khentTotalPlays;
+  const isFutureYear = scope !== 'all' && Number(scope) > currentManilaYear();
+  const hasStats = hasAnyMusicStats(data);
 
   return (
     <div
@@ -1109,7 +1166,32 @@ export function MusicStatsSection() {
         boxShadow: boxShadow([{ offset: [0, 8], blur: 20, color: withAlpha(AppColors.inkDeep, 0.5) }]),
       }}
     >
-      {isWide ? (
+      <LeaderboardScopeBar scope={scope} onSelect={handleScopeChange} label="SPOTIFY LEADERBOARD" />
+      <div style={{ height: AppSpacing.lg }} />
+      {!hasStats && isFutureYear ? (
+        <div
+          style={{
+            width: '100%',
+            padding: `${AppSpacing.xl}px ${AppSpacing.lg}px`,
+            background: withAlpha(AppColors.moonlight, 0.06),
+            borderRadius: AppRadius.md,
+            border: `1px solid ${withAlpha(AppColors.blushGold, 0.18)}`,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            textAlign: 'center',
+            gap: 6,
+          }}
+        >
+          <Icon name="leaderboard" size={24} color={AppColors.blushGold} />
+          <span style={{ ...AppTypography.outfitBold, fontSize: 13.5, color: AppColors.petalWhite }}>
+            {`${scope} Leaderboard starts Jan 1`}
+          </span>
+          <span style={{ ...AppTypography.outfitMedium, fontSize: 12, color: Derived.textMuted, maxWidth: 280 }}>
+            Spotify plays from both of you will be counted here automatically.
+          </span>
+        </div>
+      ) : isWide ? (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 20 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <MusicStatsBlock
@@ -1402,12 +1484,13 @@ function extractQuickArtists(stats: MusicStatsData | null): string[] {
 export function ArtistShowdownCard() {
   const auth = useAuth();
   const { width } = useViewport();
+  const [scope, setScope] = useState<LeaderboardScope>(() => defaultLeaderboardScope());
   const [artist, setArtist] = useState(DEFAULT_SHOWDOWN_ARTIST);
   const [artistImage, setArtistImage] = useState<string | null>(() => getCachedArtistImage(DEFAULT_SHOWDOWN_ARTIST));
   const [queryStr, setQueryStr] = useState('');
   const [suggestions, setSuggestions] = useState<ArtistSuggestion[]>([]);
-  const [quickArtists, setQuickArtists] = useState<string[]>(() => extractQuickArtists(getCachedMusicStats()));
-  const initialShowdownRef = useRef(getCachedArtistShowdown(DEFAULT_SHOWDOWN_ARTIST));
+  const [quickArtists, setQuickArtists] = useState<string[]>(() => extractQuickArtists(getCachedMusicStats(defaultLeaderboardScope())));
+  const initialShowdownRef = useRef(getCachedArtistShowdown(DEFAULT_SHOWDOWN_ARTIST, defaultLeaderboardScope()));
   const [isLoading, setIsLoading] = useState(() => !initialShowdownRef.current);
   const [expanded, setExpanded] = useState(false);
   const [khentTotal, setKhentTotal] = useState(() => initialShowdownRef.current?.khentTotal ?? 0);
@@ -1416,11 +1499,11 @@ export function ArtistShowdownCard() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const reqIdRef = useRef(0);
 
-  const loadArtist = async (target: string, force = false) => {
+  const loadArtist = async (target: string, force = false, targetScope: LeaderboardScope = scope) => {
     const trimmed = target.trim();
     if (!trimmed) return;
     const reqId = ++reqIdRef.current;
-    const cachedShowdown = getCachedArtistShowdown(trimmed);
+    const cachedShowdown = getCachedArtistShowdown(trimmed, targetScope);
     const cachedImg = getCachedArtistImage(trimmed);
     setArtist(trimmed);
     setArtistImage(cachedImg);
@@ -1442,7 +1525,7 @@ export function ArtistShowdownCard() {
         if (reqId === reqIdRef.current && img) setArtistImage(img);
       });
     }
-    const res = await fetchArtistShowdown(trimmed, { force });
+    const res = await fetchArtistShowdown(trimmed, { force, scope: targetScope });
     if (reqId !== reqIdRef.current) return;
     setKhentTotal(res.khentTotal);
     setClairTotal(res.clairTotal);
@@ -1455,7 +1538,7 @@ export function ArtistShowdownCard() {
         if (reqId !== reqIdRef.current) return;
         setTracks((prev) => {
           const next = patchTrackList(prev, patches, false, trimmed);
-          saveCachedArtistShowdown(trimmed, { khentTotal: res.khentTotal, clairTotal: res.clairTotal, tracks: next });
+          saveCachedArtistShowdown(trimmed, { khentTotal: res.khentTotal, clairTotal: res.clairTotal, tracks: next }, targetScope);
           return next;
         });
       },
@@ -1464,16 +1547,17 @@ export function ArtistShowdownCard() {
   };
 
   useEffect(() => {
-    void loadArtist(DEFAULT_SHOWDOWN_ARTIST, false);
+    void loadArtist(artist, false, scope);
     let alive = true;
-    void fetchMusicStats(auth.currentUser ?? undefined).then((stats) => {
+    void fetchMusicStats(auth.currentUser ?? undefined, { scope }).then((stats) => {
       if (!alive || !stats) return;
       setQuickArtists(extractQuickArtists(stats));
     });
     return () => {
       alive = false;
     };
-  }, [auth.uid, auth.currentUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.uid, auth.currentUser, scope]);
 
   useEffect(() => {
     const q = queryStr.trim();
@@ -1616,7 +1700,11 @@ export function ArtistShowdownCard() {
         </button>
       </div>
 
-      <div style={{ height: AppSpacing.lg }} />
+      <div style={{ height: AppSpacing.md }} />
+
+      <LeaderboardScopeBar scope={scope} onSelect={(next) => setScope(next)} />
+
+      <div style={{ height: AppSpacing.md }} />
 
       <div
         style={{
@@ -1704,7 +1792,7 @@ export function ArtistShowdownCard() {
                   {s.name}
                 </div>
                 <div style={{ fontSize: 11, color: Derived.textMuted }}>
-                  {s.listeners > 0 ? `${formatNumber(s.listeners)} listeners` : 'Tap to compare'}
+                  {s.listeners > 0 ? `${formatNumber(s.listeners)} followers` : 'Tap to compare'}
                 </div>
               </div>
               <Icon name="north_west" size={15} color={AppColors.blushGold} />

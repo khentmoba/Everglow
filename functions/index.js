@@ -36,6 +36,8 @@ const {
 
 const { proxyAnime, proxyAnimeSegment, proxyMegavidHls } = require('./anime.js');
 const { proxySpotifySearch, spotifyExchange, spotifyRefresh, spotifyCurrentlyPlaying } = require('./spotify.js');
+const { syncSpotifyListeningHistory } = require('./music_leaderboard.js');
+exports.syncSpotifyListeningHistory = syncSpotifyListeningHistory;
 const { verifyPasscode } = require('./passcode.js');
 const { registerAccount, loginAccount, manageAccounts, communityWatchPartyAccess } = require('./accounts.js');
 const { health, sweepStalePresence } = require('./system_functions.js');

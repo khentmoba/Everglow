@@ -716,6 +716,9 @@ service cloud.firestore {
     match /motchi_stats/{docId} { allow read, write: if false; }
     match /motchi_stats/{docId}/{subcol}/{subId} { allow read, write: if false; }
     match /motchi_sessions/{docId} { allow read: if isCouple(); allow write: if false; }
+    match /music_plays/{playId} { allow read: if isCouple(); allow write: if false; }
+    match /music_leaderboards/{docId} { allow read: if isCouple(); allow write: if false; }
+    match /music_leaderboards/{docId}/tracks/{trackId} { allow read: if isCouple(); allow write: if false; }
     match /daily_digest/{docId} { allow read, write: if false; }
 
     // Secure default: deny everything not explicitly allowed above.
