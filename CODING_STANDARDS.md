@@ -11,11 +11,10 @@ Judgement-call rules enforced during code review. Mechanical rules live in `tool
 
 - **Pause background work when hidden.** Continuous `requestAnimationFrame` loops, countdowns, auto-read timers, and polling intervals must pause or return early while `document.hidden` is true, and clean up handles on unmount.
 - **No per-frame React state.** 60fps animations (floating companion, heart pulse, progress scrubbers) write transforms directly to DOM refs rather than calling `setState` every frame.
-- **Bound session-lived caches.** Module-level caches must have a size ceiling (`setBoundedCache` in `react/src/core/utils/boundedCache.ts`); caches holding user-specific or couple-private data must also clear on sign-out (`clearOnLogout`).
+- **Bound non-Map session caches.** Module-level `*Cache` Maps are enforced by CI; apply the same size ceiling and `everglow:logout` cleanup to any array, object, or IndexedDB session cache holding user data.
 
 ## Privacy and HTTP headers
 
-- **Cover every private endpoint.** When adding or updating auth-gated Cloud Functions, verify every private route in the file sets `Cache-Control: private, no-store` and `Vary: Origin, Authorization` (do not miss one handler in a multi-route file).
 - **Never log signed URLs or tokens.** Log only the object path or safe identifier, never full query strings containing `token=`.
 
 ## Separate-world theming
