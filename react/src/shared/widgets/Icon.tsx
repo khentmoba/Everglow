@@ -1,7 +1,5 @@
 // Flutter's `Icon(Icons.x_rounded)` / `Icons.x_outlined`, drawn with the same
-// Material Icons font Flutter bundles.
-import 'material-icons/iconfont/round.css';
-import 'material-icons/iconfont/outlined.css';
+// Material Icons font Flutter bundles (WOFF2 font-faces declared in styles.css).
 
 export type IconStyle = 'round' | 'outlined' | 'filled';
 

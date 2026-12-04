@@ -13,13 +13,28 @@
     <meta name="format-detection" content="telephone=no" />
     <meta name="google" content="notranslate" />
     <link rel="preconnect" href="https://everglow-stream.khentplaysmoba.workers.dev" crossorigin />
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
+    <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/icons/Icon-192.png" />
     <link rel="manifest" href="/manifest.json" />
     <title>Everglow</title>
+    <style>
+      html, body, #root { margin: 0; height: 100%; background: #100A1C; }
+      .eg-boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 40%, rgba(196, 69, 105, 0.16), #100A1C 68%); }
+      .eg-boot svg { width: 52px; height: 52px; animation: eg-boot-pulse 1.6s ease-in-out infinite; }
+      @keyframes eg-boot-pulse { 0%, 100% { opacity: 0.55; transform: scale(0.95); } 50% { opacity: 1; transform: scale(1.04); } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="eg-boot" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="32" cy="32" r="26" stroke="#F4C2C2" stroke-opacity="0.28" stroke-width="2"/>
+          <path d="M32 45.5C32 45.5 18 36.8 18 26.8C18 22.4 21.4 19 25.6 19C28.3 19 30.7 20.4 32 22.6C33.3 20.4 35.7 19 38.4 19C42.6 19 46 22.4 46 26.8C46 36.8 32 45.5 32 45.5Z" fill="#C44569"/>
+        </svg>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
