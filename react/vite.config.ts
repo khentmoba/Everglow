@@ -136,7 +136,7 @@ self.addEventListener("activate", (event) => {
           keys.map((key) => (PRESERVED.has(key) ? undefined : caches.delete(key)))
         )
       ),
-      self.registration.navigationPreload ? self.registration.navigationPreload.enable().catch(() => {}) : Promise.resolve(),
+      self.registration && self.registration.navigationPreload ? self.registration.navigationPreload.enable().catch(() => {}) : Promise.resolve(),
     ]).then(() => self.clients.claim()).catch(() => {})
   );
 });
