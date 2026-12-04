@@ -1,12 +1,19 @@
 // Port of drawOrigamiStar (star_widget.dart), web branch: flat glow and core
 // circles, ten lit facets, five creases and an optional four-point sparkle.
 import { AppColors } from '../../core/theme/colors';
+import { setBoundedCache } from '../../core/utils/boundedCache';
 
 type Rgb = [number, number, number];
 
+// ci:logout-safe-cache — static hex color to RGB lookup table, no user data.
+const rgbCache = new Map<string, Rgb>();
 const rgb = (hex: string): Rgb => {
+  const cached = rgbCache.get(hex);
+  if (cached) return cached;
   const n = parseInt(hex.slice(1, 7), 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  const parsed: Rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  setBoundedCache(rgbCache, hex, parsed, 32);
+  return parsed;
 };
 const css = ([r, g, b]: Rgb, a: number) => `rgba(${r},${g},${b},${Math.min(1, Math.max(0, a))})`;
 const lerp = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -14,6 +21,23 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 
 const WHITE = rgb(AppColors.petalWhite);
 const INK = rgb(AppColors.inkDeep);
+const POINTS = 5;
+const UNIT_TIPS: Array<[number, number]> = Array.from({ length: POINTS }, (_, i) => {
+  const a = -Math.PI / 2 + (i * 2 * Math.PI) / POINTS;
+  return [Math.cos(a), Math.sin(a)];
+});
+const UNIT_VALLEYS: Array<[number, number]> = Array.from({ length: POINTS }, (_, i) => {
+  const a = -Math.PI / 2 + (i * 2 * Math.PI) / POINTS + Math.PI / POINTS;
+  return [Math.cos(a), Math.sin(a)];
+});
+const FACET_FACTORS: Array<[number, number]> = Array.from({ length: POINTS }, (_, i) => {
+  const angle = -Math.PI / 2 + (i * 2 * Math.PI) / POINTS;
+  const light = -0.5 * Math.cos(angle) - 0.7 * Math.sin(angle);
+  return [
+    clamp(0.15 + light * 0.18 - 0.1, -0.2, 0.35),
+    clamp(0.28 + light * 0.2 + 0.12, -0.12, 0.45),
+  ];
+});
 
 /** Draws a star centred on the context's origin. */
 export function drawOrigamiStar(
@@ -44,40 +68,33 @@ export function drawOrigamiStar(
     circle(glow * 0.68, css(c, 0.24 * glowIntensity * o));
   }
 
-  const points = 5;
-  const tips = Array.from({ length: points }, (_, i) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / points;
-    return [Math.cos(a) * outer, Math.sin(a) * outer];
-  });
-  const valleys = Array.from({ length: points }, (_, i) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / points + Math.PI / points;
-    return [Math.cos(a) * inner, Math.sin(a) * inner];
-  });
-  const facet = (factor: number, a: number[], b: number[]) => {
+  const facet = (factor: number, ax: number, ay: number, bx: number, by: number) => {
     const shade = factor >= 0 ? lerp(c, WHITE, factor) : lerp(c, INK, -factor * 0.45);
     ctx.fillStyle = css(shade, o);
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.lineTo(a[0], a[1]);
-    ctx.lineTo(b[0], b[1]);
+    ctx.lineTo(ax, ay);
+    ctx.lineTo(bx, by);
     ctx.closePath();
     ctx.fill();
   };
-  for (let i = 0; i < points; i++) {
-    const angle = -Math.PI / 2 + (i * 2 * Math.PI) / points;
-    const light = -0.5 * Math.cos(angle) - 0.7 * Math.sin(angle);
-    facet(clamp(0.15 + light * 0.18 - 0.1, -0.2, 0.35), tips[i], valleys[i]);
-    facet(clamp(0.28 + light * 0.2 + 0.12, -0.12, 0.45), valleys[(i - 1 + points) % points], tips[i]);
+  for (let i = 0; i < POINTS; i++) {
+    const tip = UNIT_TIPS[i];
+    const valley = UNIT_VALLEYS[i];
+    const prevValley = UNIT_VALLEYS[(i - 1 + POINTS) % POINTS];
+    const [f1, f2] = FACET_FACTORS[i];
+    facet(f1, tip[0] * outer, tip[1] * outer, valley[0] * inner, valley[1] * inner);
+    facet(f2, prevValley[0] * inner, prevValley[1] * inner, tip[0] * outer, tip[1] * outer);
   }
 
   ctx.strokeStyle = css(WHITE, 0.32 * o);
   ctx.lineWidth = 0.65;
-  for (const [x, y] of tips) {
-    ctx.beginPath();
+  ctx.beginPath();
+  for (const [ux, uy] of UNIT_TIPS) {
     ctx.moveTo(0, 0);
-    ctx.lineTo(x, y);
-    ctx.stroke();
+    ctx.lineTo(ux * outer, uy * outer);
   }
+  ctx.stroke();
 
   const core = size * 0.16;
   circle(core, css(c, 0.45 * o));

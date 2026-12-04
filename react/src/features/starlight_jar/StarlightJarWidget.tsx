@@ -6,7 +6,7 @@ import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, M3Scheme, withAlpha } from '../../core/theme/colors';
-import { Curves, reduceAmbientMotion } from '../../core/theme/motion';
+import { Curves, motionReduced } from '../../core/theme/motion';
 import { boxShadow, letterSpacing, lineHeight, mixedLineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { readInstantSnapshot, useInstantSource, writeInstantSnapshot } from '../../core/utils/liveSource';
@@ -196,11 +196,13 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   }, [otdKey]);
 
   // The star field canvas, repainted from refs by the idle loop and the drop/float animations.
+  const jarContainerRef = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const fieldNotes = useRef<StarNote[]>([]);
   const idleT = useRef(0);
   const drop = useRef<{ start: [number, number]; end: [number, number]; v: number } | null>(null);
   const float = useRef<number | null>(null);
+  const [jarInView, setJarInView] = useState(true);
   const draw = useCallback(() => {
     const el = canvas.current;
     const ctx = el?.getContext('2d');
@@ -235,18 +237,35 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   fieldNotes.current = filtered;
   useEffect(draw);
 
-  const idle = !reduceAmbientMotion(viewport.width, viewport.height);
+  useEffect(() => {
+    const el = jarContainerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setJarInView(entry.isIntersecting),
+      { rootMargin: '80px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const compact = Math.min(viewport.width, viewport.height) < 600;
+  const idle = !motionReduced() && jarInView;
   useEffect(() => {
     if (!idle) return;
+    const minFrameMs = compact ? 33 : 0;
     const start = performance.now() - idleT.current * 14000;
+    let lastPaint = 0;
     let raf = 0;
     const tick = (now: number) => {
       if (document.hidden) {
         raf = 0;
         return;
       }
-      idleT.current = ((now - start) / 14000) % 1;
-      draw();
+      if (minFrameMs === 0 || now - lastPaint >= minFrameMs) {
+        lastPaint = now;
+        idleT.current = ((now - start) / 14000) % 1;
+        draw();
+      }
       raf = requestAnimationFrame(tick);
     };
     const onVisibility = () => {
@@ -265,7 +284,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
       cancelAnimationFrame(raf);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [idle, draw]);
+  }, [idle, compact, draw]);
 
   const busy = useRef(false);
   const shaking = useRef(false);
@@ -478,7 +497,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
 
       <div style={{ height: 4 }} />
 
-      <div style={{ height: 390, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div ref={jarContainerRef} style={{ height: 390, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <div style={{ position: 'relative', width: JAR_W, height: 370, flexShrink: 0 }}>
           <button
             type="button"

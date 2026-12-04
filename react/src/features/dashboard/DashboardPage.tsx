@@ -17,7 +17,6 @@ import { EverglowBackground, type RadialGlow } from '../../shared/widgets/Evergl
 import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
 import { Icon } from '../../shared/widgets/Icon';
 import { DailyBloom } from '../daily_bloom/DailyBloom';
-import { guardianController } from '../guardian/guardianController';
 import { guardianService } from '../guardian/guardianService';
 import { moodController } from '../heartbeat/moodService';
 import { XpProgressSection } from '../xp/XpProgressSection';
@@ -126,9 +125,7 @@ export function DashboardPage() {
     const t = window.setTimeout(() => void guardianService.initialize(), 600);
     const user = auth.currentUser;
     if (user) {
-      void moodController.checkTodayStatus(user).then(() => {
-        if (!moodController.hasSubmittedToday.value) guardianController.triggerMoodPrompt();
-      });
+      void moodController.checkTodayStatus(user);
     }
     return () => clearTimeout(t);
   }, [auth.isReady, auth.currentUser]);

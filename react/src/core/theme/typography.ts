@@ -4,7 +4,7 @@
 import type { CSSProperties } from 'react';
 import { AppColors, Derived } from './colors';
 
-const fallback = "'Everglow Emoji', 'Everglow Symbols', 'Noto Sans Symbols 2'";
+const fallback = "'Everglow Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Everglow Symbols', 'Noto Sans Symbols 2'";
 
 export const Fonts = {
   display: `'Cormorant Garamond', ${fallback}, serif`,

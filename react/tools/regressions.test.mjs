@@ -110,6 +110,109 @@ test('Dashboard RandomizerCard toggles AI mode, spins roulette, and renders Cele
   }
 });
 
+test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline modal stays bounded, and Starlight Jar animates on phone', async () => {
+  const { server, baseUrl } = await startDistServer();
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/dashboard?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('text=Quick Access', { timeout: 10_000 });
+    await page.waitForTimeout(300);
+
+    assert.equal(
+      await page.getByText('How is your heart today?').count(),
+      0,
+      'mood check-in must not auto-open on Dashboard mount',
+    );
+
+    await page.goto(`${baseUrl}/sanctuary?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(250);
+    await page.goto(`${baseUrl}/dashboard?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('text=Quick Access', { timeout: 10_000 });
+    await page.waitForTimeout(300);
+
+    assert.equal(
+      await page.getByText('How is your heart today?').count(),
+      0,
+      'mood check-in must not auto-open after returning from Sanctuary',
+    );
+
+    await page.getByRole('button', { name: 'Open mood picker' }).click();
+    await page.getByRole('region', { name: /How is your heart today/ }).waitFor({ state: 'visible', timeout: 5_000 });
+    const moodCount = await page.locator('button[aria-label*="mood,"]').count();
+    assert.equal(moodCount, 5, 'all 5 mood buttons must render');
+
+    const fontCheck = await page.evaluate(() => {
+      const bodyFont = getComputedStyle(document.documentElement).getPropertyValue('--font-body');
+      const sheets = Array.from(document.styleSheets);
+      let hasColrGuard = false;
+      for (const sheet of sheets) {
+        try {
+          for (const rule of Array.from(sheet.cssRules)) {
+            if (rule.cssText.includes('Everglow Emoji') && /color-colrv1/i.test(rule.cssText)) {
+              hasColrGuard = true;
+            }
+          }
+        } catch {
+          // ignore cross-origin sheets
+        }
+      }
+      return { bodyFont, hasColrGuard };
+    });
+    assert.equal(fontCheck.hasColrGuard, true, 'Everglow Emoji @font-face must gate on tech(color-COLRv1)');
+    assert.match(fontCheck.bodyFont, /Apple Color Emoji/, '--font-body must include Apple Color Emoji fallback');
+
+    await page.getByRole('button', { name: 'Dismiss mood picker' }).click();
+
+    const jarButton = page.getByRole('button', { name: 'Glass jar containing gratitude notes' });
+    await jarButton.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+
+    const jarCanvas = jarButton.locator('..').locator('canvas');
+    const jarFrames = await jarCanvas.evaluate(async (canvas) => {
+      if (!canvas) return { changed: false, missing: true };
+      const first = canvas.toDataURL();
+      await new Promise((r) => setTimeout(r, 250));
+      const second = canvas.toDataURL();
+      return { changed: first !== second, missing: false };
+    });
+    assert.equal(jarFrames.missing, false, 'Starlight Jar canvas must be present');
+    assert.equal(jarFrames.changed, true, 'Starlight Jar canvas must animate on phone viewport');
+
+    const timelineTitle = page.getByText('little moments, kept for Clair');
+    await timelineTitle.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(150);
+    const milestoneBtn = page.locator('button').filter({ hasText: /by (Khent|Clair)/i }).first();
+    await milestoneBtn.click();
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor({ state: 'visible', timeout: 5_000 });
+
+    const modalMetrics = await dialog.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        vh: window.innerHeight,
+      };
+    });
+    assert.ok(modalMetrics.top >= 16, `timeline modal top (${modalMetrics.top}) must stay clear of top edge`);
+    assert.ok(modalMetrics.bottom <= modalMetrics.vh - 16, `timeline modal bottom (${modalMetrics.bottom}) must stay inside viewport`);
+
+    await page.getByRole('button', { name: 'Close memory' }).click();
+    assert.equal(await dialog.count(), 0, 'Close memory button must dismiss timeline modal');
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await context.close();
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('Desktop App page uses the bridge Everglow-Desktop injects', async () => {
   const { server, baseUrl } = await startDistServer();
   const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });

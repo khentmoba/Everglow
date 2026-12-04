@@ -1,6 +1,7 @@
 // Port of lib/features/dashboard/presentation/widgets/timeline_view.dart
 // and milestone_photo.dart.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Curves, motionReduced } from '../../core/theme/motion';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
@@ -10,6 +11,7 @@ import { useInstantSource } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
 import { Icon } from '../../shared/widgets/Icon';
+import { useDialogFocus } from '../../shared/utils/focusTrap';
 import {
   MILESTONE_META,
   getCachedMilestoneImageUrl,
@@ -108,6 +110,10 @@ export function TimelineView() {
   const milestones = useInstantSource<Milestone[] | null>('dash:milestones:12', () => milestoneService.milestonesPreview(12), [], null);
   const [selected, setSelected] = useState<Milestone | null>(null);
   const [modalPhotoIdx, setModalPhotoIdx] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const closeModal = useCallback(() => setSelected(null), []);
+  useDialogFocus(selected != null, dialogRef, closeModal, restoreFocusRef);
   const [carouselHovered, setCarouselHovered] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const cardSlotRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -351,6 +357,7 @@ export function TimelineView() {
                       reduceAmbient={reduceAmbient}
                       inView={carouselInView}
                       onTap={() => {
+                        restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
                         setModalPhotoIdx(0);
                         setSelected(m);
                       }}
@@ -414,126 +421,208 @@ export function TimelineView() {
       </div>
       <div style={{ height: 20 }} />
 
-      {selected && (
-        <div
-          onClick={() => setSelected(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: withAlpha(AppColors.inkDeep, 0.72),
-            zIndex: 1100,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
+      {selected &&
+        createPortal(
           <div
-            onClick={(e) => e.stopPropagation()}
+            onClick={() => setSelected(null)}
             style={{
-              width: '100%',
-              maxWidth: 480,
-              borderRadius: 28,
-              overflow: 'hidden',
-              background: linear([AppColors.silk, AppColors.velvet, AppColors.inkDeep]),
-              border: `1px solid ${withAlpha(AppColors.blushGold, 0.35)}`,
-              padding: 24,
+              position: 'fixed',
+              inset: 0,
+              background: withAlpha(AppColors.inkDeep, 0.76),
+              zIndex: 1100,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingTop: 'max(20px, calc(var(--safe-top, env(safe-area-inset-top, 0px)) + 16px))',
+              paddingBottom: 'max(20px, calc(var(--safe-bottom, env(safe-area-inset-bottom, 0px)) + 16px))',
+              paddingLeft: 'max(16px, var(--safe-left, env(safe-area-inset-left, 0px)))',
+              paddingRight: 'max(16px, var(--safe-right, env(safe-area-inset-right, 0px)))',
             }}
           >
-            {selected.imageUrls.length > 0 && (
-              <div style={{ position: 'relative', width: '100%', height: 260, borderRadius: 16, overflow: 'hidden', marginBottom: 16 }}>
-                <div
+            <div
+              ref={dialogRef}
+              role="dialog"
+              aria-modal="true"
+              aria-label={selected.title}
+              tabIndex={-1}
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                width: '100%',
+                maxWidth: 480,
+                maxHeight: '100%',
+                borderRadius: 28,
+                overflow: 'hidden',
+                display: 'flex',
+                flexDirection: 'column',
+                background: linear([AppColors.silk, AppColors.velvet, AppColors.inkDeep]),
+                border: `1px solid ${withAlpha(AppColors.blushGold, 0.35)}`,
+              }}
+            >
+              <div
+                style={{
+                  flexShrink: 0,
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '20px 20px 14px',
+                  borderBottom: `1px solid ${withAlpha(AppColors.moonlight, 0.1)}`,
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div
+                    style={{
+                      ...AppTypography.cormorantBold,
+                      fontSize: 24,
+                      lineHeight: 1.2,
+                      color: AppColors.petalWhite,
+                      overflowWrap: 'anywhere',
+                    }}
+                  >
+                    {selected.title}
+                  </div>
+                  <div style={{ ...AppTypography.outfitMuted, fontSize: 12, marginTop: 4 }}>
+                    {selected.date.toLocaleDateString()} · {selected.author}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="bare-button"
+                  aria-label="Close memory"
+                  onClick={() => setSelected(null)}
                   style={{
+                    flexShrink: 0,
+                    width: 36,
+                    height: 36,
+                    borderRadius: '50%',
+                    background: withAlpha(AppColors.inkDeep, 0.65),
+                    border: `1px solid ${withAlpha(AppColors.moonlight, 0.18)}`,
                     display: 'flex',
-                    width: '100%',
-                    height: '100%',
-                    transform: `translate3d(-${(modalPhotoIdx % selected.imageUrls.length) * 100}%, 0, 0)`,
-                    transition: reduceAmbient ? 'none' : 'transform 520ms cubic-bezier(0.42, 0, 0.58, 1)',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
                 >
-                  {selected.imageUrls.map((url, idx) => (
-                    <div key={`${selected.id}-modal-${idx}`} style={{ flex: '0 0 100%', width: '100%', height: '100%' }}>
-                      <MilestonePhoto path={url} alt={selected.title} />
-                    </div>
-                  ))}
-                </div>
-                {selected.imageUrls.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      className="bare-button"
-                      aria-label="Previous photo"
-                      onClick={() =>
-                        setModalPhotoIdx((i) => (i - 1 + selected.imageUrls.length) % selected.imageUrls.length)
-                      }
-                      style={{
-                        position: 'absolute',
-                        left: 10,
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                        width: 34,
-                        height: 34,
-                        borderRadius: '50%',
-                        background: withAlpha(AppColors.inkDeep, 0.72),
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Icon name="chevron_left" size={18} color={AppColors.petalWhite} />
-                    </button>
-                    <button
-                      type="button"
-                      className="bare-button"
-                      aria-label="Next photo"
-                      onClick={() => setModalPhotoIdx((i) => (i + 1) % selected.imageUrls.length)}
-                      style={{
-                        position: 'absolute',
-                        right: 10,
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                        width: 34,
-                        height: 34,
-                        borderRadius: '50%',
-                        background: withAlpha(AppColors.inkDeep, 0.72),
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <Icon name="chevron_right" size={18} color={AppColors.petalWhite} />
-                    </button>
+                  <Icon name="close" size={18} color={AppColors.petalWhite} />
+                </button>
+              </div>
+
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  overflowY: 'auto',
+                  WebkitOverflowScrolling: 'touch',
+                  overscrollBehavior: 'contain',
+                  padding: '16px 20px 22px',
+                }}
+              >
+                {selected.imageUrls.length > 0 && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      width: '100%',
+                      height: 'min(260px, 34dvh)',
+                      borderRadius: 16,
+                      overflow: 'hidden',
+                      marginBottom: 16,
+                    }}
+                  >
                     <div
                       style={{
-                        position: 'absolute',
-                        bottom: 10,
-                        right: 10,
-                        padding: '3px 9px',
-                        borderRadius: 999,
-                        background: withAlpha(AppColors.inkDeep, 0.75),
-                        ...AppTypography.outfitBold,
-                        fontSize: 10,
-                        color: AppColors.petalWhite,
+                        display: 'flex',
+                        width: '100%',
+                        height: '100%',
+                        transform: `translate3d(-${(modalPhotoIdx % selected.imageUrls.length) * 100}%, 0, 0)`,
+                        transition: reduceAmbient ? 'none' : 'transform 520ms cubic-bezier(0.42, 0, 0.58, 1)',
                       }}
                     >
-                      {(modalPhotoIdx % selected.imageUrls.length) + 1} / {selected.imageUrls.length}
+                      {selected.imageUrls.map((url, idx) => (
+                        <div key={`${selected.id}-modal-${idx}`} style={{ flex: '0 0 100%', width: '100%', height: '100%' }}>
+                          <MilestonePhoto path={url} alt={selected.title} />
+                        </div>
+                      ))}
                     </div>
-                  </>
+                    {selected.imageUrls.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          className="bare-button"
+                          aria-label="Previous photo"
+                          onClick={() =>
+                            setModalPhotoIdx((i) => (i - 1 + selected.imageUrls.length) % selected.imageUrls.length)
+                          }
+                          style={{
+                            position: 'absolute',
+                            left: 10,
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            width: 34,
+                            height: 34,
+                            borderRadius: '50%',
+                            background: withAlpha(AppColors.inkDeep, 0.72),
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Icon name="chevron_left" size={18} color={AppColors.petalWhite} />
+                        </button>
+                        <button
+                          type="button"
+                          className="bare-button"
+                          aria-label="Next photo"
+                          onClick={() => setModalPhotoIdx((i) => (i + 1) % selected.imageUrls.length)}
+                          style={{
+                            position: 'absolute',
+                            right: 10,
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            width: 34,
+                            height: 34,
+                            borderRadius: '50%',
+                            background: withAlpha(AppColors.inkDeep, 0.72),
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          <Icon name="chevron_right" size={18} color={AppColors.petalWhite} />
+                        </button>
+                        <div
+                          style={{
+                            position: 'absolute',
+                            bottom: 10,
+                            right: 10,
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            background: withAlpha(AppColors.inkDeep, 0.75),
+                            ...AppTypography.outfitBold,
+                            fontSize: 10,
+                            color: AppColors.petalWhite,
+                          }}
+                        >
+                          {(modalPhotoIdx % selected.imageUrls.length) + 1} / {selected.imageUrls.length}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 )}
+                <div
+                  style={{
+                    ...AppTypography.bodyMedium,
+                    color: Derived.textHigh,
+                    lineHeight: 1.6,
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  {selected.description}
+                </div>
               </div>
-            )}
-            <div style={{ ...AppTypography.cormorantBold, fontSize: 24, color: AppColors.petalWhite }}>
-              {selected.title}
             </div>
-            <div style={{ ...AppTypography.outfitMuted, fontSize: 12, marginTop: 4 }}>
-              {selected.date.toLocaleDateString()} · {selected.author}
-            </div>
-            <div style={{ ...AppTypography.bodyMedium, marginTop: 12, color: Derived.textHigh }}>
-              {selected.description}
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
