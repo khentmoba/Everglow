@@ -175,6 +175,9 @@ async function captureOne(cdp, port, shot) {
   if (!mounted) {
     throw new Error(`Timed out waiting for ${shot.route}${shot.selector ? ` (selector: ${shot.selector})` : ''} to mount.`);
   }
+  if (shot.selector) {
+    await cdp.eval(`document.querySelector(${JSON.stringify(shot.selector)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+  }
   if (shot.wait > 0) await sleep(shot.wait);
 
   if (!shot.noAgent) {
