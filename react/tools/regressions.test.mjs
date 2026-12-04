@@ -146,6 +146,33 @@ test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline m
     const moodCount = await page.locator('button[aria-label*="mood,"]').count();
     assert.equal(moodCount, 5, 'all 5 mood buttons must render');
 
+    const emojiBoxes = await page.locator('button[aria-label*="mood,"] span').evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { width: r.width, height: r.height, fontFamily: getComputedStyle(el).fontFamily };
+      }),
+    );
+    assert.equal(emojiBoxes.length, 5, 'all 5 mood emoji spans must exist');
+    for (const box of emojiBoxes) {
+      assert.ok(box.width > 10 && box.height > 10, `mood emoji must render with non-zero size, got ${box.width}x${box.height}`);
+      assert.match(box.fontFamily, /^['"]?Apple Color Emoji/, 'mood emoji must prefer native Apple Color Emoji before Everglow Emoji');
+    }
+
+    await page.getByRole('button', { name: 'Open Sanctuary chat' }).click();
+    await page.waitForURL(/\/sanctuary/, { timeout: 5_000 });
+    await page.waitForFunction(() => !document.body.innerText.includes('How is your heart today?'), null, { timeout: 5_000 });
+    await page.goBack();
+    await page.waitForSelector('text=Quick Access', { timeout: 10_000 });
+    await page.waitForTimeout(300);
+    assert.equal(
+      await page.getByText('How is your heart today?').count(),
+      0,
+      'mood check-in must not stay open after SPA navigation away and back',
+    );
+
+    await page.getByRole('button', { name: 'Open mood picker' }).click();
+    await page.getByRole('region', { name: /How is your heart today/ }).waitFor({ state: 'visible', timeout: 5_000 });
+
     const fontCheck = await page.evaluate(() => {
       const bodyFont = getComputedStyle(document.documentElement).getPropertyValue('--font-body');
       const sheets = Array.from(document.styleSheets);

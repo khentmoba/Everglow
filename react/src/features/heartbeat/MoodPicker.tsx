@@ -146,7 +146,16 @@ export function MoodPicker() {
                       : undefined,
                 }}
               >
-                <span style={{ fontSize: 32, lineHeight: 1.2, display: 'block' }}>{m.emoji}</span>
+                <span
+                  style={{
+                    fontFamily: "'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Everglow Emoji', sans-serif",
+                    fontSize: 32,
+                    lineHeight: 1.2,
+                    display: 'block',
+                  }}
+                >
+                  {m.emoji}
+                </span>
               </button>
             </Tooltip>
           ))}
