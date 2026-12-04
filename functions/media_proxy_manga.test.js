@@ -196,3 +196,69 @@ test('proxyMangaDex caches 200 responses in memory with private Cache-Control', 
   assert.equal(res2.headers['X-Cache'], 'HIT');
   assert.equal(fetches, 1);
 });
+
+test('proxyMangaImage uses app User-Agent for uploads.mangadex.org covers', async (t) => {
+  let seenHeaders = null;
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+  t.mock.method(common, 'fetchPublicUrl', async (_url, opts) => {
+    seenHeaders = opts?.headers ?? null;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/jpeg' }),
+      body: new ReadableStream({
+        start(c) { c.enqueue(jpeg); c.close(); },
+      }),
+    };
+  });
+  const res = makeRes();
+  await manga.proxyMangaImage(
+    makeReq('https://uploads.mangadex.org/covers/32d76d19-8a05-4db0-9fc2-e0b0648fe9d0/cover.jpg.256.jpg'),
+    res,
+  );
+  assert.equal(res.code, 200);
+  assert.equal(res.headers['Content-Type'], 'image/jpeg');
+  assert.ok(seenHeaders);
+  assert.match(seenHeaders['User-Agent'], /^Everglow\/1\.0/);
+  assert.doesNotMatch(seenHeaders['User-Agent'], /Mozilla\/5\.0/);
+});
+
+test('proxyMangaDex caches ~350KB catalog responses above the old 256KB limit', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-manga-large',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
+  const largeBody = `{"data":[{"pad":"${'a'.repeat(350 * 1024)}"}]}`;
+  let fetches = 0;
+  t.mock.method(common, 'fetchPublicUrl', async () => {
+    fetches += 1;
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      body: new ReadableStream({
+        start(c) { c.enqueue(Buffer.from(largeBody)); c.close(); },
+      }),
+    };
+  });
+  const req = {
+    method: 'GET',
+    headers: { authorization: 'Bearer test-token' },
+    get: (h) => (h.toLowerCase() === 'authorization' ? 'Bearer test-token' : ''),
+    ip: '8.8.8.8',
+    query: { path: `manga?limit=24&large-test=${Date.now()}` },
+  };
+  const res1 = makeRes();
+  await manga.proxyMangaDex(req, res1);
+  assert.equal(res1.code, 200);
+  assert.equal(res1.headers['X-Cache'], 'MISS');
+
+  const res2 = makeRes();
+  await manga.proxyMangaDex(req, res2);
+  assert.equal(res2.code, 200);
+  assert.equal(res2.headers['X-Cache'], 'HIT');
+  assert.equal(fetches, 1);
+});

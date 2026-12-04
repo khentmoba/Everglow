@@ -79,10 +79,17 @@ import {
   filterHomeCatalogByType,
   formatCompactNumber,
   formatKatanaTime,
+  getCachedBatoCatalog,
+  getCachedComickCatalog,
   getCachedKatanaByType,
+  getCachedKatanaCatalog,
+  getCachedKatanaDetail,
+  getCachedKatanaHome,
+  getCachedMangaDexCatalog,
   importKatanaLibraryJson,
   importKatanaLibraryMalXml,
   isBookmarkCaughtUp,
+  isKatanaHomeCacheFresh,
   isKatanaHistoryPaused,
   loadKatanaAlertPrefs,
   loadKatanaUserPrefs,
@@ -205,6 +212,7 @@ function extractTrackerId(input: string, kind: 'anilist' | 'mal' | 'kitsu'): str
 
 const VALID_TABS = new Set<KatanaNavKey>(['home', 'latest', 'directory', 'newManga', 'genres', 'reading', 'history', 'downloads', 'bookmarks']);
 const VALID_TYPES = new Set<MangaType>(['all', 'manga', 'manhwa', 'manhua']);
+const VALID_SOURCES = new Set<KatanaCatalogSource>(['all', 'mangakatana', 'mangadex', 'comick', 'bato']);
 
 function parseCsv(raw: string | null): string[] {
   if (!raw) return [];
@@ -276,6 +284,8 @@ export function MangaPage() {
   const demographicFilter = searchParams.get('demo') || 'all';
   const languageFilter = searchParams.get('lang') || 'all';
   const authorFilter = searchParams.get('author') || '';
+  const rawSource = searchParams.get('src') as KatanaCatalogSource | null;
+  const catalogSource: KatanaCatalogSource = rawSource && VALID_SOURCES.has(rawSource) ? rawSource : 'mangakatana';
 
   const updateMangaUrl = useCallback(
     (patch: Record<string, string | null | undefined>, opts?: { replace?: boolean; clearAll?: boolean }) => {
@@ -318,9 +328,12 @@ export function MangaPage() {
   const [resumingSlug, setResumingSlug] = useState<string | null>(null);
 
   // Home data
-  const [homeData, setHomeData] = useState<KatanaHomeData | null>(null);
-  const [homeLoading, setHomeLoading] = useState(true);
+  const [homeData, setHomeData] = useState<KatanaHomeData | null>(() => getCachedKatanaHome());
+  const [homeLoading, setHomeLoading] = useState(() => getCachedKatanaHome() === null);
   const [homeRefreshTick, setHomeRefreshTick] = useState(0);
+  const lastHomeRefreshTickRef = useRef(0);
+  const lastCatRefreshTickRef = useRef(0);
+  const lastDetailRetryTickRef = useRef(0);
   const [typeItems, setTypeItems] = useState<KatanaManga[]>([]);
   const [typeHasNext, setTypeHasNext] = useState(false);
   const [typeTotalPages, setTypeTotalPages] = useState<number | undefined>(undefined);
@@ -416,7 +429,12 @@ export function MangaPage() {
   }, [detail?.slug, chapterLangFilter, chapterGroupFilter, preferredScanlationGroup, blockedScanlationGroups, waitForPreferredHours]);
   const [chapterSearch, setChapterSearch] = useState('');
   const [chapterWindow, setChapterWindow] = useState(40);
-  const [catalogSource, setCatalogSource] = useState<KatanaCatalogSource>('mangakatana');
+  const setCatalogSource = useCallback(
+    (nextSource: KatanaCatalogSource) => {
+      updateMangaUrl({ src: nextSource === 'mangakatana' ? null : nextSource, page: '1' }, { replace: true });
+    },
+    [updateMangaUrl],
+  );
   const [libraryToolsOpen, setLibraryToolsOpen] = useState(false);
   const [downloadingChapterIds, setDownloadingChapterIds] = useState<Set<string>>(() => new Set());
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; currentTitle?: string } | null>(null);
@@ -959,8 +977,17 @@ export function MangaPage() {
 
   useEffect(() => {
     let alive = true;
-    setHomeLoading(true);
-    void fetchKatanaHome().then((d) => {
+    const force = homeRefreshTick !== lastHomeRefreshTickRef.current;
+    lastHomeRefreshTickRef.current = homeRefreshTick;
+    const cached = !force ? getCachedKatanaHome() : null;
+    if (cached) {
+      setHomeData(cached);
+      setHomeLoading(false);
+      if (isKatanaHomeCacheFresh()) return;
+    } else {
+      setHomeLoading(true);
+    }
+    void fetchKatanaHome({ force }).then((d) => {
       if (!alive) return;
       setHomeData(d);
       setHomeLoading(false);
@@ -1011,6 +1038,86 @@ export function MangaPage() {
       ['latest', 'directory', 'newManga'].includes(tab) || (tab === 'genres' && genreSlug !== '') || catalogMode === 'search';
     if (!isCatalogTab) return;
     let alive = true;
+    const force = catRefreshTick !== lastCatRefreshTickRef.current;
+    lastCatRefreshTickRef.current = catRefreshTick;
+
+    const sharedFilterOpts = {
+      query: searchQuery,
+      page: catPage,
+      status: statusFilter,
+      demographic: demographicFilter,
+      orderBy,
+      include: includeGenres,
+      exclude: excludeGenres,
+      genreMode,
+      chapters: minChapters,
+      author: authorFilter,
+      language: languageFilter,
+    };
+    const katanaFilterOpts = {
+      mode: catalogMode,
+      key: genreSlug,
+      page: catPage,
+      query: searchQuery,
+      searchBy,
+      include: includeGenres,
+      exclude: excludeGenres,
+      genreMode,
+      chapters: minChapters,
+      orderBy,
+      status: statusFilter,
+      demographic: demographicFilter,
+      author: authorFilter,
+    };
+
+    if (!force) {
+      if (catalogSource === 'bato' && (catalogMode === 'search' || catalogMode === 'directory')) {
+        const hit = getCachedBatoCatalog(sharedFilterOpts);
+        if (hit) {
+          setCatItems(hit.items);
+          setCatHasNext(hit.hasNext);
+          setCatTotalPages(hit.totalPages);
+          setCatTotalResults(hit.totalResults);
+          setCatError(hit.error);
+          setCatLoading(false);
+          return;
+        }
+      } else if (catalogSource === 'comick' && (catalogMode === 'search' || catalogMode === 'directory')) {
+        const hit = getCachedComickCatalog(sharedFilterOpts);
+        if (hit) {
+          setCatItems(hit.items);
+          setCatHasNext(hit.hasNext);
+          setCatTotalPages(hit.totalPages);
+          setCatTotalResults(hit.totalResults);
+          setCatError(hit.error);
+          setCatLoading(false);
+          return;
+        }
+      } else if (catalogSource === 'mangadex' && (catalogMode === 'search' || catalogMode === 'directory')) {
+        const hit = getCachedMangaDexCatalog(sharedFilterOpts);
+        if (hit) {
+          setCatItems(hit.items);
+          setCatHasNext(hit.hasNext);
+          setCatTotalPages(hit.totalPages);
+          setCatTotalResults(hit.totalResults);
+          setCatError(hit.error);
+          setCatLoading(false);
+          return;
+        }
+      } else if (catalogSource !== 'all' || (catalogMode !== 'search' && catalogMode !== 'directory')) {
+        const hit = getCachedKatanaCatalog(katanaFilterOpts);
+        if (hit) {
+          setCatItems(hit.items);
+          setCatHasNext(hit.hasNext);
+          setCatTotalPages(hit.totalPages);
+          setCatTotalResults(hit.totalResults);
+          setCatError(hit.error);
+          setCatLoading(false);
+          return;
+        }
+      }
+    }
+
     setCatLoading(true);
     setCatError(undefined);
     if (catalogSource === 'all' && (catalogMode === 'search' || catalogMode === 'directory')) {
@@ -1101,47 +1208,22 @@ export function MangaPage() {
         }
       };
 
-      const sharedFilterOpts = {
-        query: searchQuery,
-        page: catPage,
-        status: statusFilter,
-        demographic: demographicFilter,
-        orderBy,
-        include: includeGenres,
-        exclude: excludeGenres,
-        genreMode,
-        chapters: minChapters,
-        author: authorFilter,
-        language: languageFilter,
-      };
-
       fetchKatanaCatalog({
-        mode: catalogMode,
-        key: genreSlug,
-        page: catPage,
-        query: searchQuery,
-        searchBy,
-        include: includeGenres,
-        exclude: excludeGenres,
-        genreMode,
-        chapters: minChapters,
-        orderBy,
-        status: statusFilter,
-        demographic: demographicFilter,
-        author: authorFilter,
+        ...katanaFilterOpts,
+        force,
       })
         .then((res) => handleSourceResolved('mangakatana', res))
         .catch(() => handleSourceResolved('mangakatana', null, 'MangaKatana timed out'));
 
-      searchMangaDexCatalog(sharedFilterOpts)
+      searchMangaDexCatalog({ ...sharedFilterOpts, force })
         .then((res) => handleSourceResolved('mangadex', res))
         .catch(() => handleSourceResolved('mangadex', null, 'MangaDex timed out'));
 
-      searchComickCatalog(sharedFilterOpts)
+      searchComickCatalog({ ...sharedFilterOpts, force })
         .then((res) => handleSourceResolved('comick', res))
         .catch(() => handleSourceResolved('comick', null, 'ComicK timed out'));
 
-      searchBatoCatalog(sharedFilterOpts)
+      searchBatoCatalog({ ...sharedFilterOpts, force })
         .then((res) => handleSourceResolved('bato', res))
         .catch(() => handleSourceResolved('bato', null, 'Bato.to timed out'));
 
@@ -1150,19 +1232,7 @@ export function MangaPage() {
       };
     }
     if (catalogSource === 'bato' && (catalogMode === 'search' || catalogMode === 'directory')) {
-      void searchBatoCatalog({
-        query: searchQuery,
-        page: catPage,
-        status: statusFilter,
-        demographic: demographicFilter,
-        orderBy,
-        include: includeGenres,
-        exclude: excludeGenres,
-        genreMode,
-        chapters: minChapters,
-        author: authorFilter,
-        language: languageFilter,
-      }).then((res) => {
+      void searchBatoCatalog({ ...sharedFilterOpts, force }).then((res) => {
         if (!alive) return;
         setCatItems(res.items);
         setCatHasNext(res.hasNext);
@@ -1176,19 +1246,7 @@ export function MangaPage() {
       };
     }
     if (catalogSource === 'comick' && (catalogMode === 'search' || catalogMode === 'directory')) {
-      void searchComickCatalog({
-        query: searchQuery,
-        page: catPage,
-        status: statusFilter,
-        demographic: demographicFilter,
-        orderBy,
-        include: includeGenres,
-        exclude: excludeGenres,
-        genreMode,
-        chapters: minChapters,
-        author: authorFilter,
-        language: languageFilter,
-      }).then((res) => {
+      void searchComickCatalog({ ...sharedFilterOpts, force }).then((res) => {
         if (!alive) return;
         setCatItems(res.items);
         setCatHasNext(res.hasNext);
@@ -1202,19 +1260,7 @@ export function MangaPage() {
       };
     }
     if (catalogSource === 'mangadex' && (catalogMode === 'search' || catalogMode === 'directory')) {
-      void searchMangaDexCatalog({
-        query: searchQuery,
-        page: catPage,
-        status: statusFilter,
-        demographic: demographicFilter,
-        orderBy,
-        include: includeGenres,
-        exclude: excludeGenres,
-        genreMode,
-        chapters: minChapters,
-        author: authorFilter,
-        language: languageFilter,
-      }).then((res) => {
+      void searchMangaDexCatalog({ ...sharedFilterOpts, force }).then((res) => {
         if (!alive) return;
         setCatItems(res.items);
         setCatHasNext(res.hasNext);
@@ -1227,21 +1273,7 @@ export function MangaPage() {
         alive = false;
       };
     }
-    void fetchKatanaCatalog({
-      mode: catalogMode,
-      key: genreSlug,
-      page: catPage,
-      query: searchQuery,
-      searchBy,
-      include: includeGenres,
-      exclude: excludeGenres,
-      genreMode,
-      chapters: minChapters,
-      orderBy,
-      status: statusFilter,
-      demographic: demographicFilter,
-      author: authorFilter,
-    }).then((res) => {
+    void fetchKatanaCatalog({ ...katanaFilterOpts, force }).then((res) => {
       if (!alive) return;
       setCatItems(res.items);
       setCatHasNext(res.hasNext);
@@ -1277,7 +1309,8 @@ export function MangaPage() {
   useEffect(() => {
     if (!detailSlug) return;
     let alive = true;
-    setDetailLoading(true);
+    const force = detailRetryTick !== lastDetailRetryTickRef.current;
+    lastDetailRetryTickRef.current = detailRetryTick;
     setChapterSearch('');
     const savedFilter = loadSeriesChapterFilter(detailSlug);
     setChapterLangFilter(savedFilter?.lang ?? 'all');
@@ -1289,7 +1322,20 @@ export function MangaPage() {
     setSelectMode(false);
     setSelectedChapterIds(new Set());
     setDetailOverflowOpen(false);
-    void fetchKatanaDetail(detailSlug)
+    if (!force) {
+      const cached = getCachedKatanaDetail(detailSlug);
+      if (cached) {
+        setDetail(cached);
+        setDetailLoading(false);
+        const latestId = cached.latestChapter?.id || cached.chapters?.[0]?.id;
+        if (userName && cached.slug && latestId) {
+          markKatanaAlertSeen(userName, cached.slug, latestId);
+        }
+        return;
+      }
+    }
+    setDetailLoading(true);
+    void fetchKatanaDetail(detailSlug, { force })
       .catch(() => null)
       .then((d) => {
         if (!alive) return;
@@ -1568,7 +1614,7 @@ export function MangaPage() {
     if (libraryRefreshing) return;
     setLibraryRefreshing(true);
     try {
-      const fresh = await fetchKatanaHome();
+      const fresh = await fetchKatanaHome({ force: true });
       setHomeData(fresh);
       showSnackBar('Library checked for new chapters');
     } catch {
@@ -4053,10 +4099,8 @@ export function MangaPage() {
                                 type="button"
                                 className="bare-button"
                                 onClick={() => {
-                                  closeDetail();
-                                  setCatalogSource('all');
                                   updateMangaUrl(
-                                    { tab: 'directory', mode: 'search', q: detail.title, page: '1' },
+                                    { tab: 'directory', mode: 'search', q: detail.title, src: 'all', page: '1' },
                                     { clearAll: true },
                                   );
                                 }}

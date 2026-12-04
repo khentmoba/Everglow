@@ -5,7 +5,12 @@ import test from 'node:test';
 register('./ai_chat_ts_loader.mjs', import.meta.url);
 
 const { fetchFallbackChapterPages } = await import('../src/features/manga/mangaFallbackProviders.ts');
-const { katanaCdnFallback, filterHomeCatalogByType } = await import('../src/features/manga/katanaService.ts');
+const {
+  katanaCdnFallback,
+  filterHomeCatalogByType,
+  searchMangaDexCatalog,
+  getCachedMangaDexCatalog,
+} = await import('../src/features/manga/katanaService.ts');
 
 test('katanaCdnFallback unwraps proxied MangaKatana cover URLs, rotates shards, and falls back from webp to jpg', () => {
   const proxied =
@@ -115,4 +120,126 @@ test('Scanlation fallback deduplicates repeated page image URLs', async (t) => {
   assert.equal(res.source, 'Scanlation');
   assert.equal(res.pages.length, 3);
   assert.equal(new Set(res.pages).size, 3);
+});
+
+test('katanaCdnFallback strips .256.jpg and .512.jpg thumbnails on uploads.mangadex.org covers', () => {
+  const proxied256 =
+    'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaImage?url=' +
+    encodeURIComponent('https://uploads.mangadex.org/covers/32d76d19-8a05-4db0-9fc2-e0b0648fe9d0/cover.jpg.256.jpg');
+  assert.equal(
+    katanaCdnFallback(proxied256, 1),
+    'https://uploads.mangadex.org/covers/32d76d19-8a05-4db0-9fc2-e0b0648fe9d0/cover.jpg',
+  );
+  const proxied512 =
+    'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaImage?url=' +
+    encodeURIComponent('https://uploads.mangadex.org/covers/32d76d19-8a05-4db0-9fc2-e0b0648fe9d0/cover.png.512.jpg');
+  assert.equal(
+    katanaCdnFallback(proxied512, 1),
+    'https://uploads.mangadex.org/covers/32d76d19-8a05-4db0-9fc2-e0b0648fe9d0/cover.png',
+  );
+});
+
+test('fetchFallbackChapterPages uses direct MangaDex UUID without title search for md- slugs', async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('feed')) {
+      return { ok: true, json: async () => ({ data: [{ id: 'ch-uuid-1' }] }) };
+    }
+    if (u.includes('at-home')) {
+      return {
+        ok: true,
+        json: async () => ({
+          baseUrl: 'https://uploads.mangadex.org',
+          chapter: { hash: 'h1', data: ['1.jpg', '2.jpg'] },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  });
+  const res = await fetchFallbackChapterPages('md-32d76d19-8a05-4db0-9fc2-e0b0648fe9d0', 'c12');
+  assert.equal(res.source, 'MangaDex');
+  assert.equal(res.pages.length, 2);
+  assert.ok(!urls.some((u) => u.includes('title%3D')), 'must not run title search when md- UUID is known');
+});
+
+test('searchMangaDexCatalog caches browse results and serves synchronous cache hits with .256.jpg covers', async (t) => {
+  let fetches = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetches += 1;
+    return {
+      ok: true,
+      json: async () => ({
+        total: 1,
+        data: [
+          {
+            id: '32d76d19-8a05-4db0-9fc2-e0b0648fe9d0',
+            attributes: { title: { en: 'Solo Leveling' }, status: 'completed', tags: [] },
+            relationships: [{ type: 'cover_art', attributes: { fileName: 'cover.jpg' } }],
+          },
+        ],
+      }),
+    };
+  });
+  const opts = { query: 'solo-cache-probe', page: 1, orderBy: 'popular' };
+  assert.equal(getCachedMangaDexCatalog(opts), null);
+  const first = await searchMangaDexCatalog(opts);
+  assert.equal(fetches, 1);
+  assert.equal(first.items.length, 1);
+  assert.ok(first.items[0].coverUrl.includes('.256.jpg'), `expected .256.jpg thumbnail, got ${first.items[0].coverUrl}`);
+
+  const syncHit = getCachedMangaDexCatalog(opts);
+  assert.ok(syncHit);
+  assert.equal(syncHit.items[0].slug, 'md-32d76d19-8a05-4db0-9fc2-e0b0648fe9d0');
+
+  const second = await searchMangaDexCatalog(opts);
+  assert.equal(fetches, 1, 'second call should hit in-memory cache');
+  assert.equal(second.items[0].title, 'Solo Leveling');
+});
+
+test('fetchFallbackChapterPages resolves ComicK ck- chapter HID directly without chap= lookup', async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('proxyComick') && u.includes(encodeURIComponent('/chapter/abcXYZ'))) {
+      return {
+        ok: true,
+        json: async () => ({
+          chapter: { md_images: [{ b2key: 'ck1.jpg' }] },
+        }),
+      };
+    }
+    return { ok: false, status: 404 };
+  });
+  const res = await fetchFallbackChapterPages('ck-series-hid', 'ck-abcXYZ');
+  assert.equal(res.source, 'ComicK');
+  assert.equal(res.pages.length, 1);
+  assert.ok(!urls.some((u) => u.includes('search') || u.includes('chapters')), 'must fetch /chapter/<hid> directly');
+});
+
+test('fetchFallbackChapterPages resolves Bato bt- series ID directly without title search', async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    urls.push(u);
+    if (u.includes('proxyFetchHtml') && u.includes(encodeURIComponent('https://bato.to/series/98765'))) {
+      return {
+        ok: true,
+        text: async () => '<a href="/chapter/55555">Chapter 7</a>',
+      };
+    }
+    if (u.includes('proxyFetchHtml') && u.includes(encodeURIComponent('https://bato.to/chapter/55555'))) {
+      return {
+        ok: true,
+        text: async () => 'const imgHttps = ["https://img.bato.to/p1.webp", "https://img.bato.to/p2.webp"];',
+      };
+    }
+    return { ok: false, status: 404 };
+  });
+  const res = await fetchFallbackChapterPages('bt-98765', 'c7');
+  assert.equal(res.source, 'Bato');
+  assert.equal(res.pages.length, 2);
+  assert.ok(!urls.some((u) => u.includes('bato.to%2Fsearch')), 'must not search Bato by numeric ID');
 });
