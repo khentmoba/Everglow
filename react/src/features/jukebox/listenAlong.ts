@@ -5,7 +5,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { resolvedSpotifyUrl } from './jukeboxPure';
-import { FUNCTIONS_BASE_URL, fetchLastfmJson, functionEndpointUrl, getIdToken, pickLastfmImageUrl, type MusicStatus } from './jukeboxService';
+import { FUNCTIONS_BASE_URL, functionEndpointUrl, getIdToken, type MusicStatus } from './jukeboxService';
 
 export { resolvedSpotifyUrl };
 export const hasSpotifyTrack = (s: MusicStatus) => !!s.spotifyTrackId;
@@ -92,19 +92,6 @@ function matchesTrack(candidateTrack: unknown, candidateArtist: unknown, track: 
 type TrackMeta = { artworkUrl: string | null; albumName: string | null };
 const nonEmpty = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-async function lastfmMeta(artist: string, track: string): Promise<TrackMeta | null> {
-  const data = await fetchLastfmJson({ method: 'track.getinfo', artist, track });
-  const node = data?.track as Record<string, unknown> | undefined;
-  if (!node || typeof node !== 'object') return null;
-  const a = node.artist;
-  const name = a && typeof a === 'object' ? (a as Record<string, unknown>).name : a;
-  if (!matchesTrack(node.name, name, track, artist)) return null;
-  const album = node.album as Record<string, unknown> | undefined;
-  if (!album || typeof album !== 'object') return null;
-  const meta = { artworkUrl: pickLastfmImageUrl(album.image), albumName: nonEmpty(album.title) };
-  return meta.artworkUrl != null || meta.albumName != null ? meta : null;
-}
-
 async function searchItunes(term: string): Promise<Record<string, unknown>[]> {
   const query = new URLSearchParams({ term, entity: 'song', media: 'music', limit: '10' }).toString();
   const url = `${FUNCTIONS_BASE_URL}/proxyCatalog?${new URLSearchParams({ base: 'itunes', path: `search?${query}` })}`;
@@ -157,19 +144,12 @@ async function spotifyMeta(artist: string, track: string): Promise<TrackMeta | n
   }
 }
 
-/** MusicSyncService.fetchTrackMetadata(...).albumName: Last.fm, then iTunes, then Spotify. */
 export async function fetchTrackAlbum(artist: string, track: string): Promise<string | null> {
-  const lf = await lastfmMeta(artist, track);
-  if (lf?.artworkUrl != null && lf.albumName) return lf.albumName;
   const it = await itunesMeta(artist, track);
-  if (it != null) {
-    const album = lf?.albumName || it.albumName;
-    if ((lf?.artworkUrl ?? it.artworkUrl) != null && album) return album;
-  }
+  if (it?.artworkUrl != null && it.albumName) return it.albumName;
   const sp = await spotifyMeta(artist, track);
-  if (sp != null) return lf?.albumName || it?.albumName || sp.albumName;
-  if (it != null) return lf?.albumName || it.albumName;
-  return lf?.albumName ?? null;
+  if (sp != null) return it?.albumName || sp.albumName;
+  return it?.albumName ?? null;
 }
 
 // ---- SpotifyPlayerService (web) ----

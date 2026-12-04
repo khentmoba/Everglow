@@ -1,15 +1,16 @@
 'use strict';
 
 const { applyCors, getAdmin, getVerifiedUsername, requireAuth, enforceRateLimit, cappedHttps } = require('./common.js');
+const { recordSpotifyPlays } = require('./music_leaderboard.js');
 
 const COUPLE_USERS = new Set(['khentsgdz', 'clairjassen']);
 async function requireCoupleUser(decoded, res) {
   const username = await getVerifiedUsername(decoded);
   if (!COUPLE_USERS.has(username)) {
     res.status(403).json({ error: 'Spotify is only available to couple accounts' });
-    return false;
+    return null;
   }
-  return true;
+  return username;
 }
 
 
@@ -108,12 +109,20 @@ const proxySpotifySearch = cappedHttps(20, async (req, res) => {
         if (it && norm(it.name) === targetNorm) { best = it; break; }
       }
       const img = best.images && best.images[0] ? best.images[0].url : null;
+      const artists = items.slice(0, 6).map((it) => ({
+        artistId: it.id || null,
+        name: it.name || '',
+        imageUrl: it.images && it.images[0] ? it.images[0].url : null,
+        followers: (it.followers && it.followers.total) || 0,
+        spotifyUrl: (it.external_urls && it.external_urls.spotify) || (it.id ? 'https://open.spotify.com/artist/' + it.id : ''),
+      })).filter((a) => a.name);
       res.json({
         artistId: best.id || null,
         artistName: best.name || name,
         imageUrl: img,
         followers: (best.followers && best.followers.total) || 0,
         spotifyUrl: (best.external_urls && best.external_urls.spotify) || ('https://open.spotify.com/artist/' + best.id),
+        artists,
         query: name,
       });
       return;
@@ -161,7 +170,8 @@ const spotifyExchange = cappedHttps(10, async (req, res) => {
   if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
   const decoded = await requireAuth(req, res);
   if (!decoded) return;
-  if (!(await requireCoupleUser(decoded, res))) return;
+  const username = await requireCoupleUser(decoded, res);
+  if (!username) return;
   if (enforceRateLimit(req, res, { endpoint: 'spotifyExchange', limit: 30, windowMs: 60000, uid: decoded.uid })) return;
   const { code, redirectUri, codeVerifier } = req.body || {};
   if (!code || !redirectUri) { res.status(400).json({ error: 'code and redirectUri required' }); return; }
@@ -201,6 +211,7 @@ const spotifyExchange = cappedHttps(10, async (req, res) => {
       else await pr.body?.cancel?.().catch(() => {});
     } catch (_) {}
     const doc = {
+      username,
       access_token: data.access_token,
       refresh_token: refreshToken,
       expires_at: Date.now() + (expiresInSec * 1000),
@@ -327,7 +338,8 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
   if (req.method !== 'GET') { res.status(405).json({ error: 'GET only' }); return; }
   const decoded = await requireAuth(req, res);
   if (!decoded) return;
-  if (!(await requireCoupleUser(decoded, res))) return;
+  const username = await requireCoupleUser(decoded, res);
+  if (!username) return;
   if (enforceRateLimit(req, res, { endpoint: 'spotifyCurrentlyPlaying', limit: 120, windowMs: 60000, uid: decoded.uid })) return;
   const includeRecent = req.query.includeRecent === '1' || req.query.includeRecent === 'true';
   try {
@@ -379,7 +391,16 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
     let recentTracks = [];
     if (recentResp && recentResp.ok) {
       const recentData = await recentResp.json().catch(() => null);
-      recentTracks = _mapSpotifyRecentItems(recentData && recentData.items);
+      const rawRecentItems = recentData && Array.isArray(recentData.items) ? recentData.items : [];
+      recentTracks = _mapSpotifyRecentItems(rawRecentItems);
+      if (rawRecentItems.length > 0) {
+        await recordSpotifyPlays(getAdmin().firestore(), username, rawRecentItems).catch((err) => {
+          console.warn('[spotifyCurrentlyPlaying] recordSpotifyPlays failed:', err.message);
+        });
+      }
+      if (snap.data().username !== username && typeof ref.set === 'function') {
+        await Promise.resolve(ref.set({ username }, { merge: true })).catch(() => {});
+      }
     } else if (recentResp) {
       await recentResp.body?.cancel?.().catch(() => {});
     }

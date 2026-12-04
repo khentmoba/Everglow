@@ -174,6 +174,18 @@ test('motchi_sessions is couple read-only, client write denied', () => {
   assert.match(blk, /allow write: if false;/);
 });
 
+test('music_plays and music_leaderboards are couple read-only, client write denied', () => {
+  for (const matcher of [
+    'match /music_plays/{playId}',
+    'match /music_leaderboards/{docId}',
+    'match /music_leaderboards/{docId}/tracks/{trackId}',
+  ]) {
+    const blk = blockFor(rules, matcher);
+    assert.match(blk, /allow read: if isCouple\(\);/);
+    assert.match(blk, /allow write: if false;/);
+  }
+});
+
 test('personal book and manga library collections are owner-scoped for cinema profiles', () => {
   for (const name of ['read_list', 'book_favorites', 'book_download_history']) {
     assert.match(
