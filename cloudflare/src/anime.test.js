@@ -38,6 +38,7 @@ import {
   filterTsPmtAudio,
   sealTarget,
   sealedUrl,
+  unwrapFmovProxyUrl,
   selectAnimeSubtitleTracks,
   selectCinemaSubtitleTracks,
   validateAnimeParams,
@@ -72,6 +73,12 @@ async function upstreamOf(proxyUrl, key = KEY) {
 const RELAY = 'https://fmov.my/api/proxy';
 const CDN = 'https://srv323.truawk.cyou/aes/0/abc/film.mp4/';
 const relayOf = (inner) => `${RELAY}?url=${encodeURIComponent(inner)}`;
+const DIRECT_REFERER = 'https://vidrock.net/';
+const DIRECT_ORIGIN = 'https://vidrock.net';
+const directOf = (inner) =>
+  `/api/proxy?url=${encodeURIComponent(inner)}` +
+  `&referer=${encodeURIComponent(DIRECT_REFERER)}` +
+  `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`;
 
 test('validateAnimeParams accepts the sources the app actually offers', () => {
   for (const source of ['megavid', 'megaplay', 'everglow']) {
@@ -332,6 +339,35 @@ test('assertPlayableHead rejects images and HTML posing as segments', () => {
   assert.doesNotThrow(() => assertPlayableHead(new Uint8Array([0x47]), 'https://x.example/tiles/0.png', 'segment'));
   assert.throws(() => assertPlayableHead(new Uint8Array([0x89, 0x50]), 'https://x.example/tiles/0.png', 'segment'));
   assert.throws(() => assertPlayableHead(new Uint8Array([0xff]), 'https://x.example/seg.jpg', 'segment'));
+});
+
+test('assertPlayableHead rejects image, JSON, and PDF objects even without a telling extension', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+  const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  const json = new Uint8Array([0x7b, 0x22, 0x65]);
+  const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+  for (const [name, bytes] of [
+    ['png', png],
+    ['jpeg', jpeg],
+    ['gif', gif],
+    ['webp', webp],
+    ['json', json],
+    ['pdf', pdf],
+  ]) {
+    assert.throws(
+      () => assertPlayableHead(bytes, `https://x.example/object-${name}`, 'segment'),
+      /not video data/,
+      `${name} must be rejected even without an image extension`,
+    );
+  }
+  assert.doesNotThrow(() =>
+    assertPlayableHead(new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70]), 'https://x.example/seg.jpg', 'segment'),
+  );
+  assert.doesNotThrow(() =>
+    assertPlayableHead(new Uint8Array([0x47]), 'https://x.example/object-without-extension', 'segment'),
+  );
 });
 
 test('selectCinemaSubtitleTracks ranks English first, prefers vtt over srt, keeps srt fallback, skips ass', () => {
@@ -596,6 +632,236 @@ test('a picker pick resolves only that row, and reports which row is playing', a
       resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, { server: 'cine-99' }),
       /unknown server/,
     );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('fmov proxy unwrap accepts only https targets with https source headers', () => {
+  assert.deepEqual(unwrapFmovProxyUrl(directOf(`${CDN}index.m3u8`)), {
+    url: `${CDN}index.m3u8`,
+    referer: DIRECT_REFERER,
+    origin: DIRECT_ORIGIN,
+  });
+  assert.equal(
+    unwrapFmovProxyUrl(
+      `${RELAY}?url=${encodeURIComponent('http://cdn.example/a.m3u8')}` +
+        `&referer=${encodeURIComponent(DIRECT_REFERER)}` +
+        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
+    ),
+    null,
+  );
+  assert.equal(
+    unwrapFmovProxyUrl(
+      `${RELAY}?url=${encodeURIComponent(`${CDN}index.m3u8`)}` +
+        `&referer=${encodeURIComponent('http://vidrock.net/')}` +
+        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
+    ),
+    null,
+  );
+  assert.equal(
+    unwrapFmovProxyUrl(
+      `${RELAY}?url=${encodeURIComponent(`${CDN}index.m3u8`)}` +
+        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
+    ),
+    null,
+  );
+  assert.equal(
+    unwrapFmovProxyUrl(
+      `https://evil.example/api/proxy?url=${encodeURIComponent(`${CDN}index.m3u8`)}` +
+        `&referer=${encodeURIComponent(DIRECT_REFERER)}` +
+        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
+    ),
+    null,
+  );
+});
+
+test('a relay 502 falls back to the direct CDN and seals its source headers', async () => {
+  const realFetch = globalThis.fetch;
+  const master = `${CDN}index.m3u8`;
+  const seen = [];
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      seen.push({ url: u, headers: init?.headers });
+      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=core')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            sources: [{ url: directOf(master), type: 'hls' }],
+          }),
+        };
+      }
+      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
+      if (u.startsWith(RELAY)) return { ok: false, status: 502 };
+      if (u === master) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => '#EXTM3U\n#EXTINF:200,\nseg1.ts\n',
+        };
+      }
+      if (u === `${CDN}seg1.ts`) {
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer,
+        };
+      }
+      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
+      return { ok: false, status: 404 };
+    };
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
+      server: 'cine-3',
+    });
+    assert.equal(out.server, 'cine-3');
+    const src = new URL(out.src);
+    assert.equal(await upstreamOf(src), master);
+    const sealed = await openSeal(KEY, src.searchParams.get('t'));
+    assert.deepEqual(sealed.h, { referer: DIRECT_REFERER, origin: DIRECT_ORIGIN });
+    const directMaster = seen.find((call) => call.url === master);
+    assert.equal(directMaster.headers.Referer, DIRECT_REFERER);
+    assert.equal(directMaster.headers.Origin, DIRECT_ORIGIN);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('handleProxyHls sends the direct winner sealed Referer and Origin', async () => {
+  const realFetch = globalThis.fetch;
+  const master = `${CDN}index.m3u8`;
+  let seen;
+  try {
+    globalThis.fetch = async (url, init) => {
+      seen = { url: String(url), headers: init.headers };
+      return new Response('#EXTM3U\n#EXTINF:200,\nseg1.ts\n', {
+        status: 200,
+        headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+      });
+    };
+    const signed = await cinemaProxyUrl(
+      `${HOST}/proxyMegavidHls`,
+      master,
+      'fmov',
+      KEY,
+      '',
+      { headers: { Referer: DIRECT_REFERER, Origin: DIRECT_ORIGIN } },
+    );
+    const res = await handleProxyHls(new Request(signed), { CDN_STAMP_KEY: KEY });
+    assert.equal(res.status, 200);
+    assert.equal(seen.url, master);
+    assert.equal(seen.headers.Referer, DIRECT_REFERER);
+    assert.equal(seen.headers.Origin, DIRECT_ORIGIN);
+    const child = new URL((await res.text()).split('\n').find((l) => l.startsWith(HOST)));
+    const childSeal = await openSeal(KEY, child.searchParams.get('t'));
+    assert.deepEqual(childSeal.h, { referer: DIRECT_REFERER, origin: DIRECT_ORIGIN });
+    assert.equal(await upstreamOf(child), `${CDN}seg1.ts`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a dead picked row falls back to another server lane', async () => {
+  const realFetch = globalThis.fetch;
+  const apiCalls = [];
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=')) {
+        const source = new URL(u).searchParams.get('source');
+        apiCalls.push(source);
+        if (source === 'apex') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              sources: [{ url: relayOf(`${CDN}live.m3u8`), type: 'hls' }],
+            }),
+          };
+        }
+        if (source === 'core') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              sources: [{ url: relayOf(`${CDN}dead.m3u8`), type: 'hls' }],
+            }),
+          };
+        }
+        return { ok: false, status: 404 };
+      }
+      if (u.includes('dead.m3u8')) return { ok: false, status: 502 };
+      if (u.includes('live.m3u8')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
+        };
+      }
+      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer,
+      };
+    };
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
+      server: 'cine-3',
+    });
+    assert.equal(out.server, 'cine-1', 'the row that actually won is reported');
+    assert.ok(apiCalls.includes('core'), 'the picked row was tried');
+    assert.ok(apiCalls.includes('apex'), 'the remaining rows were tried');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('fmov retries a quick 404 once and then resolves', async () => {
+  const realFetch = globalThis.fetch;
+  let apiCalls = 0;
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=apex')) {
+        apiCalls += 1;
+        if (apiCalls === 1) return { ok: false, status: 404 };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            sources: [{ url: relayOf(`${CDN}index.m3u8`), type: 'hls' }],
+          }),
+        };
+      }
+      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
+      if (u.includes('index.m3u8')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
+        };
+      }
+      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer,
+      };
+    };
+    const started = Date.now();
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
+      server: 'cine-1',
+    });
+    assert.equal(out.server, 'cine-1');
+    assert.equal(apiCalls, 2);
+    assert.ok(Date.now() - started >= 1100, 'the retry waits before trying again');
   } finally {
     globalThis.fetch = realFetch;
   }
