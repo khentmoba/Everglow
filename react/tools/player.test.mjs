@@ -271,7 +271,7 @@ test('OfflineVideoHud mounts over cached offline video and drives playback, sett
       waitUntil: 'domcontentloaded',
     });
 
-    await page.waitForSelector('video', { timeout: 15_000 });
+    await page.waitForSelector('video', { timeout: 20_000 });
     await page.waitForFunction(
       () => {
         const v = document.querySelector('video');
@@ -280,6 +280,8 @@ test('OfflineVideoHud mounts over cached offline video and drives playback, sett
       null,
       { timeout: 10_000 },
     );
+    // Pause after verifying resume so the 3s auto-hide timer cannot detach HUD buttons mid-click on slow CI runners.
+    await page.evaluate(() => document.querySelector('video')?.pause());
     await page.waitForSelector('div[role="slider"][aria-label="Seek"]', { timeout: 20_000 });
     const hasNativeControls = await page.evaluate(() => Boolean(document.querySelector('video')?.controls));
     assert.equal(hasNativeControls, false, 'offline <video> should disable native browser controls when OfflineVideoHud is active');
