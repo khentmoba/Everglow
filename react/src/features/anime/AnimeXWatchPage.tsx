@@ -1395,59 +1395,32 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
           </>
         )}
         <div style={{ height: 10 }} />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button
             type="button"
-            className="bare-button"
+            className="bare-button anx-step-btn"
             aria-label="Previous episode"
             disabled={st.selectedEpisode <= 1}
             onClick={() => stepEpisode(-1)}
             style={{
+              ...episodeStepButtonStyle({ enabled: st.selectedEpisode > 1 }),
               flexShrink: 0,
               width: 44,
               height: 44,
-              boxSizing: 'border-box',
-              borderRadius: T.radiusPill,
-              background: white(0.05),
-              border: `1px solid ${T.border}`,
               display: 'grid',
               placeItems: 'center',
-              opacity: st.selectedEpisode <= 1 ? 0.4 : 1,
             }}
           >
-            <Icon name="skip_previous" size={18} color={T.textPrimary} />
+            <Icon name="skip_previous" size={18} color={st.selectedEpisode > 1 ? T.textPrimary : T.textMuted} />
           </button>
-          <button
-            type="button"
-            className="bare-button"
-            disabled={isLastEpisode && !hasNextSeason}
-            onClick={() => (hasNextSeason ? openSeason(ns!) : stepEpisode(1))}
-            style={{
-              flex: 1,
-              minWidth: 0,
-              minHeight: 44,
-              padding: '0 14px',
-              boxSizing: 'border-box',
-              borderRadius: T.radiusPill,
-              background: contentError || showUpNext ? white(0.06) : T.accent,
-              border: contentError || showUpNext ? `1px solid ${T.borderStrong}` : 'none',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            <Icon name="skip_next" size={18} color={contentError || showUpNext ? T.textPrimary : '#FFFFFF'} />
-            <span
-              style={dmSansStyle({
-                size: 13,
-                color: contentError || showUpNext ? T.textPrimary : '#FFFFFF',
-                weight: 700,
-              })}
-            >
-              {hasNextSeason ? 'Next season' : 'Next episode'}
-            </span>
-          </button>
+          <EpisodeStepButton
+            label={hasNextSeason ? 'Next season' : 'Next episode'}
+            icon="skip_next"
+            primary={!showUpNext && !contentError}
+            enabled={!isLastEpisode || hasNextSeason}
+            onTap={hasNextSeason ? () => openSeason(ns!) : () => stepEpisode(1)}
+            fill
+          />
           <button
             type="button"
             className="bare-button"
@@ -1498,13 +1471,13 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
         </>
       )}
       <div style={{ height: isCompactPage ? 8 : 10 }} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <EpisodeStepButton label="Prev episode" enabled={st.selectedEpisode > 1} onTap={() => stepEpisode(-1)} />
         <EpisodeStepButton
           label={hasNextSeason ? 'Next season' : 'Next episode'}
           icon="skip_next"
           // While the end card offers "Watch now", this page-level twin steps
-          // back so the same action is not two identical pink buttons.
+          // back so the same action is not two identical primary buttons.
           primary={!showUpNext && !contentError}
           enabled={!isLastEpisode || hasNextSeason}
           onTap={hasNextSeason ? () => openSeason(ns!) : () => stepEpisode(1)}
@@ -1957,12 +1930,25 @@ function InfoItem({ label, value }: { label: string; value: string }) {
   );
 }
 
+function episodeStepButtonStyle({ primary, enabled }: { primary?: boolean; enabled: boolean }): CSSProperties {
+  const isPop = Boolean(primary && enabled);
+  return {
+    boxSizing: 'border-box',
+    borderRadius: T.radiusSm,
+    background: isPop ? '#FFFFFF' : enabled ? T.surface : 'transparent',
+    border: isPop ? 'none' : `1px solid ${enabled ? T.borderStrong : T.border}`,
+    cursor: enabled ? 'pointer' : 'default',
+    '--anx-step-shadow': isPop ? T.accent : white(0.16),
+  } as CSSProperties;
+}
+
 function EpisodeStepButton({
   label,
   enabled,
   onTap,
   icon,
   primary,
+  fill,
 }: {
   label: string;
   enabled: boolean;
@@ -1970,35 +1956,35 @@ function EpisodeStepButton({
   icon?: string;
   /** The next episode is the action of this page; it stays filled at every width. */
   primary?: boolean;
+  fill?: boolean;
 }) {
+  const isPop = Boolean(primary && enabled);
+  const fg = isPop ? T.bg : enabled ? T.textPrimary : T.textMuted;
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button anx-step-btn"
       disabled={!enabled}
       onClick={enabled ? onTap : undefined}
       style={{
+        ...episodeStepButtonStyle({ primary, enabled }),
+        ...(fill ? { flex: 1, minWidth: 0, justifyContent: 'center' } : {}),
         minHeight: 44,
-        padding: primary ? '0 18px' : '8px 14px',
-        boxSizing: 'border-box',
-        background: primary ? (enabled ? T.accent : withAlpha(T.accent, 0.35)) : enabled ? white(0.06) : 'transparent',
-        borderRadius: primary ? T.radiusPill : T.radiusMd,
-        border: primary ? 'none' : `1px solid ${enabled ? T.borderStrong : T.border}`,
-        display: 'flex',
+        padding: fill ? '0 14px' : primary ? '0 18px' : '8px 14px',
+        display: 'inline-flex',
         alignItems: 'center',
-        cursor: enabled ? 'pointer' : 'default',
       }}
     >
       {icon && (
         <>
-          <Icon name={icon} size={15} color={enabled ? T.accentWarm : T.textMuted} />
+          <Icon name={icon} size={fill ? 18 : 15} color={fg} />
           <div style={{ width: 6 }} />
         </>
       )}
       <span
         style={dmSansStyle({
-          size: 12,
-          color: primary ? '#FFFFFF' : enabled ? (icon ? T.accentWarm : T.textPrimary) : T.textMuted,
+          size: fill ? 13 : 12,
+          color: fg,
           weight: 700,
         })}
       >
