@@ -3,7 +3,7 @@
 // `setState` bump, the same shape as the Flutter State class.
 import { useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useAuth } from '../../core/services/auth';
-import { auth as firebaseAuth } from '../../core/services/firebase';
+import { auth as firebaseAuth } from '../../core/services/firebaseApp';
 import { OfflineIds, offlineMedia } from '../../core/services/offlineMedia';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';

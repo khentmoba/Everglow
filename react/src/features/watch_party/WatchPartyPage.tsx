@@ -13,7 +13,7 @@ import { Icon } from '../../shared/widgets/Icon';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { TmdbImages } from '../cinema/cinemaTypes';
-import { MediaSectionMenuButton } from '../cinema/NetflixUi';
+import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import {
   checkCommunityRoomMembership,
   communityRoomChatStream,

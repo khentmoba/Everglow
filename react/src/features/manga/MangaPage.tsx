@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { displayNameFor, useAuth } from '../../core/services/auth';
@@ -26,7 +26,14 @@ import {
   saveFilterPresets,
   type SavedFilterPreset,
 } from './MangaCatalogFilterPanel';
-import { MangaReadingHistoryView } from './MangaReadingHistoryView';
+import type { MangaReaderParams } from './MangaReaderPage';
+
+const MangaReaderView = lazy(() =>
+  import('./MangaReaderPage').then((m) => ({ default: m.MangaReaderView })),
+);
+const MangaReadingHistoryView = lazy(() =>
+  import('./MangaReadingHistoryView').then((m) => ({ default: m.MangaReadingHistoryView })),
+);
 import {
   computeTruthfulReadingStats,
   detectSeriesMissingChapters,
@@ -35,7 +42,6 @@ import {
   rankAndMergeMultiSourceCatalog,
   resolveOfficialPublisherLinks,
 } from './mangaSearchAndTrust';
-import { MangaReaderView, type MangaReaderParams } from './MangaReaderPage';
 import { loadPageBookmarks, loadSeriesChapterFilter, saveSeriesChapterFilter } from './readerSettings';
 import { inferSeriesReadingFormat } from './readerSpread';
 import {
@@ -7194,33 +7200,35 @@ export function MangaPage() {
                 />
               </div>
             ) : tab === 'reading' || tab === 'history' ? (
-              <MangaReadingHistoryView
-                tab={tab}
-                historySubView={historySubView}
-                setHistorySubView={setHistorySubView}
-                savedBookmarks={savedBookmarks}
-                historyEntries={historyEntries}
-                setHistoryEntries={setHistoryEntries}
-                groupedHistory={groupedHistory}
-                currentlyReading={currentlyReading}
-                historyPaused={historyPaused}
-                setHistoryPaused={setHistoryPaused}
-                userName={userName}
-                isCoupleUser={isCoupleUser}
-                partnerUsername={partnerUsername ?? ''}
-                partnerDisplayLabel={partnerDisplayLabel}
-                showPartnerReading={showPartnerReading}
-                setShowPartnerReading={setShowPartnerReading}
-                tablet={tablet}
-                compactCard={compactCard}
-                downloadedCounts={downloadedCounts}
-                resumingSlug={resumingSlug}
-                onNav={handleNav}
-                onOpenDetail={openDetail}
-                onOpenChapter={openChapter}
-                onResumeBookmark={resumeBookmark}
-                onRemoveFromReading={removeFromReading}
-              />
+              <Suspense fallback={null}>
+                <MangaReadingHistoryView
+                  tab={tab}
+                  historySubView={historySubView}
+                  setHistorySubView={setHistorySubView}
+                  savedBookmarks={savedBookmarks}
+                  historyEntries={historyEntries}
+                  setHistoryEntries={setHistoryEntries}
+                  groupedHistory={groupedHistory}
+                  currentlyReading={currentlyReading}
+                  historyPaused={historyPaused}
+                  setHistoryPaused={setHistoryPaused}
+                  userName={userName}
+                  isCoupleUser={isCoupleUser}
+                  partnerUsername={partnerUsername ?? ''}
+                  partnerDisplayLabel={partnerDisplayLabel}
+                  showPartnerReading={showPartnerReading}
+                  setShowPartnerReading={setShowPartnerReading}
+                  tablet={tablet}
+                  compactCard={compactCard}
+                  downloadedCounts={downloadedCounts}
+                  resumingSlug={resumingSlug}
+                  onNav={handleNav}
+                  onOpenDetail={openDetail}
+                  onOpenChapter={openChapter}
+                  onResumeBookmark={resumeBookmark}
+                  onRemoveFromReading={removeFromReading}
+                />
+              </Suspense>
             ) : tab === 'downloads' ? (
               <KatanaDownloadsView
                 items={offline.mangaItems}
@@ -8115,7 +8123,11 @@ export function MangaPage() {
         />
       )}
 
-      {readerParams && <MangaReaderView params={readerParams} onClose={closeReader} />}
+      {readerParams && (
+        <Suspense fallback={null}>
+          <MangaReaderView params={readerParams} onClose={closeReader} />
+        </Suspense>
+      )}
     </div>
   );
 }

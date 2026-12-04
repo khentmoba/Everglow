@@ -1,12 +1,11 @@
 // Port of lib/features/chat/presentation/screens/sanctuary_chat_screen.dart,
 // widgets/chat_bubble.dart and widgets/pulsing_heart_loader.dart.
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useController } from '../../core/anim/controller';
 import { useAuth } from '../../core/services/auth';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { AppColors, Derived, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { AppSpacing } from '../../core/theme/layout';
@@ -103,9 +102,9 @@ export function SanctuaryPage() {
     const uid = auth.uid;
     if (uid == null && !auth.isOfflineMode) return fail('not_authenticated');
     if (!AgentMode.isActive.value && !auth.isOfflineMode && uid != null) {
-      setDoc(doc(db, 'users', uid), { username: auth.currentUser, updatedAt: serverTimestamp() }, { merge: true }).catch((e) =>
-        Logger.e('Sanctuary: failed to ensure user doc', e),
-      );
+      void loadFirestore()
+        .then(({ db, fs }) => fs.setDoc(fs.doc(db, 'users', uid), { username: auth.currentUser, updatedAt: fs.serverTimestamp() }, { merge: true }))
+        .catch((e) => Logger.e('Sanctuary: failed to ensure user doc', e));
     }
     void auth.refreshPartnerLink();
     setAuthChecked(true);

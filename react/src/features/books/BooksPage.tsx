@@ -19,7 +19,7 @@ import {
   ShelfSectionHeader,
   StaggeredEntrance,
 } from '../../shared/widgets/shelf/Shelf';
-import { MediaSectionMenuButton } from '../cinema/NetflixUi';
+import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import { BookCover, BookCoverCard } from './BookCover';
 import {
   BOOK_CATEGORIES,
@@ -49,6 +49,31 @@ import { listProgress, progressToBookItem, type ReaderProgress } from './readerP
 export { BookCoverCard } from './BookCover';
 
 const cBlack = BookColors.black;
+
+const BOOKS_HOME_CACHE_KEY = 'books_home_cache_v1';
+const BOOKS_HOME_FRESH_MS = 15 * 60 * 1000;
+
+function readBooksHomeCache(): { savedAt: number; popular: BookSearchResult[]; recent: BookSearchResult[] } | null {
+  try {
+    const raw = Prefs.getString(BOOKS_HOME_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; popular?: BookSearchResult[]; recent?: BookSearchResult[] };
+    if (typeof parsed.savedAt !== 'number' || !Array.isArray(parsed.popular) || !Array.isArray(parsed.recent)) return null;
+    if (parsed.popular.length === 0 && parsed.recent.length === 0) return null;
+    return { savedAt: parsed.savedAt, popular: parsed.popular, recent: parsed.recent };
+  } catch {
+    return null;
+  }
+}
+
+function writeBooksHomeCache(popular: BookSearchResult[], recent: BookSearchResult[]): void {
+  try {
+    if (popular.length === 0 && recent.length === 0) return;
+    Prefs.set(BOOKS_HOME_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), popular, recent }));
+  } catch {
+    // Ignore storage quota failures.
+  }
+}
 
 /** What Clair was looking at before she opened a book — remembered across routes. */
 const booksView = { tab: 0 as 0 | 1 | 2, segment: 0 as 0 | 1 | 2 | 3, scroll: 0 };
@@ -96,12 +121,10 @@ function ShimmerHome() {
     <div className="skeleton-pulse" style={{ height: h, width: w ?? '100%', borderRadius: r, background: AppColors.shimmerBase }} />
   );
   return (
-    <div style={{ overflow: 'hidden', height: '100%' }}>
-      <div style={{ padding: '14px 20px 20px' }}>{block(40, 8, 160)}</div>
-      <div style={{ padding: '0 12px' }}>{block(210, 24)}</div>
-      <div style={{ padding: '32px 20px 0' }}>{block(280, 16)}</div>
-      <div style={{ padding: '32px 20px 14px' }}>{block(36, 8, 200)}</div>
-      <div style={{ display: 'flex', gap: 12, padding: '0 20px' }}>
+    <div style={{ overflow: 'hidden' }}>
+      <div style={{ padding: '22px 20px 0' }}>{block(big ? 286 : 196, 22)}</div>
+      <div style={{ padding: '26px 20px 14px' }}>{block(36, 8, 200)}</div>
+      <div style={{ display: 'flex', gap: 14, padding: '0 20px 4px' }}>
         {Array.from({ length: 6 }, (_, i) => (
           <div key={i} style={{ flexShrink: 0 }}>{block(big ? 310 : 262, 12, big ? 150 : 124)}</div>
         ))}
@@ -266,10 +289,11 @@ export function BooksPage() {
     return Array.isArray(saved) ? (saved as string[]).slice(0, 6) : [];
   });
 
-  const [popular, setPopular] = useState<BookSearchResult[]>([]);
-  const [recent, setRecent] = useState<BookSearchResult[]>([]);
+  const [initialBooksCache] = useState(() => readBooksHomeCache());
+  const [popular, setPopular] = useState<BookSearchResult[]>(() => initialBooksCache?.popular ?? []);
+  const [recent, setRecent] = useState<BookSearchResult[]>(() => initialBooksCache?.recent ?? []);
   const [because, setBecause] = useState<BookSearchResult[]>([]);
-  const [loadingHome, setLoadingHome] = useState(true);
+  const [loadingHome, setLoadingHome] = useState(() => initialBooksCache == null);
   const [homeError, setHomeError] = useState(false);
   const [popError, setPopError] = useState(false);
   const [recError, setRecError] = useState(false);
@@ -329,8 +353,13 @@ export function BooksPage() {
   const readThisYear = readHistoryList.filter((b) => b.addedAt.getFullYear() === new Date().getFullYear()).length;
 
   useEffect(() => {
+    const cached = readBooksHomeCache();
+    if (homeRetryKey === 0 && cached && Date.now() - cached.savedAt < BOOKS_HOME_FRESH_MS) {
+      setLoadingHome(false);
+      return;
+    }
     let alive = true;
-    setLoadingHome(true);
+    if (!cached) setLoadingHome(true);
     setPopError(false);
     setRecError(false);
     let popFailed = false;
@@ -349,9 +378,12 @@ export function BooksPage() {
     ])
       .then(([pop, rec]) => {
         if (!alive) return;
-        setPopular(pop);
-        setRecent(rec);
-        setHomeError(popFailed && recFailed);
+        const nextPop = pop.length > 0 ? pop : (cached?.popular ?? []);
+        const nextRec = rec.length > 0 ? rec : (cached?.recent ?? []);
+        setPopular(nextPop);
+        setRecent(nextRec);
+        if (pop.length > 0 || rec.length > 0) writeBooksHomeCache(nextPop, nextRec);
+        setHomeError(popFailed && recFailed && !cached);
       })
       .finally(() => alive && setLoadingHome(false));
     return () => {

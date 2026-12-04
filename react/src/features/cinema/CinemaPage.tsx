@@ -1,5 +1,5 @@
 // Port of lib/features/cinema/presentation/screens/cinema_screen.dart and tabs/*.dart.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
@@ -12,14 +12,18 @@ import { TvMediaNavHeader } from '../../shared/widgets/shelf/TvMediaNavHeader';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { Logger } from '../../core/system/logger';
 import { CinemaHomeCache } from './cinemaHomeCache';
-import { CinemaSearchTab } from './CinemaSearchTab';
-import { CinemaBrowseTab } from './CinemaBrowseTab';
-import { CinemaDownloadsTab } from './CinemaDownloadsTab';
-import { CinemaLibraryTab } from './CinemaLibraryTab';
-import { CinemaWatchTogetherTab } from '../watch_party/CinemaWatchTogetherTab';
-import { CinemaEpisodeDrawer } from './CinemaEpisodeDrawer';
-import { showCinemaPlaybackSheet } from './CinemaPlaybackSheet';
 import { CinemaHomeSkeleton } from './CinemaHomeSkeleton';
+
+const CinemaSearchTab = lazy(() => import('./CinemaSearchTab').then((m) => ({ default: m.CinemaSearchTab })));
+const CinemaBrowseTab = lazy(() => import('./CinemaBrowseTab').then((m) => ({ default: m.CinemaBrowseTab })));
+const CinemaDownloadsTab = lazy(() => import('./CinemaDownloadsTab').then((m) => ({ default: m.CinemaDownloadsTab })));
+const CinemaLibraryTab = lazy(() => import('./CinemaLibraryTab').then((m) => ({ default: m.CinemaLibraryTab })));
+const CinemaWatchTogetherTab = lazy(() =>
+  import('../watch_party/CinemaWatchTogetherTab').then((m) => ({ default: m.CinemaWatchTogetherTab })),
+);
+const CinemaEpisodeDrawer = lazy(() =>
+  import('./CinemaEpisodeDrawer').then((m) => ({ default: m.CinemaEpisodeDrawer })),
+);
 import { NetflixColors, catalogKeyOf, resumeSecondsOf, type MediaItem } from './cinemaTypes';
 import { DISCOVERY_SHELVES } from './cinemaShelves';
 import { useCinemaHeroTitles, useCinemaRailPlan } from './useCinemaRailPlan';
@@ -245,6 +249,7 @@ export function CinemaPage() {
   const handleContinueTap = (item: MediaItem) => launchPlayer(item);
 
   const handleContinueOptions = async (item: MediaItem) => {
+    const { showCinemaPlaybackSheet } = await import('./CinemaPlaybackSheet');
     const action = await showCinemaPlaybackSheet(item);
     if (!action) return;
     if (action === 'resume') launchPlayer(item);
@@ -463,41 +468,43 @@ export function CinemaPage() {
             onExploreBrowse={() => handleNavSelect(2)}
           />
         )}
-        {currentTab === 1 && (
-          <CinemaSearchTab
-            width={width}
-            height={height}
-            trendingGlobal={trendingGlobal}
-            onMediaTap={setDrawerItem}
-            onBrowse={() => handleNavSelect(2)}
-          />
-        )}
-        {currentTab === 2 && (
-          <CinemaBrowseTab
-            key={`browse-${selectedBrowseId ?? 'none'}-${browseSeed}`}
-            width={width}
-            initialOptionId={selectedBrowseId}
-            onMediaTap={setDrawerItem}
-          />
-        )}
-        {currentTab === 3 && (
-          <CinemaLibraryTab
-            width={width}
-            watchlist={watchlist}
-            onMediaTap={setDrawerItem}
-            onSwitchTab={handleNavSelect}
-          />
-        )}
-        {currentTab === 4 && (
-          <CinemaWatchTogetherTab
-            isDesktop={isDesktop}
-            width={width}
-            watchlist={watchlist}
-            onMediaTap={setDrawerItem}
-            onSwitchTab={handleNavSelect}
-          />
-        )}
-        {currentTab === 5 && <CinemaDownloadsTab width={width} onBrowseCinema={() => handleNavSelect(0)} />}
+        <Suspense fallback={null}>
+          {currentTab === 1 && (
+            <CinemaSearchTab
+              width={width}
+              height={height}
+              trendingGlobal={trendingGlobal}
+              onMediaTap={setDrawerItem}
+              onBrowse={() => handleNavSelect(2)}
+            />
+          )}
+          {currentTab === 2 && (
+            <CinemaBrowseTab
+              key={`browse-${selectedBrowseId ?? 'none'}-${browseSeed}`}
+              width={width}
+              initialOptionId={selectedBrowseId}
+              onMediaTap={setDrawerItem}
+            />
+          )}
+          {currentTab === 3 && (
+            <CinemaLibraryTab
+              width={width}
+              watchlist={watchlist}
+              onMediaTap={setDrawerItem}
+              onSwitchTab={handleNavSelect}
+            />
+          )}
+          {currentTab === 4 && (
+            <CinemaWatchTogetherTab
+              isDesktop={isDesktop}
+              width={width}
+              watchlist={watchlist}
+              onMediaTap={setDrawerItem}
+              onSwitchTab={handleNavSelect}
+            />
+          )}
+          {currentTab === 5 && <CinemaDownloadsTab width={width} onBrowseCinema={() => handleNavSelect(0)} />}
+        </Suspense>
         <div style={{ height: 100 }} />
       </div>
 
@@ -511,16 +518,18 @@ export function CinemaPage() {
       )}
 
       {drawerItem && (
-        <CinemaEpisodeDrawer
-          key={`${drawerItem.mediaType}:${drawerItem.tmdbId}:${drawerSeq}`}
-          item={withSavedProgress(drawerItem)}
-          topTenItems={topTenToday}
-          onClose={() => setDrawerItem(null)}
-          onShowItem={(it) => {
-            setDrawerSeq((n) => n + 1);
-            setDrawerItem(it);
-          }}
-        />
+        <Suspense fallback={null}>
+          <CinemaEpisodeDrawer
+            key={`${drawerItem.mediaType}:${drawerItem.tmdbId}:${drawerSeq}`}
+            item={withSavedProgress(drawerItem)}
+            topTenItems={topTenToday}
+            onClose={() => setDrawerItem(null)}
+            onShowItem={(it) => {
+              setDrawerSeq((n) => n + 1);
+              setDrawerItem(it);
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );
