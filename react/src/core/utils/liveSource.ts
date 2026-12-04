@@ -6,15 +6,21 @@ import { useEffect, useState } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
 
-const SNAPSHOT_PREFIX = 'everglow:snap:v1:';
+const SNAPSHOT_PREFIX = 'everglow:snap:v2:';
+const LEGACY_SNAPSHOT_PREFIX = 'everglow:snap:v1:';
 const SNAPSHOT_MAX_CHARS = 120_000;
 const memorySnapshots = new Map<string, unknown>();
 
 function serializeSnapshot(value: unknown): string | null {
   try {
-    const raw = JSON.stringify(value, (_k, v: unknown) =>
-      v instanceof Date ? { __egDate: v.getTime() } : v,
-    );
+    const raw = JSON.stringify(value, function (this: Record<string, unknown>, k: string, v: unknown) {
+      const original = this ? this[k] : v;
+      if (original instanceof Date) {
+        const ms = original.getTime();
+        return Number.isFinite(ms) ? { __egDate: ms } : null;
+      }
+      return v;
+    });
     if (!raw || raw.length > SNAPSHOT_MAX_CHARS) return null;
     return raw;
   } catch {
@@ -25,7 +31,7 @@ function serializeSnapshot(value: unknown): string | null {
 function parseSnapshot<T>(raw: string): T | undefined {
   try {
     return JSON.parse(raw, (_k, v: unknown) => {
-      if (v && typeof v === 'object' && '__egDate' in v) {
+      if (v && typeof v === 'object' && !Array.isArray(v) && '__egDate' in v && Object.keys(v).length === 1) {
         const ms = (v as { __egDate: unknown }).__egDate;
         if (typeof ms === 'number' && Number.isFinite(ms)) return new Date(ms);
       }
@@ -36,13 +42,12 @@ function parseSnapshot<T>(raw: string): T | undefined {
   }
 }
 
-export function clearInstantSnapshots(): void {
-  memorySnapshots.clear();
+function removeSnapshotsWithPrefix(prefix: string): void {
   try {
     const keys: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith(SNAPSHOT_PREFIX)) keys.push(k);
+      if (k && k.startsWith(prefix)) keys.push(k);
     }
     for (const k of keys) localStorage.removeItem(k);
   } catch {
@@ -50,7 +55,14 @@ export function clearInstantSnapshots(): void {
   }
 }
 
+export function clearInstantSnapshots(): void {
+  memorySnapshots.clear();
+  removeSnapshotsWithPrefix(SNAPSHOT_PREFIX);
+  removeSnapshotsWithPrefix(LEGACY_SNAPSHOT_PREFIX);
+}
+
 if (typeof window !== 'undefined') {
+  removeSnapshotsWithPrefix(LEGACY_SNAPSHOT_PREFIX);
   window.addEventListener('everglow:logout', clearInstantSnapshots);
 }
 

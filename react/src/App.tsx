@@ -6,8 +6,10 @@ import { LazyPages } from './core/router/routeChunks';
 import { agentJumpLocation, cinemaOnlyRedirect, sanitizeInternalPath, startupLandingRedirect } from './core/router/routeHelpers';
 import { RouteMemory } from './core/router/routeMemory';
 import { authService, useAuth } from './core/services/auth';
+import { Logger } from './core/system/logger';
 import { useValue } from './core/system/store';
 import { AppColors } from './core/theme/colors';
+import { clearInstantSnapshots } from './core/utils/liveSource';
 import { AppUpdatePrompt } from './shared/widgets/AppUpdatePrompt';
 import { ConnectivityBanner } from './shared/widgets/ConnectivityBanner';
 import { DialogHost } from './shared/widgets/Dialogs';
@@ -21,6 +23,11 @@ class RouteErrorBoundary extends Component<
 
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+
+  componentDidCatch(error: Error) {
+    Logger.e('[RouteErrorBoundary] route render failed', error);
+    clearInstantSnapshots();
   }
 
   componentDidUpdate(prevProps: { resetKey: string }) {
