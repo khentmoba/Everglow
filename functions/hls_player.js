@@ -1087,7 +1087,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'fetch(s.url,fo).then(function(r){if(ft&&typeof clearTimeout==="function")clearTimeout(ft);if(!r||r.ok===false)throw new Error("bad status");return r.json();}).then(function(d){' +
     'if(seq!==pickSeq)return;' +
     'if(!d||!d.src)throw new Error("no src");' +
-    'currentServer=s.id;' +
+    'currentServer=typeof d.current==="string"&&d.current?d.current:s.id;' +
     'activeSrc=d.src;if(typeof resetPreview==="function")resetPreview();' +
     'var at=Number.isFinite(v.currentTime)?v.currentTime:0;' +
     'pendingSeek=at>0?at:null;hasMetadata=false;' +

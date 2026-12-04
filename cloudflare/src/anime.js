@@ -1203,12 +1203,20 @@ function isMp4Box(chunk) {
   return tag === 'ftyp' || tag === 'styp' || tag === 'moof' || tag === 'moov' || tag === 'sidx';
 }
 
-function assertPlayableHead(chunk, url, label) {
+function assertPlayableHead(chunk, url, label, opts = {}) {
   const path = String(url).split('?')[0].toLowerCase();
   const prefix = streamHostPrefix(url);
   const bytes = chunk || new Uint8Array();
+  if (opts.encrypted) return;
   const isTs = bytes[0] === 0x47;
   const isMp4 = isMp4Box(bytes);
+  let textAt = 0;
+  while (textAt < bytes.length) {
+    const b = bytes[textAt];
+    if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) break;
+    textAt++;
+  }
+  const firstText = bytes[textAt];
   const isImage =
     startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47]) ||
     startsWithBytes(bytes, [0xff, 0xd8, 0xff]) ||
@@ -1217,7 +1225,11 @@ function assertPlayableHead(chunk, url, label) {
     (startsWithBytes(bytes, [0x52, 0x49, 0x46, 0x46]) &&
       bytes.length >= 12 &&
       String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) === 'WEBP');
-  const isText = bytes[0] === 0x3c || bytes[0] === 0x7b || startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46]);
+  const isText =
+    firstText === 0x3c ||
+    firstText === 0x7b ||
+    firstText === 0x5b ||
+    (firstText === 0x25 && startsWithBytes(bytes.subarray(textAt), [0x25, 0x50, 0x44, 0x46]));
   if (isImage || isText) {
     throw new Error(`${prefix} ${label} is not video data`);
   }
@@ -1298,7 +1310,7 @@ async function verifyStream(masterUrl, headers = megavidHeaders(), signal, opts 
     if (!segment) throw new Error(`${prefix}: playlist has no segments`);
     checks.push(
       fetchSegmentHead(segment, segmentMs, 'segment', headers, signal).then((head) => {
-        assertPlayableHead(head, segment, 'segment');
+        assertPlayableHead(head, segment, 'segment', { encrypted: Boolean(keyMatch) });
         if (!audioTracks.length) audioTracks = parseTsAudioTracks(head);
         return true;
       }),

@@ -171,6 +171,34 @@ function playerScriptContext(calls, { search = '', native = false, hls = true } 
     'next-lbl': element(),
     'next-tok': element(),
     'next-fill': element(),
+    'btn-sv': {
+      textContent: '',
+      attrs: {},
+      listeners: {},
+      setAttribute(k, val) {
+        this.attrs[k] = val;
+      },
+      removeAttribute(k) {
+        delete this.attrs[k];
+      },
+      addEventListener(event, handler) {
+        (this.listeners[event] ||= []).push(handler);
+      },
+    },
+    'sv-menu': {
+      hidden: true,
+      children: [],
+      appendChild(child) {
+        this.children.push(child);
+      },
+      set innerHTML(_) {
+        this.children = [];
+      },
+      get innerHTML() {
+        return '';
+      },
+      scrollIntoView() {},
+    },
   };
   function Hls() {}
   Hls.isSupported = () => true;
@@ -215,6 +243,12 @@ function playerScriptContext(calls, { search = '', native = false, hls = true } 
         },
       },
       getElementById: (id) => els[id] || null,
+      createElement: () => ({
+        className: '',
+        textContent: '',
+        type: '',
+        setAttribute() {},
+      }),
     },
   };
   context.elements = els;
@@ -239,6 +273,44 @@ test('hlsPlayerHtml inline script actually runs and starts the stream', () => {
   assert.ok(!html.includes('id="tapw"'), 'pre-play splash overlay removed');
   assert.ok(!html.includes('Ready to Watch'), 'Ready to Watch copy removed');
   assert.ok(!html.includes('Tap to play'), 'Tap to play copy removed');
+});
+
+test('a server pick reports the row that actually played', async () => {
+  const calls = { loadSource: [], attachMedia: [], handlers: {} };
+  const context = playerScriptContext(calls);
+  const html = hlsPlayerHtml({
+    src: 'https://x/y.m3u8',
+    title: 'Movie',
+    kind: 'cinema',
+    servers: [
+      { id: 'cine-3', label: 'Encore', url: 'https://api.example/3' },
+      { id: 'cine-1', label: 'Reel', url: 'https://api.example/1' },
+    ],
+    current: 'cine-3',
+  });
+  const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+  const created = [];
+  context.document.createElement = () => {
+    const el = { className: '', textContent: '', type: '', setAttribute() {} };
+    created.push(el);
+    return el;
+  };
+  context.fetch = async () => ({
+    ok: true,
+    json: async () => ({ src: 'https://x/z.m3u8', current: 'cine-1', tracks: [] }),
+  });
+  vm.createContext(context);
+  new vm.Script(code, { filename: 'player.js' }).runInContext(context);
+  context.elements['btn-sv'].listeners.click[0]();
+  const encore = created.find((el) => el.textContent === 'Encore');
+  assert.ok(encore, 'the server menu lists the tapped row');
+  encore.onclick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(
+    context.elements['btn-sv'].attrs['data-sv'],
+    'Reel',
+    'the Worker-reported row wins over the tapped id',
+  );
 });
 
 test('autoplay rejection reveals paused player HUD instead of a tap splash', async () => {

@@ -347,6 +347,8 @@ test('assertPlayableHead rejects image, JSON, and PDF objects even without a tel
   const gif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
   const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
   const json = new Uint8Array([0x7b, 0x22, 0x65]);
+  const jsonArray = new Uint8Array([0x5b, 0x22]);
+  const paddedJson = new Uint8Array([0x20, 0x0a, 0x7b, 0x22]);
   const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
   for (const [name, bytes] of [
     ['png', png],
@@ -354,6 +356,8 @@ test('assertPlayableHead rejects image, JSON, and PDF objects even without a tel
     ['gif', gif],
     ['webp', webp],
     ['json', json],
+    ['json-array', jsonArray],
+    ['padded-json', paddedJson],
     ['pdf', pdf],
   ]) {
     assert.throws(
@@ -367,6 +371,13 @@ test('assertPlayableHead rejects image, JSON, and PDF objects even without a tel
   );
   assert.doesNotThrow(() =>
     assertPlayableHead(new Uint8Array([0x47]), 'https://x.example/object-without-extension', 'segment'),
+  );
+  assert.doesNotThrow(
+    () =>
+      assertPlayableHead(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), 'https://x.example/enc.ts', 'segment', {
+        encrypted: true,
+      }),
+    'AES-128 segment heads are ciphertext, not decoys',
   );
 });
 
@@ -588,7 +599,7 @@ test('the Worker answers format=json errors as JSON', async () => {
   assert.ok(body.error);
 });
 
-test('a picker pick resolves only that row, and reports which row is playing', async () => {
+test('a picker pick resolves the picked row first, and reports which row is playing', async () => {
   const realFetch = globalThis.fetch;
   const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
   const seen = [];
@@ -632,6 +643,68 @@ test('a picker pick resolves only that row, and reports which row is playing', a
       resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, { server: 'cine-99' }),
       /unknown server/,
     );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a slow picked row hedges to the other rows after 2.5s', async () => {
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      seen.push(u);
+      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=core')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}slow.m3u8`)}`, type: 'hls' }],
+          }),
+        };
+      }
+      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=apex')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}live.m3u8`)}`, type: 'hls' }],
+          }),
+        };
+      }
+      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
+      if (u.includes('slow.m3u8')) {
+        return new Promise((_, reject) => {
+          const signal = init?.signal;
+          const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          if (signal?.aborted) return fail();
+          signal?.addEventListener('abort', fail, { once: true });
+        });
+      }
+      if (u.includes('live.m3u8')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
+        };
+      }
+      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
+      return segOk;
+    };
+    const started = Date.now();
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
+      server: 'cine-3',
+    });
+    const elapsed = Date.now() - started;
+    assert.equal(out.server, 'cine-1', 'the row that actually played is reported');
+    assert.ok(elapsed >= 2400, `the hedge waited for the picked row (${elapsed}ms)`);
+    assert.ok(seen.some((u) => u.includes('slow.m3u8')), 'the picked row was tried first');
+    assert.ok(seen.some((u) => u.includes('live.m3u8')), 'the other rows were tried after the hedge');
   } finally {
     globalThis.fetch = realFetch;
   }
