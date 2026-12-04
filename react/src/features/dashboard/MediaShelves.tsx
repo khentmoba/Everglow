@@ -1,5 +1,5 @@
 // The Dashboard's media shelves: Watching Now, Cinema Vault, Anime Realm, Our Books, and Mangacelestia.
-// Each shelf shows one shared row; a small initial on every cover says whose shelf it is on.
+// Watching Now splits into per-owner rows with elapsed-time subtitles; the other shelves show one shared row with owner initials.
 import { createContext, useContext, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
@@ -7,6 +7,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
 import { EverglowMarquee } from '../../shared/widgets/EverglowMarquee';
+import { formatWatchElapsed, watchActivityDate } from '../cinema/watchElapsed';
 import {
   watchOurBooks,
   watchUserWatchList,
@@ -129,12 +130,16 @@ export function WatchListsProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function useWatchLists() {
+function useRawWatchLists(): WatchListsValue {
   const shared = useContext(WatchListsContext);
   const { me, partner } = useCouple();
   const ownMine = useInstantSource(!shared && me ? `dash:wl:${me}` : null, () => (shared ? null : watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : me], []);
   const ownTheirs = useInstantSource(!shared && partner ? `dash:wl:${partner}` : null, () => (shared ? null : watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : partner], []);
-  const data = shared ?? { me, partner, mine: ownMine, theirs: ownTheirs };
+  return shared ?? { me, partner, mine: ownMine, theirs: ownTheirs };
+}
+
+function useWatchLists() {
+  const data = useRawWatchLists();
   return (keep: (m: WatchMediaItem) => boolean) =>
     mergeByOwner(
       [
@@ -165,15 +170,47 @@ function watchCards(list: Shared<WatchMediaItem>[], accent: ShelfAccentKey, onTa
   ));
 }
 
+export function watchingSubtitle(item: WatchMediaItem, now: Date = new Date()): string {
+  const elapsed = formatWatchElapsed(watchActivityDate(item), now);
+  const ep = episodeLine(item);
+  return ep ? `${ep} · ${elapsed}` : elapsed;
+}
+
+function ownerWatchingCards(items: WatchMediaItem[], onTap: () => void) {
+  return items.map((m) => (
+    <ShelfCard
+      key={`${m.userName}:${watchKey(m)}`}
+      accent="cinema"
+      imageUrl={m.posterUrl}
+      title={m.title}
+      subtitle={watchingSubtitle(m)}
+      progress={episodeProgress(m)}
+      onTap={onTap}
+    />
+  ));
+}
+
+const byRecentWatchActivity = (a: WatchMediaItem, b: WatchMediaItem) =>
+  watchActivityDate(b).getTime() - watchActivityDate(a).getTime();
+
 export function CurrentlyWatchingPreview() {
   const navigate = useNavigate();
-  const watching = useWatchLists()((m) => isCinema(m) && isWatching(m));
+  const { me, partner, mine, theirs } = useRawWatchLists();
+  const myWatching = mine.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity);
+  const partnerWatching = partner ? theirs.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity) : [];
+  const open = () => navigate('/cinema');
+  const count = myWatching.length + partnerWatching.length;
   return (
-    <div style={{ padding: '0 24px' }}>
-      <ShelfHeader accent="cinema" title="Watching Now" itemCount={watching.length} tagline="on our screens right now" onViewAll={() => navigate('/cinema')} />
-      <ShelfRow accent="cinema" emptyMessage="Nothing playing right now.">
-        {watchCards(watching, 'cinema', () => navigate('/cinema'), true)}
+    <div data-shelf="watching-now" style={{ padding: '0 24px' }}>
+      <ShelfHeader accent="cinema" title="Watching Now" itemCount={count} tagline="on our screens right now" onViewAll={open} />
+      <ShelfRow accent="cinema" label={partner ? personName(me) || 'Mine' : undefined} emptyMessage="Nothing playing right now.">
+        {ownerWatchingCards(myWatching, open)}
       </ShelfRow>
+      {partner && (
+        <ShelfRow accent="cinema" label={personName(partner) || 'Partner'} emptyMessage="Nothing playing right now.">
+          {ownerWatchingCards(partnerWatching, open)}
+        </ShelfRow>
+      )}
     </div>
   );
 }
@@ -182,7 +219,7 @@ export function CinemaPreview() {
   const navigate = useNavigate();
   const watched = useWatchLists()((m) => isCinema(m) && isWatched(m));
   return (
-    <div style={{ padding: '0 24px' }}>
+    <div data-shelf="cinema-vault" style={{ padding: '0 24px' }}>
       <ShelfHeader accent="cinema" title="Cinema Vault" itemCount={watched.length} tagline="every film we've finished" onViewAll={() => navigate('/cinema')} />
       <ShelfRow accent="cinema" emptyMessage="No watched titles yet.">
         {watchCards(watched, 'cinema', () => navigate('/cinema'))}
