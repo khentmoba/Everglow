@@ -249,7 +249,7 @@ function JukeboxHeader({ eitherLive }: { eitherLive: boolean }) {
             letterSpacing: '0.2px',
           }}
         >
-          {eitherLive ? 'Live from Last.fm' : "What we're listening to"}
+          {eitherLive ? 'Live on Spotify' : "What we're listening to"}
         </span>
       </div>
       <div style={{ flex: 1 }} />

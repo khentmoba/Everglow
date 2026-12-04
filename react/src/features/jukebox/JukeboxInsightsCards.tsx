@@ -341,7 +341,7 @@ export function LovedTracksCard() {
             <div style={{ ...AppTypography.outfitHeading, fontSize: 14.5, color: AppColors.petalWhite }}>
               Loved Tracks
             </div>
-            <div style={{ fontSize: 11.5, color: Derived.textMuted }}>Songs you both hearted on Last.fm</div>
+            <div style={{ fontSize: 11.5, color: Derived.textMuted }}>Your most played favorites on Spotify</div>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 6 }}>
