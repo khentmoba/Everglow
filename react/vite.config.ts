@@ -168,7 +168,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   const path = url.pathname;
-  if (path.startsWith("/api/") || path === "/version.json" || path === "/sw.js" || path === "/firebase-messaging-sw.js") {
+  if (
+    path.startsWith("/api/") ||
+    path === "/version.json" ||
+    path === "/sw.js" ||
+    path === "/firebase-messaging-sw.js" ||
+    path === "/embed.html" ||
+    path === "/embed.js" ||
+    path === "/hls_bridge.js" ||
+    path.startsWith("/table_tennis/")
+  ) {
     return;
   }
 
@@ -199,7 +208,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (req.mode === "navigate") {
+  if (req.mode === "navigate" && req.destination !== "iframe") {
     event.respondWith(
       caches.open(SHELL).then(async (cache) => {
         const cachedShell = await cache.match("/index.html");

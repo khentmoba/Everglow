@@ -405,6 +405,58 @@ test('browser top-level cannot masquerade as a native player', () => {
   assert.equal(video.currentTime, 0);
 });
 
+test('mid-playback waiting does not false-trigger failover when timeupdate advances, and retries HLS before giving up', () => {
+  const html = hlsPlayerHtml({
+    src: 'https://x/y.m3u8',
+    title: 'Ep 23',
+    tracks: [],
+  });
+  const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1];
+  const calls = { loadSource: [], attachMedia: [], handlers: {} };
+  const context = playerScriptContext(calls);
+  let startLoadCount = 0;
+  context.Hls.prototype.startLoad = () => {
+    startLoadCount += 1;
+  };
+  const timers = [];
+  context.setTimeout = (fn, ms) => {
+    timers.push({ fn, ms, cleared: false });
+    return timers.length;
+  };
+  context.clearTimeout = (id) => {
+    if (timers[id - 1]) timers[id - 1].cleared = true;
+  };
+  vm.createContext(context);
+  new vm.Script(code, { filename: 'player.js' }).runInContext(context);
+  const video = context.elements.v;
+  video.paused = false;
+  video.ended = false;
+  video.duration = 1440;
+  video.currentTime = 275;
+
+  // Case 1: playback started, waiting fires, then timeupdate advances to 290s -> timer cleared, no failover.
+  video.dispatch('playing');
+  video.dispatch('waiting');
+  assert.equal(timers.at(-1).ms, 25000, 'mid-playback stall timeout must exceed fragLoadingTimeOut (20s)');
+  video.currentTime = 290;
+  video.dispatch('timeupdate');
+  assert.equal(timers.at(-1).cleared, true, 'advancing timeupdate clears armed stall timer');
+  assert.ok(!calls.postMessages.includes('animex-content-error'));
+
+  // Case 2: real mid-playback stall (currentTime stays frozen) retries startLoad once before failing over.
+  video.dispatch('waiting');
+  const firstStall = timers.at(-1);
+  assert.equal(firstStall.cleared, false);
+  firstStall.fn();
+  assert.equal(startLoadCount, 1, 'first mid-playback stall retries hls.startLoad()');
+  assert.ok(!calls.postMessages.includes('animex-content-error'), 'does not fail over before recovery retry');
+
+  const secondStall = timers.at(-1);
+  assert.notEqual(secondStall, firstStall, 're-arms stall timer after startLoad recovery');
+  secondStall.fn();
+  assert.equal(calls.postMessages.at(-1), 'animex-content-error', 'fails over only if playback stays frozen after recovery');
+});
+
 test('playlistUris resolves variants and skips comments', () => {
   const master =
     '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://cdn/x/480p/video.m3u8\n' +

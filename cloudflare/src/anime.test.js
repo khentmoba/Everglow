@@ -2485,6 +2485,33 @@ test('preview seeks debounce, cache decoded frames, and fall back to video tag o
   assert.equal(els['pv-c'].hidden, true, 'taint fallback hides canvas to reveal preview video');
 });
 
+test('preview pre-warms on playing, seeks immediately when idle, and coalesces while seeking', () => {
+  const { els, v, instances } = runPlayerDom({ tracks: [], trackEls: [] });
+  v.duration = 100;
+  els.pv.readyState = 2;
+  const seeks = [];
+  els.pv.fastSeek = (sec) => {
+    seeks.push(sec);
+    els.pv.currentTime = sec;
+  };
+
+  v.dispatch('playing');
+  assert.equal(instances.length, 2, 'playing pre-warms preview Hls on fine-pointer devices');
+  els.pv.dispatch('loadedmetadata');
+
+  // Idle hover seeks immediately with zero debounce delay.
+  els.scrub.dispatch('pointermove', { clientX: 20, pointerType: 'mouse' });
+  assert.deepEqual(seeks, [20]);
+
+  // Rapid hover moves while seeking coalesce to the latest target and chain on seeked.
+  els.scrub.dispatch('pointermove', { clientX: 40, pointerType: 'mouse' });
+  els.scrub.dispatch('pointermove', { clientX: 60, pointerType: 'mouse' });
+  assert.deepEqual(seeks, [20], 'in-flight decode is not thrashed mid-seek');
+
+  els.pv.dispatch('seeked');
+  assert.deepEqual(seeks, [20, 60], 'seeked immediately chains to latest hovered bucket');
+});
+
 test('Cinema player exposes Episodes button when hasEpisodes is enabled and routes theater exit', () => {
   const withEps = hlsPlayerHtml({
     src: 'https://x/y.m3u8',

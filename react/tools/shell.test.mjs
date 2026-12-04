@@ -120,6 +120,32 @@ test('browser registers service worker, shows update prompt on new version.json,
     const restartVisible = await page.isVisible('text=Restart');
     assert.ok(restartVisible, 'AppUpdatePrompt Restart button should be visible');
 
+    // Verify SW does not hijack standalone /embed.html iframe navigations with SPA index.html.
+    const embedFrameOk = await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const iframe = document.createElement('iframe');
+          iframe.src = '/embed.html?tmdbId=82684&type=tv&s=4&e=23&start=290';
+          iframe.onload = () => {
+            try {
+              const doc = iframe.contentDocument;
+              resolve({
+                title: doc?.title ?? '',
+                hasUpstream: Boolean(doc?.getElementById('upstream')),
+                bodyText: (doc?.body?.innerText ?? '').slice(0, 120),
+              });
+            } catch (e) {
+              resolve({ error: String(e) });
+            } finally {
+              iframe.remove();
+            }
+          };
+          document.body.appendChild(iframe);
+        }),
+    );
+    assert.equal(embedFrameOk.title, 'Everglow Player', `expected standalone embed.html inside iframe, got ${JSON.stringify(embedFrameOk)}`);
+    assert.equal(embedFrameOk.hasUpstream, true, 'embed.html iframe should mount #upstream instead of SPA NotFoundPage');
+
     // Switch context offline and verify cached SPA reload succeeds with SW controller intact.
     await context.setOffline(true);
     await page.goto(`${baseUrl}/dashboard?agent=1`, { waitUntil: 'domcontentloaded' });
@@ -223,4 +249,70 @@ test('a successful cache write still returns the asset', async () => {
   assert.equal(res.status, 200);
   assert.equal(await res.text(), 'poster-bytes');
   assert.deepEqual(written, ['https://everglow.test/assets/poster-abc123.png']);
+});
+
+test('service worker bypasses standalone /embed.html and /table_tennis/ navigations', async () => {
+  const listeners = new Map();
+  const source = readFileSync(join(DIST, 'sw.js'), 'utf8');
+  const origin = 'https://everglow.test';
+  runInNewContext(source, {
+    self: {
+      addEventListener: (type, fn) => listeners.set(type, fn),
+      location: { origin },
+      registration: { showNotification: async () => {} },
+      skipWaiting: async () => {},
+      clients: { claim: async () => {} },
+    },
+    caches: {
+      open: async () => ({
+        match: async (req) =>
+          req === '/index.html'
+            ? new Response('<html>SPA SHELL</html>', { status: 200, headers: { 'content-type': 'text/html' } })
+            : undefined,
+        put: async () => {},
+        add: async () => {},
+      }),
+      keys: async () => [],
+      delete: async () => true,
+      match: async () => undefined,
+    },
+    clients: { claim: async () => {}, matchAll: async () => [], openWindow: async () => {} },
+    registration: { showNotification: async () => {} },
+    importScripts: () => {
+      throw new Error('compat scripts are not available in this test');
+    },
+    firebase: {},
+    fetch: async () => new Response('<html>NETWORK</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+    Request,
+    Response,
+    URL,
+    console,
+  }, { filename: 'sw.js' });
+  const handler = listeners.get('fetch');
+  assert.ok(handler, 'sw.js must register a fetch listener');
+
+  for (const [path, destination] of [
+    ['/embed.html?tmdbId=82684&type=tv&s=4&e=23&start=290', 'iframe'],
+    ['/embed.html?tmdbId=82684&type=tv&s=4&e=23&start=290', 'document'],
+    ['/table_tennis/assets/index.typed.html?v=1', 'iframe'],
+  ]) {
+    let responded = false;
+    handler({
+      request: { method: 'GET', url: `${origin}${path}`, mode: 'navigate', destination },
+      respondWith: () => {
+        responded = true;
+      },
+    });
+    assert.equal(responded, false, `SW must bypass standalone ${path} (${destination})`);
+  }
+
+  let spaResponse;
+  handler({
+    request: { method: 'GET', url: `${origin}/anime/watch/123`, mode: 'navigate', destination: 'document' },
+    respondWith: (p) => {
+      spaResponse = p;
+    },
+  });
+  assert.ok(spaResponse, 'top-level SPA navigation must still be served by SW');
+  assert.equal(await (await spaResponse).text(), '<html>SPA SHELL</html>');
 });
