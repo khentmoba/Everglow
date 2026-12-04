@@ -158,6 +158,34 @@ test('Dashboard: Living Archive images, Jukebox artwork, carousels, and scroll r
   });
 });
 
+test('Dashboard: Watching Now splits by owner with elapsed time while Cinema Vault keeps K/C badges', async () => {
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(`${baseUrl}/dashboard?agent=1&lowend=1`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Jump to Play' }).click();
+    await page.waitForSelector('[data-shelf="watching-now"]', { timeout: 10_000 });
+    await page.waitForSelector('[data-shelf="cinema-vault"]', { timeout: 10_000 });
+
+    const shelfState = await page.evaluate(() => {
+      const watchingCard = document.querySelector('[data-shelf="watching-now"]');
+      const vaultCard = document.querySelector('[data-shelf="cinema-vault"]');
+      const watchingOwnerBadges = watchingCard ? watchingCard.querySelectorAll('span[aria-label="Khent"], span[aria-label="Clair"]').length : -1;
+      const vaultOwnerBadges = vaultCard ? vaultCard.querySelectorAll('span[aria-label="Khent"], span[aria-label="Clair"]').length : -1;
+      const watchingText = watchingCard?.textContent ?? '';
+      return { watchingText, watchingOwnerBadges, vaultOwnerBadges };
+    });
+
+    assert.ok(shelfState.watchingText.includes('Khent'), 'expected Khent row in Watching Now');
+    assert.ok(shelfState.watchingText.includes('Clair'), 'expected Clair row in Watching Now');
+    assert.match(shelfState.watchingText, /\d+\s+days?\s+ago|Just now|\d+[mh]\s+ago/, 'expected elapsed time subtitle in Watching Now');
+    assert.equal(shelfState.watchingOwnerBadges, 0, 'expected no K/C corner badges in Watching Now');
+    assert.ok(shelfState.vaultOwnerBadges >= 2, `expected K/C corner badges in Cinema Vault, got ${shelfState.vaultOwnerBadges}`);
+
+    await context.close();
+  });
+});
+
 test('Cinema & Anime: hover details appear and Anime Continue Watching excludes finished series', async () => {
   await withDistServer(async (baseUrl, browser) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
