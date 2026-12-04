@@ -60,6 +60,9 @@ const MEGAPLAY_HMAC_SECRET = 'MpCdnT0k3n!9f2K#xQ7vL5mR8wN1pY4s';
 const CINEMA_BUDGET_MS = 14500;
 const CINEMA_PICK_BUDGET_MS = 14500;
 const CINEMA_PICK_PLAYLIST_MS = 12000;
+const CINEMA_PICK_HEDGE_MS = 2500;
+const FMOV_RETRY_DELAY_MS = 1200;
+const FMOV_RETRY_FAST_MS = 4000;
 const YUME_BUDGET_MS = 12000;
 const YUME_AUTO_SERVER_MS = 4500;
 const YUME_HEDGE_MS = 1800;
@@ -211,6 +214,44 @@ function cinemaHeaders(provider, extra) {
   return fmovHeaders(extra);
 }
 
+function httpsUrlValue(raw) {
+  try {
+    const u = new URL(String(raw || ''));
+    if (u.protocol !== 'https:' || u.username || u.password) return null;
+    return u;
+  } catch {
+    return null;
+  }
+}
+
+function sealSourceHeaders(headers) {
+  if (!headers || typeof headers !== 'object') return null;
+  const referer = httpsUrlValue(headers.Referer ?? headers.referer);
+  const origin = httpsUrlValue(headers.Origin ?? headers.origin);
+  if (!referer || !origin) return null;
+  if (origin.pathname !== '/' || origin.search || origin.hash) return null;
+  return { referer: referer.href, origin: origin.origin };
+}
+
+function unwrapFmovProxyUrl(raw, base = FMOV_ORIGIN) {
+  let proxy;
+  try {
+    proxy = new URL(String(raw || ''), base);
+  } catch {
+    return null;
+  }
+  if (proxy.origin !== FMOV_ORIGIN || proxy.pathname !== '/api/proxy') return null;
+  const targets = proxy.searchParams.getAll('url');
+  const referers = proxy.searchParams.getAll('referer');
+  const origins = proxy.searchParams.getAll('origin');
+  if (targets.length !== 1 || referers.length !== 1 || origins.length !== 1) return null;
+  const target = httpsUrlValue(targets[0]);
+  const referer = httpsUrlValue(referers[0]);
+  const origin = httpsUrlValue(origins[0]);
+  if (!target || !referer || !origin) return null;
+  return { url: target.href, referer: referer.href, origin: origin.origin };
+}
+
 function streamHostPrefix(url) {
   try {
     if (isMegaPlayHost(new URL(url).hostname)) return 'megaplay';
@@ -352,9 +393,18 @@ async function sealedUrl(proxyBase, absUrl, provider, key, audioLang = '', opts 
   const audioField = audioLang ? { a: audioLang } : {};
   const subField = opts && opts.isSub ? { sub: 1 } : {};
   const sp = splitForTransport(absUrl);
+  const h = opts && opts.headers ? sealSourceHeaders(opts.headers) : null;
+  if (opts && opts.headers && !h) return null;
+  const headerField = h && !parts.relay && !sp?.relay ? { h } : {};
   if (!sp) {
     if (parts.relay) return null;
-    const whole = await sealTarget(key, { p: provider, u: parts.inner, ...audioField, ...subField });
+    const whole = await sealTarget(key, {
+      p: provider,
+      u: parts.inner,
+      ...headerField,
+      ...audioField,
+      ...subField,
+    });
     return whole ? `${proxyBase}?t=${whole}` : null;
   }
   let scope;
@@ -363,7 +413,14 @@ async function sealedUrl(proxyBase, absUrl, provider, key, audioLang = '', opts 
   } catch {
     return null;
   }
-  const token = await sealTarget(key, { p: provider, s: scope, r: sp.relay || '', ...audioField, ...subField });
+  const token = await sealTarget(key, {
+    p: provider,
+    s: scope,
+    r: sp.relay || '',
+    ...headerField,
+    ...audioField,
+    ...subField,
+  });
   if (!token) return null;
   if (sp.relay) {
     return (
@@ -787,6 +844,12 @@ async function scopedTarget(params, key) {
   }
   const parts = stampParts(target);
   if (!parts) return null;
+  let headers = null;
+  if (sealed.h != null) {
+    const h = sealSourceHeaders(sealed.h);
+    if (!h || parts.relay) return null;
+    headers = { Referer: h.referer, Origin: h.origin };
+  }
   let innerHref;
   try {
     innerHref = new URL(parts.inner).href;
@@ -799,7 +862,7 @@ async function scopedTarget(params, key) {
     ? sealed.a.toLowerCase()
     : '';
   const isSub = Boolean(sealed.sub);
-  return { provider, target, relay: parts.relay, scope, audioLang, isSub };
+  return { provider, target, relay: parts.relay, scope, audioLang, isSub, headers };
 }
 
 function normalizeHref(url) {
@@ -940,7 +1003,15 @@ function splitForTransport(abs) {
   return { relay: '', group: `|${folder}`, folder, r: clean.slice(slash + 1), lossless: hash < 0 };
 }
 
-async function rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key, audioLang = '') {
+async function rewriteScopedPlaylist(
+  text,
+  playlistUrl,
+  proxyBase,
+  provider,
+  key,
+  audioLang = '',
+  headers = null,
+) {
   const ctx = baseContext(playlistUrl);
   const rawLines = String(text || '').split(/\r?\n/);
   const isMultiAudioMaster = hasMultiAudioMaster(text);
@@ -948,6 +1019,7 @@ async function rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key
   // Multi-audio master playlists already separate audio into #EXT-X-MEDIA renditions,
   // so child playlists/segments do not need TS PMT filtering (which would buffer every segment in Worker RAM).
   const audioField = audioLang && !isMultiAudioMaster ? { a: audioLang } : {};
+  const h = headers ? sealSourceHeaders(headers) : null;
 
   const items = new Map();
   const consider = (ref) => {
@@ -979,7 +1051,14 @@ async function rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key
       groups.set(sp.group, null);
       continue;
     }
-    const token = await sealTarget(key, { p: provider, s: scope, r: sp.relay || '', ...audioField });
+    const headerField = h && !sp.relay ? { h } : {};
+    const token = await sealTarget(key, {
+      p: provider,
+      s: scope,
+      r: sp.relay || '',
+      ...headerField,
+      ...audioField,
+    });
     groups.set(sp.group, token ? { t: token } : null);
   }
 
@@ -1008,7 +1087,8 @@ async function rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key
   if (ungroupedRefs.length > 0) {
     await Promise.all(
       ungroupedRefs.map(async ([ref, abs]) => {
-        const token = await sealTarget(key, { p: provider, u: abs, ...audioField });
+        const headerField = h && !stampParts(abs)?.relay ? { h } : {};
+        const token = await sealTarget(key, { p: provider, u: abs, ...headerField, ...audioField });
         if (token) ungrouped.set(ref, `${proxyBase}?t=${token}`);
       }),
     );
@@ -1043,12 +1123,28 @@ async function rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key
   return out.join('\n');
 }
 
-function rewriteCinemaPlaylist(text, playlistUrl, proxyBase, provider, key, audioLang = '') {
-  return rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key, audioLang);
+function rewriteCinemaPlaylist(
+  text,
+  playlistUrl,
+  proxyBase,
+  provider,
+  key,
+  audioLang = '',
+  headers = null,
+) {
+  return rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key, audioLang, headers);
 }
 
-function rewritePlaylistWithHosts(text, playlistUrl, proxyBase, provider, stampKey, audioLang = '') {
-  return rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, stampKey, audioLang);
+function rewritePlaylistWithHosts(
+  text,
+  playlistUrl,
+  proxyBase,
+  provider,
+  stampKey,
+  audioLang = '',
+  headers = null,
+) {
+  return rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, stampKey, audioLang, headers);
 }
 
 async function fetchPlaylist(url, timeoutMs, label, headers = megavidHeaders(), signal) {
@@ -1093,16 +1189,51 @@ async function fetchSegmentHead(url, timeoutMs, label, headers = megavidHeaders(
   );
 }
 
-function assertPlayableHead(chunk, url, label) {
+function startsWithBytes(chunk, bytes) {
+  if (!chunk || chunk.length < bytes.length) return false;
+  for (let i = 0; i < bytes.length; i++) {
+    if (chunk[i] !== bytes[i]) return false;
+  }
+  return true;
+}
+
+function isMp4Box(chunk) {
+  if (!chunk || chunk.length < 8) return false;
+  const tag = String.fromCharCode(chunk[4], chunk[5], chunk[6], chunk[7]);
+  return tag === 'ftyp' || tag === 'styp' || tag === 'moof' || tag === 'moov' || tag === 'sidx';
+}
+
+function assertPlayableHead(chunk, url, label, opts = {}) {
   const path = String(url).split('?')[0].toLowerCase();
   const prefix = streamHostPrefix(url);
-  if (path.endsWith('.ts') && chunk[0] !== 0x47) {
+  const bytes = chunk || new Uint8Array();
+  if (opts.encrypted) return;
+  const isTs = bytes[0] === 0x47;
+  const isMp4 = isMp4Box(bytes);
+  let textAt = 0;
+  while (textAt < bytes.length) {
+    const b = bytes[textAt];
+    if (b !== 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) break;
+    textAt++;
+  }
+  const firstText = bytes[textAt];
+  const isImage =
+    startsWithBytes(bytes, [0x89, 0x50, 0x4e, 0x47]) ||
+    startsWithBytes(bytes, [0xff, 0xd8, 0xff]) ||
+    startsWithBytes(bytes, [0x47, 0x49, 0x46, 0x38]) ||
+    startsWithBytes(bytes, [0x42, 0x4d]) ||
+    (startsWithBytes(bytes, [0x52, 0x49, 0x46, 0x46]) &&
+      bytes.length >= 12 &&
+      String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) === 'WEBP');
+  const isText =
+    firstText === 0x3c ||
+    firstText === 0x7b ||
+    firstText === 0x5b ||
+    (firstText === 0x25 && startsWithBytes(bytes.subarray(textAt), [0x25, 0x50, 0x44, 0x46]));
+  if (isImage || isText) {
     throw new Error(`${prefix} ${label} is not video data`);
   }
-  if (path.endsWith('.jpg') && chunk[0] !== 0x47) {
-    throw new Error(`${prefix} ${label} is not video data`);
-  }
-  if (path.endsWith('.png') && chunk[0] !== 0x47) {
+  if ((path.endsWith('.ts') || path.endsWith('.jpg') || path.endsWith('.png')) && !isTs && !isMp4) {
     throw new Error(`${prefix} ${label} is not video data`);
   }
 }
@@ -1179,7 +1310,7 @@ async function verifyStream(masterUrl, headers = megavidHeaders(), signal, opts 
     if (!segment) throw new Error(`${prefix}: playlist has no segments`);
     checks.push(
       fetchSegmentHead(segment, segmentMs, 'segment', headers, signal).then((head) => {
-        assertPlayableHead(head, segment, 'segment');
+        assertPlayableHead(head, segment, 'segment', { encrypted: Boolean(keyMatch) });
         if (!audioTracks.length) audioTracks = parseTsAudioTracks(head);
         return true;
       }),
@@ -1207,8 +1338,8 @@ function verifyMegaPlayStream(masterUrl, signal) {
   return verifyStream(masterUrl, megaplayHeaders(), signal);
 }
 
-function verifyCinemaStream(masterUrl, provider, signal, opts) {
-  return verifyStream(masterUrl, cinemaHeaders(provider), signal, opts);
+function verifyCinemaStream(masterUrl, provider, signal, opts, headerOverride) {
+  return verifyStream(masterUrl, cinemaHeaders(provider, headerOverride), signal, opts);
 }
 
 async function decryptMegaPlayPayload(encStr) {
@@ -1737,11 +1868,64 @@ function hlsCandidates(sources, kindKey, baseOrigin) {
   return out;
 }
 
-async function firstPlayable(masterUrls, provider, signal, opts) {
-  if (!masterUrls.length) throw new Error(`cinema ${provider}: no playable source`);
-  if (masterUrls.length === 1) {
-    const verified = await verifyCinemaStream(masterUrls[0], provider, signal, opts);
-    return { masterUrl: masterUrls[0], verified };
+function fmovCandidates(sources, baseOrigin) {
+  const out = [];
+  const seenRelay = new Set();
+  const seenDirect = new Set();
+  for (const s of Array.isArray(sources) ? sources : []) {
+    if (!s || !s.url) continue;
+    const kind = String(s.type || 'hls').toLowerCase();
+    if (kind !== 'hls' && !String(s.url).includes('.m3u8')) continue;
+    const abs = resolvePlaylistUrl(s.url, baseOrigin);
+    if (!abs || !abs.startsWith('https://')) continue;
+    if (!seenRelay.has(abs)) {
+      seenRelay.add(abs);
+      out.push({ url: abs, direct: false, headers: null });
+    }
+    const direct = unwrapFmovProxyUrl(abs);
+    if (!direct) continue;
+    const key = `${direct.url}|${direct.referer}|${direct.origin}`;
+    if (seenDirect.has(key)) continue;
+    seenDirect.add(key);
+    out.push({
+      url: direct.url,
+      direct: true,
+      headers: { Referer: direct.referer, Origin: direct.origin },
+    });
+  }
+  return out;
+}
+
+function playableCandidate(entry) {
+  if (typeof entry === 'string') return { url: entry, direct: false, headers: null };
+  if (!entry || typeof entry.url !== 'string') return null;
+  return {
+    url: entry.url,
+    direct: entry.direct === true,
+    headers: entry.direct === true && entry.headers ? entry.headers : null,
+  };
+}
+
+async function firstPlayable(candidates, provider, signal, opts) {
+  const list = (Array.isArray(candidates) ? candidates : [])
+    .map(playableCandidate)
+    .filter(Boolean);
+  if (!list.length) throw new Error(`cinema ${provider}: no playable source`);
+  if (list.length === 1) {
+    const candidate = list[0];
+    const verified = await verifyCinemaStream(
+      candidate.url,
+      provider,
+      signal,
+      opts,
+      candidate.headers,
+    );
+    return {
+      masterUrl: candidate.url,
+      verified,
+      direct: candidate.direct,
+      headers: candidate.direct ? candidate.headers : null,
+    };
   }
   const localCtrl = new AbortController();
   const onAbort = () => localCtrl.abort();
@@ -1751,9 +1935,20 @@ async function firstPlayable(masterUrls, provider, signal, opts) {
   }
   try {
     return await Promise.any(
-      masterUrls.map(async (masterUrl) => {
-        const verified = await verifyCinemaStream(masterUrl, provider, localCtrl.signal, opts);
-        return { masterUrl, verified };
+      list.map(async (candidate) => {
+        const verified = await verifyCinemaStream(
+          candidate.url,
+          provider,
+          localCtrl.signal,
+          opts,
+          candidate.headers,
+        );
+        return {
+          masterUrl: candidate.url,
+          verified,
+          direct: candidate.direct,
+          headers: candidate.direct ? candidate.headers : null,
+        };
       }),
     );
   } catch {
@@ -1764,17 +1959,67 @@ async function firstPlayable(masterUrls, provider, signal, opts) {
   }
 }
 
+function abortableDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new Error('aborted'));
+      return;
+    }
+    let timer;
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason || new Error('aborted'));
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function fmovRetryable(error, elapsedMs, signal) {
+  if (!error || signal?.aborted) return false;
+  if (elapsedMs > FMOV_RETRY_FAST_MS) return false;
+  if (typeof error.status === 'number') return error.status === 404 || error.status === 502;
+  return error instanceof TypeError || error.name === 'TypeError';
+}
+
+async function fetchFmovStream(apiPath, srcKey, signal) {
+  const url = `${FMOV_ORIGIN}/api/stream/${apiPath}?source=${srcKey}`;
+  const attempt = async () => {
+    const started = Date.now();
+    try {
+      const data = await fetchT(
+        url,
+        { headers: fmovHeaders({ Accept: 'application/json' }) },
+        10000,
+        signal,
+        async (res) => {
+          if (!res.ok) {
+            const error = new Error(`fmov ${srcKey} ${res.status}`);
+            error.status = res.status;
+            throw error;
+          }
+          return res.json();
+        },
+      );
+      return { data, elapsedMs: Date.now() - started };
+    } catch (error) {
+      return { error, elapsedMs: Date.now() - started };
+    }
+  };
+  const first = await attempt();
+  if (!first.error) return first.data;
+  if (!fmovRetryable(first.error, first.elapsedMs, signal)) throw first.error;
+  await abortableDelay(FMOV_RETRY_DELAY_MS, signal);
+  const second = await attempt();
+  if (second.error) throw second.error;
+  return second.data;
+}
+
 async function resolveFmov(apiPath, srcKey, signal) {
-  const data = await fetchT(
-    `${FMOV_ORIGIN}/api/stream/${apiPath}?source=${srcKey}`,
-    { headers: fmovHeaders({ Accept: 'application/json' }) },
-    10000,
-    signal,
-    async (res) => {
-      if (!res.ok) throw new Error(`fmov ${srcKey} ${res.status}`);
-      return res.json();
-    },
-  );
+  const data = await fetchFmovStream(apiPath, srcKey, signal);
   if (!data || !data.success) throw new Error(`fmov ${srcKey} miss`);
   const sources =
     Array.isArray(data.sources) && data.sources.length > 0
@@ -1785,7 +2030,7 @@ async function resolveFmov(apiPath, srcKey, signal) {
   return {
     key: srcKey,
     provider: 'fmov',
-    masterUrls: hlsCandidates(sources, 'type', FMOV_ORIGIN),
+    candidates: fmovCandidates(sources, FMOV_ORIGIN),
     subtitles: Array.isArray(data.subtitles) && data.subtitles.length > 0 ? data.subtitles : data.tracks,
     baseOrigin: FMOV_ORIGIN,
   };
@@ -1822,7 +2067,7 @@ async function resolveVidBolt(mediaType, tmdbId, season, ep, signal) {
   return {
     key: 'vidbolt',
     provider: 'vidbolt',
-    masterUrls: hlsCandidates(stream.sources, 'kind', VIDBOLT_ORIGIN),
+    candidates: hlsCandidates(stream.sources, 'kind', VIDBOLT_ORIGIN),
     subtitles: stream.subtitles,
     baseOrigin: VIDBOLT_ORIGIN,
   };
@@ -1888,9 +2133,9 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       ? opts.lang.trim().toLowerCase()
       : '';
   const budgetMs = opts.budgetMs || (picked ? CINEMA_PICK_BUDGET_MS : CINEMA_BUDGET_MS);
-  const verifyOpts = picked ? { playlistMs: CINEMA_PICK_PLAYLIST_MS } : undefined;
-  const remaining = picked
-    ? [picked.provider === 'fmov' ? picked.key : picked.provider]
+  const pickedKey = picked ? (picked.provider === 'fmov' ? picked.key : picked.provider) : '';
+  const fallbackOrder = picked
+    ? CINEMA_SOURCE_ORDER.filter((srcKey) => srcKey !== pickedKey)
     : [...CINEMA_SOURCE_ORDER];
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -1901,9 +2146,11 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   let hit = null;
   let masterUrl = null;
   let verified = null;
+  let playableHeaders = null;
   let fallbackSubs = null;
+  let hedgeTimer = null;
   try {
-    const attempts = remaining.map(async (srcKey) => {
+    const attempt = async (srcKey, verifyOpts) => {
       const candidate =
         srcKey === 'vidbolt'
           ? await resolveVidBolt(mediaType, tmdbId, season, ep, budgetCtrl.signal)
@@ -1918,21 +2165,50 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         }
       }
       const playable = await firstPlayable(
-        candidate.masterUrls,
+        candidate.candidates,
         candidate.provider,
         budgetCtrl.signal,
         verifyOpts,
       );
-      return { candidate, masterUrl: playable.masterUrl, verified: playable.verified };
-    });
-    for (const a of attempts) a.catch(() => {});
-    const winner = await Promise.race([Promise.any(attempts), deadline]);
+      return {
+        candidate,
+        masterUrl: playable.masterUrl,
+        verified: playable.verified,
+        headers: playable.direct ? playable.headers : null,
+      };
+    };
+    let winner;
+    if (picked) {
+      const pickedAttempt = attempt(pickedKey, { playlistMs: CINEMA_PICK_PLAYLIST_MS });
+      pickedAttempt.catch(() => {});
+      const pickedOrFallback = new Promise((resolve, reject) => {
+        let fallbackStarted = false;
+        const startFallback = () => {
+          if (fallbackStarted) return;
+          fallbackStarted = true;
+          const attempts = fallbackOrder.map((srcKey) => attempt(srcKey, undefined));
+          for (const a of attempts) a.catch(() => {});
+          Promise.any([pickedAttempt, ...attempts]).then(resolve, reject);
+        };
+        pickedAttempt.then(resolve, startFallback);
+        if (fallbackOrder.length > 0) {
+          hedgeTimer = setTimeout(startFallback, CINEMA_PICK_HEDGE_MS);
+        }
+      });
+      winner = await Promise.race([pickedOrFallback, deadline]);
+    } else {
+      const attempts = fallbackOrder.map((srcKey) => attempt(srcKey, undefined));
+      for (const a of attempts) a.catch(() => {});
+      winner = await Promise.race([Promise.any(attempts), deadline]);
+    }
     hit = winner.candidate;
     masterUrl = winner.masterUrl;
     verified = winner.verified;
+    playableHeaders = winner.headers;
   } catch (e) {
     throw new Error('cinema: no playable stream', { cause: e });
   } finally {
+    if (hedgeTimer) clearTimeout(hedgeTimer);
     budgetCtrl.abort();
     clearTimeout(timer);
     clearTimeout(budgetTimer);
@@ -1946,7 +2222,14 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
     subProvider = fallbackSubs.provider;
   }
   const [src, ...rawTracks] = await Promise.all([
-    cinemaProxyUrl(proxyBase, masterUrl, hit.provider, key, audioLang),
+    cinemaProxyUrl(
+      proxyBase,
+      masterUrl,
+      hit.provider,
+      key,
+      audioLang,
+      playableHeaders ? { headers: playableHeaders } : {},
+    ),
     ...selectedSubs
       .filter((t) => t.file.startsWith('https://'))
       .map(async (t) => ({
@@ -1967,6 +2250,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       ...p,
       provider: hit.provider,
       audioLang,
+      ...(playableHeaders ? { headers: playableHeaders } : {}),
     })),
   };
 }
@@ -2100,6 +2384,7 @@ export {
   stampParts,
   scopedTarget,
   isRelayHost,
+  unwrapFmovProxyUrl,
   cinemaProxyUrl,
   srtToVtt,
   stripAdCues,

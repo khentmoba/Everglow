@@ -202,6 +202,50 @@ test('Cinema player page renders accessible EpisodeNavigator, Provider sheet, an
   }
 });
 
+test('Cinema auto-fails over when a loaded Everglow embed never starts playback', async () => {
+  const { server, baseUrl } = await startDistServer();
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.route('https://everglow-1c6db.web.app/**', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+    });
+    await page.route('https://everglow-stream.khentplaysmoba.workers.dev/**', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+    });
+
+    const isEmbed = (frame) => frame.url().includes('everglow-stream.khentplaysmoba.workers.dev');
+    const embedLoaded = page.waitForEvent('framenavigated', { predicate: isEmbed, timeout: 10_000 });
+    await page.goto(`${baseUrl}/cinema/video/4348?type=movie&title=Pride%20%26%20Prejudice&agent=1&hud=0`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await embedLoaded;
+    await page.waitForSelector('[data-testid="player-source"]', { timeout: 10_000 });
+
+    await page.waitForTimeout(20_000);
+    assert.ok(
+      await page.evaluate(() => Boolean(document.querySelector('iframe')?.src.includes('everglow-stream.khentplaysmoba.workers.dev'))),
+      'a loaded embed with no playback must not fail over before the 22s content check',
+    );
+
+    await page.waitForFunction(
+      () => Boolean(document.querySelector('iframe')?.src.includes('everglow-1c6db.web.app')),
+      null,
+      { timeout: 6_000 },
+    );
+    assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Celestia/);
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await context.close();
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('OfflineVideoHud mounts over cached offline video and drives playback, settings, shortcuts, stats, and lock controls', async () => {
   const { server, baseUrl } = await startDistServer();
   const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });

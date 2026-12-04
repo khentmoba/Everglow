@@ -100,6 +100,7 @@ export function VideoPlayerPage() {
 const LOAD_TIMEOUT = 15000;
 const CONTENT_CHECK = 8000;
 const CINESRC_CONTENT_CHECK = 14000;
+const EMBED_CONTENT_CHECK = 22000;
 const UP_NEXT_SECONDS = 10;
 
 /** `parseEverglowEmbedScrollDelta`. */
@@ -422,11 +423,18 @@ class PlayerController {
     if (this.userSelectedProvider) return;
     const id = this.selectedProvider.id;
     const timeout =
-      id === 'vidlink' ? CONTENT_CHECK : id === 'everglow-shell' || id === 'flux-cinesrc' ? CINESRC_CONTENT_CHECK : null;
+      id === 'vidlink'
+        ? CONTENT_CHECK
+        : id === 'everglow-shell' || id === 'flux-cinesrc'
+          ? CINESRC_CONTENT_CHECK
+          : id === 'everglow-embed'
+            ? EMBED_CONTENT_CHECK
+            : null;
     if (timeout == null) return;
     this.clearContentCheck();
     this.contentCheckTimer = window.setTimeout(() => {
-      if (!this.mounted) return;
+      this.contentCheckTimer = null;
+      if (!this.mounted || this.selectedProvider.id !== id) return;
       if (this.selectedProvider.id === 'everglow-shell') this.failedProviderIds.add('flux-cinesrc');
       this.onIframeLoadError();
     }, timeout);
@@ -653,6 +661,7 @@ class PlayerController {
   }
 
   private tryNextProvider() {
+    this.clearContentCheck();
     ++this.restoreRevision;
     this.resolvedStartSeconds = this.positionSeconds;
     this.cancelUpNext();

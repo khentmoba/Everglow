@@ -146,12 +146,21 @@ async function prewarmPlaylists(prefetched, base, selfOrigin, sealKey, edgeCache
       try {
         const provider = item.provider || 'megavid';
         const audioLang = item.audioLang || '';
+        const headers = item.headers || null;
         const megaplay =
           provider === 'megaplay' ||
           (!CINEMA_PROVIDERS.has(provider) && isMegaPlayHost(new URL(item.url).hostname));
         const rewritten = megaplay
           ? await rewritePlaylistWithHosts(item.text, item.url, base, 'megaplay', sealKey, audioLang)
-          : await rewriteCinemaPlaylist(item.text, item.url, base, provider, sealKey, audioLang);
+          : await rewriteCinemaPlaylist(
+              item.text,
+              item.url,
+              base,
+              provider,
+              sealKey,
+              audioLang,
+              headers,
+            );
         const key = hlsCacheKey(provider, selfOrigin, item.url, audioLang);
         const res = new Response(rewritten, {
           status: 200,
@@ -543,7 +552,7 @@ async function handleProxyHls(request, env, ctx) {
     provider === 'megaplay' ||
     (!CINEMA_PROVIDERS.has(provider) && isMegaPlayHost(parsed.hostname));
   let headers;
-  if (CINEMA_PROVIDERS.has(provider)) headers = cinemaHeaders(provider);
+  if (CINEMA_PROVIDERS.has(provider)) headers = cinemaHeaders(provider, sealed.headers || undefined);
   else if (provider === 'yumezone') headers = yumeHeaders();
   else if (megaplay) headers = megaplayHeaders();
   else headers = megavidHeaders();
@@ -606,7 +615,15 @@ async function handleProxyHls(request, env, ctx) {
       const finalUrl = upstream.url || target;
       const rewritten = megaplay
         ? await rewritePlaylistWithHosts(text, finalUrl, base, 'megaplay', sealKey, audioLang)
-        : await rewriteCinemaPlaylist(text, finalUrl, base, provider, sealKey, audioLang);
+        : await rewriteCinemaPlaylist(
+            text,
+            finalUrl,
+            base,
+            provider,
+            sealKey,
+            audioLang,
+            sealed.headers || null,
+          );
       const response = new Response(rewritten, {
         status: 200,
         headers: {
