@@ -324,6 +324,105 @@ test('Celestial manga reader works end-to-end in Chrome on phone and tablet', as
   }
 });
 
+test('Webtoon 3-chapter seamless scroll eviction keeps next chapter anchored at page 1 even without CSS scroll anchoring', async (t) => {
+  const chrome = findChrome();
+  if (!chrome) {
+    t.skip('No Chromium/Chrome executable found');
+    return;
+  }
+  const { server, baseUrl } = await serveDist();
+  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+
+    // Start on Chapter 41 so scrolling through 41 -> 42 -> 43 reaches 3 segments and triggers eviction of c41
+    await page.locator('button[aria-label="Previous chapter"]').click();
+    await page.waitForFunction(
+      () => /Chapter 41/.test(document.querySelector('div[aria-live="polite"]')?.textContent ?? ''),
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(250);
+
+    // Disable CSS scroll anchoring on the scroller to emulate iOS/iPadOS Safari
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 500 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) scroller.style.overflowAnchor = 'none';
+    });
+
+    // Scroll to end of Chapter 41 -> seamlessly appends Chapter 42
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 500 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 200;
+    });
+    await page.waitForFunction(() => document.querySelectorAll('[data-chapter-id="c42"]').length > 0, null, { timeout: 5000 });
+
+    // Advance into Chapter 42 and scroll to its end -> seamlessly appends Chapter 43 ([c41, c42, c43])
+    await page.evaluate(() => {
+      document.querySelector('[data-chapter-id="c42"][data-page-idx="1"]')?.scrollIntoView({ block: 'center' });
+    });
+    await page.waitForFunction(
+      () => /Chapter 42/.test(document.querySelector('div[aria-live="polite"]')?.textContent ?? ''),
+      null,
+      { timeout: 5000 },
+    );
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 500 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 200;
+    });
+    await page.waitForFunction(() => document.querySelectorAll('[data-chapter-id="c43"]').length > 0, null, { timeout: 5000 });
+
+    // Enter Chapter 43 page 0 and expand Chapter 43 pages right as c41 is evicted (simulating tall manhwa strips decoding)
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 500 && getComputedStyle(d).overflowY === 'auto',
+      );
+      const mo = new MutationObserver(() => {
+        if (document.querySelectorAll('[data-chapter-id="c41"]').length === 0) {
+          document.querySelectorAll('[data-chapter-id="c43"]').forEach((el) => {
+            el.style.minHeight = '1400px';
+          });
+          mo.disconnect();
+        }
+      });
+      if (scroller) mo.observe(scroller, { childList: true, subtree: true });
+      document.querySelector('[data-chapter-id="c43"][data-page-idx="0"]')?.scrollIntoView({ block: 'start' });
+    });
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-chapter-id="c41"]').length === 0,
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(350);
+
+    const state = await page.evaluate(() => {
+      const live = document.querySelector('div[aria-live="polite"]')?.textContent ?? '';
+      const p0 = document.querySelector('[data-chapter-id="c43"][data-page-idx="0"]');
+      return {
+        live,
+        p0Top: Math.round(p0?.getBoundingClientRect().top ?? -9999),
+      };
+    });
+    assert.match(state.live, /Chapter 43.*1 \/ 6/, `Expected Chapter 43 page 1 / 6 after eviction, got: ${state.live}`);
+    assert.ok(Math.abs(state.p0Top) <= 80, `Expected Chapter 43 page 1 anchored near top, got p0Top=${state.p0Top}`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('Webtoon scroll-up keeps HUD hidden without resizing viewport, tap toggles HUD, and next chapter resets to top', async (t) => {
   const chrome = findChrome();
   if (!chrome) {
