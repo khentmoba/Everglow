@@ -6,7 +6,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Curves, reduceAmbientMotion } from '../../core/theme/motion';
 import { shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { HeartNeeds, isCurrentAt, moodService, type UserMood } from './moodService';
@@ -18,7 +18,8 @@ export function PartnerStatusIndicator() {
   const auth = useAuth();
   const partnerUsername = auth.partnerUsername ?? '';
   const partnerName = auth.partnerName;
-  const mood = useSource(
+  const mood = useInstantSource(
+    partnerUsername ? `dash:mood:${partnerUsername}` : null,
     () => (partnerUsername ? moodService.watchLatestMood(partnerUsername) : null),
     [partnerUsername],
     null,

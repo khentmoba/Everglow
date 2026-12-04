@@ -7,7 +7,7 @@ import { useValue } from '../../core/system/store';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import type { MilestoneCategory } from '../../core/agent/fixtures';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -200,7 +200,7 @@ export function CreatorModal({ onClose }: { onClose: () => void }) {
 }
 
 function CreatorLettersTab() {
-  const notes = useSource(() => creatorService.watchHiddenNotes(50), [], []);
+  const notes = useInstantSource('dash:creator:notes', () => creatorService.watchHiddenNotes(50), [], []);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [unlockDate, setUnlockDate] = useState(() => {
@@ -323,7 +323,7 @@ function CreatorLettersTab() {
 
 function CreatorMemoriesTab() {
   const auth = useAuth();
-  const milestones = useSource(() => creatorService.watchMilestones(40), [], []);
+  const milestones = useInstantSource('dash:creator:milestones', () => creatorService.watchMilestones(40), [], []);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [dateStr, setDateStr] = useState(() => toDateInputValue(new Date()));
@@ -512,8 +512,8 @@ function CreatorMemoriesTab() {
 
 function CreatorSurprisesTab() {
   const auth = useAuth();
-  const whispers = useSource(() => creatorService.watchGuardianWhispers(12), [], []);
-  const tonight = useSource(() => creatorService.watchTonightFeature(), [], null);
+  const whispers = useInstantSource('dash:creator:whispers', () => creatorService.watchGuardianWhispers(12), [], []);
+  const tonight = useInstantSource('dash:creator:tonight', () => creatorService.watchTonightFeature(), [], null);
   const [whisper, setWhisper] = useState('');
   const [burst, setBurst] = useState('');
   const [teaserTitle, setTeaserTitle] = useState('');

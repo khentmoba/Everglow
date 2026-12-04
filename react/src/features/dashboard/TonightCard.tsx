@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { EverglowButton } from '../../shared/widgets/EverglowButton';
 import { Icon } from '../../shared/widgets/Icon';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import {
+  activeTonightDocId,
   isMatch,
   isTied,
   tonightService,
@@ -19,7 +20,7 @@ import { FeatureSection } from './FeatureSection';
 
 export function TonightCard() {
   const navigate = useNavigate();
-  const decision = useSource(() => tonightService.watchActiveDecision(), [], null);
+  const decision = useInstantSource(`dash:tonight:${activeTonightDocId()}`, () => tonightService.watchActiveDecision(), [], null);
 
   return (
     <FeatureSection

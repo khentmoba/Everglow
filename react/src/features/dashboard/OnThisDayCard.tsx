@@ -8,6 +8,7 @@ import { AppRadius } from '../../core/theme/layout';
 import { orZero } from '../../core/theme/motion';
 import { Align, boxShadow, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { chatService } from '../chat/chatService';
 import { TmdbImages } from '../cinema/cinemaTypes';
@@ -82,15 +83,24 @@ const SOURCE_ROUTE: Record<OnThisDaySource, string> = {
   chat: '/sanctuary',
 };
 
+function todayCacheKey(): string {
+  const d = new Date();
+  return `dash:on-this-day:${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
 export function OnThisDayCard() {
   const navigate = useNavigate();
-  const [memories, setMemories] = useState<OnThisDayMemory[]>([]);
-  const [revealed, setRevealed] = useState(false);
+  const [memories, setMemories] = useState<OnThisDayMemory[]>(() =>
+    readInstantSnapshot<OnThisDayMemory[]>(todayCacheKey(), []),
+  );
+  const [revealed, setRevealed] = useState(() => memories.length > 0);
 
   useEffect(() => {
     let alive = true;
+    const key = todayCacheKey();
     void withTimeout(getAllMemories(), 10_000, []).then((list) => {
       if (!alive) return;
+      writeInstantSnapshot(key, list);
       setMemories(list);
       if (list.length > 0) requestAnimationFrame(() => alive && setRevealed(true));
     });
@@ -190,6 +200,7 @@ function MemoryCard({ memory, onTap }: { memory: OnThisDayMemory; onTap: () => v
             <img
               src={url}
               alt=""
+              decoding="async"
               onError={() => setFailed(true)}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
             />

@@ -1,15 +1,17 @@
 // Port of lib/features/dashboard/presentation/screens/dashboard_screen.dart
 // and dashboard_screen_sections.dart.
 import { lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { AgentMode } from '../../core/agent/agentMode';
 import { scheduleIdleMediaPrefetch } from '../../core/router/routeChunks';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { useAuth } from '../../core/services/auth';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppBreakpoint, AppSpacing, responsive } from '../../core/theme/layout';
 import { Align, letterSpacing, lineHeight, linear, shadowLayer, insetBorder } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowBackground, type RadialGlow } from '../../shared/widgets/EverglowBackground';
 import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
@@ -87,11 +89,26 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (!auth.isReady || showLowerZones) return;
-    const raf = window.requestAnimationFrame(() => {
+    let cancelled = false;
+    const mountLower = () => {
+      if (cancelled) return;
       void loadLowerZones();
       startTransition(() => setShowLowerZones(true));
+    };
+    const scroller = scrollRef.current;
+    const onScroll = () => mountLower();
+    scroller?.addEventListener('scroll', onScroll, { passive: true, once: true });
+    let rafId = 0;
+    let timerId = 0;
+    rafId = requestAnimationFrame(() => {
+      timerId = window.setTimeout(mountLower, 60);
     });
-    return () => window.cancelAnimationFrame(raf);
+    return () => {
+      cancelled = true;
+      scroller?.removeEventListener('scroll', onScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+    };
   }, [auth.isReady, showLowerZones]);
 
   const dismissLoadVeil = useCallback(() => setShowLoadVeil(false), []);
@@ -104,6 +121,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (!auth.isReady) return;
+    if (!AgentMode.demo) void loadFirestore().catch(() => undefined);
     scheduleIdleMediaPrefetch();
     const t = window.setTimeout(() => void guardianService.initialize(), 600);
     const user = auth.currentUser;
@@ -252,6 +270,8 @@ function DashboardHeader({ width }: { width: number }) {
             <img
               src="/images/logo.jpg"
               alt="Everglow"
+              fetchPriority="high"
+              decoding="sync"
               style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }}
             />
           </div>
@@ -327,7 +347,7 @@ function QuickActionsSection({ width }: { width: number }) {
   const bp = AppBreakpoint.of(width);
   const columns = bp === 'mobile' ? 4 : 8;
   const [showMore, setShowMore] = useState(false);
-  const letters = useSource(() => letterboxService.notesPreview(10), [], letterboxService.cachedNotes);
+  const letters = useInstantSource('dash:letterbox:10', () => letterboxService.notesPreview(10), [], letterboxService.cachedNotes);
   const unreadLetters = letters.filter((n) => isNoteUnlocked(n) && !n.isRead).length;
   const visibleActions = showMore ? [...PRIMARY_QUICK_ACTIONS, ...MORE_QUICK_ACTIONS] : PRIMARY_QUICK_ACTIONS;
   return (

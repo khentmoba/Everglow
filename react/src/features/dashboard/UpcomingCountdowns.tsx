@@ -6,6 +6,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, letterSpacing, linear, radial, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
 import {
@@ -22,8 +23,10 @@ const formatEventDate = (d: Date) => `${DAYS_SHORT[d.getDay()]}, ${MONTHS_SHORT[
 
 export function UpcomingCountdowns() {
   const navigate = useNavigate();
-  const [events, setEvents] = useState<CalendarEvent[] | null>(() => calendarService.cachedUpcoming);
-  const [loading, setLoading] = useState(() => calendarService.cachedUpcoming == null);
+  const [events, setEvents] = useState<CalendarEvent[] | null>(() =>
+    readInstantSnapshot<CalendarEvent[] | null>('dash:calendar:60', calendarService.cachedUpcoming),
+  );
+  const [loading, setLoading] = useState(() => events == null);
   const [hasError, setHasError] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
 
@@ -38,6 +41,7 @@ export function UpcomingCountdowns() {
         data: (list) => {
           if (cancelled) return;
           retries = 0;
+          writeInstantSnapshot('dash:calendar:60', list);
           setEvents(list);
           setLoading(false);
           setHasError(false);

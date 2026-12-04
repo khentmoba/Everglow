@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { EverglowMarquee } from '../../shared/widgets/EverglowMarquee';
 import {
   watchOurBooks,
@@ -120,8 +120,8 @@ const DASHBOARD_WATCHLIST_LIMIT = 60;
 
 export function WatchListsProvider({ children }: { children: ReactNode }) {
   const { me, partner } = useCouple();
-  const mine = useSource(() => watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT), [me], []);
-  const theirs = useSource(() => watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT), [partner], []);
+  const mine = useInstantSource(me ? `dash:wl:${me}` : null, () => watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT), [me], []);
+  const theirs = useInstantSource(partner ? `dash:wl:${partner}` : null, () => watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT), [partner], []);
   return (
     <WatchListsContext.Provider value={{ me, partner, mine, theirs }}>
       {children}
@@ -132,8 +132,8 @@ export function WatchListsProvider({ children }: { children: ReactNode }) {
 function useWatchLists() {
   const shared = useContext(WatchListsContext);
   const { me, partner } = useCouple();
-  const ownMine = useSource(() => (shared ? null : watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : me], []);
-  const ownTheirs = useSource(() => (shared ? null : watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : partner], []);
+  const ownMine = useInstantSource(!shared && me ? `dash:wl:${me}` : null, () => (shared ? null : watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : me], []);
+  const ownTheirs = useInstantSource(!shared && partner ? `dash:wl:${partner}` : null, () => (shared ? null : watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : partner], []);
   const data = shared ?? { me, partner, mine: ownMine, theirs: ownTheirs };
   return (keep: (m: WatchMediaItem) => boolean) =>
     mergeByOwner(
@@ -213,7 +213,7 @@ export function AnimePreview() {
 export function BooksPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
-  const items = useSource<OurBooksItem[]>(() => watchOurBooks(24), [], []);
+  const items = useInstantSource<OurBooksItem[]>('dash:our-books:24', () => watchOurBooks(24), [], []);
   const shelf = mergeByOwner(
     [
       { user: me, items: items.filter((b) => b.addedBy === me) },
@@ -251,8 +251,8 @@ const shortDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', d
 export function MangaPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
-  const mine = useSource<KatanaBookmark[]>(() => watchKatanaBookmarks(me), [me], []);
-  const theirs = useSource<KatanaBookmark[]>(() => watchKatanaBookmarks(partner), [partner], []);
+  const mine = useInstantSource<KatanaBookmark[]>(me ? `dash:manga:${me}` : null, () => watchKatanaBookmarks(me), [me], []);
+  const theirs = useInstantSource<KatanaBookmark[]>(partner ? `dash:manga:${partner}` : null, () => watchKatanaBookmarks(partner), [partner], []);
   const reading = (b: KatanaBookmark) => b.finishedAt == null && b.lastReadChapterId !== '';
   const finished = (b: KatanaBookmark) => b.finishedAt != null;
   const slug = (b: KatanaBookmark) => b.slug;

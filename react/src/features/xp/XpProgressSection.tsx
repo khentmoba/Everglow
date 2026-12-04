@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
+import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { XpProgressBar } from './XpProgressBar';
 import { xpService, type UserProgress } from './xpService';
@@ -16,7 +17,9 @@ const zero = (uid: string): UserProgress => ({
 });
 
 export function XpProgressSection({ uid }: { uid: string | null }) {
-  const [progress, setProgress] = useState<UserProgress | null>(() => (uid ? zero(uid) : null));
+  const [progress, setProgress] = useState<UserProgress | null>(() =>
+    uid ? readInstantSnapshot<UserProgress>(`dash:xp:${uid}`, zero(uid)) : null,
+  );
   const [hasError, setHasError] = useState(false);
   const [attemptKey, setAttemptKey] = useState(0);
 
@@ -26,7 +29,7 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
       setHasError(false);
       return;
     }
-    setProgress(zero(uid));
+    setProgress(readInstantSnapshot<UserProgress>(`dash:xp:${uid}`, zero(uid)));
     setHasError(false);
     let cancelled = false;
     let retries = 0;
@@ -40,6 +43,7 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
           if (cancelled) return;
           retries = 0;
           if (data) {
+            writeInstantSnapshot(`dash:xp:${uid}`, data);
             setProgress(data);
             setHasError(false);
           }
