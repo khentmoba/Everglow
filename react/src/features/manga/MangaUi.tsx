@@ -6,7 +6,7 @@ import { withAlpha } from '../../core/theme/colors';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
 import { KatanaFonts as Fonts } from './katanaTokens';
 import { Icon } from '../../shared/widgets/Icon';
-import { MediaSectionMenuButton } from '../cinema/NetflixUi';
+import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import {
   chapterDisplayTitle,
   clearRecentMangaSearches,

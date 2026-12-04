@@ -1,10 +1,9 @@
 // Port of lib/core/services/notification_service.dart.
-import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import type { Messaging } from 'firebase/messaging';
 import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
-import { app, auth, db } from './firebase';
+import { app, auth, loadFirestore } from './firebaseApp';
 
 const COUPLE = new Set(['khentsgdz', 'clairjassen']);
 export const FCM_TOKEN_STORAGE_KEY = 'fcm_device_token';
@@ -239,18 +238,18 @@ class NotificationService {
   }
 
   private async deviceDoc(username: string, token: string) {
-    const hash = await sha256Hex(token);
-    return doc(db, 'fcm_tokens', username, 'devices', hash);
+    const [{ db, fs }, hash] = await Promise.all([loadFirestore(), sha256Hex(token)]);
+    return { ref: fs.doc(db, 'fcm_tokens', username, 'devices', hash), fs };
   }
 
   private async writeToken(id: PushIdentity, token: string): Promise<void> {
-    const ref = await this.deviceDoc(id.username, token);
-    await setDoc(
+    const { ref, fs } = await this.deviceDoc(id.username, token);
+    await fs.setDoc(
       ref,
       {
         token,
         uid: id.uid,
-        updatedAt: serverTimestamp(),
+        updatedAt: fs.serverTimestamp(),
         platform: 'TargetPlatform.web',
       },
       { merge: true },
@@ -258,8 +257,8 @@ class NotificationService {
   }
 
   private async removeToken(username: string, token: string): Promise<void> {
-    const ref = await this.deviceDoc(username, token);
-    await deleteDoc(ref);
+    const { ref, fs } = await this.deviceDoc(username, token);
+    await fs.deleteDoc(ref);
   }
 
   private async registerToken(id: PushIdentity, token: string, generation: number): Promise<void> {

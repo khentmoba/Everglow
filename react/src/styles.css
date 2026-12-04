@@ -1,25 +1,60 @@
-/* Fonts: the same files the Flutter app bundles (assets/google_fonts). */
-@font-face { font-family: 'Outfit'; src: url('/google_fonts/Outfit-Medium.ttf'); font-weight: 500; font-display: swap; }
-@font-face { font-family: 'Outfit'; src: url('/google_fonts/Outfit-SemiBold.ttf'); font-weight: 600; font-display: swap; }
-@font-face { font-family: 'Outfit'; src: url('/google_fonts/Outfit-Bold.ttf'); font-weight: 700; font-display: swap; }
-@font-face { font-family: 'Outfit'; src: url('/google_fonts/Outfit-ExtraBold.ttf'); font-weight: 800; font-display: swap; }
-@font-face { font-family: 'Outfit'; src: url('/google_fonts/Outfit-Black.ttf'); font-weight: 900; font-display: swap; }
-@font-face { font-family: 'Cormorant Garamond'; src: url('/google_fonts/CormorantGaramond-Regular.ttf'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'Cormorant Garamond'; src: url('/google_fonts/CormorantGaramond-SemiBold.ttf'); font-weight: 600; font-display: swap; }
-@font-face { font-family: 'Cormorant Garamond'; src: url('/google_fonts/CormorantGaramond-Bold.ttf'); font-weight: 700; font-display: swap; }
-@font-face { font-family: 'Caveat'; src: url('/google_fonts/Caveat-Regular.ttf'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'Dancing Script'; src: url('/google_fonts/DancingScript-Bold.ttf'); font-weight: 700; font-display: swap; }
-@font-face { font-family: 'Everglow Emoji'; src: url('/google_fonts/EverglowEmoji.ttf'); font-display: swap; }
-@font-face { font-family: 'Everglow Symbols'; src: url('/google_fonts/EverglowSymbols.ttf'); font-display: swap; }
+/* Fonts: WOFF2-compressed builds of the app fonts (65% smaller than raw TTF). */
+@font-face { font-family: 'Outfit'; src: url('./assets/fonts/Outfit-Medium.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'Outfit'; src: url('./assets/fonts/Outfit-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Outfit'; src: url('./assets/fonts/Outfit-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Outfit'; src: url('./assets/fonts/Outfit-ExtraBold.woff2') format('woff2'); font-weight: 800; font-display: swap; }
+@font-face { font-family: 'Outfit'; src: url('./assets/fonts/Outfit-Black.woff2') format('woff2'); font-weight: 900; font-display: swap; }
+@font-face { font-family: 'Cormorant Garamond'; src: url('./assets/fonts/CormorantGaramond-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Cormorant Garamond'; src: url('./assets/fonts/CormorantGaramond-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'Cormorant Garamond'; src: url('./assets/fonts/CormorantGaramond-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Caveat'; src: url('./assets/fonts/Caveat-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Dancing Script'; src: url('./assets/fonts/DancingScript-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji.woff2') format('woff2'); unicode-range: U+200D, U+2600-27BF, U+FE0F, U+1F000-1FAFF; font-display: swap; }
+@font-face { font-family: 'Everglow Symbols'; src: url('./assets/fonts/EverglowSymbols.woff2') format('woff2'); font-display: swap; }
 /* Flutter web falls back to Google's Noto Sans Symbols 2 for glyphs the app fonts lack (chess pieces). */
 @font-face { font-family: 'Noto Sans Symbols 2'; src: url('./assets/fonts/NotoSansSymbols2-Chess.woff2') format('woff2'); unicode-range: U+2654-265F; font-display: swap; }
 /* Flutter registers DM Sans under the name Roboto (Material's default face). */
-@font-face { font-family: 'Roboto'; src: url('/google_fonts/DMSans-Regular.ttf'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'DM Sans'; src: url('/google_fonts/DMSans-Regular.ttf'); font-weight: 400; font-display: swap; }
-@font-face { font-family: 'DM Sans'; src: url('/google_fonts/DMSans-Medium.ttf'); font-weight: 500; font-display: swap; }
-@font-face { font-family: 'DM Sans'; src: url('/google_fonts/DMSans-SemiBold.ttf'); font-weight: 600; font-display: swap; }
-@font-face { font-family: 'DM Sans'; src: url('/google_fonts/DMSans-Bold.ttf'); font-weight: 700; font-display: swap; }
-@font-face { font-family: 'Bebas Neue'; src: url('/google_fonts/BebasNeue-Regular.ttf'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Roboto'; src: url('./assets/fonts/DMSans-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'DM Sans'; src: url('./assets/fonts/DMSans-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'DM Sans'; src: url('./assets/fonts/DMSans-Medium.woff2') format('woff2'); font-weight: 500; font-display: swap; }
+@font-face { font-family: 'DM Sans'; src: url('./assets/fonts/DMSans-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
+@font-face { font-family: 'DM Sans'; src: url('./assets/fonts/DMSans-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Bebas Neue'; src: url('./assets/fonts/BebasNeue-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+
+/* Material Icons (WOFF2-only, skipping legacy .woff payloads). */
+@font-face {
+  font-family: "Material Icons Round";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("material-icons/iconfont/material-icons-round.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Material Icons Outlined";
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url("material-icons/iconfont/material-icons-outlined.woff2") format("woff2");
+}
+.material-icons-round,
+.material-icons-outlined {
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "liga";
+}
+.material-icons-round { font-family: "Material Icons Round"; }
+.material-icons-outlined { font-family: "Material Icons Outlined"; }
 
 :root {
   color-scheme: dark;

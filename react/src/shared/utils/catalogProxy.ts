@@ -3,7 +3,7 @@
 // login token when signed in.
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
-import { auth } from '../../core/services/firebase';
+import { auth } from '../../core/services/firebaseApp';
 
 export const CATALOG_PROXY_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyCatalog';
 

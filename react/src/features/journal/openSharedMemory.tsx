@@ -2,9 +2,6 @@
 import { authService } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
-import { showAddJournalEntryDialog } from './AddJournalEntryDialog';
-import { showJournalDetailSheet } from './JournalDetailSheet';
-import { journalService } from './journalService';
 
 export const COUPLE_USERS = new Set(['khentsgdz', 'clairjassen']);
 
@@ -18,6 +15,11 @@ export async function openSharedMemory(source: {
   const username = authService.currentUser;
   if (username == null || !COUPLE_USERS.has(username)) return;
   try {
+    const [{ journalService }, { showJournalDetailSheet }, { showAddJournalEntryDialog }] = await Promise.all([
+      import('./journalService'),
+      import('./JournalDetailSheet'),
+      import('./AddJournalEntryDialog'),
+    ]);
     const entry = await journalService.memoryForSource({ ...source, author: username });
     await showJournalDetailSheet({
       entry,

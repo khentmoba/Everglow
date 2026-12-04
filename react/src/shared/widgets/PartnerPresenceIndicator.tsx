@@ -1,12 +1,12 @@
 // Port of lib/shared/widgets/partner_presence_indicator.dart.
 import { useEffect, useState } from 'react';
-import { doc, onSnapshot, type DocumentData, type DocumentSnapshot, type Timestamp } from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
-import { snapshots, just, type Source } from '../../core/utils/liveSource';
+import { snapshots, just, lazySource, type Source } from '../../core/utils/liveSource';
 import { useSource } from '../../core/utils/liveSource';
 
 type PresenceData = {
@@ -18,20 +18,23 @@ function watchPartnerPresence(partnerUid: string): Source<PresenceData> {
   if (AgentMode.demo) {
     return just({ isOnline: false, lastSeen: undefined });
   }
-  const ref = doc(db, 'presence', partnerUid);
-  return snapshots<DocumentSnapshot<DocumentData>, PresenceData>(
-    (next, err) => onSnapshot(ref, next, err),
-    (snap) => {
-      if (!snap.exists()) return { isOnline: false };
-      const data = snap.data() ?? {};
-      const ls = data.lastSeen as Timestamp | undefined;
-      const lastSeen = ls && typeof ls.toDate === 'function' ? ls.toDate() : undefined;
-      return {
-        isOnline: Boolean(data.isOnline),
-        lastSeen,
-      };
-    },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    const ref = fs.doc(db, 'presence', partnerUid);
+    return snapshots<DocumentSnapshot<DocumentData>, PresenceData>(
+      (next, err) => fs.onSnapshot(ref, next, err),
+      (snap) => {
+        if (!snap.exists()) return { isOnline: false };
+        const data = snap.data() ?? {};
+        const ls = data.lastSeen as Timestamp | undefined;
+        const lastSeen = ls && typeof ls.toDate === 'function' ? ls.toDate() : undefined;
+        return {
+          isOnline: Boolean(data.isOnline),
+          lastSeen,
+        };
+      },
+    );
+  });
 }
 
 function formatAgo(ms: number): string {

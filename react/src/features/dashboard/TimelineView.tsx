@@ -6,13 +6,14 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
 import { Icon } from '../../shared/widgets/Icon';
 import {
   MILESTONE_META,
   getCachedMilestoneImageUrl,
+  invalidateCachedMilestoneImageUrl,
   milestoneService,
   resolveMilestoneImageUrl,
   type Milestone,
@@ -32,9 +33,11 @@ function MilestonePhoto({
 }) {
   const [src, setSrc] = useState<string | null>(() => getCachedMilestoneImageUrl(path));
   const [failed, setFailed] = useState(false);
+  const retriedRef = useRef(false);
 
   useEffect(() => {
     setFailed(false);
+    retriedRef.current = false;
     if (!path) {
       setSrc(null);
       return;
@@ -82,15 +85,27 @@ function MilestonePhoto({
     <img
       src={src}
       alt={alt}
+      decoding="async"
       draggable={false}
-      onError={() => setFailed(true)}
+      onError={() => {
+        if (!retriedRef.current && !/^(https?:|data:|blob:|\/)/i.test(path.trim())) {
+          retriedRef.current = true;
+          invalidateCachedMilestoneImageUrl(path);
+          void resolveMilestoneImageUrl(path).then((fresh) => {
+            if (fresh && fresh !== src) setSrc(fresh);
+            else setFailed(true);
+          });
+          return;
+        }
+        setFailed(true);
+      }}
       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', ...style }}
     />
   );
 }
 
 export function TimelineView() {
-  const milestones = useSource<Milestone[] | null>(() => milestoneService.milestonesPreview(12), [], null);
+  const milestones = useInstantSource<Milestone[] | null>('dash:milestones:12', () => milestoneService.milestonesPreview(12), [], null);
   const [selected, setSelected] = useState<Milestone | null>(null);
   const [modalPhotoIdx, setModalPhotoIdx] = useState(0);
   const [carouselHovered, setCarouselHovered] = useState(false);

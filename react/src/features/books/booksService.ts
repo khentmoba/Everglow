@@ -1,29 +1,10 @@
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-  type DocumentData,
-  type DocumentSnapshot,
-  type QuerySnapshot,
-} from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import {
   buildReadCandidates,
   isKhent,
@@ -617,14 +598,17 @@ function watchUserBookCol(colName: string, userName: string, demoStore: Map<stri
         data: () => l.data(demoStore.get(userName) ?? []),
       });
   }
-  const q = query(collection(db, colName), where('userName', '==', userName), limit(500));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, BookItem[]>(
-      (next, err) => onSnapshot(q, next, err),
-      (s) => s.docs.map((d) => bookFromDoc(d.data(), d.id)).sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
-    ),
-    { label: `${colName}-${userName}` },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    const q = fs.query(fs.collection(db, colName), fs.where('userName', '==', userName), fs.limit(500));
+    return withFirestoreTimeout(
+      snapshots<QuerySnapshot<DocumentData>, BookItem[]>(
+        (next, err) => fs.onSnapshot(q, next, err),
+        (s) => s.docs.map((d) => bookFromDoc(d.data(), d.id)).sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
+      ),
+      { label: `${colName}-${userName}` },
+    );
+  });
 }
 
 export const watchReadList = (u: string) => watchUserBookCol('read_list', u, demoReadlist);
@@ -653,36 +637,43 @@ function mapReaderState(data: Record<string, unknown> | undefined): SyncedReader
 /** Reading position and marks follow the couple across phone and tablet. */
 export function watchReaderState(userName: string, workKey: string): Source<SyncedReaderState> {
   if (!userName || !workKey || AgentMode.demo) return just(EMPTY_READER_STATE);
-  return withFirestoreTimeout(
-    (l) =>
-      onSnapshot(
-        doc(db, READER_STATE_COL, readerStateId(userName, workKey)),
-        (snap) => l.data(mapReaderState(snap.data())),
-        (e) => l.error?.(e),
-      ),
-    { label: 'reader-state' },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    return withFirestoreTimeout(
+      (l) =>
+        fs.onSnapshot(
+          fs.doc(db, READER_STATE_COL, readerStateId(userName, workKey)),
+          (snap) => l.data(mapReaderState(snap.data())),
+          (e) => l.error?.(e),
+        ),
+      { label: 'reader-state' },
+    );
+  });
 }
 
 /** A single goal shared by both partners, stored for the couple rather than per device. */
 export function watchCoupleGoal(): Source<number> {
   if (AgentMode.demo) return just(12);
-  return withFirestoreTimeout(
-    snapshots<DocumentSnapshot, number>(
-      (next, err) => onSnapshot(doc(db, 'couple_prefs', 'main'), next, err),
-      (s) => {
-        const value = Number(s.data()?.goal ?? 12);
-        return Number.isFinite(value) && value > 0 ? value : 12;
-      },
-    ),
-    { label: 'couple-goal' },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    return withFirestoreTimeout(
+      snapshots<DocumentSnapshot, number>(
+        (next, err) => fs.onSnapshot(fs.doc(db, 'couple_prefs', 'main'), next, err),
+        (s) => {
+          const value = Number(s.data()?.goal ?? 12);
+          return Number.isFinite(value) && value > 0 ? value : 12;
+        },
+      ),
+      { label: 'couple-goal' },
+    );
+  });
 }
 
 export async function saveCoupleGoal(goal: number): Promise<void> {
   if (AgentMode.demo) return;
   try {
-    await setDoc(doc(db, 'couple_prefs', 'main'), { goal }, { merge: true });
+    const { db, fs } = await loadFirestore();
+    await fs.setDoc(fs.doc(db, 'couple_prefs', 'main'), { goal }, { merge: true });
   } catch (e) {
     Logger.w(`saveCoupleGoal failed: ${String(e)}`);
   }
@@ -691,32 +682,36 @@ export async function saveCoupleGoal(goal: number): Promise<void> {
 /** Recent reading states, newest first — feeds Home's Continue Reading. */
 export function watchAllReaderProgress(limitCount = 20, userName?: string): Source<ReaderProgress[]> {
   if (AgentMode.demo) return just([]);
-  const q = userName
-    ? query(collection(db, READER_STATE_COL), where('userName', '==', userName), limit(500))
-    : query(collection(db, READER_STATE_COL), orderBy('updatedAt', 'desc'), limit(limitCount));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, ReaderProgress[]>(
-      (next, err) => onSnapshot(q, next, err),
-      (s) =>
-        s.docs
-          .map((d) => ({
-            updatedAt: Number(d.data().updatedAt ?? 0),
-            progress: d.data().progress as ReaderProgress | undefined,
-          }))
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-          .map((x) => x.progress)
-          .filter((p): p is ReaderProgress => Boolean(p?.title && p?.workKey))
-          .slice(0, limitCount),
-    ),
-    { label: userName ? `reader-state-${userName}` : 'all-reader-state' },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    const q = userName
+      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.limit(500))
+      : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(limitCount));
+    return withFirestoreTimeout(
+      snapshots<QuerySnapshot<DocumentData>, ReaderProgress[]>(
+        (next, err) => fs.onSnapshot(q, next, err),
+        (s) =>
+          s.docs
+            .map((d) => ({
+              updatedAt: Number(d.data().updatedAt ?? 0),
+              progress: d.data().progress as ReaderProgress | undefined,
+            }))
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .map((x) => x.progress)
+            .filter((p): p is ReaderProgress => Boolean(p?.title && p?.workKey))
+            .slice(0, limitCount),
+      ),
+      { label: userName ? `reader-state-${userName}` : 'all-reader-state' },
+    );
+  });
 }
 
 export async function saveReaderState(userName: string, workKey: string, state: SyncedReaderState): Promise<void> {
   if (!userName || !workKey || AgentMode.demo) return;
   try {
-    await setDoc(
-      doc(db, READER_STATE_COL, readerStateId(userName, workKey)),
+    const { db, fs } = await loadFirestore();
+    await fs.setDoc(
+      fs.doc(db, READER_STATE_COL, readerStateId(userName, workKey)),
       { ...state, userName, workKey, updatedAt: Date.now() },
       { merge: true },
     );
@@ -738,12 +733,13 @@ export async function saveToReadList(item: BookItem, status: string, userName: s
     demoBookChanges.emit();
     return;
   }
-  const col = collection(db, 'read_list');
-  const existing = await getDocs(query(col, where('workKey', '==', item.workKey), where('userName', '==', userName), limit(1)));
+  const { db, fs } = await loadFirestore();
+  const col = fs.collection(db, 'read_list');
+  const existing = await fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1)));
   if (existing.docs.length > 0) {
-    await updateDoc(existing.docs[0].ref, { status, addedAt: serverTimestamp() });
+    await fs.updateDoc(existing.docs[0].ref, { status, addedAt: fs.serverTimestamp() });
   } else {
-    await addDoc(col, {
+    await fs.addDoc(col, {
       workKey: item.workKey,
       editionKey: item.editionKey,
       iaId: item.iaId,
@@ -759,7 +755,7 @@ export async function saveToReadList(item: BookItem, status: string, userName: s
       userName,
       readSourceUrl: item.readSourceUrl,
       readSourceLabel: item.readSourceLabel,
-      addedAt: serverTimestamp(),
+      addedAt: fs.serverTimestamp(),
     });
   }
 }
@@ -771,8 +767,9 @@ export async function removeFromReadList(workKey: string, userName: string): Pro
     demoBookChanges.emit();
     return;
   }
-  const existing = await getDocs(query(collection(db, 'read_list'), where('workKey', '==', workKey), where('userName', '==', userName), limit(10)));
-  for (const d of existing.docs) await deleteDoc(d.ref);
+  const { db, fs } = await loadFirestore();
+  const existing = await fs.getDocs(fs.query(fs.collection(db, 'read_list'), fs.where('workKey', '==', workKey), fs.where('userName', '==', userName), fs.limit(10)));
+  for (const d of existing.docs) await fs.deleteDoc(d.ref);
 }
 
 export async function toggleBookFavorite(item: BookItem, userName: string, add: boolean): Promise<void> {
@@ -788,10 +785,11 @@ export async function toggleBookFavorite(item: BookItem, userName: string, add: 
     demoBookChanges.emit();
     return;
   }
-  const col = collection(db, 'book_favorites');
-  const existing = await getDocs(query(col, where('workKey', '==', item.workKey), where('userName', '==', userName), limit(1)));
+  const { db, fs } = await loadFirestore();
+  const col = fs.collection(db, 'book_favorites');
+  const existing = await fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1)));
   if (add && existing.docs.length === 0) {
-    await addDoc(col, {
+    await fs.addDoc(col, {
       workKey: item.workKey,
       iaId: item.iaId,
       title: item.title,
@@ -800,10 +798,10 @@ export async function toggleBookFavorite(item: BookItem, userName: string, add: 
       year: item.year,
       status: 'favorite',
       userName,
-      addedAt: serverTimestamp(),
+      addedAt: fs.serverTimestamp(),
     });
   } else if (!add) {
-    for (const d of existing.docs) await deleteDoc(d.ref);
+    for (const d of existing.docs) await fs.deleteDoc(d.ref);
   }
 }
 
@@ -817,15 +815,16 @@ export async function recordBookDownload(item: BookItem, format: string, userNam
     return;
   }
   try {
-    const col = collection(db, 'book_download_history');
-    const existing = await getDocs(
-      query(col, where('workKey', '==', item.workKey), where('userName', '==', userName), where('format', '==', format), limit(1)),
+    const { db, fs } = await loadFirestore();
+    const col = fs.collection(db, 'book_download_history');
+    const existing = await fs.getDocs(
+      fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.where('format', '==', format), fs.limit(1)),
     );
     if (existing.docs.length > 0) {
-      await updateDoc(existing.docs[0].ref, { addedAt: serverTimestamp() });
+      await fs.updateDoc(existing.docs[0].ref, { addedAt: fs.serverTimestamp() });
       return;
     }
-    await addDoc(col, {
+    await fs.addDoc(col, {
       workKey: item.workKey,
       editionKey: item.editionKey,
       iaId: item.iaId,
@@ -842,7 +841,7 @@ export async function recordBookDownload(item: BookItem, format: string, userNam
       userName,
       readSourceUrl: item.readSourceUrl,
       readSourceLabel: item.readSourceLabel,
-      addedAt: serverTimestamp(),
+      addedAt: fs.serverTimestamp(),
     });
   } catch (e) {
     Logger.w(`recordBookDownload failed: ${String(e)}`);
@@ -856,36 +855,39 @@ export function watchOurBooks(limitCount = 300): Source<OurBooksItem[]> {
         data: (list) => l.data(list.slice(0, limitCount)),
       });
   }
-  const q = query(collection(db, 'our_books'), orderBy('addedAt', 'desc'), limit(limitCount));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, OurBooksItem[]>(
-      (next, err) => onSnapshot(q, next, err),
-      (s) =>
-        s.docs.map((d) => {
-          const data = d.data();
-          const tsAdded = data.addedAt as Timestamp | undefined;
-          const tsK = data.khentReadAt as Timestamp | undefined;
-          const tsC = data.clairReadAt as Timestamp | undefined;
-          return {
-            id: d.id,
-            workKey: String(data.workKey ?? ''),
-            editionKey: String(data.editionKey ?? ''),
-            iaId: String(data.iaId ?? ''),
-            title: String(data.title ?? ''),
-            author: String(data.author ?? ''),
-            coverUrl: String(data.coverUrl ?? ''),
-            year: String(data.year ?? ''),
-            subjects: Array.isArray(data.subjects) ? data.subjects.map(String) : [],
-            addedBy: String(data.addedBy ?? ''),
-            addedAt: tsAdded?.toDate ? tsAdded.toDate() : new Date(),
-            sourceLabel: String(data.sourceLabel ?? ''),
-            khentReadAt: tsK?.toDate ? tsK.toDate() : undefined,
-            clairReadAt: tsC?.toDate ? tsC.toDate() : undefined,
-          };
-        }),
-    ),
-    { label: 'our-books' },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    const q = fs.query(fs.collection(db, 'our_books'), fs.orderBy('addedAt', 'desc'), fs.limit(limitCount));
+    return withFirestoreTimeout(
+      snapshots<QuerySnapshot<DocumentData>, OurBooksItem[]>(
+        (next, err) => fs.onSnapshot(q, next, err),
+        (s) =>
+          s.docs.map((d) => {
+            const data = d.data();
+            const tsAdded = data.addedAt as Timestamp | undefined;
+            const tsK = data.khentReadAt as Timestamp | undefined;
+            const tsC = data.clairReadAt as Timestamp | undefined;
+            return {
+              id: d.id,
+              workKey: String(data.workKey ?? ''),
+              editionKey: String(data.editionKey ?? ''),
+              iaId: String(data.iaId ?? ''),
+              title: String(data.title ?? ''),
+              author: String(data.author ?? ''),
+              coverUrl: String(data.coverUrl ?? ''),
+              year: String(data.year ?? ''),
+              subjects: Array.isArray(data.subjects) ? data.subjects.map(String) : [],
+              addedBy: String(data.addedBy ?? ''),
+              addedAt: tsAdded?.toDate ? tsAdded.toDate() : new Date(),
+              sourceLabel: String(data.sourceLabel ?? ''),
+              khentReadAt: tsK?.toDate ? tsK.toDate() : undefined,
+              clairReadAt: tsC?.toDate ? tsC.toDate() : undefined,
+            };
+          }),
+      ),
+      { label: 'our-books' },
+    );
+  });
 }
 
 export async function addToOurBooks(item: BookItem, addedBy: string): Promise<void> {
@@ -912,11 +914,12 @@ export async function addToOurBooks(item: BookItem, addedBy: string): Promise<vo
     }
     return;
   }
+  const { db, fs } = await loadFirestore();
   const key = item.workKey || `ia:${item.iaId}`;
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const docId = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  const ref = doc(db, 'our_books', docId);
-  await runTransaction(db, async (tx) => {
+  const ref = fs.doc(db, 'our_books', docId);
+  await fs.runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) {
       tx.set(ref, {
@@ -929,7 +932,7 @@ export async function addToOurBooks(item: BookItem, addedBy: string): Promise<vo
         year: item.year,
         subjects: item.subjects,
         addedBy,
-        addedAt: serverTimestamp(),
+        addedAt: fs.serverTimestamp(),
         sourceLabel: item.readSourceLabel,
       });
     }
@@ -951,10 +954,11 @@ export async function setOurBookReadFlag(workKey: string, userName: string, read
     demoOurBooksChanges.emit();
     return;
   }
-  const snap = await getDocs(query(collection(db, 'our_books'), where('workKey', '==', workKey), limit(1)));
+  const { db, fs } = await loadFirestore();
+  const snap = await fs.getDocs(fs.query(fs.collection(db, 'our_books'), fs.where('workKey', '==', workKey), fs.limit(1)));
   if (!snap.docs.length) return;
   const field = isKhent(userName) ? 'khentReadAt' : 'clairReadAt';
-  await updateDoc(snap.docs[0].ref, { [field]: read ? serverTimestamp() : null });
+  await fs.updateDoc(snap.docs[0].ref, { [field]: read ? fs.serverTimestamp() : null });
 }
 
 export async function removeFromOurBooks(workKey: string): Promise<void> {
@@ -963,6 +967,7 @@ export async function removeFromOurBooks(workKey: string): Promise<void> {
     demoOurBooksChanges.emit();
     return;
   }
-  const snap = await getDocs(query(collection(db, 'our_books'), where('workKey', '==', workKey), limit(1)));
-  for (const d of snap.docs) await deleteDoc(d.ref);
+  const { db, fs } = await loadFirestore();
+  const snap = await fs.getDocs(fs.query(fs.collection(db, 'our_books'), fs.where('workKey', '==', workKey), fs.limit(1)));
+  for (const d of snap.docs) await fs.deleteDoc(d.ref);
 }

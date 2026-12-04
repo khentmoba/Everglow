@@ -1,23 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { useSource } from '../../core/utils/liveSource';
 import { catalogKeyOf, resumeSecondsOf, type MediaItem } from '../cinema/cinemaTypes';
 import { isCurrentlyWatchingItem, isWatchedItem } from '../cinema/tmdbService';
-import {
-  AnimeXBrowsePage,
-  AnimeXDmcaPage,
-  AnimeXDownloadsPage,
-  AnimeXHistoryPage,
-  AnimeXHomePage,
-  AnimeXMyListPage,
-  AnimeXPlaylistsPage,
-  AnimeXSchedulePage,
-  AnimeXSearchPage,
-  AnimeXSeasonalPage,
-  type AnimeNavActions,
-} from './AnimePages';
+import { AnimeXHomePage, type AnimeNavActions } from './AnimeHomePage';
 import {
   animexStoreActions,
   animexStoreSource,
@@ -32,10 +20,25 @@ import { AnimexStores, useAnimexStores } from './animexStores';
 import { AnimeXTokens } from './animeTokens';
 import { AnimeXMobileBottomNav, AnimeXTopHeader } from './AnimeUi';
 import { showAnimexTrailer } from './AnimeXPlayerFrame';
-import { AnimeXMotchiSidebar } from './AnimeXMotchi';
-import { AnimeXWatchPage } from './AnimeXWatchPage';
 import { TvMediaNavHeader } from '../../shared/widgets/shelf/TvMediaNavHeader';
 import type { AIMessage } from '../ai/motchiDomain';
+
+const AnimeXBrowsePage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXBrowsePage })));
+const AnimeXDmcaPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXDmcaPage })));
+const AnimeXDownloadsPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXDownloadsPage })));
+const AnimeXHistoryPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXHistoryPage })));
+const AnimeXMyListPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXMyListPage })));
+const AnimeXPlaylistsPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXPlaylistsPage })));
+const AnimeXSchedulePage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXSchedulePage })));
+const AnimeXSearchPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXSearchPage })));
+const AnimeXSeasonalPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXSeasonalPage })));
+
+const AnimeXMotchiSidebar = lazy(() =>
+  import('./AnimeXMotchi').then((m) => ({ default: m.AnimeXMotchiSidebar })),
+);
+const AnimeXWatchPage = lazy(() =>
+  import('./AnimeXWatchPage').then((m) => ({ default: m.AnimeXWatchPage })),
+);
 
 export function AnimePage() {
   const { width, height } = useViewport();
@@ -278,62 +281,72 @@ export function AnimePage() {
         >
           {page === 'home' ? (
             <AnimeXHomePage nav={navActions} />
-          ) : page === 'browse' ? (
-            <AnimeXBrowsePage nav={navActions} initialPreset={browsePreset} />
-          ) : page === 'schedule' ? (
-            <AnimeXSchedulePage nav={navActions} />
-          ) : page === 'search' ? (
-            <AnimeXSearchPage nav={navActions} />
-          ) : page === 'history' ? (
-            <AnimeXHistoryPage nav={navActions} />
-          ) : page === 'myList' ? (
-            <AnimeXMyListPage nav={navActions} />
-          ) : page === 'playlists' ? (
-            <AnimeXPlaylistsPage nav={navActions} />
-          ) : page === 'seasonal' ? (
-            <AnimeXSeasonalPage nav={navActions} />
           ) : (
-            <AnimeXDownloadsPage nav={navActions} />
+            <Suspense fallback={null}>
+              {page === 'browse' ? (
+                <AnimeXBrowsePage nav={navActions} initialPreset={browsePreset} />
+              ) : page === 'schedule' ? (
+                <AnimeXSchedulePage nav={navActions} />
+              ) : page === 'search' ? (
+                <AnimeXSearchPage nav={navActions} />
+              ) : page === 'history' ? (
+                <AnimeXHistoryPage nav={navActions} />
+              ) : page === 'myList' ? (
+                <AnimeXMyListPage nav={navActions} />
+              ) : page === 'playlists' ? (
+                <AnimeXPlaylistsPage nav={navActions} />
+              ) : page === 'seasonal' ? (
+                <AnimeXSeasonalPage nav={navActions} />
+              ) : (
+                <AnimeXDownloadsPage nav={navActions} />
+              )}
+            </Suspense>
           )}
         </div>
         {hasDetail && (
           <div style={{ position: 'absolute', inset: 0, background: AnimeXTokens.bg }}>
             {watchItem ? (
-              <AnimeXWatchPage
-                key={`watch-${watchItem.item.anilistId ?? watchItem.item.tmdbId}`}
-                controller={{
-                  watchItem: watchItem.item,
-                  watchEpisode: watchItem.episode,
-                  focus: watchItem.focus,
-                  closeDetail: () => {
-                    setWatchItem(null);
-                    setDmcaOpen(false);
-                    setMotchiOpen(false);
-                  },
-                  openWatch,
-                  savedAnime,
-                  goHome: () => goTo('home'),
-                  openDmca: navActions.onOpenDmca,
-                  onMotchi: isCoupleUser ? () => setMotchiOpen(true) : undefined,
-                }}
-              />
+              <Suspense fallback={null}>
+                <AnimeXWatchPage
+                  key={`watch-${watchItem.item.anilistId ?? watchItem.item.tmdbId}`}
+                  controller={{
+                    watchItem: watchItem.item,
+                    watchEpisode: watchItem.episode,
+                    focus: watchItem.focus,
+                    closeDetail: () => {
+                      setWatchItem(null);
+                      setDmcaOpen(false);
+                      setMotchiOpen(false);
+                    },
+                    openWatch,
+                    savedAnime,
+                    goHome: () => goTo('home'),
+                    openDmca: navActions.onOpenDmca,
+                    onMotchi: isCoupleUser ? () => setMotchiOpen(true) : undefined,
+                  }}
+                />
+              </Suspense>
             ) : (
               <div style={{ height: '100%', overflowY: 'auto' }}>
-                <AnimeXDmcaPage onBack={() => setDmcaOpen(false)} />
+                <Suspense fallback={null}>
+                  <AnimeXDmcaPage onBack={() => setDmcaOpen(false)} />
+                </Suspense>
               </div>
             )}
           </div>
         )}
         {isCoupleUser && watchItem && (
-          <AnimeXMotchiSidebar
-            isOpen={motchiOpen}
-            onClose={() => setMotchiOpen(false)}
-            watchItem={watchItem.item}
-            watchEpisode={watchItem.episode}
-            messages={motchiMessages}
-            onAddMessage={(m) => setMotchiMessages((prev) => [...prev, m])}
-            onClear={() => setMotchiMessages([])}
-          />
+          <Suspense fallback={null}>
+            <AnimeXMotchiSidebar
+              isOpen={motchiOpen}
+              onClose={() => setMotchiOpen(false)}
+              watchItem={watchItem.item}
+              watchEpisode={watchItem.episode}
+              messages={motchiMessages}
+              onAddMessage={(m) => setMotchiMessages((prev) => [...prev, m])}
+              onClear={() => setMotchiMessages([])}
+            />
+          </Suspense>
         )}
       </div>
 

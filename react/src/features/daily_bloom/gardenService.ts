@@ -1,12 +1,12 @@
 // Port of lib/features/daily_bloom/data/models/plant_type.dart + garden_stats.dart
 // and garden_provider.dart.
-import { doc, onSnapshot, runTransaction, Timestamp, type DocumentData, type DocumentSnapshot } from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type GardenStatsFixture } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { ValueNotifier } from '../../core/system/store';
 import { Logger } from '../../core/system/logger';
-import { snapshots, withFirestoreTimeout } from '../../core/utils/liveSource';
+import { lazySource, readInstantSnapshot, snapshots, withFirestoreTimeout, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { awardDaily, type XpAward } from '../xp/xpService';
 
 export type GardenStats = GardenStatsFixture;
@@ -76,7 +76,7 @@ export function isPlantInSeason(p: PlantType): boolean {
 }
 
 function parseTimestamp(value: unknown): Date {
-  if (value instanceof Timestamp) return value.toDate();
+  if (value && typeof (value as { toDate?: unknown }).toDate === 'function') return (value as { toDate: () => Date }).toDate();
   if (typeof value === 'number') return new Date(value);
   if (typeof value === 'string') {
     const d = new Date(value);
@@ -107,9 +107,9 @@ const initialStats = (): GardenStats => ({
   plantType: 'lily',
 });
 
-const toFirestore = (s: GardenStats) => ({
+const toFirestore = (s: GardenStats, fromDate: (d: Date) => unknown) => ({
   currentStage: s.currentStage,
-  lastVisit: Timestamp.fromDate(s.lastVisit),
+  lastVisit: fromDate(s.lastVisit),
   streakCount: s.streakCount,
   totalInteractions: s.totalInteractions,
   plantType: s.plantType,
@@ -129,17 +129,20 @@ const sameDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 const gardenAward: XpAward = { amount: 10, dailyCap: 1 };
-const statsRef = (uid: string) => doc(db, 'users', uid, 'garden_stats', 'stats');
 
 /** `GardenService.watchStats` / `watchPartnerStats`: a missing doc reads as the initial stats. */
 function watchStats(uid: string, label: string) {
-  return withFirestoreTimeout(
-    snapshots<DocumentSnapshot<DocumentData>, GardenStats>(
-      (next, error) => onSnapshot(statsRef(uid), next, error),
-      (s) => (s.exists() ? fromMap(s.data()) : initialStats()),
-    ),
-    { label },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    const ref = fs.doc(db, 'users', uid, 'garden_stats', 'stats');
+    return withFirestoreTimeout(
+      snapshots<DocumentSnapshot<DocumentData>, GardenStats>(
+        (next, error) => fs.onSnapshot(ref, next, error),
+        (s) => (s.exists() ? fromMap(s.data()) : initialStats()),
+      ),
+      { label },
+    );
+  });
 }
 
 /** `GardenProvider` + `GardenService`. */
@@ -167,8 +170,11 @@ class GardenStore {
       this.stats.value = AgentFixtures.demoGardenStats();
       return;
     }
+    const cached = readInstantSnapshot<GardenStats | null>(`dash:garden:${uid}`, null);
+    if (cached) this.stats.value = cached;
     this.unsub = watchStats(uid, 'garden-stats')({
       data: (v) => {
+        writeInstantSnapshot(`dash:garden:${uid}`, v);
         this.stats.value = v;
         this.hasError.value = false;
       },
@@ -192,8 +198,11 @@ class GardenStore {
       this.partnerStats.value = AgentFixtures.demoGardenStats();
       return;
     }
+    const cached = readInstantSnapshot<GardenStats | null>(`dash:garden:${partnerUid}`, null);
+    if (cached) this.partnerStats.value = cached;
     this.partnerUnsub = watchStats(partnerUid, 'garden-partner-stats')({
       data: (v) => {
+        writeInstantSnapshot(`dash:garden:${partnerUid}`, v);
         this.partnerStats.value = v;
         this.hasPartnerError.value = false;
       },
@@ -222,12 +231,13 @@ class GardenStore {
     }
     if (AgentMode.demo) return;
     try {
-      await runTransaction(db, async (txn) => {
-        const ref = statsRef(uid);
+      const { db, fs } = await loadFirestore();
+      await fs.runTransaction(db, async (txn) => {
+        const ref = fs.doc(db, 'users', uid, 'garden_stats', 'stats');
         const snap = await txn.get(ref);
         const now = new Date();
         if (!snap.exists()) {
-          txn.set(ref, toFirestore({ currentStage: 1, lastVisit: now, streakCount: 1, totalInteractions: 1, plantType: 'lily' }));
+          txn.set(ref, toFirestore({ currentStage: 1, lastVisit: now, streakCount: 1, totalInteractions: 1, plantType: 'lily' }, fs.Timestamp.fromDate));
           return;
         }
         const current = fromMap(snap.data());
@@ -238,7 +248,7 @@ class GardenStore {
         const total = current.totalInteractions + 1;
         txn.update(ref, {
           currentStage: calculateStage(total),
-          lastVisit: Timestamp.fromDate(now),
+          lastVisit: fs.Timestamp.fromDate(now),
           streakCount: streak,
           totalInteractions: total,
         });
@@ -262,11 +272,12 @@ class GardenStore {
     if (previous) this.stats.value = { ...previous, plantType: typeId };
     if (AgentMode.demo) return;
     try {
-      await runTransaction(db, async (txn) => {
-        const ref = statsRef(uid);
+      const { db, fs } = await loadFirestore();
+      await fs.runTransaction(db, async (txn) => {
+        const ref = fs.doc(db, 'users', uid, 'garden_stats', 'stats');
         const snap = await txn.get(ref);
         if (snap.exists()) txn.update(ref, { plantType: typeId });
-        else txn.set(ref, toFirestore({ ...initialStats(), plantType: typeId }));
+        else txn.set(ref, toFirestore({ ...initialStats(), plantType: typeId }, fs.Timestamp.fromDate));
       });
       Logger.i(`Plant type set to ${typeId} for user ${uid}`);
     } catch (e) {

@@ -1,26 +1,11 @@
 // lib/features/heartbeat/data: UserMood and MoodService, plus MoodController.
-import {
-  addDoc,
-  collection,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-  where,
-  type DocumentData,
-  type QuerySnapshot,
-  type Timestamp,
-} from 'firebase/firestore';
+import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { ValueNotifier } from '../../core/system/store';
-import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export const HeartNeeds = {
   hug: 'Could use a hug',
@@ -106,14 +91,15 @@ class MoodService {
       this.emitAll();
       return;
     }
-    await addDoc(collection(db, 'moods'), {
+    const { db, fs } = await loadFirestore();
+    await fs.addDoc(fs.collection(db, 'moods'), {
       username: o.username,
       uid: o.username,
       date: dateKeyFor(new Date()),
       moodScore: o.score,
       moodEmoji: o.emoji,
       ...(o.need ? { need: o.need } : {}),
-      timestamp: serverTimestamp(),
+      timestamp: fs.serverTimestamp(),
     });
   }
 
@@ -127,7 +113,8 @@ class MoodService {
       return;
     }
     try {
-      await updateDoc(doc(db, 'moods', mood.id), { acknowledgedBy: username });
+      const { db, fs } = await loadFirestore();
+      await fs.updateDoc(fs.doc(db, 'moods', mood.id), { acknowledgedBy: username });
     } catch (e) {
       Logger.e('Could not acknowledge mood', e);
       throw e;
@@ -136,16 +123,17 @@ class MoodService {
 
   async hasSubmittedToday(username: string): Promise<boolean> {
     if (AgentMode.demo) return true;
+    const { db, fs } = await loadFirestore();
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const snap = await withGetTimeout(
-      getDocs(
-        query(
-          collection(db, 'moods'),
-          where('username', '==', username),
-          where('timestamp', '>=', startOfDay),
-          orderBy('timestamp', 'desc'),
-          limit(1),
+      fs.getDocs(
+        fs.query(
+          fs.collection(db, 'moods'),
+          fs.where('username', '==', username),
+          fs.where('timestamp', '>=', startOfDay),
+          fs.orderBy('timestamp', 'desc'),
+          fs.limit(1),
         ),
       ),
       'mood today check',
@@ -155,8 +143,9 @@ class MoodService {
 
   async getLatestMood(username: string): Promise<UserMood | null> {
     if (AgentMode.demo) return this.demoMood(username);
+    const { db, fs } = await loadFirestore();
     const snap = await withGetTimeout(
-      getDocs(query(collection(db, 'moods'), where('username', '==', username), orderBy('timestamp', 'desc'), limit(1))),
+      fs.getDocs(fs.query(fs.collection(db, 'moods'), fs.where('username', '==', username), fs.orderBy('timestamp', 'desc'), fs.limit(1))),
       `latest mood ${username}`,
     );
     return snap.empty ? null : fromFirestore(snap.docs[0].data(), snap.docs[0].id);
@@ -164,14 +153,17 @@ class MoodService {
 
   watchLatestMood(username: string): Source<UserMood | null> {
     if (AgentMode.demo) return this.changes(username).source;
-    const q = query(collection(db, 'moods'), where('username', '==', username), orderBy('timestamp', 'desc'), limit(1));
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, UserMood | null>(
-        (next, error) => onSnapshot(q, next, error),
-        (s) => (s.empty ? null : fromFirestore(s.docs[0].data(), s.docs[0].id)),
-      ),
-      { label: `mood-${username}` },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, 'moods'), fs.where('username', '==', username), fs.orderBy('timestamp', 'desc'), fs.limit(1));
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, UserMood | null>(
+          (next, error) => fs.onSnapshot(q, next, error),
+          (s) => (s.empty ? null : fromFirestore(s.docs[0].data(), s.docs[0].id)),
+        ),
+        { label: `mood-${username}` },
+      );
+    });
   }
 }
 

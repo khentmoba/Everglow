@@ -1,6 +1,6 @@
 // Port of lib/features/ai/data/services/ai_service.dart.
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth } from '../../core/services/firebase';
+import { auth } from '../../core/services/firebaseApp';
 
 /** `_cloudFunctionUrl` on web: the proxyAI v2 helper. */
 export const AI_PROXY_URL = 'https://proxyaiv2-6pr4gqobxa-uc.a.run.app';

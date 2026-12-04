@@ -1,35 +1,24 @@
 // Port of lib/core/services/auth_service.dart — the parts the gateway needs.
 // Still to port when their features move: XP setup, letterbox seeding,
 // push-notification sync, partner lookup, logout cleanup.
-import { OfflinePhotos } from '../../features/gallery/offlinePhotos';
-import { onAuthStateChanged, signInWithCustomToken, signOut, type User } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocFromCache,
-  getDocs,
-  getDocsFromCache,
-  limit,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  where,
-  type DocumentData,
-} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import type { DocumentData } from 'firebase/firestore';
 import { useSyncExternalStore } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
 import { Logger } from '../system/logger';
-import { presenceService } from './presence';
 import { Prefs } from '../system/prefs';
-import { withGetTimeout } from '../utils/liveSource';
-import { initializeProgress } from '../../features/xp/xpService';
-import { letterboxService } from '../../features/dashboard/letterboxService';
-import { auth, clearFirestoreCache, db } from './firebase';
-import { notificationService } from './notifications';
+
+let firebaseAuthPromise: Promise<typeof import('./firebaseAuthApi')> | null = null;
+function loadFirebaseAuth() {
+  if (!firebaseAuthPromise) {
+    firebaseAuthPromise = import('./firebaseAuthApi').catch((e: unknown) => {
+      firebaseAuthPromise = null;
+      throw e;
+    });
+  }
+  return firebaseAuthPromise;
+}
 
 export class PasscodeConnectionError extends Error {}
 
@@ -106,35 +95,52 @@ class AuthService {
   isResolvingPartner = false;
   private listeners = new Set<() => void>();
   private version = 0;
-  private authReadyPromise: Promise<void>;
+  private authReadyPromise: Promise<void> | null = null;
+  private authListenerAttached = false;
 
   constructor() {
     this.loadSession();
-    this.authReadyPromise = auth
-      .authStateReady()
-      .catch(() => {})
-      .then(() => {
-        this.user = auth.currentUser;
-        this.hasResolvedAuthState = true;
-        this.notify();
-      });
-    onAuthStateChanged(auth, (user) => {
-      this.user = user;
-      this.hasResolvedAuthState = true;
-      this.hasSyncedUserDoc = false;
-      if (user && this.currentUser != null) {
-        if (user.isAnonymous && this.isCoupleUser) {
-          Logger.e(`[AuthService] clearing anonymous session for couple user ${this.currentUser} — real login required`);
-          void notificationService.syncAuthSession(false);
-          void signOut(auth);
-        } else {
-          void this.syncUserDoc();
-        }
-      } else {
-        void notificationService.syncAuthSession(false);
-      }
-      this.notify();
-    });
+    if (this.currentUser != null && !AgentMode.isActive.value) {
+      void this.ensureFirebaseAuth();
+    }
+  }
+
+  private ensureFirebaseAuth(): Promise<typeof import('./firebaseAuthApi')> {
+    const task = loadFirebaseAuth();
+    if (!this.authReadyPromise) {
+      this.authReadyPromise = task
+        .then(async ({ auth, onAuthStateChanged, signOut }) => {
+          if (!this.authListenerAttached) {
+            this.authListenerAttached = true;
+            onAuthStateChanged(auth, (user) => {
+              this.user = user;
+              this.hasResolvedAuthState = true;
+              this.hasSyncedUserDoc = false;
+              if (user && this.currentUser != null) {
+                if (user.isAnonymous && this.isCoupleUser) {
+                  Logger.e(`[AuthService] clearing anonymous session for couple user ${this.currentUser} — real login required`);
+                  void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
+                  void signOut(auth);
+                } else {
+                  void this.syncUserDoc();
+                }
+              } else if (Prefs.getString('fcm_device_token')) {
+                void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
+              }
+              this.notify();
+            });
+          }
+          await auth.authStateReady().catch(() => {});
+          this.user = auth.currentUser;
+          this.hasResolvedAuthState = true;
+          this.notify();
+        })
+        .catch(() => {
+          this.hasResolvedAuthState = true;
+          this.notify();
+        });
+    }
+    return task;
   }
 
   get isCoupleUser(): boolean {
@@ -150,7 +156,7 @@ class AuthService {
   }
 
   get isAnonymousSession(): boolean {
-    return !this.isAgentSession && auth.currentUser?.isAnonymous === true;
+    return !this.isAgentSession && this.user?.isAnonymous === true;
   }
 
   get isAuthenticated(): boolean {
@@ -166,8 +172,9 @@ class AuthService {
 
   async waitForAuthReady(timeoutMs = 2500): Promise<void> {
     if (this.isAgentSession || this.isOfflineMode || this.hasResolvedAuthState) return;
+    void this.ensureFirebaseAuth();
     await Promise.race([
-      this.authReadyPromise,
+      this.authReadyPromise!,
       new Promise<void>((resolve) => {
         setTimeout(resolve, timeoutMs);
       }),
@@ -179,7 +186,7 @@ class AuthService {
   }
 
   get uid(): string | null {
-    return this.isAgentSession ? `agent_${this.currentUser}_uid` : (auth.currentUser?.uid ?? null);
+    return this.isAgentSession ? `agent_${this.currentUser}_uid` : (this.user?.uid ?? null);
   }
 
   get isReady(): boolean {
@@ -244,7 +251,7 @@ class AuthService {
   }
 
   async ensureAuthenticated(): Promise<void> {
-    if (auth.currentUser == null && !this.isAgentSession) {
+    if (this.user == null && !this.isAgentSession) {
       Logger.e('Authentication required; anonymous fallback is disabled by security rules.');
     }
   }
@@ -276,6 +283,7 @@ class AuthService {
           Logger.e(`verifyCouplePasscode missing token/username from ${url}`);
           continue;
         }
+        const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
         try {
           await signInWithCustomToken(auth, data.token);
         } catch (e) {
@@ -403,6 +411,7 @@ class AuthService {
           lastError = `HTTP ${resp.status}`;
           continue;
         }
+        const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
         await signInWithCustomToken(auth, data.token);
         this.user = auth.currentUser;
         this.hasResolvedAuthState = true;
@@ -480,6 +489,7 @@ class AuthService {
 
   private async syncUserDoc() {
     if (this.isAgentSession || this.hasSyncedUserDoc) return;
+    const { auth, signOut } = await this.ensureFirebaseAuth();
     const me = auth.currentUser;
     if (!me || !this.currentUser) return;
     this.hasSyncedUserDoc = true;
@@ -499,9 +509,15 @@ class AuthService {
         return;
       }
       if (identity.claims['accountType'] === 'member') {
-        void initializeProgress(me.uid).catch((e) => Logger.e('XP init failed (bg)', e));
+        void import('../../features/xp/xpService')
+          .then(({ initializeProgress }) => initializeProgress(me.uid))
+          .catch((e) => Logger.e('XP init failed (bg)', e));
         return;
       }
+      const [{ doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
+        import('firebase/firestore'),
+        import('./firebase'),
+      ]);
       await setDoc(
         doc(db, 'users', me.uid),
         { username: this.currentUser, partnerUsername: this.partnerUsername, updatedAt: serverTimestamp() },
@@ -510,11 +526,17 @@ class AuthService {
       Logger.i(`[AuthService] users doc synced for ${this.currentUser} (${me.uid})`);
       void Promise.all([
         this.resolvePartnerInfo().catch((e) => Logger.e('AuthService._resolvePartnerInfo failed (bg)', e)),
-        initializeProgress(me.uid).catch((e) => Logger.e('XP init failed (bg)', e)),
+        import('../../features/xp/xpService')
+          .then(({ initializeProgress }) => initializeProgress(me.uid))
+          .catch((e) => Logger.e('XP init failed (bg)', e)),
         ...(this.isCoupleUser
           ? [
-              letterboxService.ensureSeeded().catch((e) => Logger.e('Letterbox seed failed (bg)', e)),
-              notificationService.syncAuthSession(true).catch((e) => Logger.e('FCM sync failed (bg)', e)),
+              import('../../features/dashboard/letterboxService')
+                .then(({ letterboxService }) => letterboxService.ensureSeeded())
+                .catch((e) => Logger.e('Letterbox seed failed (bg)', e)),
+              import('./notifications')
+                .then(({ notificationService }) => notificationService.syncAuthSession(true))
+                .catch((e) => Logger.e('FCM sync failed (bg)', e)),
             ]
           : []),
       ]);
@@ -533,6 +555,10 @@ class AuthService {
   }
 
   private async repairStaleUserDoc(myUid: string): Promise<boolean> {
+    const [{ deleteDoc, doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
+      import('firebase/firestore'),
+      import('./firebase'),
+    ]);
     const ref = doc(db, 'users', myUid);
     const snap = await getDocFast(ref, 'auth stale user-doc check');
     if (!snap.exists()) return false;
@@ -554,15 +580,19 @@ class AuthService {
 
   private async resolvePartnerInfo(): Promise<void> {
     if (this.isAgentSession || this.isResolvingPartner) return;
-    const me = auth.currentUser;
+    const me = this.user;
     if (this.currentUser == null || me == null) return;
     this.isResolvingPartner = true;
     this.notify();
     try {
+      const [{ collection, doc, limit, query, where }, { db }] = await Promise.all([
+        import('firebase/firestore'),
+        import('./firebase'),
+      ]);
       let partnerUser = this.partnerUsername;
       try {
         const own = await getDocFast(doc(db, 'users', me.uid), 'auth own user-doc read');
-        const stored = own.data()?.['partnerUsername'];
+        const stored = (own.data() as DocumentData | undefined)?.['partnerUsername'];
         if (typeof stored === 'string' && stored !== '') partnerUser = stored;
       } catch (e) {
         Logger.e('AuthService._resolvePartnerInfo own doc read failed', e);
@@ -600,16 +630,19 @@ class AuthService {
     this.isAgentSession = false;
     this.lastAuthError = null;
     try {
+      const { presenceService } = await import('./presence');
       await presenceService.stopHeartbeat();
     } catch (e) {
       Logger.w(`Presence logout cleanup warning: ${String(e)}`);
     }
     try {
+      const { notificationService } = await import('./notifications');
       await notificationService.unregisterForLogout();
     } catch (e) {
       Logger.w(`FCM logout cleanup warning: ${String(e)}`);
     }
     try {
+      const { auth, signOut } = await this.ensureFirebaseAuth();
       await signOut(auth);
     } catch (e) {
       Logger.w(`signOut warning: ${String(e)}`);
@@ -634,8 +667,13 @@ class AuthService {
     this.isOfflineMode = false;
     await this.saveSession(null, null);
     AgentMode.clearPersistedState();
+    const { OfflinePhotos } = await import('../../features/gallery/offlinePhotos');
     await OfflinePhotos.clear();
+    if (typeof caches !== 'undefined') {
+      await caches.delete('everglow-private-media-v1').catch(() => undefined);
+    }
     if (!wasAgent) {
+      const { clearFirestoreCache } = await import('./firebase');
       await clearFirestoreCache();
     }
     this.notify();
@@ -645,7 +683,11 @@ class AuthService {
   }
 }
 
-async function getDocFast(ref: ReturnType<typeof doc>, label: string) {
+async function getDocFast(ref: Parameters<typeof import('firebase/firestore').getDoc>[0], label: string) {
+  const [{ getDoc, getDocFromCache }, { withGetTimeout }] = await Promise.all([
+    import('firebase/firestore'),
+    import('../utils/liveSource'),
+  ]);
   try {
     const cached = await getDocFromCache(ref);
     if (cached.exists()) return cached;
@@ -655,7 +697,11 @@ async function getDocFast(ref: ReturnType<typeof doc>, label: string) {
   return withGetTimeout(getDoc(ref), label);
 }
 
-async function getQueryFast(q: ReturnType<typeof query>, label: string) {
+async function getQueryFast(q: Parameters<typeof import('firebase/firestore').getDocs>[0], label: string) {
+  const [{ getDocs, getDocsFromCache }, { withGetTimeout }] = await Promise.all([
+    import('firebase/firestore'),
+    import('../utils/liveSource'),
+  ]);
   try {
     const cached = await getDocsFromCache(q);
     if (!cached.empty) return cached;
@@ -673,7 +719,9 @@ export function needsUserDocRepair(data: DocumentData, currentUser: string | nul
 
 function docUpdatedAt(data: DocumentData): number {
   const v = data['updatedAt'];
-  if (v instanceof Timestamp) return v.toMillis();
+  if (v && typeof (v as { toMillis?: unknown }).toMillis === 'function') {
+    return (v as { toMillis: () => number }).toMillis();
+  }
   if (v instanceof Date) return v.getTime();
   if (typeof v === 'number') return v;
   if (typeof v === 'string') {

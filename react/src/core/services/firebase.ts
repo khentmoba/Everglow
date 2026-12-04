@@ -1,7 +1,5 @@
 // Same Firebase project and web settings as lib/firebase_options.dart.
 // The JS SDK shares its saved sign-in with the Flutter build on the same site.
-import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
 import {
   clearIndexedDbPersistence,
   getFirestore,
@@ -12,17 +10,9 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import type { FirebaseStorage } from 'firebase/storage';
+import { app, auth } from './firebaseApp';
 
-export const app = initializeApp({
-  apiKey: 'AIzaSyBMk0z4e-k_SAYzaLypYKJn3euwfx0fW5c',
-  appId: '1:220334592353:web:6b31555509529613647520',
-  messagingSenderId: '220334592353',
-  projectId: 'everglow-1c6db',
-  authDomain: 'everglow-1c6db.firebaseapp.com',
-  storageBucket: 'everglow-1c6db.firebasestorage.app',
-});
-
-export const auth = getAuth(app);
+export { app, auth };
 
 function initDb(): Firestore {
   try {

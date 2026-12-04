@@ -5,7 +5,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { journalService, type JournalEntry } from '../journal/journalService';
 
@@ -14,7 +14,7 @@ const HUE = AppColors.softLavender;
 export function JournalPreview() {
   const navigate = useNavigate();
   const [hovered, setHovered] = useState(false);
-  const entries = useSource<JournalEntry[] | null>(() => journalService.watchPreview(12), [], null);
+  const entries = useInstantSource<JournalEntry[] | null>('dash:journal:12', () => journalService.watchPreview(12), [], null);
 
   const count = entries?.length ?? 0;
   const pinned = entries?.filter((e) => e.isPinned).length ?? 0;

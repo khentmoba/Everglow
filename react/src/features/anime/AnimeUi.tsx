@@ -8,7 +8,7 @@ import { motionReduced } from '../../core/theme/motion';
 import { useController } from '../../core/anim/controller';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Icon, type IconStyle } from '../../shared/widgets/Icon';
-import { MediaSectionMenuButton } from '../cinema/NetflixUi';
+import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import type { MediaItem } from '../cinema/cinemaTypes';
 import { fetchAniListDetails, type AnimexPageKind } from './animeService';
 import { TrailerPlayer } from '../cinema/TrailerPlayer';

@@ -6,7 +6,7 @@ import { useNavigate } from 'react-router';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
 import { useAuth } from '../../core/services/auth';
-import { auth as firebaseAuth } from '../../core/services/firebase';
+import { auth as firebaseAuth } from '../../core/services/firebaseApp';
 import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
 import { useValue } from '../../core/system/store';
 import { Logger } from '../../core/system/logger';

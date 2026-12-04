@@ -1,6 +1,5 @@
-import { collection, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, where, doc } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, type Source } from '../../core/utils/liveSource';
@@ -986,10 +985,11 @@ export function watchAnimeWatchlist(userName: string): Source<MediaItem[]> {
 export async function toggleAnimeList(item: MediaItem, userName: string, add: boolean): Promise<void> {
   await setListMembership({ ...item, isAnime: true }, userName, add);
   if (add && !AgentMode.demo && item.anilistId) {
-    const snap = await getDocs(query(collection(db, 'watch_list'), where('userName', '==', userName), limit(500)));
+    const { db, fs } = await loadFirestore();
+    const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500)));
     const existing = snap.docs.find((d) => Number(d.data().tmdbId ?? 0) === item.tmdbId);
     if (existing) {
-      await updateDoc(existing.ref, {
+      await fs.updateDoc(existing.ref, {
         anilistId: item.anilistId,
         episodeCount: item.episodeCount ?? null,
         airingStatus: item.airingStatus,
@@ -998,7 +998,7 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
         synopsis: item.synopsis,
       });
     } else {
-      await setDoc(doc(collection(db, 'watch_list')), {
+      await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
         tmdbId: item.tmdbId,
         anilistId: item.anilistId,
         title: item.title,
@@ -1017,7 +1017,7 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
         genres: item.genres,
         score: item.score ?? null,
         synopsis: item.synopsis,
-        addedAt: serverTimestamp(),
+        addedAt: fs.serverTimestamp(),
       });
     }
   }

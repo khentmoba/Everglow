@@ -1,0 +1,88 @@
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { prefetchRoute } from '../../../core/router/routeChunks';
+import { AppColors } from '../../../core/theme/colors';
+import { AppTypography } from '../../../core/theme/typography';
+import { Icon } from '../Icon';
+
+const SURFACE = '#181818';
+const HAIRLINE = 'rgba(255, 255, 255, 0.08)';
+
+export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string }) {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        type="button"
+        className="bare-button"
+        aria-label="Switch section"
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: '50%',
+          background: SURFACE,
+          border: `1px solid ${HAIRLINE}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Icon name="apps" size={20} color={AppColors.petalWhite} />
+      </button>
+      {open && (
+        <div
+          style={{
+            position: 'absolute',
+            right: 0,
+            top: 48,
+            minWidth: 180,
+            borderRadius: 12,
+            background: AppColors.inkDeep,
+            border: `1px solid ${HAIRLINE}`,
+            padding: 6,
+            zIndex: 1200,
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          {[
+            ['/cinema', 'Cinema', 'movie'],
+            ['/anime', 'Anime', 'animation'],
+            ['/manga', 'Mangacelestia', 'auto_stories'],
+            ['/books', 'Books', 'menu_book'],
+            ['/watch-party', 'Watch Party', 'live_tv'],
+            ['/global-chat', 'Global Chat', 'forum'],
+          ].map(([route, label, icon]) => (
+            <button
+              key={route}
+              type="button"
+              className="bare-button"
+              onMouseEnter={() => prefetchRoute(route)}
+              onTouchStart={() => prefetchRoute(route)}
+              onClick={() => {
+                setOpen(false);
+                if (route !== currentRoute) void navigate(route);
+              }}
+              style={{
+                padding: '10px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                color: AppColors.petalWhite,
+                ...AppTypography.outfitWhite,
+                fontSize: 13.5,
+              }}
+            >
+              <Icon name={icon} variant="outlined" size={18} color={AppColors.petalWhite} />
+              <span style={{ flex: 1, textAlign: 'left' }}>{label}</span>
+              {route === currentRoute && <Icon name="check" size={16} color={AppColors.petalWhite} />}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

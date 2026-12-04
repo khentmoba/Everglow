@@ -1,21 +1,5 @@
 // Port of lib/features/tonight/data/services/tonight_service.dart + models.
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  where,
-  type DocumentData,
-  type DocumentSnapshot,
-} from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import {
   AgentFixtures,
@@ -25,8 +9,8 @@ import {
   type TonightOptionType,
   type TonightStatus,
 } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
-import { Changes, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { loadFirestore } from '../../core/services/firebaseApp';
+import { Changes, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type EveningEnergy = 'quiet' | 'playful' | 'adventurous';
 export type TonightPreferences = {
@@ -265,20 +249,24 @@ class TonightService {
       this.ensureDemo();
       return this.demoChanges.source;
     }
-    const ref = doc(db, 'tonight_decisions', activeTonightDocId());
-    return withFirestoreTimeout(
-      snapshots<DocumentSnapshot<DocumentData>, TonightDecision | null>(
-        (next, error) => onSnapshot(ref, next, error),
-        (s) => (s.exists() ? fromMap(s.data(), s.id) : null),
-      ),
-      { label: 'tonight-active' },
-    );
+    return lazySource(async () => {
+      const { db, fs: mod } = await loadFirestore();
+      const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
+      return withFirestoreTimeout(
+        snapshots<DocumentSnapshot<DocumentData>, TonightDecision | null>(
+          (next, error) => mod.onSnapshot(ref, next, error),
+          (s) => (s.exists() ? fromMap(s.data(), s.id) : null),
+        ),
+        { label: 'tonight-active' },
+      );
+    });
   }
 
   private async fetchMovieSuggestion(maxMinutes: number | null): Promise<TonightOption> {
     try {
-      const snap = await getDocs(
-        query(collection(db, 'watch_list'), where('userName', 'in', ['khentsgdz', 'clairjassen']), limit(25)),
+      const { db, fs: mod } = await loadFirestore();
+      const snap = await mod.getDocs(
+        mod.query(mod.collection(db, 'watch_list'), mod.where('userName', 'in', ['khentsgdz', 'clairjassen']), mod.limit(25)),
       );
       const movies = snap.docs.filter((d) => {
         const data = d.data();
@@ -300,7 +288,8 @@ class TonightService {
 
   private async fetchDateIdeaSuggestion(): Promise<TonightOption> {
     try {
-      const snap = await getDocs(query(collection(db, 'date_ideas'), limit(25)));
+      const { db, fs: mod } = await loadFirestore();
+      const snap = await mod.getDocs(mod.query(mod.collection(db, 'date_ideas'), mod.limit(25)));
       if (!snap.empty) {
         const picked = snap.docs[Math.floor(Math.random() * snap.docs.length)];
         return {
@@ -352,21 +341,22 @@ class TonightService {
       this.demoChanges.emit();
       return;
     }
-    const ref = doc(db, 'tonight_decisions', activeTonightDocId());
+    const { db, fs: mod } = await loadFirestore();
+    const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
     if (!force) {
-      const existing = await getDoc(ref);
+      const existing = await mod.getDoc(ref);
       if (existing.exists() && fromMap(existing.data(), existing.id).status !== 'planned') {
         return;
       }
     }
     const options = await this.generateSuggestions(prefs);
-    await setDoc(ref, {
+    await mod.setDoc(ref, {
       status: 'voting',
       preferences: prefs,
       options,
       votes: {},
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      createdAt: mod.serverTimestamp(),
+      updatedAt: mod.serverTimestamp(),
     });
   }
 
@@ -385,8 +375,9 @@ class TonightService {
       this.demoChanges.emit();
       return;
     }
-    const ref = doc(db, 'tonight_decisions', activeTonightDocId());
-    await runTransaction(db, async (tx) => {
+    const { db, fs: mod } = await loadFirestore();
+    const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
+    await mod.runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) return;
       const current = fromMap(snap.data(), snap.id);
@@ -397,7 +388,7 @@ class TonightService {
         votes,
         status: match ? 'decided' : current.status,
         ...(match ? { winnerOptionId: optionId } : {}),
-        updatedAt: serverTimestamp(),
+        updatedAt: mod.serverTimestamp(),
       });
     });
   }
@@ -409,13 +400,14 @@ class TonightService {
       this.demoChanges.emit();
       return;
     }
-    const ref = doc(db, 'tonight_decisions', activeTonightDocId());
-    await runTransaction(db, async (tx) => {
+    const { db, fs: mod } = await loadFirestore();
+    const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
+    await mod.runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) return;
       const current = fromMap(snap.data(), snap.id);
       if (current.status !== 'voting') return;
-      tx.update(ref, { winnerOptionId: optionId, status: 'decided', updatedAt: serverTimestamp() });
+      tx.update(ref, { winnerOptionId: optionId, status: 'decided', updatedAt: mod.serverTimestamp() });
     });
   }
 
@@ -433,9 +425,10 @@ class TonightService {
         createdBy,
       };
     }
+    const { db, fs: mod } = await loadFirestore();
     const prefix = option.type === 'movie' ? '🎬 Movie Night' : option.type === 'date' ? '🌹 Date' : '🎮 Game';
-    const eventRef = doc(collection(db, 'calendar_events'));
-    const decisionRef = doc(db, 'tonight_decisions', activeTonightDocId());
+    const eventRef = mod.doc(mod.collection(db, 'calendar_events'));
+    const decisionRef = mod.doc(db, 'tonight_decisions', activeTonightDocId());
     const event: CalendarEventFixture = {
       id: eventRef.id,
       title: `${prefix}: ${option.title}`,
@@ -444,13 +437,13 @@ class TonightService {
       type: 'dateNight',
       createdBy,
     };
-    await runTransaction(db, async (tx) => {
+    await mod.runTransaction(db, async (tx) => {
       const snap = await tx.get(decisionRef);
       if (!snap.exists()) throw new Error('Tonight decision missing');
       tx.set(eventRef, {
         title: event.title,
         description: event.description,
-        date: Timestamp.fromDate(planTime),
+        date: mod.Timestamp.fromDate(planTime),
         type: 'dateNight',
         createdBy,
         attendees: ['khentsgdz', 'clairjassen'],
@@ -458,8 +451,8 @@ class TonightService {
       tx.update(decisionRef, {
         status: 'planned',
         calendarEventId: eventRef.id,
-        planTime: Timestamp.fromDate(planTime),
-        updatedAt: serverTimestamp(),
+        planTime: mod.Timestamp.fromDate(planTime),
+        updatedAt: mod.serverTimestamp(),
       });
     });
     return event;
@@ -467,7 +460,8 @@ class TonightService {
 
   async resetSession(): Promise<void> {
     if (AgentMode.demo) return;
-    await deleteDoc(doc(db, 'tonight_decisions', activeTonightDocId()));
+    const { db, fs: mod } = await loadFirestore();
+    await mod.deleteDoc(mod.doc(db, 'tonight_decisions', activeTonightDocId()));
   }
 }
 

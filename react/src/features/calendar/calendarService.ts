@@ -1,32 +1,12 @@
 // Port of lib/features/calendar/data/services/calendar_service.dart, calendar_poll_service.dart,
 // data/models/date_poll.dart, domain/models/calendar_event.dart and widgets/calendar_event_style.dart.
-import {
-  addDoc,
-  and,
-  collection,
-  deleteDoc,
-  deleteField,
-  doc,
-  limit,
-  onSnapshot,
-  or,
-  orderBy,
-  query,
-  runTransaction,
-  Timestamp,
-  updateDoc,
-  where,
-  writeBatch,
-  type DocumentData,
-  type DocumentSnapshot,
-  type QuerySnapshot,
-} from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type CalendarEventFixture, type CalendarEventType } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
-import { Changes, just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type { CalendarEventType };
 
@@ -169,13 +149,13 @@ function mapEvent(d: DocumentSnapshot<DocumentData>): CalendarEvent {
 }
 
 /** CalendarEvent.toFirestore. */
-function eventPayload(ev: Omit<CalendarEvent, 'id'>): Record<string, unknown> {
+function eventPayload(ev: Omit<CalendarEvent, 'id'>, fromDate: (d: Date) => unknown): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (ev.bucketItemId != null) out.bucketItemId = ev.bucketItemId;
   out.title = ev.title;
   out.description = ev.description;
-  out.date = Timestamp.fromDate(ev.date);
-  if (ev.endDate) out.endDate = Timestamp.fromDate(ev.endDate);
+  out.date = fromDate(ev.date);
+  if (ev.endDate) out.endDate = fromDate(ev.endDate);
   out.type = ev.type;
   out.createdBy = ev.createdBy;
   out.color = ev.color ?? null;
@@ -192,15 +172,20 @@ function expand(snap: QuerySnapshot<DocumentData>, start: Date, end: Date): Cale
   return out.sort((a, b) => a.date.getTime() - b.date.getTime());
 }
 
-function eventsQuery(start: Date, end: Date) {
-  return query(
-    collection(db, 'calendar_events'),
-    or(
-      and(where('date', '>=', Timestamp.fromDate(start)), where('date', '<', Timestamp.fromDate(end))),
-      where('recurring', 'in', ['monthly', 'yearly']),
+function eventsQuery(
+  db: import('firebase/firestore').Firestore,
+  fs: typeof import('firebase/firestore'),
+  start: Date,
+  end: Date,
+) {
+  return fs.query(
+    fs.collection(db, 'calendar_events'),
+    fs.or(
+      fs.and(fs.where('date', '>=', fs.Timestamp.fromDate(start)), fs.where('date', '<', fs.Timestamp.fromDate(end))),
+      fs.where('recurring', 'in', ['monthly', 'yearly']),
     ),
-    orderBy('date'),
-    limit(100),
+    fs.orderBy('date'),
+    fs.limit(100),
   );
 }
 
@@ -217,23 +202,29 @@ class CalendarService {
 
   watchEvent(id: string): Source<CalendarEvent | null> {
     if (AgentMode.isActive.value) return just(this.ensureDemo().find((e) => e.id === id) ?? null);
-    return snapshots<DocumentSnapshot<DocumentData>, CalendarEvent | null>(
-      (next, error) => onSnapshot(doc(db, 'calendar_events', id), next, error),
-      (d) => (d.exists() ? mapEvent(d) : null),
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      return snapshots<DocumentSnapshot<DocumentData>, CalendarEvent | null>(
+        (next, error) => fs.onSnapshot(fs.doc(db, 'calendar_events', id), next, error),
+        (d) => (d.exists() ? mapEvent(d) : null),
+      );
+    });
   }
 
   getEventsForMonth(month: Date): Source<CalendarEvent[]> {
     if (AgentMode.demo) return this.demoChanges.source;
     const start = new Date(month.getFullYear(), month.getMonth(), 1);
     const end = new Date(month.getFullYear(), month.getMonth() + 1, 1);
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, CalendarEvent[]>(
-        (next, error) => onSnapshot(eventsQuery(start, end), next, error),
-        (s) => expand(s, start, end),
-      ),
-      { label: 'calendar-month' },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, CalendarEvent[]>(
+          (next, error) => fs.onSnapshot(eventsQuery(db, fs, start, end), next, error),
+          (s) => expand(s, start, end),
+        ),
+        { label: 'calendar-month' },
+      );
+    });
   }
 
   getUpcomingEvents(days = 30): Source<CalendarEvent[]> {
@@ -241,19 +232,22 @@ class CalendarService {
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const end = new Date(now.getTime() + days * 86_400_000);
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, CalendarEvent[]>(
-        (next, error) => onSnapshot(eventsQuery(start, end), next, error),
-        (s) => {
-          const list = expand(s, start, end)
-            .filter((e) => e.isAllDay || e.date >= now)
-            .slice(0, 20);
-          this.cachedUpcoming = list;
-          return list;
-        },
-      ),
-      { label: 'calendar-upcoming', maxAttempts: 3 },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, CalendarEvent[]>(
+          (next, error) => fs.onSnapshot(eventsQuery(db, fs, start, end), next, error),
+          (s) => {
+            const list = expand(s, start, end)
+              .filter((e) => e.isAllDay || e.date >= now)
+              .slice(0, 20);
+            this.cachedUpcoming = list;
+            return list;
+          },
+        ),
+        { label: 'calendar-upcoming', maxAttempts: 3 },
+      );
+    });
   }
 
   /** A wish plan gets the id `bucket_<wishId>` and marks the wish planned in the same transaction. */
@@ -264,18 +258,19 @@ class CalendarService {
       return;
     }
     try {
+      const { db, fs } = await loadFirestore();
       if (ev.bucketItemId == null) {
-        await addDoc(collection(db, 'calendar_events'), eventPayload(ev));
+        await fs.addDoc(fs.collection(db, 'calendar_events'), eventPayload(ev, fs.Timestamp.fromDate));
       } else {
-        const bucket = doc(db, 'bucket_list', ev.bucketItemId);
-        const eventRef = doc(db, 'calendar_events', `bucket_${ev.bucketItemId}`);
-        await runTransaction(db, async (tx) => {
+        const bucket = fs.doc(db, 'bucket_list', ev.bucketItemId);
+        const eventRef = fs.doc(db, 'calendar_events', `bucket_${ev.bucketItemId}`);
+        await fs.runTransaction(db, async (tx) => {
           const wish = await tx.get(bucket);
           const existing = await tx.get(eventRef);
           if (!wish.exists()) throw new Error('This wish no longer exists');
           if (existing.exists()) throw new Error('This wish already has a calendar plan');
-          tx.set(eventRef, eventPayload(ev));
-          tx.update(bucket, { calendarEventId: eventRef.id, status: 'planned', dueDate: Timestamp.fromDate(ev.date) });
+          tx.set(eventRef, eventPayload(ev, fs.Timestamp.fromDate));
+          tx.update(bucket, { calendarEventId: eventRef.id, status: 'planned', dueDate: fs.Timestamp.fromDate(ev.date) });
         });
       }
     } catch (e) {
@@ -291,7 +286,8 @@ class CalendarService {
       return;
     }
     try {
-      await updateDoc(doc(db, 'calendar_events', id), data);
+      const { db, fs } = await loadFirestore();
+      await fs.updateDoc(fs.doc(db, 'calendar_events', id), data);
     } catch (e) {
       Logger.e('Error updating calendar event', e);
       throw e;
@@ -305,7 +301,8 @@ class CalendarService {
       return;
     }
     try {
-      await deleteDoc(doc(db, 'calendar_events', id));
+      const { db, fs } = await loadFirestore();
+      await fs.deleteDoc(fs.doc(db, 'calendar_events', id));
     } catch (e) {
       Logger.e('Error deleting calendar event', e);
       throw e;
@@ -364,14 +361,17 @@ class CalendarPollService {
 
   watchAll(): Source<DatePoll[]> {
     if (AgentMode.demo) return this.demoChanges.source;
-    const q = query(collection(db, POLLS), orderBy('createdAt', 'desc'), limit(50));
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, DatePoll[]>(
-        (next, error) => onSnapshot(q, next, error),
-        (s) => s.docs.map(mapPoll),
-      ),
-      { label: 'polls-all' },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, POLLS), fs.orderBy('createdAt', 'desc'), fs.limit(50));
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, DatePoll[]>(
+          (next, error) => fs.onSnapshot(q, next, error),
+          (s) => s.docs.map(mapPoll),
+        ),
+        { label: 'polls-all' },
+      );
+    });
   }
 
   async create(poll: Omit<DatePoll, 'id'>): Promise<void> {
@@ -381,17 +381,18 @@ class CalendarPollService {
       return;
     }
     try {
+      const { db, fs } = await loadFirestore();
       const payload: Record<string, unknown> = {
         title: poll.title,
         description: poll.description,
         createdBy: poll.createdBy,
-        createdAt: Timestamp.fromDate(poll.createdAt),
-        options: poll.options.map((o) => ({ id: o.id, date: Timestamp.fromDate(o.date), label: o.label })),
+        createdAt: fs.Timestamp.fromDate(poll.createdAt),
+        options: poll.options.map((o) => ({ id: o.id, date: fs.Timestamp.fromDate(o.date), label: o.label })),
         votes: poll.votes,
         status: poll.status,
       };
       if (poll.decidedOptionId != null) payload.decidedOptionId = poll.decidedOptionId;
-      await addDoc(collection(db, POLLS), payload);
+      await fs.addDoc(fs.collection(db, POLLS), payload);
     } catch (e) {
       Logger.e('Error creating poll', e);
       throw e;
@@ -401,7 +402,8 @@ class CalendarPollService {
   async vote(pollId: string, username: string, optionId: string): Promise<void> {
     if (AgentMode.demo) return this.demoUpdate(pollId, (p) => ({ ...p, votes: { ...p.votes, [username]: optionId } }));
     try {
-      await updateDoc(doc(db, POLLS, pollId), { [`votes.${username}`]: optionId });
+      const { db, fs } = await loadFirestore();
+      await fs.updateDoc(fs.doc(db, POLLS, pollId), { [`votes.${username}`]: optionId });
     } catch (e) {
       Logger.e('Error voting', e);
     }
@@ -415,9 +417,10 @@ class CalendarPollService {
       return;
     }
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'calendar_events', `poll_${pollId}`), eventPayload(event));
-      batch.update(doc(db, POLLS, pollId), { status: 'closed', decidedOptionId: winning });
+      const { db, fs } = await loadFirestore();
+      const batch = fs.writeBatch(db);
+      batch.set(fs.doc(db, 'calendar_events', `poll_${pollId}`), eventPayload(event, fs.Timestamp.fromDate));
+      batch.update(fs.doc(db, POLLS, pollId), { status: 'closed', decidedOptionId: winning });
       await batch.commit();
     } catch (e) {
       Logger.e('Error finalizing calendar poll', e);
@@ -428,7 +431,8 @@ class CalendarPollService {
   async reopen(pollId: string): Promise<void> {
     if (AgentMode.demo) return this.demoUpdate(pollId, (p) => ({ ...p, status: 'open', decidedOptionId: undefined }));
     try {
-      await updateDoc(doc(db, POLLS, pollId), { status: 'open', decidedOptionId: deleteField() });
+      const { db, fs } = await loadFirestore();
+      await fs.updateDoc(fs.doc(db, POLLS, pollId), { status: 'open', decidedOptionId: fs.deleteField() });
     } catch (e) {
       Logger.e('Error reopening poll', e);
     }
@@ -441,7 +445,8 @@ class CalendarPollService {
       return;
     }
     try {
-      await deleteDoc(doc(db, POLLS, pollId));
+      const { db, fs } = await loadFirestore();
+      await fs.deleteDoc(fs.doc(db, POLLS, pollId));
     } catch (e) {
       Logger.e('Error deleting poll', e);
     }

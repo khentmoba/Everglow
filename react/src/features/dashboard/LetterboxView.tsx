@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { Align, letterSpacing, lineHeight, linear, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { AlertDialog, showDialog, TextButton } from '../../shared/widgets/Dialogs';
@@ -14,8 +15,10 @@ import { isNoteUnlocked, letterboxService, type HiddenNote } from './letterboxSe
 
 export function LetterboxView() {
   const navigate = useNavigate();
-  const [notes, setNotes] = useState<HiddenNote[]>(() => letterboxService.cachedNotes.slice(0, 10));
-  const [loading, setLoading] = useState(() => letterboxService.cachedNotes.length === 0);
+  const [notes, setNotes] = useState<HiddenNote[]>(() =>
+    readInstantSnapshot<HiddenNote[]>('dash:letterbox:10', letterboxService.cachedNotes.slice(0, 10)),
+  );
+  const [loading, setLoading] = useState(() => notes.length === 0);
   const [hasError, setHasError] = useState(false);
 
   useEffect(() => {
@@ -23,6 +26,7 @@ export function LetterboxView() {
     const unsub = letterboxService.notesPreview(10)({
       data: (list) => {
         if (cancelled) return;
+        writeInstantSnapshot('dash:letterbox:10', list);
         setNotes(list);
         setLoading(false);
         setHasError(false);

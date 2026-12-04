@@ -4,10 +4,10 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import { useViewport } from '../../core/system/viewport';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { AppColors } from '../../core/theme/colors';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
+import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import { NetflixColors, TmdbImages, type MediaItem } from './cinemaTypes';
 import { showNetflixTouchPreview } from './NetflixTouchPreview';
 import { fetchMediaDetails } from './tmdbService';
@@ -1682,79 +1682,4 @@ export function NetflixCinemaTopBar({
   );
 }
 
-export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string }) {
-  const navigate = useNavigate();
-  const [open, setOpen] = useState(false);
-
-  return (
-    <div style={{ position: 'relative' }}>
-      <button
-        type="button"
-        className="bare-button"
-        aria-label="Switch section"
-        onClick={() => setOpen((v) => !v)}
-        style={{
-          width: 44,
-          height: 44,
-          borderRadius: '50%',
-          background: NetflixColors.surface,
-          border: `1px solid ${NetflixColors.hairline}`,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Icon name="apps" size={20} color={AppColors.petalWhite} />
-      </button>
-      {open && (
-        <div
-          style={{
-            position: 'absolute',
-            right: 0,
-            top: 48,
-            minWidth: 180,
-            borderRadius: 12,
-            background: AppColors.inkDeep,
-            border: `1px solid ${NetflixColors.hairline}`,
-            padding: 6,
-            zIndex: 1200,
-            display: 'flex',
-            flexDirection: 'column',
-          }}
-        >
-          {[
-            ['/cinema', 'Cinema', 'movie'],
-            ['/anime', 'Anime', 'animation'],
-            ['/manga', 'Mangacelestia', 'auto_stories'],
-            ['/books', 'Books', 'menu_book'],
-            ['/watch-party', 'Watch Party', 'live_tv'],
-            ['/global-chat', 'Global Chat', 'forum'],
-          ].map(([route, label, icon]) => (
-            <button
-              key={route}
-              type="button"
-              className="bare-button"
-              onClick={() => {
-                setOpen(false);
-                if (route !== currentRoute) navigate(route);
-              }}
-              style={{
-                padding: '10px 12px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitWhite,
-                fontSize: 13.5,
-              }}
-            >
-              <Icon name={icon} variant="outlined" size={18} color={AppColors.petalWhite} />
-              <span style={{ flex: 1, textAlign: 'left' }}>{label}</span>
-              {route === currentRoute && <Icon name="check" size={16} color={AppColors.petalWhite} />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+export { MediaSectionMenuButton };

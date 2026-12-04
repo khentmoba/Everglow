@@ -2,7 +2,7 @@
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { EverglowMarquee } from '../../shared/widgets/EverglowMarquee';
 import { Icon } from '../../shared/widgets/Icon';
 import { displayGalleryUrl, galleryService, type MemoryPhoto } from '../gallery/galleryService';
@@ -11,7 +11,7 @@ import { ShelfCard } from './ShelfWidgets';
 
 export function GalleryPreview() {
   const navigate = useNavigate();
-  const photos = useSource<MemoryPhoto[] | null>(() => galleryService.getRecentPhotos(6), [], null);
+  const photos = useInstantSource<MemoryPhoto[] | null>('dash:gallery:6', () => galleryService.getRecentPhotos(6), [], null);
 
   return (
     <div style={{ padding: '6px 0' }}>

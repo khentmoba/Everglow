@@ -1,17 +1,13 @@
 // Port of lib/core/router/app_router.dart. Each route loads on demand via React.lazy.
-import { Component, lazy, Suspense, useEffect, type ReactNode } from 'react';
-import { createBrowserRouter, Outlet, redirect, RouterProvider, useLocation, useNavigate, type LoaderFunctionArgs } from 'react-router';
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { AgentMode } from './core/agent/agentMode';
 import { LazyPages } from './core/router/routeChunks';
 import { agentJumpLocation, cinemaOnlyRedirect, sanitizeInternalPath, startupLandingRedirect } from './core/router/routeHelpers';
 import { RouteMemory } from './core/router/routeMemory';
-import { authService } from './core/services/auth';
-import { notificationService } from './core/services/notifications';
-import { presenceService } from './core/services/presence';
+import { authService, useAuth } from './core/services/auth';
 import { useValue } from './core/system/store';
 import { AppColors } from './core/theme/colors';
-import { WelcomeGiftGate } from './features/entry/WelcomeGiftGate';
-import { IncomingWatchPartyBanner } from './features/watch_party/IncomingWatchPartyBanner';
 import { AppUpdatePrompt } from './shared/widgets/AppUpdatePrompt';
 import { ConnectivityBanner } from './shared/widgets/ConnectivityBanner';
 import { DialogHost } from './shared/widgets/Dialogs';
@@ -100,6 +96,40 @@ const LazyAgentHudOverlay = lazy(() =>
     .catch(() => ({ default: () => null })),
 );
 
+const LazyIncomingWatchPartyBanner = lazy(() =>
+  import('./features/watch_party/IncomingWatchPartyBanner')
+    .then((m) => ({ default: m.IncomingWatchPartyBanner }))
+    .catch(() => ({ default: () => null })),
+);
+
+const LazyWelcomeGiftGate = lazy(() =>
+  import('./features/entry/WelcomeGiftGate')
+    .then((m) => ({ default: m.WelcomeGiftGate }))
+    .catch(() => ({ default: () => null })),
+);
+
+function IncomingWatchPartySlot() {
+  const auth = useAuth();
+  if (AgentMode.demo || !auth.isReady || !auth.isCoupleUser || !auth.uid) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyIncomingWatchPartyBanner />
+    </Suspense>
+  );
+}
+
+function WelcomeGiftSlot() {
+  const auth = useAuth();
+  if (auth.currentUser !== 'clairjassen' || !auth.uid) return null;
+  if (auth.isAgentSession && !AgentMode.giftPreview) return null;
+  if (!auth.isAgentSession && !auth.user) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyWelcomeGiftGate />
+    </Suspense>
+  );
+}
+
 function AgentHudSlot() {
   const active = useValue(AgentMode.isActive);
   const show = useValue(AgentMode.showHud);
@@ -115,12 +145,11 @@ function RouteFallback() {
   return <div style={{ position: 'fixed', inset: 0, background: AppColors.inkDeep }} aria-busy="true" />;
 }
 
-/** The redirect rules from the Flutter router, run before each page. */
-async function guard({ request }: LoaderFunctionArgs) {
-  const url = new URL(request.url);
-  const loc = url.pathname;
-  const agentParam = url.searchParams.get('agent') ?? url.searchParams.get('demo');
-  const jumpParam = url.searchParams.get('jump') ?? url.searchParams.get('to');
+/** Computes a synchronous redirect or agent-session activation for the current location. */
+function computeGuardSync(pathname: string, search: string): { redirectTo: string | null; needsAuthWait: boolean } {
+  const params = new URLSearchParams(search);
+  const agentParam = params.get('agent') ?? params.get('demo');
+  const jumpParam = params.get('jump') ?? params.get('to');
   let target: string | null = null;
 
   if (agentParam != null) {
@@ -145,31 +174,53 @@ async function guard({ request }: LoaderFunctionArgs) {
     target = sanitizeInternalPath(candidate);
   }
 
-  if (loc === '/' && target != null && target !== '/') {
-    return redirect(agentJumpLocation(url.search, target));
+  if (pathname === '/' && target != null && target !== '/') {
+    return { redirectTo: agentJumpLocation(search, target), needsAuthWait: false };
   }
 
-  const isPublic = loc === '/' || AgentMode.isActive.value;
-  if (!authService.isSessionLoaded) return null;
-  if (!AgentMode.isActive.value) {
-    await authService.waitForAuthReady();
+  const isPublic = pathname === '/' || AgentMode.isActive.value;
+  if (!authService.isSessionLoaded) return { redirectTo: null, needsAuthWait: false };
+  if (!AgentMode.isActive.value && !(pathname === '/' && authService.currentUser == null) && !authService.hasResolvedAuthState) {
+    return { redirectTo: null, needsAuthWait: true };
   }
   const authed = authService.hasActiveSession;
   if (!authed && !isPublic) {
-    return redirect(`/?${new URLSearchParams({ from: loc + url.search })}`);
+    return { redirectTo: `/?${new URLSearchParams({ from: pathname + search })}`, needsAuthWait: false };
   }
-  if (loc === '/' && !AgentMode.isActive.value && target == null) {
-    const landing = startupLandingRedirect(loc, authed, authService.currentUser != null, authService.isCinemaOnlyUser);
+  if (pathname === '/' && !AgentMode.isActive.value && target == null) {
+    const landing = startupLandingRedirect(pathname, authed, authService.currentUser != null, authService.isCinemaOnlyUser);
     if (landing != null) {
       RouteMemory.clear();
-      return redirect(landing);
+      return { redirectTo: landing, needsAuthWait: false };
     }
   }
   if (authed && authService.isCinemaOnlyUser && !AgentMode.isActive.value) {
-    const bounce = cinemaOnlyRedirect(loc);
-    if (bounce != null && bounce !== loc) return redirect(bounce);
+    const bounce = cinemaOnlyRedirect(pathname);
+    if (bounce != null && bounce !== pathname) return { redirectTo: bounce, needsAuthWait: false };
   }
-  return null;
+  return { redirectTo: null, needsAuthWait: false };
+}
+
+function GuardedOutlet() {
+  const location = useLocation();
+  useAuth();
+  const [, setReadyTick] = useState(0);
+  const { redirectTo, needsAuthWait } = computeGuardSync(location.pathname, location.search);
+
+  useEffect(() => {
+    if (!needsAuthWait) return;
+    let alive = true;
+    void authService.waitForAuthReady().then(() => {
+      if (alive) setReadyTick((t) => t + 1);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [needsAuthWait]);
+
+  if (redirectTo != null) return <Navigate to={redirectTo} replace />;
+  if (needsAuthWait) return <RouteFallback />;
+  return <Outlet />;
 }
 
 function RootLayout() {
@@ -197,38 +248,55 @@ function RootLayout() {
     };
   }, [location.pathname, location.search, navigate]);
   useEffect(() => {
-    notificationService.setForegroundHandler((n) => {
-      const label = [n.title, n.body].filter(Boolean).join(' — ');
-      showSnackBar(label, {
-        duration: 4000,
-        action: n.route ? { label: 'View', onPressed: () => navigate(n.route!) } : undefined,
-      });
-    });
     let timer: number | undefined;
+    let active = true;
+    let notifMod: typeof import('./core/services/notifications') | null = null;
     const maybeInit = () => {
       if (AgentMode.demo || !authService.isReady || !authService.isCoupleUser || timer != null) return;
       timer = window.setTimeout(() => {
-        void notificationService.initialize();
+        void import('./core/services/notifications').then((m) => {
+          if (!active) return;
+          notifMod = m;
+          m.notificationService.setForegroundHandler((n) => {
+            const label = [n.title, n.body].filter(Boolean).join(' — ');
+            showSnackBar(label, {
+              duration: 4000,
+              action: n.route ? { label: 'View', onPressed: () => navigate(n.route!) } : undefined,
+            });
+          });
+          void m.notificationService.initialize();
+        });
       }, 1500);
     };
     maybeInit();
     const unsubAuth = authService.subscribe(maybeInit);
     return () => {
+      active = false;
       unsubAuth();
       if (timer != null) window.clearTimeout(timer);
-      notificationService.setForegroundHandler(null);
+      notifMod?.notificationService.setForegroundHandler(null);
     };
   }, [navigate]);
   useEffect(() => {
     let activeUid: string | null = null;
     let activeUsername: string | null = null;
+    let presenceMod: typeof import('./core/services/presence') | null = null;
+    let alive = true;
+
+    const loadPresence = () =>
+      presenceMod
+        ? Promise.resolve(presenceMod)
+        : import('./core/services/presence').then((m) => {
+            presenceMod = m;
+            return m;
+          });
 
     const sync = () => {
       if (AgentMode.demo || !authService.isReady || !authService.isCoupleUser || !authService.uid || !authService.currentUser) {
         if (activeUid) {
           activeUid = null;
           activeUsername = null;
-          void presenceService.stopHeartbeat();
+          if (presenceMod) void presenceMod.presenceService.stopHeartbeat();
         }
         return;
       }
@@ -237,16 +305,25 @@ function RootLayout() {
       if (uid === activeUid && username === activeUsername) return;
       activeUid = uid;
       activeUsername = username;
-      if (!document.hidden) presenceService.startHeartbeat(uid, username);
+      if (!document.hidden) {
+        void loadPresence().then((m) => {
+          if (alive && activeUid === uid && !document.hidden) m.presenceService.startHeartbeat(uid, username);
+        });
+      }
     };
 
     const onVis = () => {
       if (!activeUid || !activeUsername) return;
-      if (document.hidden) void presenceService.setOffline(activeUid);
-      else presenceService.startHeartbeat(activeUid, activeUsername);
+      const uid = activeUid;
+      const username = activeUsername;
+      void loadPresence().then((m) => {
+        if (!alive) return;
+        if (document.hidden) void m.presenceService.setOffline(uid);
+        else m.presenceService.startHeartbeat(uid, username);
+      });
     };
     const onLeave = () => {
-      if (activeUid) void presenceService.stopHeartbeat();
+      if (activeUid && presenceMod) void presenceMod.presenceService.stopHeartbeat();
     };
 
     sync();
@@ -255,11 +332,12 @@ function RootLayout() {
     window.addEventListener('pagehide', onLeave);
     window.addEventListener('beforeunload', onLeave);
     return () => {
+      alive = false;
       unsubAuth();
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pagehide', onLeave);
       window.removeEventListener('beforeunload', onLeave);
-      if (activeUid) void presenceService.stopHeartbeat();
+      if (activeUid && presenceMod) void presenceMod.presenceService.stopHeartbeat();
     };
   }, []);
   return (
@@ -273,7 +351,7 @@ function RootLayout() {
         }}
       >
         <Suspense fallback={<RouteFallback />}>
-          <Outlet />
+          <GuardedOutlet />
         </Suspense>
       </RouteErrorBoundary>
       <AppUpdatePrompt />
@@ -293,78 +371,77 @@ function RootLayout() {
         }}
       >
         <ConnectivityBanner />
-        <IncomingWatchPartyBanner />
+        <IncomingWatchPartySlot />
       </div>
       <AgentHudSlot />
       <DialogHost />
       <SnackBarHost />
-      <WelcomeGiftGate />
+      <WelcomeGiftSlot />
     </>
   );
 }
 
-const router = createBrowserRouter([
-  {
-    element: <RootLayout />,
-    children: [
-      { path: '/', loader: guard, element: <LazyPages.GatewayPage /> },
-      { path: '/dashboard', loader: guard, element: <LazyPages.DashboardPage /> },
-      { path: '/letterbox', loader: guard, element: <LazyPages.LetterboxArchivePage /> },
-      { path: '/desktop-app', loader: guard, element: <LazyPages.DesktopAppPage /> },
-      { path: '/cinema', loader: guard, element: <LazyPages.CinemaPage /> },
-      { path: '/cinema/video/:id', loader: guard, element: <LazyPages.VideoPlayerPage /> },
-      { path: '/watch-party', loader: guard, element: <LazyPages.WatchPartyPage /> },
-      { path: '/global-chat', loader: guard, element: <LazyPages.GlobalChatPage /> },
-      { path: '/anime', loader: guard, element: <LazyPages.AnimePage /> },
-      { path: '/manga', loader: guard, element: <LazyPages.MangaPage /> },
-      { path: '/manga/reader', loader: guard, element: <LazyPages.MangaReaderPage /> },
-      { path: '/manga/series/:slug', loader: guard, element: <LazyPages.MangaPage /> },
-      { path: '/manga/series/:slug/:chapterId', loader: guard, element: <LazyPages.MangaPage /> },
-      { path: '/manga/series/:slug/read/:chapterId', loader: guard, element: <LazyPages.MangaPage /> },
-      { path: '/books', loader: guard, element: <LazyPages.BooksPage /> },
-      { path: '/books/reader', loader: guard, element: <LazyPages.BookReaderPage /> },
-      { path: '/books/listen', loader: guard, element: <LazyPages.BookReaderPage startListening /> },
-      { path: '/books/detail', loader: guard, element: <LazyPages.BookDetailPage /> },
-      { path: '/books/list', loader: guard, element: <LazyPages.BookListPage /> },
-      { path: '/books/category', loader: guard, element: <LazyPages.BookListPage /> },
-      { path: '/books/categories', loader: guard, element: <LazyPages.BookCategoriesPage /> },
-      { path: '/our-books', loader: guard, element: <LazyPages.OurBooksPage /> },
-      { path: '/sanctuary', loader: guard, element: <LazyPages.SanctuaryPage /> },
-      { path: '/gallery', loader: guard, element: <LazyPages.GalleryPage /> },
-      { path: '/journal', loader: guard, element: <LazyPages.JournalPage /> },
-      { path: '/tonight', loader: guard, element: <LazyPages.TonightPage /> },
-      { path: '/calendar', loader: guard, element: <LazyPages.CalendarPage /> },
-      { path: '/garden', loader: guard, element: <LazyPages.GardenPage /> },
-      { path: '/starlight', loader: guard, element: <LazyPages.StarlightPage /> },
-      { path: '/bucket-list', loader: guard, element: <LazyPages.BucketListPage /> },
-      { path: '/money', loader: guard, element: <LazyPages.MoneyPage /> },
-      { path: '/subs', loader: guard, element: <LazyPages.SubsPage /> },
-      { path: '/canvas', loader: guard, element: <LazyPages.CanvasPage /> },
-      { path: '/trips', loader: guard, element: <LazyPages.TripListPage /> },
-      { path: '/trips/:id', loader: guard, element: <LazyPages.TripDetailPage /> },
-      { path: '/jukebox', loader: guard, element: <LazyPages.JukeboxPage /> },
-      { path: '/spotify/callback', loader: guard, element: <LazyPages.SpotifyCallbackPage /> },
-      { path: '/academy', loader: guard, element: <LazyPages.AcademyHubPage /> },
-      { path: '/academy/solo', loader: guard, element: <LazyPages.SoloStudyPage /> },
-      { path: '/academy/match', loader: guard, element: <LazyPages.GameBoardPage /> },
-      { path: '/academy/podium', loader: guard, element: <LazyPages.PodiumPage /> },
-      { path: '/motchi', loader: guard, element: <LazyPages.MotchiPage /> },
-      { path: '/motchi-preferences', loader: guard, element: <LazyPages.MotchiPreferencesPage /> },
-      { path: '/motchi-minis', loader: guard, element: <LazyPages.MotchiMinisPage /> },
-      { path: '/motchi-today', loader: guard, element: <LazyPages.MotchiTodayPage /> },
-      { path: '/motchi-trivia', loader: guard, element: <LazyPages.MemoryTriviaPage /> },
-      { path: '/motchi-memory', loader: guard, element: <LazyPages.MemoryBookPage /> },
-      { path: '/study', loader: guard, element: <LazyPages.StudyPage /> },
-      { path: '/play-zone', loader: guard, element: <LazyPages.PlayZoneHubPage /> },
-      { path: '/play-zone/tt', loader: guard, element: <LazyPages.TableTennisPage /> },
-      { path: '/play-zone/tt/lobby', loader: guard, element: <LazyPages.TTLobbyPage /> },
-      { path: '/play-zone/scribble', loader: guard, element: <LazyPages.ScribblePage /> },
-      { path: '/play-zone/chess', loader: guard, element: <LazyPages.ChessPage /> },
-      { path: '*', loader: guard, element: <LazyPages.ErrorPage /> },
-    ],
-  },
-]);
-
 export function App() {
-  return <RouterProvider router={router} />;
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route element={<RootLayout />}>
+          <Route path="/" element={<LazyPages.GatewayPage />} />
+          <Route path="/dashboard" element={<LazyPages.DashboardPage />} />
+          <Route path="/letterbox" element={<LazyPages.LetterboxArchivePage />} />
+          <Route path="/desktop-app" element={<LazyPages.DesktopAppPage />} />
+          <Route path="/cinema" element={<LazyPages.CinemaPage />} />
+          <Route path="/cinema/video/:id" element={<LazyPages.VideoPlayerPage />} />
+          <Route path="/watch-party" element={<LazyPages.WatchPartyPage />} />
+          <Route path="/global-chat" element={<LazyPages.GlobalChatPage />} />
+          <Route path="/anime" element={<LazyPages.AnimePage />} />
+          <Route path="/manga" element={<LazyPages.MangaPage />} />
+          <Route path="/manga/reader" element={<LazyPages.MangaReaderPage />} />
+          <Route path="/manga/series/:slug" element={<LazyPages.MangaPage />} />
+          <Route path="/manga/series/:slug/:chapterId" element={<LazyPages.MangaPage />} />
+          <Route path="/manga/series/:slug/read/:chapterId" element={<LazyPages.MangaPage />} />
+          <Route path="/books" element={<LazyPages.BooksPage />} />
+          <Route path="/books/reader" element={<LazyPages.BookReaderPage />} />
+          <Route path="/books/listen" element={<LazyPages.BookReaderPage startListening />} />
+          <Route path="/books/detail" element={<LazyPages.BookDetailPage />} />
+          <Route path="/books/list" element={<LazyPages.BookListPage />} />
+          <Route path="/books/category" element={<LazyPages.BookListPage />} />
+          <Route path="/books/categories" element={<LazyPages.BookCategoriesPage />} />
+          <Route path="/our-books" element={<LazyPages.OurBooksPage />} />
+          <Route path="/sanctuary" element={<LazyPages.SanctuaryPage />} />
+          <Route path="/gallery" element={<LazyPages.GalleryPage />} />
+          <Route path="/journal" element={<LazyPages.JournalPage />} />
+          <Route path="/tonight" element={<LazyPages.TonightPage />} />
+          <Route path="/calendar" element={<LazyPages.CalendarPage />} />
+          <Route path="/garden" element={<LazyPages.GardenPage />} />
+          <Route path="/starlight" element={<LazyPages.StarlightPage />} />
+          <Route path="/bucket-list" element={<LazyPages.BucketListPage />} />
+          <Route path="/money" element={<LazyPages.MoneyPage />} />
+          <Route path="/subs" element={<LazyPages.SubsPage />} />
+          <Route path="/canvas" element={<LazyPages.CanvasPage />} />
+          <Route path="/trips" element={<LazyPages.TripListPage />} />
+          <Route path="/trips/:id" element={<LazyPages.TripDetailPage />} />
+          <Route path="/jukebox" element={<LazyPages.JukeboxPage />} />
+          <Route path="/spotify/callback" element={<LazyPages.SpotifyCallbackPage />} />
+          <Route path="/academy" element={<LazyPages.AcademyHubPage />} />
+          <Route path="/academy/solo" element={<LazyPages.SoloStudyPage />} />
+          <Route path="/academy/match" element={<LazyPages.GameBoardPage />} />
+          <Route path="/academy/podium" element={<LazyPages.PodiumPage />} />
+          <Route path="/motchi" element={<LazyPages.MotchiPage />} />
+          <Route path="/motchi-preferences" element={<LazyPages.MotchiPreferencesPage />} />
+          <Route path="/motchi-minis" element={<LazyPages.MotchiMinisPage />} />
+          <Route path="/motchi-today" element={<LazyPages.MotchiTodayPage />} />
+          <Route path="/motchi-trivia" element={<LazyPages.MemoryTriviaPage />} />
+          <Route path="/motchi-memory" element={<LazyPages.MemoryBookPage />} />
+          <Route path="/study" element={<LazyPages.StudyPage />} />
+          <Route path="/play-zone" element={<LazyPages.PlayZoneHubPage />} />
+          <Route path="/play-zone/tt" element={<LazyPages.TableTennisPage />} />
+          <Route path="/play-zone/tt/lobby" element={<LazyPages.TTLobbyPage />} />
+          <Route path="/play-zone/scribble" element={<LazyPages.ScribblePage />} />
+          <Route path="/play-zone/chess" element={<LazyPages.ChessPage />} />
+          <Route path="*" element={<LazyPages.ErrorPage />} />
+        </Route>
+      </Routes>
+    </BrowserRouter>
+  );
 }

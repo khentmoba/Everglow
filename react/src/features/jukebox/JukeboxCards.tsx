@@ -6,7 +6,7 @@ import { AppColors, AppArt, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, boxShadow, linear, radial } from '../../core/theme/paint';
 import { AppTypography, Fonts } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { hasAnyMusicStats, mergeMusicStats, trackLookupKey } from './jukeboxPure';
@@ -72,7 +72,12 @@ const GRAIN_DOTS = (() => {
 export function JukeboxWidget({ showHeader = true }: { showHeader?: boolean } = {}) {
   const auth = useAuth();
   const { width } = useViewport();
-  const statuses = useSource<Record<string, MusicStatus>>(() => musicStatusSource(), [auth.uid], {});
+  const statuses = useInstantSource<Record<string, MusicStatus>>(
+    auth.uid ? 'dash:jukebox:status' : null,
+    () => musicStatusSource(),
+    [auth.uid],
+    {},
+  );
   const statusesLoaded = Object.keys(statuses).length > 0;
   const statusesRef = useRef(statuses);
   statusesRef.current = statuses;
@@ -288,7 +293,12 @@ const EMPTY_SPOTIFY_LINK: SpotifyLinkState = { isLinked: false, spotifyUserId: n
 
 function SpotifyConnectCard() {
   const auth = useAuth();
-  const link = useSource<SpotifyLinkState>(() => spotifyTokenSource(auth.uid), [auth.uid], EMPTY_SPOTIFY_LINK);
+  const link = useInstantSource<SpotifyLinkState>(
+    auth.uid ? `dash:jukebox:spotify:${auth.uid}` : null,
+    () => spotifyTokenSource(auth.uid),
+    [auth.uid],
+    EMPTY_SPOTIFY_LINK,
+  );
 
   return (
     <div

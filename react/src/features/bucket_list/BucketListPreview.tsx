@@ -5,7 +5,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { bucketListService, type BucketItem } from './bucketListService';
 
@@ -14,7 +14,7 @@ const HUE = AppColors.blushGold;
 export function BucketListPreview() {
   const navigate = useNavigate();
   const [hovered, setHovered] = useState(false);
-  const items = useSource<BucketItem[] | null>(() => bucketListService.watchPreview(12), [], null);
+  const items = useInstantSource<BucketItem[] | null>('dash:bucket:12', () => bucketListService.watchPreview(12), [], null);
 
   const completed = items ? items.filter((i) => i.status === 'completed').length : 0;
   const total = items ? items.length : 0;

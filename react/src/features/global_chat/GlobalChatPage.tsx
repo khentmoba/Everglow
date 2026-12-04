@@ -8,7 +8,7 @@ import { AppTypography } from '../../core/theme/typography';
 import { useSourceState } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
-import { MediaSectionMenuButton } from '../cinema/NetflixUi';
+import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import {
   deleteGlobalChatMessage,
   sendGlobalChatMessage,

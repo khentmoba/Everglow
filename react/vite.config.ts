@@ -65,7 +65,47 @@ const SHELL = "${buildStamp}-SHELL-v1";
 const OFFLINE_PHOTOS = "everglow-offline-photos-v1";
 const OFFLINE_MEDIA = "everglow-offline-media-v1";
 const OFFLINE_MANGA = "everglow-offline-manga-v1";
-const PRESERVED = new Set([SHELL, OFFLINE_PHOTOS, OFFLINE_MEDIA, OFFLINE_MANGA]);
+const MEDIA_IMG_CACHE = "everglow-media-img-v1";
+const PRIVATE_MEDIA_CACHE = "everglow-private-media-v1";
+const PRESERVED = new Set([SHELL, OFFLINE_PHOTOS, OFFLINE_MEDIA, OFFLINE_MANGA, MEDIA_IMG_CACHE, PRIVATE_MEDIA_CACHE]);
+const PUBLIC_IMG_HOSTS = new Set([
+  "image.tmdb.org",
+  "s4.anilist.co",
+  "covers.openlibrary.org",
+  "i.scdn.co",
+  "lastfm.freetls.fastly.net",
+  "books.google.com",
+]);
+const PRIVATE_IMG_HOSTS = new Set([
+  "firebasestorage.googleapis.com",
+  "res.cloudinary.com",
+]);
+async function trimCache(cache, maxEntries) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length <= maxEntries) return;
+    const drop = keys.slice(0, keys.length - maxEntries);
+    await Promise.all(drop.map((k) => cache.delete(k)));
+  } catch {
+    // ignore cache trim errors
+  }
+}
+async function serveCachedImage(cacheName, req, maxEntries) {
+  const cache = await caches.open(cacheName);
+  const hit = await cache.match(req);
+  if (hit) return hit;
+  try {
+    const res = await fetch(req);
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (res && (res.type === "opaque" || (res.ok && !ct.includes("text/html")))) {
+      await cache.put(req, res.clone()).catch(() => undefined);
+      void trimCache(cache, maxEntries);
+    }
+    return res;
+  } catch {
+    return hit || Response.error();
+  }
+}
 const PRECACHE = ${precacheList};
 const isCorePrecache = (url) =>
   url === "/index.html" ||
@@ -90,11 +130,14 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.map((key) => (PRESERVED.has(key) ? undefined : caches.delete(key)))
-      )
-    ).then(() => self.clients.claim()).catch(() => {})
+    Promise.all([
+      caches.keys().then((keys) =>
+        Promise.all(
+          keys.map((key) => (PRESERVED.has(key) ? undefined : caches.delete(key)))
+        )
+      ),
+      self.registration && self.registration.navigationPreload ? self.registration.navigationPreload.enable().catch(() => {}) : Promise.resolve(),
+    ]).then(() => self.clients.claim()).catch(() => {})
   );
 });
 
@@ -107,12 +150,23 @@ self.addEventListener("fetch", (event) => {
       caches.open(OFFLINE_PHOTOS).then(async (cache) => {
         const hit = await cache.match(req);
         if (hit) return hit;
-        return fetch(req);
+        return serveCachedImage(PRIVATE_MEDIA_CACHE, req, 220);
       })
     );
     return;
   }
-  if (url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin) {
+    const host = url.hostname.toLowerCase();
+    if (PUBLIC_IMG_HOSTS.has(host) && (req.destination === "image" || req.destination === "")) {
+      event.respondWith(serveCachedImage(MEDIA_IMG_CACHE, req, 260));
+      return;
+    }
+    if (PRIVATE_IMG_HOSTS.has(host) && (req.destination === "image" || url.pathname.includes("/o/"))) {
+      event.respondWith(serveCachedImage(PRIVATE_MEDIA_CACHE, req, 220));
+      return;
+    }
+    return;
+  }
   const path = url.pathname;
   if (path.startsWith("/api/") || path === "/version.json" || path === "/sw.js" || path === "/firebase-messaging-sw.js") {
     return;
@@ -145,17 +199,26 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (req.mode === "navigate" || !NO_STORE.has(path)) {
+  if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req).catch(async () => {
-        const cached = await caches.match(req);
-        if (cached) return cached;
-        if (req.mode === "navigate") {
-          const fallback = await caches.match("/index.html", { cacheName: SHELL });
-          if (fallback) return fallback;
+      caches.open(SHELL).then(async (cache) => {
+        const cachedShell = await cache.match("/index.html");
+        if (cachedShell) return cachedShell;
+        try {
+          const preloaded = await event.preloadResponse;
+          if (preloaded) return preloaded;
+          return await fetch(req);
+        } catch {
+          return (await caches.match(req)) || Response.error();
         }
-        return Response.error();
       })
+    );
+    return;
+  }
+
+  if (!NO_STORE.has(path)) {
+    event.respondWith(
+      fetch(req).catch(async () => (await caches.match(req)) || Response.error())
     );
   }
 });
@@ -295,12 +358,45 @@ function webShellPlugin(): Plugin {
         `${JSON.stringify({ build, core, parts })}\n`,
         'utf8',
       );
-      const indexHtml = existsSync(join(distRoot, 'index.html'))
-        ? readFileSync(join(distRoot, 'index.html'), 'utf8')
-        : '';
+      const indexHtmlPath = join(distRoot, 'index.html');
+      let indexHtml = existsSync(indexHtmlPath) ? readFileSync(indexHtmlPath, 'utf8') : '';
       const htmlAssets = [
         ...indexHtml.matchAll(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/g),
       ].map((m) => m[1]);
+      // Inline the small global stylesheet to eliminate the render-blocking CSS round-trip on cold loads,
+      // and inject a tiny route-chunk modulepreload script so the active page chunk downloads in parallel
+      // with index.js instead of waiting for a serial JS waterfall.
+      if (indexHtml) {
+        if (mainCss && existsSync(join(assetsDir, mainCss))) {
+          const cssText = readFileSync(join(assetsDir, mainCss), 'utf8').replace(/<\/style>/gi, '<\\/style>');
+          const linkRe = new RegExp(`<link[^>]+href="/assets/${mainCss.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`);
+          if (linkRe.test(indexHtml)) {
+            indexHtml = indexHtml.replace(linkRe, `<style>${cssText}</style>`);
+          }
+        }
+        const routeChunkPrefixes: Record<string, string> = {
+          '/': 'GatewayPage-',
+          '/dashboard': 'DashboardPage-',
+          '/cinema': 'CinemaPage-',
+          '/anime': 'AnimePage-',
+          '/manga': 'MangaPage-',
+          '/books': 'BooksPage-',
+          '/sanctuary': 'SanctuaryPage-',
+          '/gallery': 'GalleryPage-',
+          '/journal': 'JournalPage-',
+          '/jukebox': 'JukeboxPage-',
+          '/motchi': 'MotchiPage-',
+          '/watch-party': 'WatchPartyPage-',
+        };
+        const routeChunkMap: Record<string, string> = {};
+        for (const [route, prefix] of Object.entries(routeChunkPrefixes)) {
+          const hit = assetFiles.find((n) => n.startsWith(prefix) && n.endsWith('.js'));
+          if (hit) routeChunkMap[route] = `/assets/${hit}`;
+        }
+        const preloadScript = `<script>(function(){var m=${JSON.stringify(routeChunkMap)};var p=location.pathname;var q=new URLSearchParams(location.search);var a=(q.get('agent')||q.get('demo')||'').toLowerCase().trim();if(p==='/'&&a&&m['/'+a])p='/'+a;var h=m[p];if(!h)return;var l=document.createElement('link');l.rel='modulepreload';l.href=h;document.head.appendChild(l);})();</script>`;
+        indexHtml = indexHtml.replace('</head>', `${preloadScript}\n  </head>`);
+        writeFileSync(indexHtmlPath, indexHtml, 'utf8');
+      }
       const firebaseCompatFiles = ['firebase-app-compat.js', 'firebase-messaging-compat.js'];
       const firebasePkgDir = resolve(__dirname, 'node_modules/firebase');
       for (const f of firebaseCompatFiles) {
@@ -310,9 +406,15 @@ function webShellPlugin(): Plugin {
       // Precache the entry shell + Dashboard chunks and their static imports
       // (excluding dynamic import(...) of unrelated lazy route chunks) so
       // offline reload of /dashboard works without downloading the whole app.
+      const primaryFont = assetFiles.find((n) => /^Outfit-Medium-.*\.woff2$/.test(n));
+      const dashboardImages = ['/images/logo.jpg', '/images/motchi_avatar.webp', '/images/guardian_cat.png'].filter((p) =>
+        existsSync(join(distRoot, p.slice(1))),
+      );
       const precacheSet = new Set<string>([
         ...(mainEntry ? [`/assets/${mainEntry}`] : []),
         ...(mainCss ? [`/assets/${mainCss}`] : []),
+        ...(primaryFont ? [`/assets/${primaryFont}`] : []),
+        ...dashboardImages,
         ...firebaseCompatFiles.filter((f) => existsSync(join(assetsDir, f))).map((f) => `/assets/${f}`),
         ...htmlAssets,
       ]);
@@ -344,10 +446,12 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        experimentalMinChunkSize: 12_000,
         manualChunks(id) {
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/') || id.includes('node_modules/scheduler') || id.includes('node_modules/react-router')) {
             return 'react-vendor';
+          }
+          if (id.includes('node_modules/firebase/firestore') || id.includes('node_modules/@firebase/firestore')) {
+            return 'firebase-firestore';
           }
           if (id.includes('node_modules/firebase/messaging') || id.includes('node_modules/@firebase/messaging')) {
             return 'firebase-messaging';

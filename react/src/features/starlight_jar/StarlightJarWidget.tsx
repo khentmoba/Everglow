@@ -9,7 +9,7 @@ import { AppColors, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { Curves, reduceAmbientMotion } from '../../core/theme/motion';
 import { boxShadow, letterSpacing, lineHeight, mixedLineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { readInstantSnapshot, useInstantSource, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { DartRandom, dartStringHash } from '../../shared/utils/dart';
 import { Confetti } from '../../shared/widgets/Confetti';
 import { showDialog } from '../../shared/widgets/Dialogs';
@@ -162,11 +162,12 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const navigate = useNavigate();
   const auth = useAuth();
   const viewport = useViewport();
-  const serverNotes = useSource(() => starlightService.getStarNotes(), [], [] as StarNote[]);
+  const serverNotes = useInstantSource('dash:starlight', () => starlightService.getStarNotes(), [], [] as StarNote[]);
   const [optimistic, setOptimistic] = useState<StarNote[]>([]);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [onThisDay, setOnThisDay] = useState<StarNote[]>([]);
+  const otdKey = `dash:starlight:otd:${new Date().toISOString().slice(0, 10)}`;
+  const [onThisDay, setOnThisDay] = useState<StarNote[]>(() => readInstantSnapshot<StarNote[]>(otdKey, []));
   const [tapScale, setTapScale] = useState(1);
   const [shake, setShake] = useState(0);
   const [confetti, setConfetti] = useState(0);
@@ -184,11 +185,15 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
 
   useEffect(() => {
     let alive = true;
-    void starlightService.getStarsFromThisDay().then((n) => alive && n.length > 0 && setOnThisDay(n));
+    void starlightService.getStarsFromThisDay().then((n) => {
+      if (!alive) return;
+      writeInstantSnapshot(otdKey, n);
+      if (n.length > 0) setOnThisDay(n);
+    });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [otdKey]);
 
   // The star field canvas, repainted from refs by the idle loop and the drop/float animations.
   const canvas = useRef<HTMLCanvasElement>(null);

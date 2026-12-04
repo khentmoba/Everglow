@@ -1,6 +1,6 @@
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
-import { auth } from '../../core/services/firebase';
+import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 
 const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';

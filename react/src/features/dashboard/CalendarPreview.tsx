@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, letterSpacing, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useInstantSource } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
 import { calendarService, type CalendarEvent } from '../calendar/calendarService';
@@ -13,7 +13,7 @@ const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
 
 export function CalendarPreview() {
   const navigate = useNavigate();
-  const events = useSource<CalendarEvent[] | null>(() => calendarService.getUpcomingEvents(60), [], calendarService.cachedUpcoming);
+  const events = useInstantSource<CalendarEvent[] | null>('dash:calendar:60', () => calendarService.getUpcomingEvents(60), [], calendarService.cachedUpcoming);
 
   return (
     <div style={{ padding: '6px 0' }}>

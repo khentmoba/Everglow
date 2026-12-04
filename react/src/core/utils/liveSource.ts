@@ -2,9 +2,107 @@
 // unsubscribe". Ports lib/core/utils/firestore_stream_utils.dart's
 // withFirestoreTimeout so live data waits, retries and gives up exactly like
 // the Flutter app.
-import { FirebaseError } from 'firebase/app';
 import { useEffect, useState } from 'react';
+import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
+
+const SNAPSHOT_PREFIX = 'everglow:snap:v1:';
+const SNAPSHOT_MAX_CHARS = 120_000;
+const memorySnapshots = new Map<string, unknown>();
+
+function serializeSnapshot(value: unknown): string | null {
+  try {
+    const raw = JSON.stringify(value, (_k, v: unknown) =>
+      v instanceof Date ? { __egDate: v.getTime() } : v,
+    );
+    if (!raw || raw.length > SNAPSHOT_MAX_CHARS) return null;
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+function parseSnapshot<T>(raw: string): T | undefined {
+  try {
+    return JSON.parse(raw, (_k, v: unknown) => {
+      if (v && typeof v === 'object' && '__egDate' in v) {
+        const ms = (v as { __egDate: unknown }).__egDate;
+        if (typeof ms === 'number' && Number.isFinite(ms)) return new Date(ms);
+      }
+      return v;
+    }) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearInstantSnapshots(): void {
+  memorySnapshots.clear();
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SNAPSHOT_PREFIX)) keys.push(k);
+    }
+    for (const k of keys) localStorage.removeItem(k);
+  } catch {
+    // storage unavailable
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', clearInstantSnapshots);
+}
+
+/** Reads the last-known snapshot synchronously so frame 0 renders real data with zero spinner. */
+export function readInstantSnapshot<T>(key: string, fallback: T): T {
+  if (!key || AgentMode.demo) return fallback;
+  if (memorySnapshots.has(key)) return memorySnapshots.get(key) as T;
+  try {
+    const raw = localStorage.getItem(SNAPSHOT_PREFIX + key);
+    if (!raw) return fallback;
+    const parsed = parseSnapshot<T>(raw);
+    if (parsed === undefined) return fallback;
+    memorySnapshots.set(key, parsed);
+    return parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeInstantSnapshot<T>(key: string, value: T): void {
+  if (!key || AgentMode.demo) return;
+  memorySnapshots.set(key, value);
+  const raw = serializeSnapshot(value);
+  if (!raw) return;
+  try {
+    localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
+  } catch {
+    // storage full or unavailable
+  }
+}
+
+/**
+ * Wraps a live Source so every emission is persisted locally and future
+ * subscribers receive the cached snapshot immediately while the live stream connects.
+ */
+export function withInstantCache<T>(key: string, source: Source<T>): Source<T> {
+  if (!key || AgentMode.demo) return source;
+  return (l) => {
+    const cached = readInstantSnapshot<T | undefined>(key, undefined);
+    if (cached !== undefined) {
+      queueMicrotask(() => l.data(cached));
+    }
+    return source({
+      data: (v) => {
+        writeInstantSnapshot(key, v);
+        l.data(v);
+      },
+      error: l.error,
+      done: l.done,
+    });
+  };
+}
 
 export type Listener<T> = { data: (value: T) => void; error?: (e: unknown) => void; done?: () => void };
 export type Source<T> = (listener: Listener<T>) => () => void;
@@ -20,6 +118,28 @@ export function just<T>(value: T): Source<T> {
     });
     return () => {
       live = false;
+    };
+  };
+}
+
+/** Lazily loads a Source module so heavy SDKs (like Firestore) do not block first paint. */
+export function lazySource<T>(load: () => Promise<Source<T>>): Source<T> {
+  return (l) => {
+    let cancelled = false;
+    let unsub: (() => void) | null = null;
+    void load().then(
+      (source) => {
+        if (cancelled) return;
+        unsub = source(l);
+      },
+      (err: unknown) => {
+        if (!cancelled) l.error?.(err);
+      },
+    );
+    return () => {
+      cancelled = true;
+      unsub?.();
+      unsub = null;
     };
   };
 }
@@ -45,17 +165,26 @@ export class Changes<T> {
   };
 }
 
+function firebaseErrorCode(e: unknown): string | null {
+  if (e instanceof Error && 'code' in e && typeof (e as { code?: unknown }).code === 'string') {
+    return (e as { code: string }).code;
+  }
+  return null;
+}
+
 function isPermanent(e: unknown): boolean {
+  const code = firebaseErrorCode(e);
   return (
-    e instanceof FirebaseError &&
-    ['failed-precondition', 'permission-denied', 'unauthenticated', 'invalid-argument', 'not-found'].includes(e.code)
+    code != null &&
+    ['failed-precondition', 'permission-denied', 'unauthenticated', 'invalid-argument', 'not-found'].includes(code)
   );
 }
 
 function shortError(e: unknown): string {
-  if (e instanceof FirebaseError) {
+  const code = firebaseErrorCode(e);
+  if (code != null && e instanceof Error) {
     const msg = e.message.length > 120 ? `${e.message.slice(0, 120)}…` : e.message;
-    return `${e.code}${msg ? ` (${msg})` : ''}`;
+    return `${code}${msg ? ` (${msg})` : ''}`;
   }
   const s = String(e);
   return s.length > 160 ? `${s.slice(0, 160)}…` : s;
@@ -180,6 +309,38 @@ export function useSource<T>(make: () => Source<T> | null, key: unknown[], initi
     return source({ data: setValue });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, key);
+  return value;
+}
+
+/**
+ * Like `useSource`, but initializes synchronously from the last-known local snapshot
+ * so frame 0 renders real docs/images with zero loading spinner, while live Firestore
+ * updates seamlessly in the background.
+ */
+export function useInstantSource<T>(
+  cacheKey: string | null,
+  make: () => Source<T> | null,
+  key: unknown[],
+  fallback: T,
+): T {
+  const [value, setValue] = useState<T>(() =>
+    cacheKey ? readInstantSnapshot<T>(cacheKey, fallback) : fallback,
+  );
+  useEffect(() => {
+    const initial = cacheKey ? readInstantSnapshot<T>(cacheKey, fallback) : fallback;
+    const source = make();
+    if (!source) {
+      setValue(initial);
+      return;
+    }
+    return source({
+      data: (v) => {
+        if (cacheKey) writeInstantSnapshot(cacheKey, v);
+        setValue(v);
+      },
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey, ...key]);
   return value;
 }
 
