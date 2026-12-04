@@ -1,6 +1,6 @@
 // Port of lib/features/dashboard/presentation/widgets/dashboard_overlays.dart
 // and dashboard_actions.dart.
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
@@ -37,6 +37,10 @@ export function DashboardOverlays() {
   const navigate = useNavigate();
   const isMoodPromptVisible = useValue(guardianController.isMoodPromptVisible);
   const [creatorOpen, setCreatorOpen] = useState(false);
+
+  useEffect(() => () => {
+    guardianController.dismissMoodPrompt();
+  }, []);
 
   return (
     <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
