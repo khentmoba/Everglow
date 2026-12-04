@@ -154,16 +154,44 @@ export function findMechanicalViolations({
         }
       }
     }
-    if (
-      path !== 'functions/common.js' &&
-      /\b(?:requireAuth|requireCoupleAuth)\s*\(/.test(content) &&
-      !/private,\s*no-store/i.test(content) &&
-      !content.includes('ci:public-cache-ok')
-    ) {
-      errors.push(`${path}: auth-gated Cloud Function without Cache-Control: private, no-store (set private, no-store or // ci:public-cache-ok).`);
+    if (path !== 'functions/common.js' && !content.includes('ci:public-cache-ok')) {
+      const lines = content.split(/\r?\n/);
+      const authCallLines = [];
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (/^\s*\/\//.test(line) || /\bfunction\s+(?:requireAuth|requireCoupleAuth)\b/.test(line)) continue;
+        if (/\b(?:requireAuth|requireCoupleAuth)\s*\(/.test(line)) authCallLines.push(i);
+      }
+      for (let idx = 0; idx < authCallLines.length; idx++) {
+        const lineIdx = authCallLines[idx];
+        const prevLimit = idx > 0 ? authCallLines[idx - 1] + 1 : 0;
+        const nextLimit = idx + 1 < authCallLines.length ? authCallLines[idx + 1] : lines.length;
+        const winStart = Math.max(prevLimit, lineIdx - 35);
+        const winEnd = Math.min(nextLimit, lineIdx + 15);
+        const slice = lines.slice(winStart, winEnd).join('\n');
+        if (slice.includes('ci:public-cache-ok')) continue;
+        if (!/private,\s*no-store/i.test(slice)) {
+          errors.push(
+            `${path}:${lineIdx + 1}: auth-gated handler missing Cache-Control: private, no-store (set res.set('Cache-Control', 'private, no-store') or // ci:public-cache-ok).`,
+          );
+        }
+        if (!/['"]Vary['"]\s*,\s*['"][^'"]*Authorization[^'"]*['"]/i.test(slice)) {
+          errors.push(
+            `${path}:${lineIdx + 1}: auth-gated handler missing Vary: Origin, Authorization (set res.set('Vary', 'Origin, Authorization') or // ci:public-cache-ok).`,
+          );
+        }
+      }
     }
   }
   const outlineNoneFiles = [];
+  const bannedClientApiHosts = [
+    'api.themoviedb.org',
+    'ws.audioscrobbler.com',
+    'api.jikan.moe',
+    'api.openai.com',
+    'api.anthropic.com',
+    'generativelanguage.googleapis.com',
+  ];
   for (const { path, content } of reactFiles) {
     if (/postMessage\([^)]*['"]\*['"]/.test(content) && !content.includes('ci:postmessage-wildcard')) {
       errors.push(`${path}: banned postMessage(..., '*') (use explicit origin or // ci:postmessage-wildcard).`);
@@ -173,6 +201,29 @@ export function findMechanicalViolations({
     }
     if (/\boutline\s*:\s*['"]?none\b/.test(content) && !content.includes('ci:outline-none')) {
       outlineNoneFiles.push(path);
+    }
+    if (
+      /^react\/src\/features\/.*service[^/]*\.ts$/i.test(path) &&
+      /from\s+['"][^'"]*core\/services\/auth['"]/.test(content) &&
+      !content.includes('ci:auth-import-allow')
+    ) {
+      errors.push(
+        `${path}: feature service imports core/services/auth (causes circular-init mount crashes; listen to 'everglow:logout' or use clearOnLogout() from react/src/core/utils/boundedCache.ts).`,
+      );
+    }
+    if (!content.includes('ci:direct-api-allow')) {
+      for (const host of bannedClientApiHosts) {
+        if (content.includes(host)) {
+          errors.push(
+            `${path}: direct third-party API host "${host}" (route through Cloud Functions / proxyCatalog with a Firebase ID token).`,
+          );
+        }
+      }
+      if (/\bfetch\s*\([^)]*https?:\/\/(?:www\.)?openlibrary\.org/i.test(content)) {
+        errors.push(
+          `${path}: direct fetch() to openlibrary.org (route through proxyCatalog with a Firebase ID token).`,
+        );
+      }
     }
     if (
       path.startsWith('react/src/features/') &&

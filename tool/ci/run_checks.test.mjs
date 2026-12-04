@@ -79,17 +79,68 @@ test('mechanical guards flag banned rules, proxy, React, and Playwright patterns
     findMechanicalViolations({
       functionsFiles: [{ path: 'functions/private_route.js', content: 'const u = await requireAuth(req, res); res.json({ ok: true });' }],
     }).length,
-    1,
+    2,
   );
   assert.equal(
     findMechanicalViolations({
-      functionsFiles: [{ path: 'functions/private_route.js', content: "const u = await requireAuth(req, res); res.set('Cache-Control', 'private, no-store');" }],
+      functionsFiles: [
+        {
+          path: 'functions/private_route.js',
+          content: "res.set('Cache-Control', 'private, no-store');\nres.set('Vary', 'Origin, Authorization');\nconst u = await requireAuth(req, res);",
+        },
+      ],
     }).length,
     0,
   );
   assert.equal(
     findMechanicalViolations({
+      functionsFiles: [
+        {
+          path: 'functions/multi_route.js',
+          content:
+            "res.set('Cache-Control', 'private, no-store');\nres.set('Vary', 'Origin, Authorization');\nconst a = await requireAuth(req, res);\n" +
+            "async function second(req, res) {\n  const b = await requireAuth(req, res);\n}",
+        },
+      ],
+    }).length,
+    2,
+  );
+  assert.equal(
+    findMechanicalViolations({
       functionsFiles: [{ path: 'functions/public_route.js', content: 'const u = await requireAuth(req, res); // ci:public-cache-ok' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [
+        { path: 'react/src/features/books/booksService.ts', content: "import { authService } from '../../core/services/auth';" },
+      ],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [
+        { path: 'react/src/features/books/BooksPage.tsx', content: "import { useAuth } from '../../core/services/auth';" },
+      ],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [
+        { path: 'react/src/features/cinema/tmdb.ts', content: "fetch('https://api.themoviedb.org/3/trending/all/week');" },
+        { path: 'react/src/features/books/booksService.ts', content: "fetch('https://openlibrary.org/search.json?q=a');" },
+      ],
+    }).length,
+    2,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [
+        { path: 'react/src/features/books/booksService.ts', content: "const cover = 'https://covers.openlibrary.org/b/id/1-M.jpg';" },
+      ],
     }).length,
     0,
   );
