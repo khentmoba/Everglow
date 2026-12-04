@@ -158,6 +158,7 @@ test('isNegativeMoodDoc matches app moodScore <= 2 and legacy mood labels', () =
 });
 
 test('motchiMoodCheckIn sends mood_trend_nudge when app logs 3+ low moodScore docs', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-04T12:00:00Z') });
   const admin = getAdmin();
   const sent = [];
   const lowMoodDocs = [
