@@ -1301,7 +1301,16 @@ export function MangaReaderView({
     if (!liteMode && nextChapter && pageIdx >= Math.max(0, pages.length - Math.max(2, ahead))) {
       const cacheKey = `${nextChapter.id}|${server}`;
       if (!prefetchedChapterRef.current.has(cacheKey)) {
-        void loadChapterPages(nextChapter.id, server);
+        void loadChapterPages(nextChapter.id, server).then((nextUrls) => {
+          for (const rawUrl of nextUrls.slice(0, 2)) {
+            const resolved = resolveReaderImageUrl(rawUrl, workingCdnStepRef.current);
+            if (!resolved || prefetchedImagesRef.current.has(resolved)) continue;
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = resolved;
+            setLruEntry(prefetchedImagesRef.current, resolved, img, MAX_PREFETCH_CACHE);
+          }
+        });
       }
     }
     if (!liteMode && prevChapter && pageIdx <= 1) {

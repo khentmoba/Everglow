@@ -13,11 +13,12 @@ const {
 const { resolveRasterImageStream, streamMediaBody } = require('./stream_media_body');
 
 const SANDBOX_CSP = "default-src 'none'; sandbox";
-const MANGA_API_CACHE_TTL_MS = 60 * 1000;
-const MANGA_API_MAX_CACHE_BYTES = 256 * 1024;
+const MANGA_API_CACHE_TTL_MS = 3 * 60 * 1000;
+const MANGA_API_MAX_CACHE_BYTES = 512 * 1024;
 const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=86400, stale-while-revalidate=604800';
 const IMAGE_PROXY_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const MANGADEX_USER_AGENT = 'Everglow/1.0 (https://github.com/everglow)';
 
 function resolveMangaApiUrl(origin, pathParam) {
   if (typeof pathParam !== 'string' || pathParam.length === 0) {
@@ -123,7 +124,7 @@ const proxyMangaImage = cappedHttps(30, async (req, res) => {
     const upstream = await common.fetchPublicUrl(targetUrl, {
       headers: {
         'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-        'User-Agent': IMAGE_PROXY_USER_AGENT,
+        'User-Agent': MANGADEX_USER_AGENT,
       },
       signal: AbortSignal.timeout(12000),
       httpsOnly: true,
@@ -469,7 +470,7 @@ const proxyMangaDex = cappedHttps(30, async (req, res) => {
   try {
     const upstream = await common.fetchPublicUrl(targetUrl, {
       headers: {
-        'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+        'User-Agent': MANGADEX_USER_AGENT,
         'Accept': 'application/json',
       },
       signal: AbortSignal.timeout(20000),

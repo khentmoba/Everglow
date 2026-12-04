@@ -52,18 +52,21 @@ function proxiedScanlationImage(url: string, referer?: string): string {
   return `${PROXY_SCANLATION}?${qs.toString()}`;
 }
 
-async function tryMangaDex(title: string, chapterNum: string): Promise<string[]> {
-  if (!title || !chapterNum) return [];
+async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''): Promise<string[]> {
+  if ((!title && !directMangaId) || !chapterNum) return [];
   try {
     const headers = await authHeaders();
-    const searchPath = `/manga?title=${encodeURIComponent(title)}&limit=3&contentRating[]=safe&contentRating[]=suggestive`;
-    const searchResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(searchPath)}`, {
-      headers,
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)),
-    });
-    if (!searchResp.ok) return [];
-    const searchJson = (await searchResp.json()) as { data?: Array<{ id?: string }> };
-    const mangaId = searchJson.data?.[0]?.id;
+    let mangaId = directMangaId;
+    if (!mangaId) {
+      const searchPath = `/manga?title=${encodeURIComponent(title)}&limit=3&contentRating[]=safe&contentRating[]=suggestive`;
+      const searchResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(searchPath)}`, {
+        headers,
+        signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)),
+      });
+      if (!searchResp.ok) return [];
+      const searchJson = (await searchResp.json()) as { data?: Array<{ id?: string }> };
+      mangaId = searchJson.data?.[0]?.id ?? '';
+    }
     if (!mangaId) return [];
 
     const feedPath = `/manga/${mangaId}/feed?translatedLanguage[]=en&chapter=${encodeURIComponent(chapterNum)}&limit=5`;
@@ -99,26 +102,37 @@ async function tryMangaDex(title: string, chapterNum: string): Promise<string[]>
   }
 }
 
-async function tryComick(title: string, chapterNum: string): Promise<string[]> {
-  if (!title || !chapterNum) return [];
+async function tryComick(
+  title: string,
+  chapterNum: string,
+  directHid = '',
+  directChapterHid = '',
+): Promise<string[]> {
+  if (!directChapterHid && ((!title && !directHid) || !chapterNum)) return [];
   try {
     const headers = await authHeaders();
-    const searchResp = await fetch(
-      `${PROXY_COMICK}?path=${encodeURIComponent(`/v1.0/search?q=${encodeURIComponent(title)}&limit=3`)}`,
-      { headers, signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)) },
-    );
-    if (!searchResp.ok) return [];
-    const searchJson = (await searchResp.json()) as Array<{ hid?: string }>;
-    const hid = Array.isArray(searchJson) ? searchJson[0]?.hid : undefined;
-    if (!hid) return [];
+    let chHid = directChapterHid;
+    if (!chHid) {
+      let hid = directHid;
+      if (!hid) {
+        const searchResp = await fetch(
+          `${PROXY_COMICK}?path=${encodeURIComponent(`/v1.0/search?q=${encodeURIComponent(title)}&limit=3`)}`,
+          { headers, signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)) },
+        );
+        if (!searchResp.ok) return [];
+        const searchJson = (await searchResp.json()) as Array<{ hid?: string }>;
+        hid = (Array.isArray(searchJson) ? searchJson[0]?.hid : undefined) ?? '';
+      }
+      if (!hid) return [];
 
-    const chResp = await fetch(
-      `${PROXY_COMICK}?path=${encodeURIComponent(`/comic/${hid}/chapters?lang=en&chap=${encodeURIComponent(chapterNum)}&limit=5`)}`,
-      { headers, signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)) },
-    );
-    if (!chResp.ok) return [];
-    const chJson = (await chResp.json()) as { chapters?: Array<{ hid?: string }> };
-    const chHid = chJson.chapters?.[0]?.hid;
+      const chResp = await fetch(
+        `${PROXY_COMICK}?path=${encodeURIComponent(`/comic/${hid}/chapters?lang=en&chap=${encodeURIComponent(chapterNum)}&limit=5`)}`,
+        { headers, signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)) },
+      );
+      if (!chResp.ok) return [];
+      const chJson = (await chResp.json()) as { chapters?: Array<{ hid?: string }> };
+      chHid = chJson.chapters?.[0]?.hid ?? '';
+    }
     if (!chHid) return [];
 
     const detailResp = await fetch(`${PROXY_COMICK}?path=${encodeURIComponent(`/chapter/${chHid}`)}`, {
@@ -137,20 +151,24 @@ async function tryComick(title: string, chapterNum: string): Promise<string[]> {
   }
 }
 
-async function tryBato(title: string, chapterNum: string): Promise<string[]> {
-  if (!title || !chapterNum) return [];
+async function tryBato(title: string, chapterNum: string, directSeriesId = ''): Promise<string[]> {
+  if ((!title && !directSeriesId) || !chapterNum) return [];
   try {
     const headers = await authHeaders('text/html');
-    const searchUrl = `https://bato.to/search?q=${encodeURIComponent(title)}`;
-    const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(searchUrl)}`, {
-      headers,
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(8000)),
-    });
-    if (!resp.ok) return [];
-    const html = await resp.text();
-    const seriesMatch = /href="(\/series\/\d+[^"]*)"/.exec(html);
-    if (!seriesMatch) return [];
-    const seriesResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${seriesMatch[1]}`)}`, {
+    let seriesPath = directSeriesId ? `/series/${encodeURIComponent(directSeriesId)}` : '';
+    if (!seriesPath) {
+      const searchUrl = `https://bato.to/search?q=${encodeURIComponent(title)}`;
+      const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(searchUrl)}`, {
+        headers,
+        signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(8000)),
+      });
+      if (!resp.ok) return [];
+      const html = await resp.text();
+      const seriesMatch = /href="(\/series\/\d+[^"]*)"/.exec(html);
+      if (!seriesMatch) return [];
+      seriesPath = seriesMatch[1];
+    }
+    const seriesResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${seriesPath}`)}`, {
       headers,
       signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(8000)),
     });
@@ -243,16 +261,41 @@ async function tryScanlation(title: string, chapterNum: string): Promise<string[
  */
 export async function fetchFallbackChapterPages(slugOrTitle: string, chapterId: string): Promise<FallbackChapterResult> {
   if (!ConnectivityService.isOnline) return { pages: [], source: '' };
-  const title = slugToTitle(slugOrTitle);
-  const chapterNum = extractChapterNumber(chapterId);
-  if (!title || !chapterNum) return { pages: [], source: '' };
+  const mdMatch = /^md-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(slugOrTitle);
+  const ckMatch = /^ck-([a-z0-9_-]+)$/i.exec(slugOrTitle);
+  const btMatch = /^bt-(\d+)$/i.exec(slugOrTitle);
+  const directMdId = mdMatch ? mdMatch[1] : '';
+  const directCkHid = ckMatch ? ckMatch[1] : '';
+  const directBtId = btMatch ? btMatch[1] : '';
+  const directCkChapterHid = /^ck-([a-z0-9_-]+)$/i.exec(chapterId)?.[1] ?? '';
+  const title = slugToTitle(slugOrTitle.replace(/^(md-|ck-|bt-)/i, ''));
+  const chapterNum = directCkChapterHid ? '' : extractChapterNumber(chapterId);
+  if ((!title && !directMdId && !directCkHid && !directBtId) || (!chapterNum && !directCkChapterHid)) {
+    return { pages: [], source: '' };
+  }
 
-  const providers: Array<{ name: FallbackChapterResult['source']; fn: () => Promise<string[]> }> = [
-    { name: 'MangaDex', fn: () => tryMangaDex(title, chapterNum) },
-    { name: 'ComicK', fn: () => tryComick(title, chapterNum) },
-    { name: 'Bato', fn: () => tryBato(title, chapterNum) },
-    { name: 'Scanlation', fn: () => tryScanlation(title, chapterNum) },
-  ];
+  const mdProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+    name: 'MangaDex',
+    fn: () => tryMangaDex(title, chapterNum, directMdId),
+  };
+  const ckProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+    name: 'ComicK',
+    fn: () => tryComick(title, chapterNum, directCkHid, directCkChapterHid),
+  };
+  const btProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+    name: 'Bato',
+    fn: () => tryBato(title, chapterNum, directBtId),
+  };
+  const scanProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+    name: 'Scanlation',
+    fn: () => tryScanlation(title, chapterNum),
+  };
+
+  const providers = directCkHid || directCkChapterHid
+    ? [ckProvider, mdProvider, btProvider, scanProvider]
+    : directBtId
+      ? [btProvider, mdProvider, ckProvider, scanProvider]
+      : [mdProvider, ckProvider, btProvider, scanProvider];
 
   for (const p of providers) {
     const pages = await p.fn();
