@@ -1156,7 +1156,6 @@ export function MangaReaderView({
       if (reset.navEpoch !== navEpochRef.current) {
         pendingResetTopRef.current = null;
       } else if (!loading && segments.length > 0 && segments[0].chapter.id === reset.chapterId) {
-        const resetEpoch = reset.navEpoch;
         pendingResetTopRef.current = null;
         window.clearTimeout(programmaticScrollTimerRef.current);
         programmaticScrollRef.current = true;
@@ -1165,16 +1164,6 @@ export function MangaReaderView({
         container.scrollLeft = 0;
         lastScrollTopRef.current = 0;
         window.requestAnimationFrame(() => {
-          if (
-            scrollRef.current &&
-            !userScrolledRef.current &&
-            navEpochRef.current === resetEpoch &&
-            scrollRef.current.scrollTop > 0
-          ) {
-            scrollRef.current.scrollTop = 0;
-            scrollRef.current.scrollLeft = 0;
-            lastScrollTopRef.current = 0;
-          }
           programmaticScrollRef.current = false;
         });
         return;
