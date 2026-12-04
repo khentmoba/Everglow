@@ -31,8 +31,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tool/ci/changes.test.mjs tool/ci/deploy_parity.test.mjs tool/ci/run_checks.test.mjs
-      - run: node --test tool/ci/pr_contract.test.mjs tool/remove_worktree.test.mjs tool/capture_proof.test.mjs
+      - name: Tool unit tests
+        run: node tool/ci/verify_all.mjs --tool-tests
       # The verify gate's rules, tested without the pi runtime.
       - name: Verify gate rules
         run: >-

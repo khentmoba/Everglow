@@ -5,6 +5,7 @@ Judgement-call rules enforced during code review. Mechanical rules live in `tool
 ## Auth and concurrency
 
 - **Check owner/generation across `await`.** Any async read, retry, timer, or delete that touches user state (AI chats, watchlists, downloads, couple notes) must capture the current UID or session generation before `await` and discard stale work if `everglow:logout` or an account switch happened while waiting.
+- **Round-trip cached fields and gate pre-settle writes.** When adding a field to a cached or persisted model, verify it survives serialization and rehydration; gate local-to-remote writes until initial remote sync settles so stale local state cannot overwrite newer remote progress.
 - **Guard abortable body reads.** Passing `AbortSignal.timeout(...)` to `fetch()` aborts body streaming too. Keep `res.text()` / `res.json()` inside the same `try`/`catch` or `.catch()` as the `fetch()` so a slow body degrades gracefully instead of throwing unhandled `TimeoutError`.
 
 ## Reliability and mobile performance
