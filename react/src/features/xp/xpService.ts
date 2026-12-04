@@ -1,19 +1,11 @@
 // lib/features/xp: UserProgress, XpService.watchProgress and the daily-capped awards.
-import {
-  doc,
-  onSnapshot,
-  runTransaction,
-  serverTimestamp,
-  type DocumentData,
-  type DocumentSnapshot,
-  type Timestamp,
-} from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, Timestamp } from 'firebase/firestore';
 import { playSfx, Sfx } from '../../core/audio/audioService';
 import { Logger } from '../../core/system/logger';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
-import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { loadFirestore } from '../../core/services/firebaseApp';
+import { just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { computeDailyAward, type XpAward } from './xpPure';
 
 export {
@@ -39,14 +31,17 @@ function fromMap(uid: string, map: Record<string, unknown>): UserProgress {
 export const xpService = {
   watchProgress(uid: string): Source<UserProgress | null> {
     if (AgentMode.demo) return just(AgentFixtures.demoProgress(uid));
-    const ref = doc(db, 'users', uid, 'progress', 'main');
-    return withFirestoreTimeout(
-      snapshots<DocumentSnapshot<DocumentData>, UserProgress | null>(
-        (next, error) => onSnapshot(ref, next, error),
-        (s) => (s.exists() ? fromMap(uid, s.data()) : null),
-      ),
-      { label: 'xp-progress' },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const ref = fs.doc(db, 'users', uid, 'progress', 'main');
+      return withFirestoreTimeout(
+        snapshots<DocumentSnapshot<DocumentData>, UserProgress | null>(
+          (next, error) => fs.onSnapshot(ref, next, error),
+          (s) => (s.exists() ? fromMap(uid, s.data()) : null),
+        ),
+        { label: 'xp-progress' },
+      );
+    });
   },
 };
 
@@ -62,10 +57,11 @@ let lastOp: Promise<unknown> = Promise.resolve();
 export function awardDaily(uid: string, action: string, award: XpAward): Promise<boolean> {
   if (AgentMode.demo) return Promise.resolve(false);
   const run = async () => {
-    const ref = doc(db, 'users', uid, 'progress', 'main');
     try {
+      const { db, fs } = await loadFirestore();
+      const ref = fs.doc(db, 'users', uid, 'progress', 'main');
       const outcome = await Promise.race([
-        runTransaction(db, async (txn) => {
+        fs.runTransaction(db, async (txn) => {
           const snap = await txn.get(ref);
           const data = snap.exists() ? (snap.data() ?? {}) : {};
           const computed = computeDailyAward(data, action, award, todayKey());
@@ -74,7 +70,7 @@ export function awardDaily(uid: string, action: string, award: XpAward): Promise
             xpTotal: computed.newXp,
             level: computed.newLevel,
             dailyXp: computed.counters,
-            lastActivity: serverTimestamp(),
+            lastActivity: fs.serverTimestamp(),
           };
           if (snap.exists()) txn.update(ref, fields);
           else txn.set(ref, { ...fields, streak: 1 });
@@ -102,11 +98,12 @@ export function awardDaily(uid: string, action: string, award: XpAward): Promise
 /** XPService.initializeProgress: create users/{uid}/progress/main once, gives up after 6s. */
 export async function initializeProgress(uid: string): Promise<void> {
   if (AgentMode.demo) return;
-  const ref = doc(db, 'users', uid, 'progress', 'main');
+  const { db, fs } = await loadFirestore();
+  const ref = fs.doc(db, 'users', uid, 'progress', 'main');
   await Promise.race([
-    runTransaction(db, async (txn) => {
+    fs.runTransaction(db, async (txn) => {
       const snap = await txn.get(ref);
-      if (!snap.exists()) txn.set(ref, { xpTotal: 0, level: 1, streak: 0, lastActivity: serverTimestamp() });
+      if (!snap.exists()) txn.set(ref, { xpTotal: 0, level: 1, streak: 0, lastActivity: fs.serverTimestamp() });
     }),
     new Promise<void>((r) => setTimeout(r, 6000)),
   ]);

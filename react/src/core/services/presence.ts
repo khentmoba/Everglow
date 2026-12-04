@@ -1,10 +1,9 @@
 // Port of lib/core/services/presence_service.dart and
 // lib/core/models/presence_status.dart.
-import { addDoc, collection, doc, onSnapshot, serverTimestamp, setDoc, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
-import { just, type Source } from '../utils/liveSource';
-import { db } from './firebase';
+import { just, lazySource, type Source } from '../utils/liveSource';
+import { loadFirestore } from './firebaseApp';
 
 export type PresenceStatus = {
   uid: string;
@@ -34,7 +33,12 @@ export const isOnlineAt = (s: PresenceStatus, now: number) =>
 export const isActivelyDoodlingAt = (s: PresenceStatus, now: number) =>
   s.isDoodlingRaw && s.lastDoodleAt != null && now - s.lastDoodleAt.getTime() <= DOODLE_THRESHOLD_MS;
 
-const toDate = (v: unknown) => (v instanceof Timestamp ? v.toDate() : v instanceof Date ? v : null);
+const toDate = (v: unknown) =>
+  v && typeof (v as { toDate?: unknown }).toDate === 'function'
+    ? (v as { toDate: () => Date }).toDate()
+    : v instanceof Date
+      ? v
+      : null;
 
 let heartbeatTimer = 0;
 let currentUid: string | null = null;
@@ -54,24 +58,25 @@ function clearTimers() {
 
 async function createSession(uid: string, username: string, gen: number): Promise<void> {
   try {
-    const ref = await addDoc(collection(db, 'presence_sessions'), {
+    const { db, fs } = await loadFirestore();
+    const ref = await fs.addDoc(fs.collection(db, 'presence_sessions'), {
       uid,
       username,
-      startedAt: serverTimestamp(),
-      lastSeenAt: serverTimestamp(),
+      startedAt: fs.serverTimestamp(),
+      lastSeenAt: fs.serverTimestamp(),
       endedAt: null,
       isActive: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      createdAt: fs.serverTimestamp(),
+      updatedAt: fs.serverTimestamp(),
     });
     if (gen !== sessionGen) {
-      await setDoc(
-        doc(db, 'presence_sessions', ref.id),
+      await fs.setDoc(
+        fs.doc(db, 'presence_sessions', ref.id),
         {
-          endedAt: serverTimestamp(),
+          endedAt: fs.serverTimestamp(),
           isActive: false,
-          lastSeenAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          lastSeenAt: fs.serverTimestamp(),
+          updatedAt: fs.serverTimestamp(),
         },
         { merge: true },
       ).catch((err) => Logger.e('PresenceService stale session close failed', err));
@@ -88,9 +93,10 @@ async function touchSession(): Promise<void> {
   const sid = activeSessionId;
   if (!sid) return;
   try {
-    await setDoc(
-      doc(db, 'presence_sessions', sid),
-      { lastSeenAt: serverTimestamp(), updatedAt: serverTimestamp() },
+    const { db, fs } = await loadFirestore();
+    await fs.setDoc(
+      fs.doc(db, 'presence_sessions', sid),
+      { lastSeenAt: fs.serverTimestamp(), updatedAt: fs.serverTimestamp() },
       { merge: true },
     );
   } catch (e) {
@@ -103,13 +109,14 @@ async function closeSession(): Promise<void> {
   activeSessionId = null;
   if (!sid) return;
   try {
-    await setDoc(
-      doc(db, 'presence_sessions', sid),
+    const { db, fs } = await loadFirestore();
+    await fs.setDoc(
+      fs.doc(db, 'presence_sessions', sid),
       {
-        endedAt: serverTimestamp(),
+        endedAt: fs.serverTimestamp(),
         isActive: false,
-        lastSeenAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        lastSeenAt: fs.serverTimestamp(),
+        updatedAt: fs.serverTimestamp(),
       },
       { merge: true },
     );
@@ -122,26 +129,29 @@ export const presenceService = {
   // ci:unbounded-stream — onSnapshot listens to a single doc(db, 'presence', uid); collection() is only used for addDoc.
   watchPresence(uid: string): Source<PresenceStatus> {
     if (AgentMode.demo) return just(emptyPresence(uid));
-    return (l) =>
-      onSnapshot(
-        doc(db, 'presence', uid),
-        (snap) => {
-          const data = snap.data();
-          if (!data) return l.data(emptyPresence(uid));
-          l.data({
-            uid,
-            username: typeof data.username === 'string' ? data.username : '',
-            isOnlineRaw: data.isOnline === true,
-            lastSeen: toDate(data.lastSeen),
-            isDoodlingRaw: data.isDoodling === true,
-            lastDoodleAt: toDate(data.lastDoodleAt),
-          });
-        },
-        (e) => {
-          Logger.e('PresenceService watchPresence error', e);
-          l.data(emptyPresence(uid));
-        },
-      );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      return (l) =>
+        fs.onSnapshot(
+          fs.doc(db, 'presence', uid),
+          (snap) => {
+            const data = snap.data();
+            if (!data) return l.data(emptyPresence(uid));
+            l.data({
+              uid,
+              username: typeof data.username === 'string' ? data.username : '',
+              isOnlineRaw: data.isOnline === true,
+              lastSeen: toDate(data.lastSeen),
+              isDoodlingRaw: data.isDoodling === true,
+              lastDoodleAt: toDate(data.lastDoodleAt),
+            });
+          },
+          (e) => {
+            Logger.e('PresenceService watchPresence error', e);
+            l.data(emptyPresence(uid));
+          },
+        );
+    });
   },
 
   startHeartbeat(uid: string, username: string): void {
@@ -184,13 +194,14 @@ export const presenceService = {
   async setOnline(uid: string, username: string): Promise<void> {
     if (!uid || AgentMode.demo) return;
     try {
-      await setDoc(
-        doc(db, 'presence', uid),
+      const { db, fs } = await loadFirestore();
+      await fs.setDoc(
+        fs.doc(db, 'presence', uid),
         {
           isOnline: true,
-          lastSeen: serverTimestamp(),
+          lastSeen: fs.serverTimestamp(),
           username,
-          updatedAt: serverTimestamp(),
+          updatedAt: fs.serverTimestamp(),
         },
         { merge: true },
       );
@@ -203,13 +214,14 @@ export const presenceService = {
     if (!uid || AgentMode.demo) return;
     if (currentUid === uid) clearTimers();
     try {
-      await setDoc(
-        doc(db, 'presence', uid),
+      const { db, fs } = await loadFirestore();
+      await fs.setDoc(
+        fs.doc(db, 'presence', uid),
         {
           isOnline: false,
           isDoodling: false,
-          lastSeen: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          lastSeen: fs.serverTimestamp(),
+          updatedAt: fs.serverTimestamp(),
         },
         { merge: true },
       );
@@ -222,14 +234,15 @@ export const presenceService = {
     if (uid === '' || AgentMode.demo) return;
     doodlingUid = uid;
     try {
-      await setDoc(
-        doc(db, 'presence', uid),
+      const { db, fs } = await loadFirestore();
+      await fs.setDoc(
+        fs.doc(db, 'presence', uid),
         {
           isOnline: true,
           isDoodling: true,
-          lastSeen: serverTimestamp(),
-          lastDoodleAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          lastSeen: fs.serverTimestamp(),
+          lastDoodleAt: fs.serverTimestamp(),
+          updatedAt: fs.serverTimestamp(),
         },
         { merge: true },
       );
@@ -246,7 +259,8 @@ export const presenceService = {
     if (doodlingUid !== uid) return;
     doodlingUid = null;
     try {
-      await setDoc(doc(db, 'presence', uid), { isDoodling: false, updatedAt: serverTimestamp() }, { merge: true });
+      const { db, fs } = await loadFirestore();
+      await fs.setDoc(fs.doc(db, 'presence', uid), { isDoodling: false, updatedAt: fs.serverTimestamp() }, { merge: true });
     } catch (e) {
       Logger.e('PresenceService clearDoodling error', e);
     }

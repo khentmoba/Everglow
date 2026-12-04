@@ -1,24 +1,11 @@
 // Port of lib/features/dashboard/data/services/letterbox_service.dart + HiddenNote.
-import {
-  addDoc,
-  collection,
-  getDocs,
-  doc,
-  limit as fbLimit,
-  onSnapshot,
-  orderBy,
-  query,
-  updateDoc,
-  type DocumentData,
-  type QuerySnapshot,
-  Timestamp,
-} from 'firebase/firestore';
+import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type HiddenNoteFixture } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type HiddenNote = HiddenNoteFixture;
 
@@ -67,27 +54,30 @@ class LetterboxService {
       this.cachedNotes = notes;
       return just(notes);
     }
-    const q = query(collection(db, 'notes'), orderBy('unlockDate', 'asc'), fbLimit(max));
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, HiddenNote[]>(
-        (next, error) => onSnapshot(q, next, error),
-        (s) => {
-          const out: HiddenNote[] = s.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              title: String(data.title ?? ''),
-              content: String(data.content ?? ''),
-              unlockDate: (data.unlockDate as Timestamp | undefined)?.toDate() ?? new Date(),
-              isRead: Boolean(data.isRead),
-            };
-          });
-          if (out.length >= this.cachedNotes.length) this.saveCache(out);
-          return out;
-        },
-      ),
-      { label: 'letterbox-notes-preview' },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, 'notes'), fs.orderBy('unlockDate', 'asc'), fs.limit(max));
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, HiddenNote[]>(
+          (next, error) => fs.onSnapshot(q, next, error),
+          (s) => {
+            const out: HiddenNote[] = s.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                title: String(data.title ?? ''),
+                content: String(data.content ?? ''),
+                unlockDate: (data.unlockDate as Timestamp | undefined)?.toDate() ?? new Date(),
+                isRead: Boolean(data.isRead),
+              };
+            });
+            if (out.length >= this.cachedNotes.length) this.saveCache(out);
+            return out;
+          },
+        ),
+        { label: 'letterbox-notes-preview' },
+      );
+    });
   }
 
   notesAll(): Source<HiddenNote[]> {
@@ -101,12 +91,13 @@ class LetterboxService {
       if (this.cachedNotes.length > 0) return;
       await new Promise((r) => setTimeout(r, 4000));
       if (this.cachedNotes.length > 0) return;
-      const existing = await withGetTimeout(getDocs(query(collection(db, 'notes'), fbLimit(1))), 'letterbox seed check');
+      const { db, fs } = await loadFirestore();
+      const existing = await withGetTimeout(fs.getDocs(fs.query(fs.collection(db, 'notes'), fs.limit(1))), 'letterbox seed check');
       if (!existing.empty) return;
-      await addDoc(collection(db, 'notes'), {
+      await fs.addDoc(fs.collection(db, 'notes'), {
         title: 'My Favorite Number',
         content: '1111',
-        unlockDate: Timestamp.fromDate(new Date()),
+        unlockDate: fs.Timestamp.fromDate(new Date()),
         isRead: false,
       });
       Logger.i('Letterbox: seeded initial sample note');
@@ -121,7 +112,8 @@ class LetterboxService {
     }
     if (AgentMode.isActive.value) return;
     try {
-      await updateDoc(doc(db, 'notes', noteId), { isRead: true });
+      const { db, fs } = await loadFirestore();
+      await fs.updateDoc(fs.doc(db, 'notes', noteId), { isRead: true });
     } catch (e) {
       Logger.e(`Error marking note ${noteId} as read`, e);
     }

@@ -1,25 +1,10 @@
 // Port of lib/features/bucket_list/data/services/bucket_list_service.dart + bucket_item.dart + bucket_ui.dart.
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  deleteField,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  Timestamp,
-  updateDoc,
-  type DocumentData,
-  type DocumentSnapshot,
-  type QuerySnapshot,
-} from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type BucketItemFixture } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors } from '../../core/theme/colors';
-import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type BucketStatus = 'wish' | 'planned' | 'completed';
 export type BucketPriority = 'low' | 'medium' | 'high' | 'urgent';
@@ -131,107 +116,125 @@ function mapItem(d: DocumentSnapshot<DocumentData>): BucketItem {
 class BucketListService {
   watchItem(id: string): Source<BucketItem | null> {
     if (AgentMode.isActive.value) return just(AgentFixtures.demoBucketList().find((i) => i.id === id) ?? null);
-    return snapshots<DocumentSnapshot<DocumentData>, BucketItem | null>(
-      (next, error) => onSnapshot(doc(db, 'bucket_list', id), next, error),
-      (d) => (d.exists() ? mapItem(d) : null),
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      return snapshots<DocumentSnapshot<DocumentData>, BucketItem | null>(
+        (next, error) => fs.onSnapshot(fs.doc(db, 'bucket_list', id), next, error),
+        (d) => (d.exists() ? mapItem(d) : null),
+      );
+    });
   }
 
   watchPreview(max = 12): Source<BucketItem[]> {
     if (AgentMode.demo) return just(AgentFixtures.demoBucketList());
-    const q = query(collection(db, 'bucket_list'), orderBy('createdAt', 'desc'), limit(max));
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, BucketItem[]>((next, error) => onSnapshot(q, next, error), mapDocs),
-      { label: 'bucket-list-preview' },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, 'bucket_list'), fs.orderBy('createdAt', 'desc'), fs.limit(max));
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, BucketItem[]>((next, error) => fs.onSnapshot(q, next, error), mapDocs),
+        { label: 'bucket-list-preview' },
+      );
+    });
   }
 
   watchAll(): Source<BucketItem[]> {
     if (AgentMode.demo) return just(AgentFixtures.demoBucketList());
-    const q = query(collection(db, 'bucket_list'), orderBy('createdAt', 'desc'), limit(100));
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, BucketItem[]>((next, error) => onSnapshot(q, next, error), mapDocs),
-      { label: 'bucket-list-all' },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, 'bucket_list'), fs.orderBy('createdAt', 'desc'), fs.limit(100));
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, BucketItem[]>((next, error) => fs.onSnapshot(q, next, error), mapDocs),
+        { label: 'bucket-list-all' },
+      );
+    });
   }
 
   async add(item: Omit<BucketItem, 'id'>): Promise<void> {
     if (AgentMode.isActive.value) return;
+    const { db, fs } = await loadFirestore();
     const payload: Record<string, unknown> = {
       title: item.title,
       description: item.description,
       category: item.category,
       status: item.status,
       createdBy: item.createdBy,
-      createdAt: Timestamp.fromDate(item.createdAt),
+      createdAt: fs.Timestamp.fromDate(item.createdAt),
       notes: item.notes ?? '',
       priority: item.priority,
     };
     if (item.assignedTo) payload.assignedTo = item.assignedTo;
-    if (item.dueDate) payload.dueDate = Timestamp.fromDate(item.dueDate);
-    await addDoc(collection(db, 'bucket_list'), payload);
+    if (item.dueDate) payload.dueDate = fs.Timestamp.fromDate(item.dueDate);
+    await fs.addDoc(fs.collection(db, 'bucket_list'), payload);
   }
 
   async update(id: string, patch: Partial<BucketItem>): Promise<void> {
     if (AgentMode.isActive.value) return;
+    const { db, fs } = await loadFirestore();
     const payload: Record<string, unknown> = { ...patch };
-    if (patch.dueDate instanceof Date) payload.dueDate = Timestamp.fromDate(patch.dueDate);
-    if (patch.completedAt instanceof Date) payload.completedAt = Timestamp.fromDate(patch.completedAt);
-    await updateDoc(doc(db, 'bucket_list', id), payload);
+    if (patch.dueDate instanceof Date) payload.dueDate = fs.Timestamp.fromDate(patch.dueDate);
+    if (patch.completedAt instanceof Date) payload.completedAt = fs.Timestamp.fromDate(patch.completedAt);
+    await fs.updateDoc(fs.doc(db, 'bucket_list', id), payload);
   }
 
   async delete(id: string): Promise<void> {
     if (AgentMode.isActive.value) return;
-    await deleteDoc(doc(db, 'bucket_list', id));
+    const { db, fs } = await loadFirestore();
+    await fs.deleteDoc(fs.doc(db, 'bucket_list', id));
   }
 
   async markComplete(id: string, completedBy: string): Promise<void> {
     if (AgentMode.isActive.value) return;
-    await updateDoc(doc(db, 'bucket_list', id), {
+    const { db, fs } = await loadFirestore();
+    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
       status: 'completed',
-      completedAt: Timestamp.now(),
+      completedAt: fs.Timestamp.now(),
       completedBy,
     });
   }
 
   async markUncomplete(id: string): Promise<void> {
     if (AgentMode.isActive.value) return;
-    await updateDoc(doc(db, 'bucket_list', id), {
+    const { db, fs } = await loadFirestore();
+    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
       status: 'wish',
-      completedAt: deleteField(),
-      completedBy: deleteField(),
+      completedAt: fs.deleteField(),
+      completedBy: fs.deleteField(),
     });
   }
 
   async moveStatus(id: string, status: BucketStatus, completedBy?: string): Promise<void> {
     if (AgentMode.isActive.value) return;
+    const { db, fs } = await loadFirestore();
     const data: Record<string, unknown> = { status };
     if (status === 'completed') {
-      data.completedAt = Timestamp.now();
+      data.completedAt = fs.Timestamp.now();
       if (completedBy) data.completedBy = completedBy;
     } else {
-      data.completedAt = deleteField();
-      data.completedBy = deleteField();
+      data.completedAt = fs.deleteField();
+      data.completedBy = fs.deleteField();
     }
-    await updateDoc(doc(db, 'bucket_list', id), data);
+    await fs.updateDoc(fs.doc(db, 'bucket_list', id), data);
   }
 
   async assign(id: string, username?: string): Promise<void> {
     if (AgentMode.isActive.value) return;
-    await updateDoc(doc(db, 'bucket_list', id), {
-      assignedTo: username ?? deleteField(),
+    const { db, fs } = await loadFirestore();
+    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
+      assignedTo: username ?? fs.deleteField(),
     });
   }
 
   async setPriority(id: string, priority: BucketPriority): Promise<void> {
     if (AgentMode.isActive.value) return;
-    await updateDoc(doc(db, 'bucket_list', id), { priority });
+    const { db, fs } = await loadFirestore();
+    await fs.updateDoc(fs.doc(db, 'bucket_list', id), { priority });
   }
 
   async setDueDate(id: string, dueDate?: Date): Promise<void> {
     if (AgentMode.isActive.value) return;
-    await updateDoc(doc(db, 'bucket_list', id), {
-      dueDate: dueDate ? Timestamp.fromDate(dueDate) : deleteField(),
+    const { db, fs } = await loadFirestore();
+    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
+      dueDate: dueDate ? fs.Timestamp.fromDate(dueDate) : fs.deleteField(),
     });
   }
 }

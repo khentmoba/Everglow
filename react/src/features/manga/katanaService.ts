@@ -1,28 +1,18 @@
-import {
-  collection,
-  deleteDoc,
-  deleteField,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  query,
-  setDoc,
+import type {
+  DocumentData,
+  DocumentSnapshot,
+  QuerySnapshot,
   Timestamp,
-  where,
-  type DocumentData,
-  type DocumentSnapshot,
-  type QuerySnapshot,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { ConnectivityService } from '../../core/network/connectivity';
 import { FCM_TOKEN_STORAGE_KEY } from '../../core/services/notifications';
 import { fetchFallbackChapterPages } from './mangaFallbackProviders';
 import { getDemoChapterPages } from './readerDemo';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { exportReaderBackupData, importReaderBackupData } from './readerSettings';
 
@@ -2309,25 +2299,29 @@ export function watchKatanaBookmarks(userName: string): Source<KatanaBookmark[]>
     };
   }
   if (AgentMode.demo) return (l) => demoChanges.source({ data: (all) => l.data(all[userName] ?? []) });
-  const q = query(collection(db, 'katana_bookmarks'), where('userName', '==', userName), limit(500));
-  return withFirestoreTimeout(
-    snapshots(
-      (next: (s: QuerySnapshot<DocumentData>) => void, error) => onSnapshot(q, next, error),
-      (snap) =>
-        snap.docs
-          .filter((d) => !String(d.data().kind ?? '').endsWith('_meta'))
-          .map((d) => bookmarkFromDoc(d.data(), d.id))
-          .sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
-    ),
-    { label: `katana-bookmarks-${userName}` },
-  );
+  return lazySource(async () => {
+    const { db, fs: mod } = await loadFirestore();
+    const q = mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.limit(500));
+    return withFirestoreTimeout(
+      snapshots(
+        (next: (s: QuerySnapshot<DocumentData>) => void, error) => mod.onSnapshot(q, next, error),
+        (snap) =>
+          snap.docs
+            .filter((d) => !String(d.data().kind ?? '').endsWith('_meta'))
+            .map((d) => bookmarkFromDoc(d.data(), d.id))
+            .sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
+      ),
+      { label: `katana-bookmarks-${userName}` },
+    );
+  });
 }
 
 async function getKatanaBookmark(slug: string, userName: string): Promise<KatanaBookmark | null> {
   if (!userName || !slug) return null;
   if (AgentMode.demo) return (demoBookmarks.get(userName) ?? []).find((b) => b.slug === slug) ?? null;
   try {
-    const snap = await getDoc(doc(db, 'katana_bookmarks', `${userName}|${slug}`));
+    const { db, fs: mod } = await loadFirestore();
+    const snap = await mod.getDoc(mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`));
     return snap.exists() ? bookmarkFromDoc(snap.data(), snap.id) : null;
   } catch {
     return null;
@@ -2382,10 +2376,11 @@ export async function syncKatanaBookmarkLatest(
     return;
   }
 
+  const { db, fs: mod } = await loadFirestore();
   await Promise.all(
     changed.slice(0, 12).map((c) =>
-      setDoc(
-        doc(db, 'katana_bookmarks', `${userName}|${c.bm.slug}`),
+      mod.setDoc(
+        mod.doc(db, 'katana_bookmarks', `${userName}|${c.bm.slug}`),
         {
           latestChapterTitle: c.title,
           latestChapterNum: c.num,
@@ -2428,9 +2423,10 @@ export async function setKatanaBookmark(manga: KatanaManga, userName: string, bo
     demoChanges.emit();
     return;
   }
+  const { db, fs: mod } = await loadFirestore();
   const latestNum = extractChapterNumber(manga.latestChapter?.title || manga.latestChapter?.num || manga.latestChapter?.id);
-  await setDoc(
-    doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+  await mod.setDoc(
+    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
     bookmarked
       ? {
           slug: manga.slug,
@@ -2443,7 +2439,7 @@ export async function setKatanaBookmark(manga: KatanaManga, userName: string, bo
           ...(manga.latestChapter?.title ? { latestChapterTitle: manga.latestChapter.title } : {}),
           ...(latestNum > 0 ? { latestChapterNum: latestNum } : {}),
           ...(manga.latestChapter?.id ? { latestChapterId: manga.latestChapter.id } : {}),
-          addedAt: Timestamp.now(),
+          addedAt: mod.Timestamp.now(),
         }
       : { bookmarked: false, userName },
     { merge: true },
@@ -2511,22 +2507,23 @@ export async function saveKatanaReadingProgress(p: {
     return;
   }
   const existing = await getKatanaBookmark(p.slug, p.userName);
+  const { db, fs: mod } = await loadFirestore();
   const prevReadIds = existing?.readChapterIds ?? [];
   const readChapterIds = markRead
     ? Array.from(new Set([...prevReadIds, p.chapterId]))
     : prevReadIds;
-  await setDoc(
-    doc(db, 'katana_bookmarks', `${p.userName}|${p.slug}`),
+  await mod.setDoc(
+    mod.doc(db, 'katana_bookmarks', `${p.userName}|${p.slug}`),
     {
       slug: p.slug,
       userName: p.userName,
       ...(existing == null ? { bookmarked: false, notifyOnUpdate: true } : {}),
-      lastReadAt: Timestamp.now(),
+      lastReadAt: mod.Timestamp.now(),
       lastReadChapterId: p.chapterId,
       lastReadPage: p.page,
       lastReadChapterTitle: p.chapterTitle,
       ...(markRead ? { readChapterIds } : {}),
-      ...(p.finished && !existing?.finishedAt ? { finishedAt: Timestamp.now(), status: 'completed' } : {}),
+      ...(p.finished && !existing?.finishedAt ? { finishedAt: mod.Timestamp.now(), status: 'completed' } : {}),
       ...(p.title ? { title: p.title } : {}),
       ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
     },
@@ -2597,8 +2594,9 @@ export async function setKatanaLibraryStatus(
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
-  await setDoc(
-    doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+  const { db, fs: mod } = await loadFirestore();
+  await mod.setDoc(
+    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
     {
       slug: manga.slug,
       title: manga.title || existing?.title || manga.slug,
@@ -2611,9 +2609,9 @@ export async function setKatanaLibraryStatus(
       ...(libraryStatus === 'completed'
         ? existing?.finishedAt
           ? {}
-          : { finishedAt: Timestamp.now() }
-        : { finishedAt: deleteField() }),
-      ...(existing == null ? { addedAt: Timestamp.now() } : {}),
+          : { finishedAt: mod.Timestamp.now() }
+        : { finishedAt: mod.deleteField() }),
+      ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}),
     },
     { merge: true },
   );
@@ -2676,12 +2674,13 @@ export async function markKatanaChaptersRead(
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
+  const { db, fs: mod } = await loadFirestore();
   const prev = existing?.readChapterIds ?? [];
   const readChapterIds = read
     ? Array.from(new Set([...prev, ...chapterIds]))
     : prev.filter((id) => !targets.has(id));
-  await setDoc(
-    doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+  await mod.setDoc(
+    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
     {
       slug: manga.slug,
       userName,
@@ -2725,19 +2724,20 @@ export async function clearKatanaReadingProgress(slug: string, userName: string)
     return;
   }
   const existing = await getKatanaBookmark(slug, userName);
-  const ref = doc(db, 'katana_bookmarks', `${userName}|${slug}`);
+  const { db, fs: mod } = await loadFirestore();
+  const ref = mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`);
   if (!existing?.bookmarked) {
-    await deleteDoc(ref);
+    await mod.deleteDoc(ref);
     return;
   }
-  await setDoc(
+  await mod.setDoc(
     ref,
     {
       lastReadChapterId: '',
       lastReadPage: 0,
       lastReadChapterTitle: '',
       readChapterIds: [],
-      finishedAt: deleteField(),
+      finishedAt: mod.deleteField(),
     },
     { merge: true },
   );
@@ -2777,26 +2777,29 @@ export function watchKatanaCustomCategories(userName: string): Source<string[]> 
         data: (all) => l.data(all[userName] ?? loadKatanaCustomCategories(userName)),
       });
   }
-  const ref = doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`);
-  return withFirestoreTimeout(
-    snapshots(
-      (next: (s: DocumentSnapshot<DocumentData>) => void, error) => onSnapshot(ref, next, error),
-      (snap): string[] => {
-        if (!snap.exists()) return loadKatanaCustomCategories(userName);
-        const data = snap.data();
-        const cats = Array.isArray(data?.categories)
-          ? Array.from(new Set(data.categories.map((s: unknown) => String(s).trim()).filter(Boolean)))
-          : [];
-        try {
-          localStorage.setItem(`${CUSTOM_CATS_STORAGE_PREFIX}${userName}`, JSON.stringify(cats));
-        } catch {
-          // ignore storage quota errors
-        }
-        return cats;
-      },
-    ),
-    { label: `katana-categories-${userName}` },
-  );
+  return lazySource(async () => {
+    const { db, fs: mod } = await loadFirestore();
+    const ref = mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`);
+    return withFirestoreTimeout(
+      snapshots(
+        (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
+        (snap): string[] => {
+          if (!snap.exists()) return loadKatanaCustomCategories(userName);
+          const data = snap.data();
+          const cats = Array.isArray(data?.categories)
+            ? Array.from(new Set(data.categories.map((s: unknown) => String(s).trim()).filter(Boolean)))
+            : [];
+          try {
+            localStorage.setItem(`${CUSTOM_CATS_STORAGE_PREFIX}${userName}`, JSON.stringify(cats));
+          } catch {
+            // ignore storage quota errors
+          }
+          return cats;
+        },
+      ),
+      { label: `katana-categories-${userName}` },
+    );
+  });
 }
 
 export function saveKatanaRecentSearches(userName: string, searches: string[]): void {
@@ -2807,16 +2810,20 @@ export function saveKatanaRecentSearches(userName: string, searches: string[]): 
     // ignore storage quota
   }
   if (!userName || AgentMode.demo) return;
-  setDoc(
-    doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`),
-    {
-      kind: 'categories_meta',
-      userName,
-      recentSearches: clean,
-      updatedAt: Timestamp.now(),
-    },
-    { merge: true },
-  ).catch((err) => Logger.e('KatanaService: saveKatanaRecentSearches failed', err));
+  void loadFirestore()
+    .then(({ db, fs: mod }) =>
+      mod.setDoc(
+        mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`),
+        {
+          kind: 'categories_meta',
+          userName,
+          recentSearches: clean,
+          updatedAt: mod.Timestamp.now(),
+        },
+        { merge: true },
+      ),
+    )
+    .catch((err) => Logger.e('KatanaService: saveKatanaRecentSearches failed', err));
 }
 
 export function watchKatanaRecentSearches(userName: string): Source<string[]> {
@@ -2826,25 +2833,28 @@ export function watchKatanaRecentSearches(userName: string): Source<string[]> {
       return () => {};
     };
   }
-  const ref = doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`);
-  return withFirestoreTimeout(
-    snapshots(
-      (next: (s: DocumentSnapshot<DocumentData>) => void, error) => onSnapshot(ref, next, error),
-      (snap): string[] => {
-        if (!snap.exists()) return getRecentMangaSearches();
-        const data = snap.data();
-        if (!Array.isArray(data?.recentSearches)) return getRecentMangaSearches();
-        const clean = data.recentSearches.map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 8);
-        try {
-          localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(clean));
-        } catch {
-          // ignore
-        }
-        return clean;
-      },
-    ),
-    { label: `katana-recent-searches-${userName}` },
-  );
+  return lazySource(async () => {
+    const { db, fs: mod } = await loadFirestore();
+    const ref = mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`);
+    return withFirestoreTimeout(
+      snapshots(
+        (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
+        (snap): string[] => {
+          if (!snap.exists()) return getRecentMangaSearches();
+          const data = snap.data();
+          if (!Array.isArray(data?.recentSearches)) return getRecentMangaSearches();
+          const clean = data.recentSearches.map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 8);
+          try {
+            localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(clean));
+          } catch {
+            // ignore
+          }
+          return clean;
+        },
+      ),
+      { label: `katana-recent-searches-${userName}` },
+    );
+  });
 }
 
 export function saveKatanaCustomCategories(userName: string, categories: string[]): void {
@@ -2860,16 +2870,20 @@ export function saveKatanaCustomCategories(userName: string, categories: string[
     demoCategoryChanges.emit();
     return;
   }
-  setDoc(
-    doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`),
-    {
-      kind: 'categories_meta',
-      userName,
-      categories: clean,
-      updatedAt: Timestamp.now(),
-    },
-    { merge: true },
-  ).catch((err) => Logger.e('KatanaService: saveKatanaCustomCategories failed', err));
+  void loadFirestore()
+    .then(({ db, fs: mod }) =>
+      mod.setDoc(
+        mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`),
+        {
+          kind: 'categories_meta',
+          userName,
+          categories: clean,
+          updatedAt: mod.Timestamp.now(),
+        },
+        { merge: true },
+      ),
+    )
+    .catch((err) => Logger.e('KatanaService: saveKatanaCustomCategories failed', err));
 }
 
 export async function setKatanaBookmarkCategories(
@@ -2916,8 +2930,9 @@ export async function setKatanaBookmarkCategories(
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
-  await setDoc(
-    doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+  const { db, fs: mod } = await loadFirestore();
+  await mod.setDoc(
+    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
     {
       slug: manga.slug,
       title: manga.title || existing?.title || manga.slug,
@@ -2926,7 +2941,7 @@ export async function setKatanaBookmarkCategories(
       userName,
       bookmarked: true,
       categories: clean,
-      ...(existing == null ? { addedAt: Timestamp.now() } : {}),
+      ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}),
     },
     { merge: true },
   );
@@ -3300,41 +3315,42 @@ export async function saveKatanaTrackerData(
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
+  const { db, fs: mod } = await loadFirestore();
   const payload: Record<string, unknown> = {
     slug: manga.slug,
     title: manga.title || existing?.title || manga.slug,
     coverUrl: manga.coverUrl || existing?.coverUrl || '',
     status: existing?.status || manga.status || 'ongoing',
     userName,
-    ...(existing == null ? { bookmarked: true, libraryStatus: 'reading', addedAt: Timestamp.now() } : {}),
+    ...(existing == null ? { bookmarked: true, libraryStatus: 'reading', addedAt: mod.Timestamp.now() } : {}),
   };
-  if (patch.userScore !== undefined) payload.userScore = patch.userScore === null ? deleteField() : patch.userScore;
-  if (patch.rereadCount !== undefined) payload.rereadCount = patch.rereadCount === null ? deleteField() : patch.rereadCount;
-  if (patch.startedAt !== undefined) payload.startedAt = patch.startedAt === null ? deleteField() : Timestamp.fromDate(patch.startedAt);
-  if (patch.anilistId !== undefined) payload.anilistId = patch.anilistId ? patch.anilistId.trim() : deleteField();
-  if (patch.anilistScore !== undefined) payload.anilistScore = patch.anilistScore === null ? deleteField() : patch.anilistScore;
-  if (patch.kitsuId !== undefined) payload.kitsuId = patch.kitsuId ? patch.kitsuId.trim() : deleteField();
-  if (patch.kitsuScore !== undefined) payload.kitsuScore = patch.kitsuScore === null ? deleteField() : patch.kitsuScore;
-  if (patch.malId !== undefined) payload.malId = patch.malId ? patch.malId.trim() : deleteField();
-  if (patch.mangaUpdatesId !== undefined) payload.mangaUpdatesId = patch.mangaUpdatesId ? patch.mangaUpdatesId.trim() : deleteField();
-  if (patch.shikimoriId !== undefined) payload.shikimoriId = patch.shikimoriId ? patch.shikimoriId.trim() : deleteField();
-  if (patch.bangumiId !== undefined) payload.bangumiId = patch.bangumiId ? patch.bangumiId.trim() : deleteField();
-  if (patch.comickId !== undefined) payload.comickId = patch.comickId ? patch.comickId.trim() : deleteField();
-  if (patch.trackerNote !== undefined) payload.trackerNote = patch.trackerNote ? patch.trackerNote.trim() : deleteField();
+  if (patch.userScore !== undefined) payload.userScore = patch.userScore === null ? mod.deleteField() : patch.userScore;
+  if (patch.rereadCount !== undefined) payload.rereadCount = patch.rereadCount === null ? mod.deleteField() : patch.rereadCount;
+  if (patch.startedAt !== undefined) payload.startedAt = patch.startedAt === null ? mod.deleteField() : mod.Timestamp.fromDate(patch.startedAt);
+  if (patch.anilistId !== undefined) payload.anilistId = patch.anilistId ? patch.anilistId.trim() : mod.deleteField();
+  if (patch.anilistScore !== undefined) payload.anilistScore = patch.anilistScore === null ? mod.deleteField() : patch.anilistScore;
+  if (patch.kitsuId !== undefined) payload.kitsuId = patch.kitsuId ? patch.kitsuId.trim() : mod.deleteField();
+  if (patch.kitsuScore !== undefined) payload.kitsuScore = patch.kitsuScore === null ? mod.deleteField() : patch.kitsuScore;
+  if (patch.malId !== undefined) payload.malId = patch.malId ? patch.malId.trim() : mod.deleteField();
+  if (patch.mangaUpdatesId !== undefined) payload.mangaUpdatesId = patch.mangaUpdatesId ? patch.mangaUpdatesId.trim() : mod.deleteField();
+  if (patch.shikimoriId !== undefined) payload.shikimoriId = patch.shikimoriId ? patch.shikimoriId.trim() : mod.deleteField();
+  if (patch.bangumiId !== undefined) payload.bangumiId = patch.bangumiId ? patch.bangumiId.trim() : mod.deleteField();
+  if (patch.comickId !== undefined) payload.comickId = patch.comickId ? patch.comickId.trim() : mod.deleteField();
+  if (patch.trackerNote !== undefined) payload.trackerNote = patch.trackerNote ? patch.trackerNote.trim() : mod.deleteField();
   if (patch.ignoreUpdates !== undefined) payload.ignoreUpdates = patch.ignoreUpdates;
-  if (patch.malScore !== undefined) payload.malScore = patch.malScore === null ? deleteField() : patch.malScore;
-  if (patch.malRank !== undefined) payload.malRank = patch.malRank === null ? deleteField() : patch.malRank;
-  if (patch.malTotalChapters !== undefined) payload.malTotalChapters = patch.malTotalChapters === null ? deleteField() : patch.malTotalChapters;
-  if (patch.malStatus !== undefined) payload.malStatus = patch.malStatus ? patch.malStatus : deleteField();
-  if (patch.lastSyncedAt !== undefined) payload.lastSyncedAt = patch.lastSyncedAt === null ? deleteField() : Timestamp.fromDate(patch.lastSyncedAt);
-  if (patch.lastPushedAt !== undefined) payload.lastPushedAt = patch.lastPushedAt === null ? deleteField() : Timestamp.fromDate(patch.lastPushedAt);
-  if (patch.lastPushedChapter !== undefined) payload.lastPushedChapter = patch.lastPushedChapter === null ? deleteField() : patch.lastPushedChapter;
-  if (patch.lastPushedStatus !== undefined) payload.lastPushedStatus = patch.lastPushedStatus === null ? deleteField() : patch.lastPushedStatus;
-  if (patch.lastPushedScore !== undefined) payload.lastPushedScore = patch.lastPushedScore === null ? deleteField() : patch.lastPushedScore;
-  if (patch.trackerSyncState !== undefined) payload.trackerSyncState = patch.trackerSyncState === null ? deleteField() : patch.trackerSyncState;
+  if (patch.malScore !== undefined) payload.malScore = patch.malScore === null ? mod.deleteField() : patch.malScore;
+  if (patch.malRank !== undefined) payload.malRank = patch.malRank === null ? mod.deleteField() : patch.malRank;
+  if (patch.malTotalChapters !== undefined) payload.malTotalChapters = patch.malTotalChapters === null ? mod.deleteField() : patch.malTotalChapters;
+  if (patch.malStatus !== undefined) payload.malStatus = patch.malStatus ? patch.malStatus : mod.deleteField();
+  if (patch.lastSyncedAt !== undefined) payload.lastSyncedAt = patch.lastSyncedAt === null ? mod.deleteField() : mod.Timestamp.fromDate(patch.lastSyncedAt);
+  if (patch.lastPushedAt !== undefined) payload.lastPushedAt = patch.lastPushedAt === null ? mod.deleteField() : mod.Timestamp.fromDate(patch.lastPushedAt);
+  if (patch.lastPushedChapter !== undefined) payload.lastPushedChapter = patch.lastPushedChapter === null ? mod.deleteField() : patch.lastPushedChapter;
+  if (patch.lastPushedStatus !== undefined) payload.lastPushedStatus = patch.lastPushedStatus === null ? mod.deleteField() : patch.lastPushedStatus;
+  if (patch.lastPushedScore !== undefined) payload.lastPushedScore = patch.lastPushedScore === null ? mod.deleteField() : patch.lastPushedScore;
+  if (patch.trackerSyncState !== undefined) payload.trackerSyncState = patch.trackerSyncState === null ? mod.deleteField() : patch.trackerSyncState;
   if (patch.notifyOnUpdate !== undefined) payload.notifyOnUpdate = patch.notifyOnUpdate;
   if (patch.autoDownload !== undefined) payload.autoDownload = patch.autoDownload;
-  await setDoc(doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`), payload, { merge: true });
+  await mod.setDoc(mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`), payload, { merge: true });
 }
 
 export interface TrackerPushResult {
@@ -3861,23 +3877,27 @@ export function saveKatanaUserPrefs(userName: string, partial: Partial<KatanaUse
     // ignore storage errors
   }
   if (!AgentMode.demo) {
-    setDoc(
-      doc(db, 'katana_bookmarks', `${userName}${PREFS_META_SUFFIX}`),
-      {
-        kind: 'prefs_meta',
-        userName,
-        alertPrefs: next.alertPrefs,
-        quietStartHour: normalizeHour(next.alertPrefs.quietStartHour, 22),
-        quietEndHour: normalizeHour(next.alertPrefs.quietEndHour, 8),
-        wifiOnlyDownloads: next.wifiOnlyDownloads,
-        autoDownloadNext: next.autoDownloadNext,
-        autoDownloadCategories: next.autoDownloadCategories ?? [],
-        preferredGenres: (next.preferredGenres ?? []).slice(0, 6),
-        ...(next.themeMode ? { themeMode: next.themeMode } : {}),
-        updatedAt: Timestamp.now(),
-      },
-      { merge: true },
-    ).catch((err) => Logger.e('KatanaService: saveKatanaUserPrefs failed', err));
+    void loadFirestore()
+      .then(({ db, fs: mod }) =>
+        mod.setDoc(
+          mod.doc(db, 'katana_bookmarks', `${userName}${PREFS_META_SUFFIX}`),
+          {
+            kind: 'prefs_meta',
+            userName,
+            alertPrefs: next.alertPrefs,
+            quietStartHour: normalizeHour(next.alertPrefs.quietStartHour, 22),
+            quietEndHour: normalizeHour(next.alertPrefs.quietEndHour, 8),
+            wifiOnlyDownloads: next.wifiOnlyDownloads,
+            autoDownloadNext: next.autoDownloadNext,
+            autoDownloadCategories: next.autoDownloadCategories ?? [],
+            preferredGenres: (next.preferredGenres ?? []).slice(0, 6),
+            ...(next.themeMode ? { themeMode: next.themeMode } : {}),
+            updatedAt: mod.Timestamp.now(),
+          },
+          { merge: true },
+        ),
+      )
+      .catch((err) => Logger.e('KatanaService: saveKatanaUserPrefs failed', err));
   }
   return next;
 }
@@ -3910,72 +3930,75 @@ export function watchKatanaUserPrefs(userName: string): Source<KatanaUserPrefs> 
       return () => {};
     };
   }
-  const ref = doc(db, 'katana_bookmarks', `${userName}${PREFS_META_SUFFIX}`);
-  return withFirestoreTimeout(
-    snapshots(
-      (next: (s: DocumentSnapshot<DocumentData>) => void, error) => onSnapshot(ref, next, error),
-      (snap): KatanaUserPrefs => {
-        if (!snap.exists()) return loadKatanaUserPrefs(userName);
-        const data = snap.data();
-        const fallbackAlert = loadKatanaAlertPrefs(userName);
-        const merged: KatanaUserPrefs = {
-          alertPrefs: {
-            frequency: data?.alertPrefs?.frequency === 'daily' ? 'daily' : 'instant',
-            quietHours: Boolean(data?.alertPrefs?.quietHours),
-            quietStartHour: normalizeHour(
-              data?.alertPrefs?.quietStartHour ?? data?.quietStartHour,
-              fallbackAlert.quietStartHour ?? 22,
-            ),
-            quietEndHour: normalizeHour(
-              data?.alertPrefs?.quietEndHour ?? data?.quietEndHour,
-              fallbackAlert.quietEndHour ?? 8,
-            ),
-            skipCompleted:
-              typeof data?.alertPrefs?.skipCompleted === 'boolean'
-                ? data.alertPrefs.skipCompleted
-                : fallbackAlert.skipCompleted !== false,
-            skipOnHold:
-              typeof data?.alertPrefs?.skipOnHold === 'boolean'
-                ? data.alertPrefs.skipOnHold
-                : Boolean(fallbackAlert.skipOnHold),
-            excludeUpdateCategories: Array.isArray(data?.alertPrefs?.excludeUpdateCategories)
-              ? data.alertPrefs.excludeUpdateCategories.filter((c: unknown): c is string => typeof c === 'string')
-              : fallbackAlert.excludeUpdateCategories ?? [],
-          },
-          wifiOnlyDownloads: Boolean(data?.wifiOnlyDownloads),
-          autoDownloadNext: typeof data?.autoDownloadNext === 'number' && data.autoDownloadNext >= 0 ? data.autoDownloadNext : 0,
-          autoDownloadCategories: Array.isArray(data?.autoDownloadCategories)
-            ? data.autoDownloadCategories.filter((c: unknown): c is string => typeof c === 'string')
-            : [],
-          preferredGenres: Array.isArray(data?.preferredGenres)
-            ? data.preferredGenres.filter((g: unknown): g is string => typeof g === 'string').slice(0, 6)
-            : getPreferredMangaGenres(),
-          themeMode:
-            data?.themeMode === 'dark' ||
-            data?.themeMode === 'oled' ||
-            data?.themeMode === 'light' ||
-            data?.themeMode === 'sepia'
-              ? data.themeMode
-              : undefined,
-          sourceHealth:
-            data?.sourceHealth && typeof data.sourceHealth === 'object'
-              ? (data.sourceHealth as KatanaSourceHealth)
-              : undefined,
-        };
-        try {
-          localStorage.setItem(`${USER_PREFS_PREFIX}${userName}`, JSON.stringify(merged));
-          localStorage.setItem(`${ALERT_PREFS_PREFIX}${userName}`, JSON.stringify(merged.alertPrefs));
-          if (Array.isArray(merged.preferredGenres)) {
-            localStorage.setItem(PREFERRED_GENRES_KEY, JSON.stringify(merged.preferredGenres));
+  return lazySource(async () => {
+    const { db, fs: mod } = await loadFirestore();
+    const ref = mod.doc(db, 'katana_bookmarks', `${userName}${PREFS_META_SUFFIX}`);
+    return withFirestoreTimeout(
+      snapshots(
+        (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
+        (snap): KatanaUserPrefs => {
+          if (!snap.exists()) return loadKatanaUserPrefs(userName);
+          const data = snap.data();
+          const fallbackAlert = loadKatanaAlertPrefs(userName);
+          const merged: KatanaUserPrefs = {
+            alertPrefs: {
+              frequency: data?.alertPrefs?.frequency === 'daily' ? 'daily' : 'instant',
+              quietHours: Boolean(data?.alertPrefs?.quietHours),
+              quietStartHour: normalizeHour(
+                data?.alertPrefs?.quietStartHour ?? data?.quietStartHour,
+                fallbackAlert.quietStartHour ?? 22,
+              ),
+              quietEndHour: normalizeHour(
+                data?.alertPrefs?.quietEndHour ?? data?.quietEndHour,
+                fallbackAlert.quietEndHour ?? 8,
+              ),
+              skipCompleted:
+                typeof data?.alertPrefs?.skipCompleted === 'boolean'
+                  ? data.alertPrefs.skipCompleted
+                  : fallbackAlert.skipCompleted !== false,
+              skipOnHold:
+                typeof data?.alertPrefs?.skipOnHold === 'boolean'
+                  ? data.alertPrefs.skipOnHold
+                  : Boolean(fallbackAlert.skipOnHold),
+              excludeUpdateCategories: Array.isArray(data?.alertPrefs?.excludeUpdateCategories)
+                ? data.alertPrefs.excludeUpdateCategories.filter((c: unknown): c is string => typeof c === 'string')
+                : fallbackAlert.excludeUpdateCategories ?? [],
+            },
+            wifiOnlyDownloads: Boolean(data?.wifiOnlyDownloads),
+            autoDownloadNext: typeof data?.autoDownloadNext === 'number' && data.autoDownloadNext >= 0 ? data.autoDownloadNext : 0,
+            autoDownloadCategories: Array.isArray(data?.autoDownloadCategories)
+              ? data.autoDownloadCategories.filter((c: unknown): c is string => typeof c === 'string')
+              : [],
+            preferredGenres: Array.isArray(data?.preferredGenres)
+              ? data.preferredGenres.filter((g: unknown): g is string => typeof g === 'string').slice(0, 6)
+              : getPreferredMangaGenres(),
+            themeMode:
+              data?.themeMode === 'dark' ||
+              data?.themeMode === 'oled' ||
+              data?.themeMode === 'light' ||
+              data?.themeMode === 'sepia'
+                ? data.themeMode
+                : undefined,
+            sourceHealth:
+              data?.sourceHealth && typeof data.sourceHealth === 'object'
+                ? (data.sourceHealth as KatanaSourceHealth)
+                : undefined,
+          };
+          try {
+            localStorage.setItem(`${USER_PREFS_PREFIX}${userName}`, JSON.stringify(merged));
+            localStorage.setItem(`${ALERT_PREFS_PREFIX}${userName}`, JSON.stringify(merged.alertPrefs));
+            if (Array.isArray(merged.preferredGenres)) {
+              localStorage.setItem(PREFERRED_GENRES_KEY, JSON.stringify(merged.preferredGenres));
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
-        }
-        return merged;
-      },
-    ),
-    { label: `katana-prefs-${userName}` },
-  );
+          return merged;
+        },
+      ),
+      { label: `katana-prefs-${userName}` },
+    );
+  });
 }
 
 export function saveKatanaAlertPrefs(userName: string, prefs: KatanaAlertPrefs): void {
@@ -4010,16 +4033,20 @@ function emitDemoHistoryChange() {
 
 function persistKatanaHistoryToFirestore(userName: string, entries: KatanaHistoryEntry[]): void {
   if (!userName || AgentMode.demo) return;
-  setDoc(
-    doc(db, 'katana_bookmarks', `${userName}${HISTORY_META_SUFFIX}`),
-    {
-      kind: 'history_meta',
-      userName,
-      entries: entries.slice(0, 80),
-      updatedAt: Timestamp.now(),
-    },
-    { merge: true },
-  ).catch((err) => Logger.e('KatanaService: saveKatanaHistory failed', err));
+  void loadFirestore()
+    .then(({ db, fs: mod }) =>
+      mod.setDoc(
+        mod.doc(db, 'katana_bookmarks', `${userName}${HISTORY_META_SUFFIX}`),
+        {
+          kind: 'history_meta',
+          userName,
+          entries: entries.slice(0, 80),
+          updatedAt: mod.Timestamp.now(),
+        },
+        { merge: true },
+      ),
+    )
+    .catch((err) => Logger.e('KatanaService: saveKatanaHistory failed', err));
 }
 
 export function watchKatanaHistory(userName: string): Source<KatanaHistoryEntry[]> {
@@ -4039,27 +4066,30 @@ export function watchKatanaHistory(userName: string): Source<KatanaHistoryEntry[
       };
     };
   }
-  const ref = doc(db, 'katana_bookmarks', `${userName}${HISTORY_META_SUFFIX}`);
-  return withFirestoreTimeout(
-    snapshots(
-      (next: (s: DocumentSnapshot<DocumentData>) => void, error) => onSnapshot(ref, next, error),
-      (snap): KatanaHistoryEntry[] => {
-        if (!snap.exists()) return loadKatanaHistory(userName);
-        const data = snap.data();
-        if (!Array.isArray(data?.entries)) return loadKatanaHistory(userName);
-        const entries = (data.entries as KatanaHistoryEntry[])
-          .filter((e) => e && typeof e.slug === 'string' && typeof e.chapterId === 'string')
-          .slice(0, 100);
-        try {
-          localStorage.setItem(`${HISTORY_KEY_PREFIX}${userName}`, JSON.stringify(entries));
-        } catch {
-          // ignore
-        }
-        return entries;
-      },
-    ),
-    { label: `katana-history-${userName}` },
-  );
+  return lazySource(async () => {
+    const { db, fs: mod } = await loadFirestore();
+    const ref = mod.doc(db, 'katana_bookmarks', `${userName}${HISTORY_META_SUFFIX}`);
+    return withFirestoreTimeout(
+      snapshots(
+        (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
+        (snap): KatanaHistoryEntry[] => {
+          if (!snap.exists()) return loadKatanaHistory(userName);
+          const data = snap.data();
+          if (!Array.isArray(data?.entries)) return loadKatanaHistory(userName);
+          const entries = (data.entries as KatanaHistoryEntry[])
+            .filter((e) => e && typeof e.slug === 'string' && typeof e.chapterId === 'string')
+            .slice(0, 100);
+          try {
+            localStorage.setItem(`${HISTORY_KEY_PREFIX}${userName}`, JSON.stringify(entries));
+          } catch {
+            // ignore
+          }
+          return entries;
+        },
+      ),
+      { label: `katana-history-${userName}` },
+    );
+  });
 }
 
 export function loadKatanaHistory(userName: string): KatanaHistoryEntry[] {
@@ -5055,7 +5085,8 @@ function safeReaderStateSlug(slug: string): string {
 export async function hydrateMangaReaderGlobalSettings<T extends object>(userName: string): Promise<Partial<T> | null> {
   if (!userName || AgentMode.demo) return null;
   try {
-    const snap = await getDoc(doc(db, 'reader_state', `${userName}__manga_reader_v1`));
+    const { db, fs: mod } = await loadFirestore();
+    const snap = await mod.getDoc(mod.doc(db, 'reader_state', `${userName}__manga_reader_v1`));
     if (!snap.exists()) return null;
     const data = snap.data();
     return data?.settings && typeof data.settings === 'object' ? (data.settings as Partial<T>) : null;
@@ -5068,8 +5099,9 @@ export async function hydrateMangaReaderGlobalSettings<T extends object>(userNam
 export async function syncMangaReaderGlobalSettings<T extends object>(userName: string, settings: T): Promise<void> {
   if (!userName || AgentMode.demo) return;
   try {
-    await setDoc(
-      doc(db, 'reader_state', `${userName}__manga_reader_v1`),
+    const { db, fs: mod } = await loadFirestore();
+    await mod.setDoc(
+      mod.doc(db, 'reader_state', `${userName}__manga_reader_v1`),
       { userName, kind: 'manga_reader_global', settings, updatedAt: Date.now() },
       { merge: true },
     );
@@ -5092,7 +5124,8 @@ export async function hydrateMangaReaderSeriesState(
 ): Promise<SyncedMangaSeriesReaderState | null> {
   if (!userName || !slug || AgentMode.demo) return null;
   try {
-    const snap = await getDoc(doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`));
+    const { db, fs: mod } = await loadFirestore();
+    const snap = await mod.getDoc(mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`));
     if (!snap.exists()) return null;
     const data = snap.data();
     return {
@@ -5118,8 +5151,9 @@ export async function syncMangaReaderSeriesState(
 ): Promise<void> {
   if (!userName || !slug || AgentMode.demo) return;
   try {
-    await setDoc(
-      doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`),
+    const { db, fs: mod } = await loadFirestore();
+    await mod.setDoc(
+      mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`),
       { userName, kind: 'manga_reader_series', slug, ...patch, updatedAt: Date.now() },
       { merge: true },
     );
@@ -5165,6 +5199,7 @@ export async function setKatanaSeriesCover(
     demoChanges.emit();
     return;
   }
-  const ref = doc(db, 'katana_bookmarks', `${userName}|${slug}`);
-  await setDoc(ref, { slug, title, coverUrl, userName }, { merge: true });
+  const { db, fs: mod } = await loadFirestore();
+  const ref = mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`);
+  await mod.setDoc(ref, { slug, title, coverUrl, userName }, { merge: true });
 }

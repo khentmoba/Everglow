@@ -1,8 +1,8 @@
 // Port of lib/features/guardian/data/services/guardian_service.dart.
-import { collection, getDocs, limit, query, serverTimestamp, writeBatch, doc, type Timestamp } from 'firebase/firestore';
+import type { Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type GuardianMessageFixture } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { withGetTimeout } from '../../core/utils/liveSource';
 
@@ -51,11 +51,12 @@ class GuardianService {
 
   private async initializeOnce(attempt: number): Promise<void> {
     try {
-      const q = query(collection(db, 'guardian_messages'), limit(MAX_CACHED));
-      let snap = await withGetTimeout(getDocs(q), 'guardian messages init');
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, 'guardian_messages'), fs.limit(MAX_CACHED));
+      let snap = await withGetTimeout(fs.getDocs(q), 'guardian messages init');
       if (snap.empty) {
         await this.seedMessages();
-        snap = await withGetTimeout(getDocs(q), 'guardian messages reload after seed');
+        snap = await withGetTimeout(fs.getDocs(q), 'guardian messages reload after seed');
       }
       this.cachedMessages = snap.docs.map((d) => {
         const data = d.data();
@@ -104,19 +105,20 @@ class GuardianService {
       if (!resp.ok) return;
       const data = (await resp.json()) as Array<{ content?: unknown; category?: unknown }>;
       if (!Array.isArray(data) || data.length === 0) return;
-      const col = collection(db, 'guardian_messages');
+      const { db, fs } = await loadFirestore();
+      const col = fs.collection(db, 'guardian_messages');
       const chunkSize = 400;
       for (let i = 0; i < data.length; i += chunkSize) {
-        const batch = writeBatch(db);
+        const batch = fs.writeBatch(db);
         const end = Math.min(i + chunkSize, data.length);
         for (let j = i; j < end; j++) {
           const item = data[j];
           const content = typeof item?.content === 'string' ? item.content.trim() : '';
           if (!content) continue;
-          batch.set(doc(col), {
+          batch.set(fs.doc(col), {
             content,
             category: typeof item.category === 'string' ? item.category : 'idle',
-            createdAt: serverTimestamp(),
+            createdAt: fs.serverTimestamp(),
           });
         }
         await batch.commit();

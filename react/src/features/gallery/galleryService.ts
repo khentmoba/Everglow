@@ -1,29 +1,10 @@
 // Port of lib/features/gallery/data/services/gallery_service.dart + domain/models/memory_photo.dart.
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  startAfter,
-  Timestamp,
-  updateDoc,
-  where,
-  documentId,
-  type DocumentData,
-  type QueryDocumentSnapshot,
-  type QuerySnapshot,
-} from 'firebase/firestore';
+import type { DocumentData, QueryDocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type MemoryPhotoFixture } from '../../core/agent/fixtures';
-import { auth, db, loadStorage } from '../../core/services/firebase';
+import { auth, loadFirestore, loadStorage } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { Changes, just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, withInstantCache, type Source } from '../../core/utils/liveSource';
 
 export type MemoryPhoto = MemoryPhotoFixture & {
   latitude?: number;
@@ -196,14 +177,17 @@ class GalleryService {
   watchPhotosByIds(ids: string[]): Source<MemoryPhoto[]> {
     if (ids.length === 0) return just([]);
     if (AgentMode.isActive.value) return just(AgentFixtures.demoPhotos().filter((p) => ids.includes(p.id)));
-    const q = query(collection(db, COLLECTION), where(documentId(), 'in', ids.slice(0, 20)));
-    return snapshots<QuerySnapshot<DocumentData>, MemoryPhoto[]>(
-      (next, error) => onSnapshot(q, next, error),
-      (snap) => {
-        const photos = new Map(snap.docs.map((d) => [d.id, mapDoc(d)]));
-        return ids.flatMap((id) => (photos.has(id) ? [photos.get(id)!] : []));
-      },
-    );
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, COLLECTION), fs.where(fs.documentId(), 'in', ids.slice(0, 20)));
+      return snapshots<QuerySnapshot<DocumentData>, MemoryPhoto[]>(
+        (next, error) => fs.onSnapshot(q, next, error),
+        (snap) => {
+          const photos = new Map(snap.docs.map((d) => [d.id, mapDoc(d)]));
+          return ids.flatMap((id) => (photos.has(id) ? [photos.get(id)!] : []));
+        },
+      );
+    });
   }
 
   getPhotosStream(max = 40): Source<MemoryPhoto[]> {
@@ -211,13 +195,19 @@ class GalleryService {
       this.ensureDemo();
       return this.demoChanges.source;
     }
-    const q = query(collection(db, COLLECTION), orderBy('uploadedAt', 'desc'), limit(max));
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, MemoryPhoto[]>(
-        (next, error) => onSnapshot(q, next, error),
-        (s) => s.docs.map(mapDoc),
-      ),
-      { label: 'gallery-grid' },
+    return withInstantCache(
+      `gallery:photos:${max}`,
+      lazySource(async () => {
+        const { db, fs } = await loadFirestore();
+        const q = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max));
+        return withFirestoreTimeout(
+          snapshots<QuerySnapshot<DocumentData>, MemoryPhoto[]>(
+            (next, error) => fs.onSnapshot(q, next, error),
+            (s) => s.docs.map(mapDoc),
+          ),
+          { label: 'gallery-grid' },
+        );
+      }),
     );
   }
 
@@ -231,10 +221,11 @@ class GalleryService {
     max = 40,
   ): Promise<{ items: MemoryPhoto[]; nextCursor: QueryDocumentSnapshot<DocumentData> | null; hasMore: boolean }> {
     if (AgentMode.demo) return { items: [], nextCursor: null, hasMore: false };
+    const { db, fs } = await loadFirestore();
     const q = cursor
-      ? query(collection(db, COLLECTION), orderBy('uploadedAt', 'desc'), startAfter(cursor), limit(max))
-      : query(collection(db, COLLECTION), orderBy('uploadedAt', 'desc'), startAfter(Timestamp.fromDate(before)), limit(max));
-    const snap = await getDocs(q);
+      ? fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(cursor), fs.limit(max))
+      : fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(fs.Timestamp.fromDate(before)), fs.limit(max));
+    const snap = await fs.getDocs(q);
     return {
       items: snap.docs.map(mapDoc),
       nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1],
@@ -250,13 +241,14 @@ class GalleryService {
   }
 
   private async readAllPhotos(): Promise<MemoryPhoto[]> {
+    const { db, fs } = await loadFirestore();
     const pageSize = 250;
     const photos: MemoryPhoto[] = [];
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
     do {
-      const base = query(collection(db, COLLECTION), orderBy('uploadedAt', 'desc'));
-      const snap: QuerySnapshot<DocumentData> = await getDocs(
-        cursor ? query(base, startAfter(cursor), limit(pageSize)) : query(base, limit(pageSize)),
+      const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
+      const snap: QuerySnapshot<DocumentData> = await fs.getDocs(
+        cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize)),
       );
       photos.push(...snap.docs.map(mapDoc));
       cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
@@ -285,7 +277,8 @@ class GalleryService {
     if (AgentMode.demo) {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
-    const snap = await getDocs(query(collection(db, COLLECTION), orderBy('uploadedAt', 'desc'), limit(max)));
+    const { db, fs } = await loadFirestore();
+    const snap = await fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max)));
     return snap.docs.map(mapDoc).filter((p) => p.latitude != null && p.longitude != null);
   }
 
@@ -293,20 +286,21 @@ class GalleryService {
     if (AgentMode.demo) {
       return this.ensureDemo();
     }
+    const { db, fs } = await loadFirestore();
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const windowMonthDays = Array.from({ length: 7 }, (_, i) => {
       const d = new Date(today.getTime() + (i - 3) * 86_400_000);
       return monthDay(d);
     });
-    const col = collection(db, COLLECTION);
+    const col = fs.collection(db, COLLECTION);
     let snap = await withGetTimeout(
-      getDocs(query(col, where('monthDay', 'in', windowMonthDays), limit(200))),
+      fs.getDocs(fs.query(col, fs.where('monthDay', 'in', windowMonthDays), fs.limit(200))),
       'gallery this-week',
     );
     if (snap.empty) {
       snap = await withGetTimeout(
-        getDocs(query(col, orderBy('uploadedAt', 'desc'), limit(200))),
+        fs.getDocs(fs.query(col, fs.orderBy('uploadedAt', 'desc'), fs.limit(200))),
         'gallery this-week fallback',
       );
     }
@@ -372,22 +366,23 @@ class GalleryService {
       }
     }
 
+    const { db, fs } = await loadFirestore();
     const payload: Record<string, unknown> = {
       imageUrl,
       ...(thumbUrl != null ? { thumbUrl } : {}),
       caption: opts.caption,
       uploadedBy: opts.uploadedBy,
-      uploadedAt: serverTimestamp(),
+      uploadedAt: fs.serverTimestamp(),
       tags,
       monthDay: monthDay(new Date()),
       ...(opts.latitude != null ? { latitude: opts.latitude } : {}),
       ...(opts.longitude != null ? { longitude: opts.longitude } : {}),
       ...(opts.locationName ? { locationName: opts.locationName } : {}),
-      ...(opts.takenAt ? { takenAt: Timestamp.fromDate(opts.takenAt) } : {}),
+      ...(opts.takenAt ? { takenAt: fs.Timestamp.fromDate(opts.takenAt) } : {}),
     };
     let refDoc;
     try {
-      refDoc = await addDoc(collection(db, COLLECTION), payload);
+      refDoc = await fs.addDoc(fs.collection(db, COLLECTION), payload);
     } catch (e) {
       for (const url of uploaded) {
         try {
@@ -419,7 +414,8 @@ class GalleryService {
       for (const url of new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])])) {
         await deleteStorageObject(url);
       }
-      await deleteDoc(doc(db, COLLECTION, photo.id));
+      const { db, fs } = await loadFirestore();
+      await fs.deleteDoc(fs.doc(db, COLLECTION, photo.id));
       this.searchIndex = this.searchIndex?.then((photos) => photos.filter((p) => p.id !== photo.id)) ?? null;
     } catch (e) {
       Logger.e(`Error deleting photo: ${photo.id}`, e);
@@ -433,7 +429,8 @@ class GalleryService {
       this.demoChanges.emit();
       return;
     }
-    await updateDoc(doc(db, COLLECTION, id), { caption });
+    const { db, fs } = await loadFirestore();
+    await fs.updateDoc(fs.doc(db, COLLECTION, id), { caption });
   }
 }
 
@@ -443,20 +440,20 @@ if (typeof window !== 'undefined') {
     galleryService.clearCache();
   });
 }
-export { where };
 
 /** `getPhotosFromThisDay`: photos uploaded on today's date in earlier years (none in demo mode). */
 export async function getPhotosFromThisDay(): Promise<MemoryPhoto[]> {
   if (AgentMode.demo) return [];
   const now = new Date();
   try {
-    const col = collection(db, COLLECTION);
+    const { db, fs } = await loadFirestore();
+    const col = fs.collection(db, COLLECTION);
     let snap = await withGetTimeout(
-      getDocs(query(col, where('monthDay', '==', monthDay(now)), limit(100))),
+      fs.getDocs(fs.query(col, fs.where('monthDay', '==', monthDay(now)), fs.limit(100))),
       'gallery on-this-day',
     );
     if (snap.empty) {
-      snap = await withGetTimeout(getDocs(query(col, orderBy('uploadedAt', 'desc'), limit(200))), 'gallery on-this-day fallback');
+      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('uploadedAt', 'desc'), fs.limit(200))), 'gallery on-this-day fallback');
     }
     return snap.docs
       .map(mapDoc)

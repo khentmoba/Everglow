@@ -1,25 +1,9 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  type DocumentData,
-  type QuerySnapshot,
-  type Timestamp,
-} from 'firebase/firestore';
+import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, TmdbImages, type MediaItem } from './cinemaTypes';
 import { agentTmdbResponse } from './tmdbAgentCatalogue';
 
@@ -487,14 +471,17 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
         data: (all) => l.data(all[userName] ?? []),
       });
   }
-  const q = query(collection(db, 'watch_list'), where('userName', '==', userName), limit(500));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, MediaItem[]>(
-      (next, error) => onSnapshot(q, next, error),
-      (s) => s.docs.map((d) => fromFirestoreDoc(d.data(), d.id)).sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
-    ),
-    { label: `cinema-watchlist-${userName}` },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    const q = fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500));
+    return withFirestoreTimeout(
+      snapshots<QuerySnapshot<DocumentData>, MediaItem[]>(
+        (next, error) => fs.onSnapshot(q, next, error),
+        (s) => s.docs.map((d) => fromFirestoreDoc(d.data(), d.id)).sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
+      ),
+      { label: `cinema-watchlist-${userName}` },
+    );
+  });
 }
 
 export async function setListMembership(item: MediaItem, userName: string, add: boolean): Promise<void> {
@@ -515,7 +502,8 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
     return;
   }
 
-  const snap = await getDocs(query(collection(db, 'watch_list'), where('userName', '==', userName), limit(500)));
+  const { db, fs } = await loadFirestore();
+  const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500)));
   const existing = snap.docs.find((d) => {
     const data = d.data();
     return (
@@ -527,10 +515,10 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
 
   if (add) {
     if (existing) {
-      await updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath });
+      await fs.updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath });
     } else {
-      const ref = doc(collection(db, 'watch_list'));
-      await setDoc(ref, {
+      const ref = fs.doc(fs.collection(db, 'watch_list'));
+      await fs.setDoc(ref, {
         tmdbId: item.tmdbId,
         title: item.title,
         mediaType: item.mediaType,
@@ -543,11 +531,11 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
         source: item.source || 'tmdb',
         genres: item.genres,
         score: item.score ?? null,
-        addedAt: serverTimestamp(),
+        addedAt: fs.serverTimestamp(),
       });
     }
   } else if (existing) {
-    await deleteDoc(existing.ref);
+    await fs.deleteDoc(existing.ref);
   }
 }
 
@@ -607,7 +595,8 @@ export async function saveWatchProgress(
     return;
   }
 
-  const snap = await getDocs(query(collection(db, 'watch_list'), where('userName', '==', userName), limit(500)));
+  const { db, fs } = await loadFirestore();
+  const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500)));
   const existing = snap.docs.find((d) => {
     const data = d.data();
     if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
@@ -633,13 +622,13 @@ export async function saveWatchProgress(
     ...(opts.episode != null ? { currentEpisode: opts.episode } : {}),
     ...(opts.timestamp != null ? { currentTimestamp: opts.timestamp } : {}),
     ...(opts.durationSeconds != null ? { durationSeconds: opts.durationSeconds } : {}),
-    progressUpdatedAt: serverTimestamp(),
+    progressUpdatedAt: fs.serverTimestamp(),
   };
   if (existing) {
-    await updateDoc(existing.ref, payload);
+    await fs.updateDoc(existing.ref, payload);
   } else {
-    const ref = doc(collection(db, 'watch_list'));
-    await setDoc(ref, { ...payload, addedAt: serverTimestamp() });
+    const ref = fs.doc(fs.collection(db, 'watch_list'));
+    await fs.setDoc(ref, { ...payload, addedAt: fs.serverTimestamp() });
   }
 }
 
@@ -657,7 +646,8 @@ export async function clearWatchProgress(item: MediaItem, userName: string): Pro
     return;
   }
   if (item.id) {
-    await updateDoc(doc(db, 'watch_list', item.id), {
+    const { db, fs } = await loadFirestore();
+    await fs.updateDoc(fs.doc(db, 'watch_list', item.id), {
       status: 'to-watch',
       currentTimestamp: null,
       durationSeconds: null,
@@ -696,10 +686,11 @@ export async function getWatchListFromThisDay(): Promise<MediaItem[]> {
   const now = new Date();
   const md = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   try {
-    const col = collection(db, 'watch_list');
-    let snap = await withGetTimeout(getDocs(query(col, where('monthDay', '==', md), limit(200))), 'watchlist on-this-day');
+    const { db, fs } = await loadFirestore();
+    const col = fs.collection(db, 'watch_list');
+    let snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.where('monthDay', '==', md), fs.limit(200))), 'watchlist on-this-day');
     if (snap.empty) {
-      snap = await withGetTimeout(getDocs(query(col, orderBy('addedAt', 'desc'), limit(500))), 'watchlist on-this-day fallback');
+      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('addedAt', 'desc'), fs.limit(500))), 'watchlist on-this-day fallback');
     }
     const seen = new Set<string>();
     const out: MediaItem[] = [];
@@ -790,8 +781,9 @@ function toSelfStatus(status: string): string {
 const catalogIdOf = (item: MediaItem) => (item.tmdbId > 0 ? item.tmdbId : (item.anilistId ?? 0));
 
 async function findCatalogDoc(item: MediaItem, userName: string) {
+  const { db, fs } = await loadFirestore();
   const id = catalogIdOf(item);
-  const snap = await getDocs(query(collection(db, 'watch_list'), where('tmdbId', '==', id), where('userName', '==', userName), limit(20)));
+  const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', id), fs.where('userName', '==', userName), fs.limit(20)));
   const mt = (v: unknown) => (String(v ?? 'movie').trim().toLowerCase() === 'tv' ? 'tv' : 'movie');
   return snap.docs.find((d) => {
     const data = d.data();
@@ -826,12 +818,13 @@ export async function saveToWatchList(
     return;
   }
   const isAnime = opts.isAnimeOverride ?? item.isAnime;
+  const { db, fs } = await loadFirestore();
   const existing = await findCatalogDoc(item, owner);
   if (existing) {
-    await updateDoc(existing.ref, {
+    await fs.updateDoc(existing.ref, {
       status: effectiveStatus,
       isAnime,
-      addedAt: serverTimestamp(),
+      addedAt: fs.serverTimestamp(),
       backdropPath: item.backdropPath,
       title: item.title,
       year: item.year,
@@ -840,7 +833,7 @@ export async function saveToWatchList(
       ...(item.posterPath ? { posterPath: item.posterPath } : {}),
     });
   } else {
-    await setDoc(doc(collection(db, 'watch_list')), {
+    await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
       tmdbId: catalogIdOf(item),
       title: item.title,
       mediaType: item.mediaType,
@@ -855,7 +848,7 @@ export async function saveToWatchList(
       synopsis: item.synopsis,
       genres: item.genres,
       ...(item.score != null ? { score: item.score } : {}),
-      addedAt: serverTimestamp(),
+      addedAt: fs.serverTimestamp(),
     });
   }
 }
@@ -867,8 +860,9 @@ export async function removeFromWatchList(item: MediaItem, userName: string): Pr
     demoUpsert(item, userName, null);
     return;
   }
+  const { fs } = await loadFirestore();
   const existing = await findCatalogDoc(item, userName);
-  if (existing) await deleteDoc(existing.ref);
+  if (existing) await fs.deleteDoc(existing.ref);
 }
 
 /** TMDBWatchlistService.cleanStalePartnerStatus: drop the opposite watching/watched status left on the viewer's doc. */
@@ -881,9 +875,10 @@ export async function cleanStalePartnerStatus(item: MediaItem, userName: string,
     'watching-khent': 'watched-khent',
   };
   try {
+    const { fs } = await loadFirestore();
     const existing = await findCatalogDoc(item, userName);
     const stale = companion[newStatus];
-    if (existing && stale && existing.data().status === stale) await updateDoc(existing.ref, { status: 'to-watch' });
+    if (existing && stale && existing.data().status === stale) await fs.updateDoc(existing.ref, { status: 'to-watch' });
   } catch (e) {
     Logger.e('[WatchList] Error cleaning stale partner status', e);
   }
@@ -922,8 +917,9 @@ const sameCatalogDoc = (data: Record<string, unknown>, id: number, source: strin
 };
 
 async function catalogDocFor(id: number, userName: string, source: string, mediaType: string) {
+  const { db, fs } = await loadFirestore();
   const snap = await withGetTimeout(
-    getDocs(query(collection(db, 'watch_list'), where('tmdbId', '==', id), where('userName', '==', userName), limit(20))),
+    fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', id), fs.where('userName', '==', userName), fs.limit(20))),
     'watch progress lookup',
   );
   return snap.docs.find((d) => sameCatalogDoc(d.data(), id, source, mediaType));
@@ -959,6 +955,7 @@ export async function updateProgress(
   try {
     const id = catalogIdOf(item);
     if (id <= 0) return;
+    const { db, fs } = await loadFirestore();
     const existing = item.tmdbId > 0 ? await catalogDocFor(item.tmdbId, userName, item.source, item.mediaType) : undefined;
     let status = opts.status == null ? null : toSelfStatus(opts.status);
     const isMovie = item.mediaType.trim().toLowerCase() !== 'tv' || item.format.trim().toLowerCase() === 'movie';
@@ -969,7 +966,7 @@ export async function updateProgress(
       currentEpisode: opts.episode ?? null,
       currentTimestamp: opts.timestamp ?? null,
       durationSeconds: opts.durationSeconds ?? null,
-      progressUpdatedAt: serverTimestamp(),
+      progressUpdatedAt: fs.serverTimestamp(),
     };
     if (status != null) data.status = status;
     if (item.episodeCount != null) data.episodeCount = item.episodeCount;
@@ -977,9 +974,9 @@ export async function updateProgress(
       const old = existing.data();
       if (item.posterPath && !old.posterPath) data.posterPath = item.posterPath;
       if (item.title && !old.title) data.title = item.title;
-      await updateDoc(existing.ref, data);
+      await fs.updateDoc(existing.ref, data);
     } else {
-      await setDoc(doc(collection(db, 'watch_list')), {
+      await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
         tmdbId: id,
         title: item.title,
         mediaType: item.mediaType,
@@ -991,7 +988,7 @@ export async function updateProgress(
         source: item.source || 'tmdb',
         ...data,
         status: status ?? 'watching-self',
-        addedAt: serverTimestamp(),
+        addedAt: fs.serverTimestamp(),
       });
     }
   } catch (e) {
@@ -1007,14 +1004,15 @@ export async function heartbeatProgress(
 ): Promise<void> {
   if (AgentMode.demo || !userName) return;
   try {
+    const { fs } = await loadFirestore();
     const existing = await catalogDocFor(catalogId, userName, opts.source, opts.mediaType);
     if (!existing) return;
-    const data: Record<string, unknown> = { progressUpdatedAt: serverTimestamp() };
+    const data: Record<string, unknown> = { progressUpdatedAt: fs.serverTimestamp() };
     if (opts.season != null) data.currentSeason = opts.season;
     if (opts.episode != null) data.currentEpisode = opts.episode;
     if (opts.timestamp != null) data.currentTimestamp = opts.timestamp;
     if (opts.durationSeconds != null) data.durationSeconds = opts.durationSeconds;
-    await updateDoc(existing.ref, data);
+    await fs.updateDoc(existing.ref, data);
   } catch (e) {
     Logger.e('Error heartbeating progress', e);
   }
@@ -1023,8 +1021,9 @@ export async function heartbeatProgress(
 export async function migrateWatchListOwnership(): Promise<number> {
   if (AgentMode.demo) return 0;
   try {
+    const { db, fs } = await loadFirestore();
     const snap = await withGetTimeout(
-      getDocs(query(collection(db, 'watch_list'), limit(500))),
+      fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.limit(500))),
       'watchlist ownership migration scan',
     );
     let migrated = 0;
@@ -1033,7 +1032,7 @@ export async function migrateWatchListOwnership(): Promise<number> {
       if (typeof data.userName === 'string' && data.userName !== '') continue;
       const status = typeof data.status === 'string' ? data.status : 'to-watch';
       const owner = resolveStatusOwner(status) ?? 'khentsgdz';
-      await updateDoc(d.ref, { userName: owner });
+      await fs.updateDoc(d.ref, { userName: owner });
       migrated++;
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
