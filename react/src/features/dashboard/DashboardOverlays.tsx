@@ -20,9 +20,6 @@ const LazyCreatorModal = lazy(() => import('./CreatorModal').then((m) => ({ defa
 export const kTopActionsInset = 24;
 export const kTopActionsSize = 44;
 export const kTopActionsGap = 8;
-export const kTopActionsReserve = kTopActionsInset + kTopActionsSize + 18;
-export const kTopActionsRowRight = 16 + kTopActionsSize + kTopActionsGap;
-export const kMoodPromptTop = kTopActionsReserve + 16;
 
 const safeTop = 'var(--safe-top, env(safe-area-inset-top, 0px))';
 const safeRight = 'var(--safe-right, env(safe-area-inset-right, 0px))';

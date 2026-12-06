@@ -9,6 +9,7 @@ import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
+import { sha256Hex } from '../../shared/utils/text';
 
 let firebaseAuthPromise: Promise<typeof import('./firebaseAuthApi')> | null = null;
 function loadFirebaseAuth() {
@@ -56,11 +57,6 @@ type OfflineVerifier = { v?: number; username: string; salt: string; digest: str
 
 const COUPLE = new Set(['khentsgdz', 'clairjassen']);
 const PBKDF2_ITERATIONS = 310_000;
-
-async function sha256Hex(text: string): Promise<string> {
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 async function pbkdf2Hex(username: string, salt: string, passcode: string): Promise<string> {
   const enc = new TextEncoder();

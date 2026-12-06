@@ -3,7 +3,6 @@ import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'f
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type BucketItemFixture } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
-import { AppColors } from '../../core/theme/colors';
 import { just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type BucketStatus = 'wish' | 'planned' | 'completed';
@@ -18,50 +17,6 @@ export type BucketItem = Omit<BucketItemFixture, 'priority'> & {
   calendarEventId?: string;
   imageUrl?: string;
 };
-
-export const BUCKET_CATEGORIES: Array<{ id: BucketCategory; label: string; emoji: string; hue: string }> = [
-  { id: 'travel', label: 'Travel', emoji: '✈️', hue: AppColors.auroraTeal },
-  { id: 'experience', label: 'Experience', emoji: '🎭', hue: AppColors.softLavender },
-  { id: 'food', label: 'Food & Drink', emoji: '🍽️', hue: AppColors.warmAmber },
-  { id: 'adventure', label: 'Adventure', emoji: '🏔️', hue: AppColors.success },
-  { id: 'milestone', label: 'Milestone', emoji: '🏆', hue: AppColors.blushGold },
-  { id: 'other', label: 'Other', emoji: '💫', hue: AppColors.roseQuartz },
-];
-
-export const BUCKET_STATUS_META: Record<
-  BucketStatus,
-  { label: string; shortLabel: string; emoji: string; hue: string; icon: string }
-> = {
-  wish: { label: 'Wished', shortLabel: 'Wished', emoji: '🌟', hue: AppColors.blushGold, icon: 'auto_awesome' },
-  planned: { label: 'Planned', shortLabel: 'Planned', emoji: '📋', hue: AppColors.auroraTeal, icon: 'map' },
-  completed: { label: 'Fulfilled', shortLabel: 'Done', emoji: '✅', hue: AppColors.success, icon: 'check_circle' },
-};
-
-export const BUCKET_PRIORITY_META: Record<
-  BucketPriority,
-  { label: string; shortLabel: string; emoji: string; rank: number; hue: string }
-> = {
-  low: { label: 'Low', shortLabel: 'Low', emoji: '⬇️', rank: 0, hue: AppColors.softLavender },
-  medium: { label: 'Medium', shortLabel: 'Med', emoji: '➡️', rank: 1, hue: AppColors.blushGold },
-  high: { label: 'High', shortLabel: 'High', emoji: '⬆️', rank: 2, hue: AppColors.warmAmber },
-  urgent: { label: 'Urgent', shortLabel: 'Urgent', emoji: '🔥', rank: 3, hue: AppColors.error },
-};
-
-export function bucketCategoryMeta(cat: string) {
-  return BUCKET_CATEGORIES.find((c) => c.id === cat) ?? BUCKET_CATEGORIES[5];
-}
-
-export function bucketAssigneeLabel(username?: string): string {
-  if (username === 'khentsgdz') return 'Khent';
-  if (username === 'clairjassen') return 'Clair';
-  return username || 'Unassigned';
-}
-
-export function bucketAssigneeHue(username?: string): string {
-  if (username === 'khentsgdz') return AppColors.auroraTeal;
-  if (username === 'clairjassen') return AppColors.auroraRose;
-  return AppColors.mutedPurple;
-}
 
 export function isBucketOverdue(item: BucketItem): boolean {
   if (!item.dueDate || item.status === 'completed') return false;

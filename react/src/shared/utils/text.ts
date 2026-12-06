@@ -24,3 +24,29 @@ export function displayNameFor(username: string | null | undefined): string {
       return username[0].toUpperCase() + username.slice(1);
   }
 }
+
+/** MM-DD key for "on this day" lookups. */
+export function monthDay(d: Date): string {
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** 12-hour clock time like "9:05 PM". */
+export function jm(d: Date): string {
+  const h = d.getHours() % 12 || 12;
+  return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+}
+
+/** In-place Fisher-Yates shuffle. */
+export function shuffle<T>(list: T[]): T[] {
+  for (let n = list.length; n > 1;) {
+    const pos = Math.floor(Math.random() * n);
+    n -= 1;
+    [list[n], list[pos]] = [list[pos], list[n]];
+  }
+  return list;
+}
+
+export async function sha256Hex(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}

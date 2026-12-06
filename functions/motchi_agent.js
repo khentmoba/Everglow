@@ -3,9 +3,6 @@
 const { createHash } = require('node:crypto');
 const { phtDayKey } = require('./common.js');
 
-const DEFAULT_PREFERENCES = {
-  nudges: 'daily', digests: true, quietStart: 22, quietEnd: 8,
-};
 const FEEDBACK_REASONS = ['seen', 'not_tonight', 'too_long', 'more_like_this'];
 const cache = new Map();
 const CACHE_MS = 5 * 60 * 1000;
@@ -141,5 +138,5 @@ function journeyMetrics(turns) {
   };
 }
 
-module.exports = { DEFAULT_PREFERENCES, normalizePreferences, loadCompanion, updateCompanion,
+module.exports = { normalizePreferences, loadCompanion, updateCompanion,
   companionPrompt, allowsPush, pushReservation, memoryEvidence, actionKey, requestBudget, journeyMetrics };

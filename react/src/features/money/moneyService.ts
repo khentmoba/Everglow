@@ -18,7 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestamp, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type MoneyType = 'expense' | 'income';
 
@@ -64,16 +64,6 @@ function parseAmount(v: unknown): number {
   if (typeof v === 'number') return v;
   if (typeof v === 'string') return Number.parseFloat(v) || 0;
   return 0;
-}
-
-function parseTimestamp(v: unknown): Date {
-  if (v instanceof Timestamp) return v.toDate();
-  if (typeof v === 'number') return new Date(v);
-  if (typeof v === 'string') {
-    const d = new Date(v);
-    return Number.isNaN(d.getTime()) ? new Date() : d;
-  }
-  return new Date();
 }
 
 function entryFromMap(data: DocumentData, id: string): MoneyEntry {

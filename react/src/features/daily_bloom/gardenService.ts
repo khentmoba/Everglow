@@ -6,7 +6,7 @@ import { AgentFixtures, type GardenStatsFixture } from '../../core/agent/fixture
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { ValueNotifier } from '../../core/system/store';
 import { Logger } from '../../core/system/logger';
-import { lazySource, readInstantSnapshot, snapshots, withFirestoreTimeout, writeInstantSnapshot } from '../../core/utils/liveSource';
+import { lazySource, parseTimestamp, readInstantSnapshot, snapshots, withFirestoreTimeout, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { awardDaily, type XpAward } from '../xp/xpService';
 
 export type GardenStats = GardenStatsFixture;
@@ -73,16 +73,6 @@ export function effectiveStage(p: PlantType, baseStage: number): number {
 
 export function isPlantInSeason(p: PlantType): boolean {
   return p.seasonalBonusMonth != null && p.seasonalBonusMonth === new Date().getMonth() + 1;
-}
-
-function parseTimestamp(value: unknown): Date {
-  if (value && typeof (value as { toDate?: unknown }).toDate === 'function') return (value as { toDate: () => Date }).toDate();
-  if (typeof value === 'number') return new Date(value);
-  if (typeof value === 'string') {
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? new Date() : d;
-  }
-  return new Date();
 }
 
 const toInt = (v: unknown) => (typeof v === 'number' ? Math.trunc(v) : 0);

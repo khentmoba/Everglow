@@ -23,7 +23,6 @@ const PWA_FILES = [
   'firebase-messaging-sw.js',
   'embed.html',
   'embed.js',
-  'hls_bridge.js',
 ];
 const webRoot = resolve(__dirname, '../web');
 const pkgPath = resolve(__dirname, 'package.json');
@@ -193,7 +192,6 @@ self.addEventListener("fetch", (event) => {
     path === "/firebase-messaging-sw.js" ||
     path === "/embed.html" ||
     path === "/embed.js" ||
-    path === "/hls_bridge.js" ||
     path.startsWith("/table_tennis/")
   ) {
     return;

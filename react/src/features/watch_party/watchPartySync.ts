@@ -1,17 +1,12 @@
-import { doc, getDoc } from 'firebase/firestore';
-import { AgentMode } from '../../core/agent/agentMode';
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
-import { auth, db } from '../../core/services/firebase';
-import { Logger } from '../../core/system/logger';
-import { Prefs } from '../../core/system/prefs';
+import { auth } from '../../core/services/firebase';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { fetchMediaDetails } from '../cinema/tmdbService';
 import type { WatchPartyRoom } from './watchPartyService';
 
 const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
 const PROXY_CINEMA_ORIGIN = 'https://everglow-stream.khentplaysmoba.workers.dev';
-const CUSTOM_SERVERS_PREF = 'watch_party_custom_servers';
 
 export interface WatchPartyServer {
   id: string;
@@ -135,67 +130,6 @@ export function cinesrcCommand(command: string, args: unknown[] = []): Record<st
 
 export function isUserSeek(expectedSeconds: number, reportedSeconds: number, thresholdSeconds = 2.0): boolean {
   return Math.abs(reportedSeconds - expectedSeconds) > thresholdSeconds;
-}
-
-export function loadCustomServers(): WatchPartyServer[] {
-  const raw = Prefs.getString(CUSTOM_SERVERS_PREF);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-      .map((x) => ({
-        id: String(x.id ?? `custom-${Date.now()}`),
-        name: String(x.name ?? 'Custom Server'),
-        type: x.type === 'hls' ? 'hls' : 'embed',
-        host: String(x.host ?? 'custom'),
-        urlTemplate: typeof x.urlTemplate === 'string' ? x.urlTemplate : undefined,
-        isCustom: true,
-      }));
-  } catch {
-    return [];
-  }
-}
-
-export function saveCustomServer(server: Omit<WatchPartyServer, 'isCustom'>): WatchPartyServer[] {
-  const list = [...loadCustomServers().filter((s) => s.id !== server.id), { ...server, isCustom: true }];
-  Prefs.set(CUSTOM_SERVERS_PREF, JSON.stringify(list));
-  return list;
-}
-
-export function removeCustomServer(id: string): WatchPartyServer[] {
-  const list = loadCustomServers().filter((s) => s.id !== id);
-  Prefs.set(CUSTOM_SERVERS_PREF, JSON.stringify(list));
-  return list;
-}
-
-export async function loadWatchPartyServers(): Promise<WatchPartyServer[]> {
-  const custom = loadCustomServers();
-  if (AgentMode.demo || !ConnectivityService.isOnline) {
-    return [...BUILTIN_WATCH_PARTY_SERVERS, ...custom];
-  }
-  try {
-    const snap = await getDoc(doc(db, 'config', 'watch_party_servers'));
-    const data = snap.data();
-    const rawList = Array.isArray(data?.servers) ? data.servers : [];
-    const shared: WatchPartyServer[] = rawList
-      .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-      .map((x) => ({
-        id: String(x.id ?? x.name ?? 'shared'),
-        name: String(x.name ?? 'Shared Server'),
-        type: x.type === 'hls' ? 'hls' : 'embed',
-        host: String(x.host ?? 'shared'),
-        urlTemplate: typeof x.urlTemplate === 'string' ? x.urlTemplate : undefined,
-        isRecommended: Boolean(x.isRecommended),
-      }));
-    const seen = new Set(BUILTIN_WATCH_PARTY_SERVERS.map((s) => s.id));
-    const uniqueShared = shared.filter((s) => !seen.has(s.id));
-    return [...BUILTIN_WATCH_PARTY_SERVERS, ...uniqueShared, ...custom];
-  } catch (e) {
-    Logger.e('WatchPartyServerService: failed to load shared servers', e);
-    return [...BUILTIN_WATCH_PARTY_SERVERS, ...custom];
-  }
 }
 
 export async function authorizeWatchStreamUrl(url: string): Promise<string> {

@@ -18,10 +18,8 @@ export type StudyArtifacts = {
   choices: ClarificationChoice[];
 };
 
-export const emptyArtifacts = (): StudyArtifacts => ({ quiz: [], flashcards: [], html: [], links: [], choices: [] });
 export const artifactsEmpty = (a: StudyArtifacts) =>
   a.quiz.length === 0 && a.flashcards.length === 0 && a.html.length === 0 && a.links.length === 0 && a.choices.length === 0;
-export const quizHasAnswer = (q: QuizQuestion) => q.answerIndex >= 0 && q.answerIndex < q.options.length;
 
 export const kMaxQuizQuestions = 12;
 export const kMaxFlashcards = 20;

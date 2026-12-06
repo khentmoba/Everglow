@@ -28,15 +28,6 @@ function writeOffset(key: string, offset: number, persist = true): void {
   else Prefs.remove(`${PREFIX}${key}`);
 }
 
-export const ScrollMemory = {
-  get: readOffset,
-  save: writeOffset,
-  clear(key: string): void {
-    memoryOffsets.delete(key);
-    Prefs.remove(`${PREFIX}${key}`);
-  },
-};
-
 /**
  * Saves and restores `scrollTop` for an overflow-y scroll container across
  * route navigation. Keeps retrying as async sections expand the container

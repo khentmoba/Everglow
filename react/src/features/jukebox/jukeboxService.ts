@@ -818,12 +818,6 @@ function trackMetaKey(artist: string, track: string): string {
   return `${artist.trim().toLowerCase()}\u0000${track.trim().toLowerCase()}`;
 }
 
-export function getCachedTrackMetadata(artist: string, track: string): TrackMetadata | null {
-  if (AgentMode.demo) return null;
-  hydrateTrackMetaCache();
-  return resolvedTrackMeta.get(trackMetaKey(artist, track)) ?? null;
-}
-
 export function getCachedArtistImage(artist: string): string | null {
   const trimmed = artist.trim();
   if (!trimmed) return null;

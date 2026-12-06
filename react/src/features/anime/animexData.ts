@@ -299,12 +299,6 @@ export async function fetchDetails({ anilistId, malId }: { anilistId?: number; m
   return detail;
 }
 
-export async function fetchDetailsFresh(opts: { anilistId?: number; malId?: number }): Promise<AniListDetail | null> {
-  if (opts.anilistId != null) detailCache.delete(opts.anilistId);
-  if (opts.malId != null) detailCache.delete(-opts.malId);
-  return fetchDetails(opts);
-}
-
 export async function fetchDetailsWithFallback(opts: { anilistId?: number; malId?: number }): Promise<AniListDetail | null> {
   if (opts.anilistId == null && opts.malId == null) return null;
   const primary = await fetchDetails(opts);
@@ -676,13 +670,6 @@ export interface AniSkipTimes {
   opening?: AniSkipTime;
   ending?: AniSkipTime;
 }
-
-export function skipEndLabel(time: AniSkipTime): string {
-  const total = Math.round(time.end);
-  return `${Math.trunc(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-}
-
-export const skipVisibleAt = (time: AniSkipTime, position: number) => position >= time.start && position <= time.end;
 
 export function parseAniSkipTimes(json: Json): AniSkipTimes {
   const out: AniSkipTimes = {};

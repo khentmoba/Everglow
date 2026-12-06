@@ -424,14 +424,6 @@ function describeOfficialPublisherUrl(
   };
 }
 
-export function getPrimaryVerifiedOfficialLink(
-  manga: Pick<KatanaManga, 'slug' | 'title' | 'genres' | 'demographic' | 'altNames' | 'externalLinks'>,
-  bookmark?: Pick<KatanaBookmark, 'malId' | 'anilistId' | 'kitsuId' | 'mangaUpdatesId'> | null,
-): OfficialPublisherLink | null {
-  const all = resolveOfficialPublisherLinks(manga, bookmark);
-  return all.find((l) => l.category === 'publisher' && l.directLink && l.officialSimulpub) ?? null;
-}
-
 /**
  * Resolves verified direct series deep links (when an exact official English URL, raw publisher URL,
  * BookWalker path, AniList ID, MyAnimeList ID, Kitsu ID, or MangaUpdates ID is known) FIRST,

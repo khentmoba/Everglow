@@ -9,28 +9,17 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  Timestamp,
   type QuerySnapshot,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, snapshots, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestampOrNull as parseTimestamp, snapshots, type Source } from '../../core/utils/liveSource';
 
 export type MiniGame = { id: string; title: string; html: string; createdBy: string; createdAt: Date | null };
 
 const SHELF_LIMIT = 50;
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
-
-function parseTimestamp(v: unknown): Date | null {
-  if (v instanceof Timestamp) return v.toDate();
-  if (typeof v === 'number') return new Date(v);
-  if (typeof v === 'string') {
-    const d = new Date(v);
-    return Number.isNaN(d.getTime()) ? null : d;
-  }
-  return null;
-}
 
 export const motchiMinisService = {
   watchMinis(): Source<MiniGame[]> {

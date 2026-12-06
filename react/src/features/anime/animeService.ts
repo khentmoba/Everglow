@@ -3,14 +3,11 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, type Source } from '../../core/utils/liveSource';
-import { withMediaToken } from '../../core/utils/mediaToken';
 import { catalogKeyOf, type MediaItem } from '../cinema/cinemaTypes';
-import { fetchAniZipMappings } from '../../shared/utils/catalogProxy';
-import { clearWatchProgress, saveWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
+import { clearWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
 const JIKAN_PROXY = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyCatalog';
-export const PROXY_ANIME_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev/proxyAnime';
 
 export type AnimexPageKind =
   | 'home'
@@ -135,22 +132,6 @@ export interface AnimexHistoryEntry {
   isMovie?: boolean;
   updatedAt: Date;
   savedItem?: MediaItem;
-}
-
-export interface AnimeServerOption {
-  name: string;
-  tag: string;
-  available: boolean;
-  supportsAudioSelection: boolean;
-  supportsSeek: boolean;
-  supportsResume: boolean;
-  urlFor: (ep: number, audio: 'sub' | 'dub', startSeconds?: number) => string;
-}
-
-export interface AniSkipTime {
-  skipType: string;
-  startTime: number;
-  endTime: number;
 }
 
 function unescapeHtml(input: string): string {
@@ -719,136 +700,6 @@ export async function fetchAiringSchedule(weekday: number): Promise<AnimexSchedu
   return entries;
 }
 
-export async function fetchAniZipEpisodes(opts: { anilistId?: number; malId?: number }): Promise<Record<number, { title?: string; overview?: string; image?: string; airdate?: string; runtime?: number }>> {
-  try {
-    const json = (await fetchAniZipMappings(opts)) as { episodes?: Record<string, Record<string, unknown>> } | null;
-    if (!json) return {};
-    const out: Record<number, { title?: string; overview?: string; image?: string; airdate?: string; runtime?: number }> = {};
-    for (const [k, v] of Object.entries(json.episodes ?? {})) {
-      const num = Number(k);
-      if (!Number.isFinite(num) || num <= 0) continue;
-      const titles = v.title as Record<string, string> | undefined;
-      out[num] = {
-        title: titles?.en ?? titles?.['x-jat'] ?? titles?.ja,
-        overview: (v.overview as string | undefined) || (v.summary as string | undefined),
-        image: v.image as string | undefined,
-        airdate: (v.airDate as string | undefined) ?? (v.airdate as string | undefined),
-        runtime: typeof v.runtime === 'number' ? v.runtime : typeof v.length === 'number' ? v.length : undefined,
-      };
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-export async function fetchAniSkip(malId: number, episode: number): Promise<AniSkipTime[]> {
-  if (!malId || episode <= 0) return [];
-  try {
-    const resp = await fetch(
-      `https://api.aniskip.com/v2/skip-times/${malId}/${episode}?types=op&types=ed&episodeLength=0`,
-      { signal: AbortSignal.timeout(6000) },
-    );
-    if (!resp.ok) return [];
-    const json = (await resp.json()) as { results?: { skipType: string; interval?: { startTime: number; endTime: number } }[] };
-    return (json.results ?? [])
-      .filter((r) => r.interval)
-      .map((r) => ({ skipType: r.skipType, startTime: r.interval!.startTime, endTime: r.interval!.endTime }));
-  } catch {
-    return [];
-  }
-}
-
-export function buildAnimeServers(opts: {
-  anilistId?: number;
-  malId?: number;
-  tmdbId?: number;
-  isMovie?: boolean;
-}): AnimeServerOption[] {
-  const aniId = opts.anilistId && opts.anilistId > 0 ? opts.anilistId : 0;
-  const malId = opts.malId && opts.malId > 0 ? opts.malId : 0;
-  const tmdbId = opts.tmdbId && opts.tmdbId > 0 ? opts.tmdbId : 0;
-  const hasAni = aniId > 0;
-  const hasSource = hasAni || malId > 0;
-  const appendStart = (base: string, start?: number) => (start && start > 0 ? `${base}${base.includes('?') ? '&' : '?'}start=${start}` : base);
-
-  return [
-    {
-      name: 'Everglow',
-      tag: 'Ad-free',
-      available: hasSource,
-      supportsAudioSelection: true,
-      supportsSeek: true,
-      supportsResume: true,
-      urlFor: (ep, audio, start) =>
-        withMediaToken(appendStart(`${PROXY_ANIME_BASE}?source=everglow&anilistId=${aniId}&malId=${malId}&ep=${ep}&audio=${audio}`, start)),
-    },
-    {
-      name: 'CineSrc',
-      tag: 'Ad-free',
-      available: tmdbId > 0,
-      supportsAudioSelection: false,
-      supportsSeek: false,
-      supportsResume: true,
-      urlFor: (ep, _audio, start) =>
-        appendStart(
-          opts.isMovie
-            ? `https://everglow-1c6db.web.app/embed.html?tmdbId=${tmdbId}&type=movie`
-            : `https://everglow-1c6db.web.app/embed.html?tmdbId=${tmdbId}&type=tv&s=1&e=${ep}`,
-          start,
-        ),
-    },
-    {
-      name: 'TryEmbed',
-      tag: 'Embed',
-      available: hasSource,
-      supportsAudioSelection: true,
-      supportsSeek: false,
-      supportsResume: false,
-      urlFor: (ep, audio) =>
-        hasAni
-          ? `https://tryembed.us.cc/embed/anime/${aniId}/${ep}/${audio}`
-          : `https://tryembed.us.cc/embed/anime/${malId}/${ep}/${audio}?type=mal`,
-    },
-    {
-      name: 'VidCore',
-      tag: 'Embed',
-      available: tmdbId > 0,
-      supportsAudioSelection: false,
-      supportsSeek: false,
-      supportsResume: false,
-      urlFor: (ep) =>
-        opts.isMovie
-          ? `https://vidcore.org/embed/movie/${tmdbId}`
-          : `https://vidcore.org/embed/tv/${tmdbId}/1/${ep}`,
-    },
-    {
-      name: 'Rive',
-      tag: 'Embed',
-      available: tmdbId > 0,
-      supportsAudioSelection: false,
-      supportsSeek: false,
-      supportsResume: false,
-      urlFor: (ep) =>
-        opts.isMovie
-          ? `https://rivestream.us/embed?type=movie&id=${tmdbId}`
-          : `https://rivestream.us/embed?type=tv&id=${tmdbId}&season=1&episode=${ep}`,
-    },
-    {
-      name: 'Fmov',
-      tag: 'Embed',
-      available: tmdbId > 0,
-      supportsAudioSelection: false,
-      supportsSeek: false,
-      supportsResume: false,
-      urlFor: (ep) =>
-        opts.isMovie
-          ? `https://fmov.my/embed/movie/${tmdbId}`
-          : `https://fmov.my/embed/anime/${tmdbId}/1/${ep}`,
-    },
-  ];
-}
-
 // ---------- Local Preferences & Playlists Store (mirrors AnimexStores) ----------
 
 interface AnimexStoreState {
@@ -1022,22 +873,6 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
       });
     }
   }
-}
-
-export async function saveAnimeWatchProgress(
-  item: MediaItem,
-  userName: string,
-  episode: number,
-  timestamp?: number,
-  durationSeconds?: number,
-): Promise<void> {
-  await saveWatchProgress({ ...item, isAnime: true }, userName, {
-    episode,
-    season: 1,
-    timestamp,
-    durationSeconds,
-    status: 'watching-self',
-  });
 }
 
 export { clearWatchProgress as clearAnimeWatchProgress };
