@@ -76,7 +76,7 @@ const motchiDailyDigest = onSchedule({
 
   const { recapData, snaps } = await collectRecapData(db, {
     dateLabel: today,
-    moodsQuery: db.collection('moods').where('date', '==', today),
+    moodsQuery: db.collection('moods').where('date', '==', today).limit(10),
   });
   const { moodsSnap, activitySnap, starSnap } = snaps;
 
@@ -151,7 +151,7 @@ const motchiNightRecap = onSchedule({
   const today = phtDateString();
   const { recapData } = await collectRecapData(db, {
     dateLabel: today,
-    moodsQuery: db.collection('moods').where('date', '==', today),
+    moodsQuery: db.collection('moods').where('date', '==', today).limit(10),
     includeWatchlist: false,
   });
 
@@ -187,7 +187,7 @@ const motchiMoodCheckIn = onSchedule({
   const today = phtDateString();
 
   try {
-    const moods = await db.collection('moods').where('date', '==', today).get();
+    const moods = await db.collection('moods').where('date', '==', today).limit(50).get();
     const loggedUids = new Set(moods.docs.map(d => d.data().uid || d.data().username));
 
     for (const uid of ['khentsgdz', 'clairjassen']) {
@@ -259,11 +259,12 @@ const motchiSmartNudge = onSchedule({
         });
         if (!completedToday && (h.streak||0) >= 2 && !logged[`habit_${doc.id}`]) {
           const owner = h.createdBy || 'khentsgdz';
-          await sendFCMToUser(owner, {
+          const delivered = await sendFCMToUser(owner, {
             title: `Keep your ${h.streak}-day streak!`,
             body: `Don't break your "${h.title}" streak — log it today? Motchi is cheering you on!`,
             data: { type: 'habit_streak', habitId: doc.id },
           });
+          if (!delivered) continue;
           await logRef.set({ [`habit_${doc.id}`]: true, updatedAt: getAdmin().firestore.FieldValue.serverTimestamp() }, { merge: true });
           break;
         }
@@ -279,11 +280,12 @@ const motchiSmartNudge = onSchedule({
       });
       if (dueSoon.length > 0 && !logged.bucket) {
         const item = dueSoon[0].data();
-        await sendFCMToBoth({
+        const delivered = await sendFCMToBoth({
           title: `"${item.title}" is due soon!`,
           body: `Your bucket dream is around the corner — want to plan it? Motchi remembers!`,
           data: { type: 'bucket_due' },
         });
+        if (!delivered) throw new Error('bucket nudge delivery failed; will retry on next run');
         await logRef.set(
           { bucket: true, updatedAt: getAdmin().firestore.FieldValue.serverTimestamp() },
           { merge: true },
@@ -295,11 +297,12 @@ const motchiSmartNudge = onSchedule({
       if (!journalSnap.empty) {
         const last = journalSnap.docs[0].data().createdAt?.toDate?.();
         if (last && (now - last)/(24*60*60*1000) > 4 && !logged.journal) {
-          await sendFCMToBoth({
+          const delivered = await sendFCMToBoth({
             title: 'Motchi misses your words',
             body: 'It has been a few quiet days — want to write a little memory together?',
             data: { type: 'journal_nudge' },
           });
+          if (!delivered) throw new Error('journal nudge delivery failed; will retry on next run');
           await logRef.set(
             { journal: true, updatedAt: getAdmin().firestore.FieldValue.serverTimestamp() },
             { merge: true },
@@ -312,11 +315,12 @@ const motchiSmartNudge = onSchedule({
       const events = await getCalendarEvents(db, getAdmin().firestore.Timestamp, startTomorrow, endTomorrow, 3);
       if (events.length && !logged.calendar) {
         const titles = events.map(event => event.title || 'Untitled').join(', ');
-        await sendFCMToBoth({
+        const delivered = await sendFCMToBoth({
           title: `Tomorrow: ${titles}`,
           body: 'Motchi sees you have plans — sleep well and enjoy tomorrow together!',
           data: { type: 'calendar_preview' },
         });
+        if (!delivered) throw new Error('calendar nudge delivery failed; will retry on next run');
         await logRef.set(
           { calendar: true, updatedAt: getAdmin().firestore.FieldValue.serverTimestamp() },
           { merge: true },

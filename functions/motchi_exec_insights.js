@@ -78,7 +78,7 @@ async function exec_get_memory_trivia(ctx, args) {
 async function exec_get_today_recap(ctx, _args) {
     const today = ctx.phtDateString();
     const [moodSnap, activitySnap, watchSnap, starSnap, memorySnap] = await Promise.all([
-      ctx.db.collection('moods').where('date', '==', today).get(),
+      ctx.db.collection('moods').where('date', '==', today).limit(10).get(),
       ctx.db.collection('recent_activity').orderBy('timestamp', 'desc').limit(5).get(),
       ctx.db.collection('watch_list').where('userName', 'in', ['khentsgdz', 'clairjassen']).limit(5).get(),
       ctx.db.collection('starlight_jar').orderBy('timestamp', 'desc').limit(3).get(),

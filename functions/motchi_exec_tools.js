@@ -194,11 +194,30 @@ const TOOL_EXECUTORS = {
   browse_web: exec_browse_web,
 };
 
-const _timeout = (ms) =>
-  new Promise((_, reject) => {
-    const t = setTimeout(() => reject(new Error('Tool timeout')), ms);
-    if (typeof t.unref === 'function') t.unref();
+async function runToolAttempt(fn, ctx, args, attempts) {
+  const controller = new AbortController();
+  const onCtxAbort = () => controller.abort(ctx.signal?.reason);
+  if (ctx.signal?.aborted) controller.abort(ctx.signal.reason);
+  else ctx.signal?.addEventListener?.('abort', onCtxAbort, { once: true });
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new Error('Tool timeout'));
+      reject(new Error('Tool timeout'));
+    }, TOOL_TIMEOUT_MS);
+    if (typeof timer.unref === 'function') timer.unref();
   });
+  const attemptCtx = { ...ctx, signal: controller.signal };
+  const work = Promise.resolve().then(() => fn(attemptCtx, args));
+  attempts.push(work);
+  work.catch(() => {});
+  try {
+    return await Promise.race([work, timeoutPromise]);
+  } finally {
+    clearTimeout(timer);
+    ctx.signal?.removeEventListener?.('abort', onCtxAbort);
+  }
+}
 
 const VISION_IMAGES_PER_ROUND = 3;
 
@@ -345,8 +364,9 @@ async function executeToolCall(ctx, toolName, args, opts = {}) {
     }
   }
 
+  const attempts = [];
   try {
-    const resStr = await Promise.race([fn(ctx, normalized), _timeout(TOOL_TIMEOUT_MS)]);
+    const resStr = await runToolAttempt(fn, ctx, normalized, attempts);
     if (isIdempotent && idempKey) {
       try {
         const parsed = JSON.parse(resStr);
@@ -367,9 +387,10 @@ async function executeToolCall(ctx, toolName, args, opts = {}) {
       ctx.uncertainWrites.add(toolName);
     }
     if (!isWriteTool(toolName) && opts.retry !== false && TRANSIENT_TOOL_ERROR_RE.test(msg)) {
+      await attempts[0]?.catch(() => {});
       await new Promise((r) => setTimeout(r, 800));
       try {
-        return await Promise.race([fn(ctx, normalized), _timeout(TOOL_TIMEOUT_MS)]);
+        return await runToolAttempt(fn, ctx, normalized, attempts);
       } catch (e2) {
         return JSON.stringify({ error: (e2 && e2.message) || 'Tool execution failed' });
       }

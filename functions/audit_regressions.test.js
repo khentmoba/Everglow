@@ -313,8 +313,10 @@ test('exec_set_mood aligns with Heartbeat labels/scores and whole-word matching,
         if (name === 'moods') {
           return {
             where: () => ({
-              get: async () => ({
-                docs: [{ data: () => ({ username: 'clairjassen', moodEmoji: '☁️', moodScore: 2 }) }],
+              limit: () => ({
+                get: async () => ({
+                  docs: [{ data: () => ({ username: 'clairjassen', moodEmoji: '☁️', moodScore: 2 }) }],
+                }),
               }),
             }),
           };

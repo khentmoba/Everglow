@@ -5,7 +5,9 @@ const { streamMediaBody } = require('./stream_media_body');
 const { escHtml, hlsPlayerHtml } = require('./hls_player');
 
 const common = require('./common.js');
-const { applyCors, getAdmin, getDb, getVerifiedUsername, isPublicDnsHost, enforceRateLimit, cappedHttps } = common;
+const {
+  applyCors, getAdmin, getDb, getVerifiedUsername, isPublicDnsHost, enforceRateLimit, cappedHttps, readLimitedText,
+} = common;
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -104,6 +106,15 @@ async function verifyToken(req) {
   }
 }
 
+async function limitedText(res, maxBytes) {
+  return res.body ? readLimitedText(res.body, maxBytes) : res.text();
+}
+
+async function limitedJson(res, maxBytes) {
+  if (!res.body && typeof res.text !== 'function' && typeof res.json === 'function') return res.json();
+  return JSON.parse(await limitedText(res, maxBytes));
+}
+
 async function fetchJson(url, timeoutMs) {
   const res = await fetch(url, {
     headers: { 'User-Agent': DESKTOP_UA, Accept: 'application/json' },
@@ -113,7 +124,7 @@ async function fetchJson(url, timeoutMs) {
     await res.body?.cancel?.().catch(() => {});
     throw new Error(`upstream ${res.status}`);
   }
-  return res.json();
+  return limitedJson(res, 1024 * 1024);
 }
 
 const DEFAULT_BASES = {};
@@ -410,7 +421,7 @@ async function fetchPlaylist(url, timeoutMs, label, headers = megavidHeaders()) 
   });
   const prefix = isMegaPlayHost(new URL(url).hostname) ? 'megaplay' : 'megavid';
   if (!res.ok) throw new Error(`${prefix} ${label} ${res.status}`);
-  const text = await res.text();
+  const text = await limitedText(res, 1024 * 1024);
   if (!text || !text.includes('#EXTM3U')) {
     throw new Error(`${prefix} ${label} is not a playlist`);
   }
@@ -576,7 +587,7 @@ async function resolveMegavid(anilistId, malId, ep, audio, req) {
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) throw new Error(`megavid ${res.status}`);
-  const data = await res.json();
+  const data = await limitedJson(res, 1024 * 1024);
   if (data.status !== 'ok' || !data.source) {
     throw new Error('megavid: no stream');
   }
@@ -612,7 +623,7 @@ async function resolveMegaPlay(anilistId, malId, ep, audio, req) {
     signal: AbortSignal.timeout(10000),
   });
   if (!pageRes.ok) throw new Error(`megaplay page ${pageRes.status}`);
-  const html = await pageRes.text();
+  const html = await limitedText(pageRes, 2 * 1024 * 1024);
   const idMatch = html.match(
     /id=["']megaplay-player["'][^>]*data-id=["']([0-9a-zA-Z_-]+)["']/i,
   );
@@ -625,7 +636,7 @@ async function resolveMegaPlay(anilistId, malId, ep, audio, req) {
     signal: AbortSignal.timeout(10000),
   });
   if (!sourcesRes.ok) throw new Error(`megaplay sources ${sourcesRes.status}`);
-  const data = await sourcesRes.json();
+  const data = await limitedJson(sourcesRes, 1024 * 1024);
   if (!data || !data.enc) throw new Error('megaplay: no enc payload');
 
   const decrypted = decryptMegaPlayPayload(data.enc);

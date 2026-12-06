@@ -77,7 +77,8 @@ async function recordMotchiTurn({
         if (!recents.empty) {
           targetId = recents.docs[0].id;
         }
-      } catch (_) {
+      } catch (e) {
+        console.warn('[motchi_sessions] recent-session lookup failed (continuing with a new session):', e.code || e.message);
       }
     }
 
