@@ -102,7 +102,18 @@ export function EverglowMarquee({
 
   if (reduceAmbient) {
     return (
-      <div className="no-scrollbar" style={{ overflowX: 'auto', height }}>
+      <div
+        className="no-scrollbar"
+        style={{
+          overflowX: 'auto',
+          height,
+          paddingTop: 10,
+          paddingBottom: 6,
+          marginTop: -10,
+          marginBottom: -6,
+          boxSizing: 'content-box',
+        }}
+      >
         <div style={{ display: 'flex', gap: itemSpacing, width: 'max-content', height: '100%', alignItems: 'center' }}>
           {children}
         </div>
@@ -128,6 +139,11 @@ export function EverglowMarquee({
       style={{
         position: 'relative',
         height,
+        paddingTop: 10,
+        paddingBottom: 6,
+        marginTop: -10,
+        marginBottom: -6,
+        boxSizing: 'content-box',
         overflow: 'hidden',
         ...maskStyle,
       }}

@@ -105,11 +105,13 @@ export function DashboardLowerZones({
   registerZone,
   scrollRoot,
   requestedZone,
+  eagerMount = false,
 }: {
   width: number;
   registerZone: (id: string, el: HTMLDivElement | null) => void;
   scrollRoot?: RefObject<HTMLDivElement | null>;
   requestedZone?: string | null;
+  eagerMount?: boolean;
 }) {
   const auth = useAuth();
 
@@ -134,7 +136,7 @@ export function DashboardLowerZones({
         id="zone-together"
         registerZone={registerZone}
         scrollRoot={scrollRoot}
-        forceMount={requestedZone === 'zone-together'}
+        forceMount={eagerMount || requestedZone === 'zone-together'}
         minHeight={420}
       >
         <DashboardZoneHeader
@@ -158,7 +160,7 @@ export function DashboardLowerZones({
         id="zone-world"
         registerZone={registerZone}
         scrollRoot={scrollRoot}
-        forceMount={requestedZone === 'zone-world'}
+        forceMount={eagerMount || requestedZone === 'zone-world'}
         minHeight={520}
       >
         <DashboardZoneHeader
@@ -176,7 +178,7 @@ export function DashboardLowerZones({
         id="zone-play"
         registerZone={registerZone}
         scrollRoot={scrollRoot}
-        forceMount={requestedZone === 'zone-play'}
+        forceMount={eagerMount || requestedZone === 'zone-play'}
         minHeight={900}
       >
         <DashboardZoneHeader
