@@ -196,7 +196,7 @@ test('vector-shaped relay segments (other folder, extra params) still use one to
 
 test('a direct playlist keeps api_key and seals its own folder', async () => {
   const base = 'https://img.rousav.tech/media/a/index.m3u8?api_key=k1';
-  const out = await rewriteCinemaPlaylist('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="track_en.m3u8"\nseg0.ts\n', base, `${HOST}/proxyMegavidHls`, 'vidbolt', KEY);
+  const out = await rewriteCinemaPlaylist('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="track_en.m3u8"\nseg0.ts\n', base, `${HOST}/proxyMegavidHls`, 'fmov', KEY);
   const urls = [...out.matchAll(/https:\/\/[^?"\s]+\/proxyMegavidHls\?[^"\s]+/g)].map((m) => new URL(m[0]));
   assert.equal(urls.length, 2);
   for (const u of urls) {
@@ -212,7 +212,7 @@ test('a URI outside the playlist directory gets its own scope; a relay URI is ne
     '#EXTM3U\nhttps://other.example/deep/x.ts\nhttps://fmov.my/api/proxy?url=y.ts\n',
     'https://img.rousav.tech/media/a/index.m3u8',
     `${HOST}/proxyMegavidHls`,
-    'vidbolt',
+    'fmov',
     KEY,
   );
   const lines = out.split('\n');
@@ -226,7 +226,7 @@ test('a URI we cannot seal is never echoed, so no upstream host reaches the brow
     '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="http://fmov.my/api/proxy?url=x"\nhttp://fmov.my/api/proxy?url=y.ts\nseg0.ts\n',
     'https://img.rousav.tech/media/a/index.m3u8',
     `${HOST}/proxyMegavidHls`,
-    'vidbolt',
+    'fmov',
     KEY,
   );
   assert.ok(!out.includes('fmov.my'), 'no upstream host in the rewritten playlist');
@@ -522,7 +522,6 @@ test('resolveCinema resolves a movie and stamps the player + subtitles', async (
       if (u.includes('index.m3u8')) {
         return { ok: true, status: 200, text: async () => `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n` };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 502 };
       return segOk;
     };
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
@@ -562,7 +561,6 @@ test('the Worker answers format=json with the resolved stream for the watch part
       if (u.includes('index.m3u8')) {
         return { ok: true, status: 200, text: async () => `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n` };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 502 };
       return segOk;
     };
     const u = new URL(`${HOST}/proxyAnime`);
@@ -746,7 +744,6 @@ test('a picker pick resolves the picked row first, and reports which row is play
 /api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}
 ` };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) throw new Error('a pick of an fmov row must not ask vidbolt');
       return segOk;
     };
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
@@ -757,7 +754,6 @@ test('a picker pick resolves the picked row first, and reports which row is play
       out.servers.map((s) => s.label),
       ['Reel', 'Matinee', 'Marquee', 'Encore'],
     );
-    assert.ok(!seen.some((u) => u.startsWith('https://vidbolt.xyz/')), 'vidbolt was not asked');
     const sealed = await openSeal(KEY, new URL(out.src).searchParams.get('t'));
     assert.equal(sealed.p, 'fmov');
 
@@ -770,7 +766,7 @@ test('a picker pick resolves the picked row first, and reports which row is play
   }
 });
 
-test('a slow picked row hedges to the other rows after 2.5s', async () => {
+test('a slow picked row hedges to the other rows after 8s', async () => {
   const realFetch = globalThis.fetch;
   const seen = [];
   const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
@@ -788,7 +784,7 @@ test('a slow picked row hedges to the other rows after 2.5s', async () => {
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=apex')) {
+      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=apex-english')) {
         return {
           ok: true,
           status: 200,
@@ -815,7 +811,6 @@ test('a slow picked row hedges to the other rows after 2.5s', async () => {
             `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
         };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
       return segOk;
     };
     const started = Date.now();
@@ -824,7 +819,7 @@ test('a slow picked row hedges to the other rows after 2.5s', async () => {
     });
     const elapsed = Date.now() - started;
     assert.equal(out.server, 'cine-1', 'the row that actually played is reported');
-    assert.ok(elapsed >= 2400, `the hedge waited for the picked row (${elapsed}ms)`);
+    assert.ok(elapsed >= 7900, `the hedge waited for the picked row (${elapsed}ms)`);
     assert.ok(seen.some((u) => u.includes('slow.m3u8')), 'the picked row was tried first');
     assert.ok(seen.some((u) => u.includes('live.m3u8')), 'the other rows were tried after the hedge');
   } finally {
@@ -905,7 +900,6 @@ test('a relay 502 falls back to the direct CDN and seals its source headers', as
           arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer,
         };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
       return { ok: false, status: 404 };
     };
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
@@ -998,7 +992,6 @@ test('a dead picked row falls back to another server lane', async () => {
             `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
         };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
       return {
         ok: true,
         status: 200,
@@ -1043,7 +1036,6 @@ test('fmov retries a quick 404 once and then resolves', async () => {
             `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
         };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
       return {
         ok: true,
         status: 200,
@@ -3334,7 +3326,6 @@ test('resolveCinema races resolve+verify end-to-end without aborting playable pe
           text: async () => `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
         };
       }
-      if (u.startsWith('https://vidbolt.xyz/')) return { ok: false, status: 403 };
       return segOk;
     };
     const started = Date.now();
@@ -3462,7 +3453,7 @@ test('edge cache serves warm /proxyAnime hits, pre-warms playlists, and bypasses
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/') || u.startsWith('https://vidbolt.xyz/')) {
+      if (u.startsWith('https://fmov.my/api/stream/')) {
         return { ok: false, status: 404 };
       }
       if (u.includes('index.m3u8')) {

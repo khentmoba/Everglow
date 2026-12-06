@@ -58,8 +58,8 @@ printed into a playlist at all**. A Worker with no `CDN_STAMP_KEY` mints
 nothing and accepts nothing — it fails closed.
 
 A token covers a folder, not a single URL, so a 1,043-segment film costs one
-seal. Two upstreams run open "fetch anything" relays (`fmov.my/api/proxy?url=…`,
-VidBolt's `*.workers.dev` bridges). A token over a relay's own folder would
+seal. One upstream runs an open "fetch anything" relay (`fmov.my/api/proxy?url=…`).
+A token over a relay's own folder would
 vouch for every URL on the internet — that shipped once as an HMAC bug and was
 caught in review. So:
 

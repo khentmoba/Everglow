@@ -66,12 +66,13 @@ const MEGAPLAY_HMAC_SECRET = 'MpCdnT0k3n!9f2K#xQ7vL5mR8wN1pY4s';
 const CINEMA_BUDGET_MS = 14500;
 const CINEMA_PICK_BUDGET_MS = 14500;
 const CINEMA_PICK_PLAYLIST_MS = 12000;
-// A tapped row gets 8s on its own before the other rows join the race. Dead rows
-// reject in 1-3s and fall through at once; this window only exists for a row that
-// is slow but alive, so the picker never reports a row she did not tap. The other
-// rows answer in under a second, so 8s + that still lands inside the app's 15s
-// load timer. The trade: a tapped row that fails slowly is no longer rescued by a
-// slow row, only by a fast one.
+// A tapped row gets 8s on its own before the other rows join the race. After that
+// the fastest row wins, so a tap on a lane slower than 8s still lands on another
+// row; the window only stops a fast-but-not-instant tap from being replaced. A
+// dead lane rejects in 1-3s (a 404 is retried once) and falls through at once. A
+// lane that hangs costs its 10s fetch, which leaves the fallbacks 4.5s of the
+// 14.5s budget; the old 2.5s window left them 12s and replaced every tap slower
+// than 2.5s. Measured lane times swing 1-10s, so neither window is free.
 const CINEMA_PICK_HEDGE_MS = 8000;
 const FMOV_RETRY_DELAY_MS = 1200;
 const FMOV_RETRY_FAST_MS = 4000;
@@ -1897,18 +1898,6 @@ function selectCinemaSubtitleTracks(rawTracks, baseOrigin = FMOV_ORIGIN) {
   return out;
 }
 
-function hlsCandidates(sources, kindKey, baseOrigin) {
-  const out = [];
-  for (const s of Array.isArray(sources) ? sources : []) {
-    if (!s || !s.url) continue;
-    const kind = String(s[kindKey] || 'hls').toLowerCase();
-    if (kind !== 'hls' && !String(s.url).includes('.m3u8')) continue;
-    const abs = resolvePlaylistUrl(s.url, baseOrigin);
-    if (abs && abs.startsWith('https://')) out.push(abs);
-  }
-  return out;
-}
-
 function fmovCandidates(sources, baseOrigin) {
   const out = [];
   const seenRelay = new Set();
@@ -2135,7 +2124,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       ? opts.lang.trim().toLowerCase()
       : '';
   const budgetMs = opts.budgetMs || (picked ? CINEMA_PICK_BUDGET_MS : CINEMA_BUDGET_MS);
-  const pickedKey = picked ? (picked.provider === 'fmov' ? picked.key : picked.provider) : '';
+  const pickedKey = picked ? picked.key : '';
   const fallbackOrder = picked
     ? CINEMA_SOURCE_ORDER.filter((srcKey) => srcKey !== pickedKey)
     : [...CINEMA_SOURCE_ORDER];
