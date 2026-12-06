@@ -435,6 +435,8 @@ function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; f
       aria-label={photo.caption || 'Memory photo'}
       style={{
         aspectRatio: '0.82',
+        contentVisibility: 'auto',
+        containIntrinsicSize: 'auto 300px',
         gridColumn: featured ? 'span 2' : undefined,
         gridRow: featured ? 'span 2' : undefined,
         borderRadius: AppRadius.lg,
