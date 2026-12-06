@@ -588,7 +588,6 @@ const clampTriviaCount = (v) => clampWithDefault(v, 5, 10);
 const clampPlanDateCount = (v) => clampWithDefault(v, 3, 5);
 const clampGalleryLimit = (v) => clampBounded(v, 10, 1, 20);
 const clampCalendarDays = (v) => clampBounded(v, 14, 1, 60);
-const clampCalendarLimit = (v) => clampBounded(v, 10, 1, 20);
 const clampBucketLimit = (v) => clampBounded(v, 10, 1, 20);
 const clampJournalLimit = (v) => clampBounded(v, 5, 1, 10);
 const clampSearchJournalLimit = (v) => clampBounded(v, 5, 1, 20);
@@ -861,7 +860,6 @@ module.exports = {
   clampPlanDateCount,
   clampGalleryLimit,
   clampCalendarDays,
-  clampCalendarLimit,
   clampBucketLimit,
   clampJournalLimit,
   clampTripsLimit,

@@ -6,7 +6,6 @@ import { Prefs } from '../../core/system/prefs';
 import { ValueNotifier, useValue } from '../../core/system/store';
 import { isWatchedItem } from '../cinema/tmdbService';
 import type { MediaItem } from '../cinema/cinemaTypes';
-import { mediaIsMovie, mediaPosterUrl } from './animexData';
 
 export interface AnimexHistoryEntry {
   key: string;
@@ -20,12 +19,6 @@ export interface AnimexHistoryEntry {
   savedItem?: MediaItem;
 }
 
-export function historyResumeSeconds(e: AnimexHistoryEntry): number | undefined {
-  const item = e.savedItem;
-  if (!item) return undefined;
-  return mediaResumeSeconds(item);
-}
-
 /** `MediaItem.resumeSeconds`. */
 export function mediaResumeSeconds(item: MediaItem): number | undefined {
   const at = item.currentTimestamp ?? 0;
@@ -33,29 +26,6 @@ export function mediaResumeSeconds(item: MediaItem): number | undefined {
   const total = item.durationSeconds ?? 0;
   if (total > 0 && at >= total * 0.95) return undefined;
   return at;
-}
-
-export const historyIsMovie = (e: AnimexHistoryEntry) => (e.savedItem ? mediaIsMovie(e.savedItem) : e.totalEpisodes === 1);
-export const historyResumeLabel = (e: AnimexHistoryEntry) => (historyIsMovie(e) ? 'Resume movie' : `Resume Episode ${e.episode}`);
-
-export function historySeriesProgress(e: AnimexHistoryEntry): number | undefined {
-  if (e.totalEpisodes <= 1 || e.episode <= 0) return undefined;
-  return Math.min(Math.max((e.episode - 1) / e.totalEpisodes, 0), 1);
-}
-
-export function historyFromMediaItem(item: MediaItem): AnimexHistoryEntry {
-  const isMovie = mediaIsMovie(item);
-  return {
-    key: item.source === 'tmdb' ? `animex-tmdb-${item.mediaType}-${item.tmdbId}` : `animex-${item.anilistId ?? item.tmdbId}`,
-    anilistId: item.anilistId,
-    malId: item.tmdbId,
-    title: item.title,
-    coverUrl: mediaPosterUrl(item),
-    episode: item.currentEpisode ?? 1,
-    totalEpisodes: isMovie ? 1 : (item.episodeCount ?? 0),
-    updatedAt: item.progressUpdatedAt ?? item.addedAt,
-    savedItem: item,
-  };
 }
 
 function historyToJson(e: AnimexHistoryEntry) {
@@ -85,32 +55,6 @@ function historyFromJson(j: Record<string, unknown>): AnimexHistoryEntry {
     episode: num(j.episode, 1),
     totalEpisodes: num(j.totalEpisodes, 0),
     updatedAt: new Date(num(j.updatedAt, 0)),
-  };
-}
-
-export function mediaItemFromHistory(e: AnimexHistoryEntry): MediaItem {
-  if (e.savedItem) return e.savedItem;
-  return {
-    id: '',
-    tmdbId: e.malId,
-    title: e.title,
-    mediaType: 'tv',
-    posterPath: e.coverUrl,
-    backdropPath: '',
-    year: '',
-    status: '',
-    isAnime: true,
-    userName: '',
-    addedAt: new Date(),
-    source: 'jikan',
-    anilistId: e.anilistId,
-    synopsis: '',
-    airingStatus: '',
-    format: '',
-    studio: '',
-    genres: [],
-    currentEpisode: e.episode,
-    remindMe: false,
   };
 }
 

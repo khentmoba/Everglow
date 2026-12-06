@@ -1,4 +1,3 @@
-import { Logger } from '../system/logger';
 import { ValueNotifier } from '../system/store';
 
 class ConnectivityServiceImpl {
@@ -48,19 +47,3 @@ class ConnectivityServiceImpl {
 }
 
 export const ConnectivityService = new ConnectivityServiceImpl();
-
-export async function withConnectivity<T>(
-  operation: () => Promise<T>,
-  opts: { fallback: T; context?: string },
-): Promise<T> {
-  if (!ConnectivityService.isOnline) {
-    Logger.w(`${opts.context ?? 'Request'} skipped: device is offline`);
-    return opts.fallback;
-  }
-  try {
-    return await operation();
-  } catch (e) {
-    Logger.e(`${opts.context ?? 'Request'} failed`, e);
-    return opts.fallback;
-  }
-}

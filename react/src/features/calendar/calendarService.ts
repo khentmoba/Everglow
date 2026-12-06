@@ -1,12 +1,12 @@
 // Port of lib/features/calendar/data/services/calendar_service.dart, calendar_poll_service.dart,
 // data/models/date_poll.dart, domain/models/calendar_event.dart and widgets/calendar_event_style.dart.
-import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, QuerySnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type CalendarEventFixture, type CalendarEventType } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
-import { Changes, just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, just, lazySource, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type { CalendarEventType };
 
@@ -80,16 +80,6 @@ export function pollWinningOptionId(poll: DatePoll): string | undefined {
 function parseType(v: unknown): CalendarEventType {
   if (v === 'dateNight' || v === 'anniversary' || v === 'reminder' || v === 'custom') return v;
   return 'custom';
-}
-
-function parseTs(v: unknown): Date {
-  if (v && typeof (v as Timestamp).toDate === 'function') return (v as Timestamp).toDate();
-  if (typeof v === 'number') return new Date(v);
-  if (typeof v === 'string') {
-    const d = new Date(v);
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  return new Date();
 }
 
 /** CalendarEvent.occurrencesBetween: a repeat lands on the same day, clamped to the month's last day. */

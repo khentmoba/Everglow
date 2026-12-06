@@ -1,5 +1,6 @@
 // Port of lib/features/academy/data: models, AcademyService, StudySetService,
 // AcademySyncService and TriviaApiService.
+import { shuffle } from '../../shared/utils/text';
 import {
   collection,
   deleteDoc,
@@ -69,14 +70,7 @@ const nullableStr = (v: unknown) => (typeof v === 'string' ? v : null);
 const int = (v: unknown) => (typeof v === 'number' ? Math.trunc(v) : 0);
 
 /** Dart's `List.shuffle()`: the same in-place swap order. */
-export function shuffle<T>(list: T[]): T[] {
-  for (let n = list.length; n > 1;) {
-    const pos = Math.floor(Math.random() * n);
-    n -= 1;
-    [list[n], list[pos]] = [list[pos], list[n]];
-  }
-  return list;
-}
+export { shuffle };
 
 export function questionFromMap(map: DocumentData, docId: string): AcademyQuestion {
   const explanation = map.explanation;

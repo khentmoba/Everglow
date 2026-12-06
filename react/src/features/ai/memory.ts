@@ -1,4 +1,5 @@
 // Port of lib/features/ai/domain/memory: memory_fact.dart, memory_retrieval.dart and today_recap.dart.
+import { shuffle } from '../../shared/utils/text';
 
 export type MemoryFact = {
   id: string;
@@ -44,23 +45,6 @@ export function memoryFactFromJson(json: Record<string, unknown>, id = ''): Memo
   };
 }
 
-export function memoryFactToJson(f: MemoryFact): Record<string, unknown> {
-  return {
-    id: f.id,
-    fact: f.fact,
-    category: f.category,
-    ...(f.subject != null ? { subject: f.subject } : {}),
-    ...(f.relation != null ? { relation: f.relation } : {}),
-    ...(f.object != null ? { object: f.object } : {}),
-    ...(f.occurredAt != null ? { occurredAt: f.occurredAt.toISOString() } : {}),
-    ...(f.createdAt != null ? { createdAt: f.createdAt.toISOString() } : {}),
-    confidence: f.confidence,
-    pinned: f.pinned,
-    accessCount: f.accessCount,
-    ...(f.source !== '' ? { source: f.source } : {}),
-  };
-}
-
 export function isOnThisDay(f: MemoryFact, now: Date): boolean {
   const d = f.occurredAt;
   return d != null && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
@@ -94,56 +78,7 @@ export function parseFactStructure(fact: string): [string | null, string | null,
   return [m[1], m[2], m[3]];
 }
 
-const tokens = (text: string) =>
-  new Set(
-    text
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter((t) => t.length >= 3),
-  );
-const daysBetween = (a: Date, b: Date) => Math.trunc((a.getTime() - b.getTime()) / 86_400_000);
-
-function score(fact: MemoryFact, toks: Set<string>, now: Date, query: string): number {
-  let s = Math.min(1, Math.max(0.1, fact.confidence));
-  if (fact.pinned) s += 2.0;
-  if (fact.createdAt != null) {
-    const age = daysBetween(now, fact.createdAt);
-    if (age >= 0 && age <= 30) s += 1.0;
-  }
-  if (isOnThisDay(fact, now)) s += 3.0;
-  if (toks.size === 0) return s;
-  const text = `${fact.fact} ${fact.subject ?? ''} ${fact.relation ?? ''} ${fact.object ?? ''} ${fact.category}`.toLowerCase();
-  for (const t of toks) if (text.includes(t)) s += 1.5;
-  const subject = fact.subject?.toLowerCase() ?? '';
-  const object = fact.object?.toLowerCase() ?? '';
-  for (const t of toks) if (subject.includes(t) || object.includes(t)) s += 2.0;
-  const phrase = query.toLowerCase();
-  if (fact.fact.toLowerCase().includes(phrase) && phrase.length >= 4) s += 3.0;
-  return s;
-}
-
-/** `MemoryRetriever.rank`. */
-export function rankMemories(facts: MemoryFact[], { query = '', now = new Date(), max = 30 } = {}): MemoryFact[] {
-  const toks = tokens(query);
-  const sorted = [...facts].sort((a, b) => {
-    const sa = score(a, toks, now, query);
-    const sb = score(b, toks, now, query);
-    if (sa !== sb) return sb - sa;
-    return b.fact < a.fact ? -1 : b.fact > a.fact ? 1 : 0;
-  });
-  return max <= 0 ? sorted : sorted.slice(0, max);
-}
-
 export type MemoryTriviaQuestion = { question: string; choices: string[]; answerIndex: number; explanation: string };
-
-function shuffle<T>(list: T[]): T[] {
-  for (let n = list.length; n > 1;) {
-    const pos = Math.floor(Math.random() * n);
-    n -= 1;
-    [list[n], list[pos]] = [list[pos], list[n]];
-  }
-  return list;
-}
 
 /** `MemoryTriviaGenerator.generate`. */
 export function generateMemoryTrivia(facts: MemoryFact[], count = 5): MemoryTriviaQuestion[] {

@@ -27,7 +27,8 @@ import { AgentFixtures } from '../../core/agent/fixtures';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { monthDay } from '../../shared/utils/text';
 
 export type JournalCategory = 'daily' | 'gratitude' | 'memory' | 'letter' | 'dream' | 'idea';
 export type JournalMood = 'happy' | 'calm' | 'loved' | 'excited' | 'tired' | 'sad' | 'stressed' | 'neutral';
@@ -96,27 +97,12 @@ export function countWords(text: string): number {
   return trimmed.split(/\s+/).filter((w) => w !== '').length;
 }
 
-function monthDay(d: Date): string {
-  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
 function parseMood(v: unknown): JournalMood | null {
   return JOURNAL_MOODS.find((m) => m.id === v)?.id ?? null;
 }
 
 function parseCategory(v: unknown): JournalCategory {
   return JOURNAL_CATEGORIES.find((c) => c.id === v)?.id ?? 'daily';
-}
-
-function parseTs(v: unknown): Date {
-  if (v instanceof Timestamp) return v.toDate();
-  if (v && typeof (v as Timestamp).toDate === 'function') return (v as Timestamp).toDate();
-  if (typeof v === 'number') return new Date(v);
-  if (typeof v === 'string') {
-    const d = new Date(v);
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  return new Date();
 }
 
 export function entryFromMap(data: DocumentData, id: string, isSyncing = false): JournalEntry {

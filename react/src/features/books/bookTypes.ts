@@ -85,7 +85,6 @@ export interface BookCategory {
 
 export const KHENT_USER = 'khentsgdz';
 export const isKhent = (userName: string): boolean => userName === KHENT_USER;
-export const partnerName = (userName: string): string => (isKhent(userName) ? 'Clair' : 'Khent');
 export const coupleLabel = (userName: string): string => (isKhent(userName) ? 'KHENT & CLAIR' : 'CLAIR & KHENT');
 
 export const BOOK_CATEGORIES: BookCategory[] = [

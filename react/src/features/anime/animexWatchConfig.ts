@@ -3,7 +3,7 @@
 import { withMediaToken } from '../../core/utils/mediaToken';
 import type { MediaItem } from '../cinema/cinemaTypes';
 import { isWatchedItem } from '../cinema/tmdbService';
-import { mediaIsMovie, skipVisibleAt, type AniListDetail, type AniListEpisode, type AniSkipTime, type EpisodeSlots } from './animexData';
+import { mediaIsMovie, type AniListDetail, type AniListEpisode, type EpisodeSlots } from './animexData';
 import { mediaResumeSeconds, type AnimexHistoryEntry } from './animexStores';
 
 export interface AnimeServerOption {
@@ -55,11 +55,6 @@ export function resolveResume({
   const episode = requestedEpisode ?? fromProgress ?? (accountIsAuthoritative ? 1 : local?.episode) ?? 1;
   const sameEpisode = isMovie || progress.currentEpisode === episode;
   return { episode: episode > 0 ? episode : 1, seconds: sameEpisode ? mediaResumeSeconds(progress) : undefined };
-}
-
-export function skipGuidanceVisible(time: AniSkipTime | undefined, observedPosition: number | undefined, supportsSeek: boolean) {
-  if (!time) return false;
-  return !supportsSeek || observedPosition == null || skipVisibleAt(time, observedPosition);
 }
 
 export function nextUp(o: { isFilm: boolean; selectedEpisode: number; episodeCount: number; hasNextSeason: boolean }) {

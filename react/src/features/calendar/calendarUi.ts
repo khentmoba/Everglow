@@ -31,10 +31,7 @@ export const monthYear = (d: Date) => `${MONTHS[d.getMonth()]} ${d.getFullYear()
 /** MMMd */
 export const monthDay = (d: Date) => `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}`;
 /** DateFormat.jm() / TimeOfDay.format: 7:00 PM */
-export function jm(d: Date): string {
-  const h = d.getHours() % 12 || 12;
-  return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-}
+export { jm } from '../../shared/utils/text';
 
 export function sameDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();

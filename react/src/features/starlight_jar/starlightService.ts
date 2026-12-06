@@ -18,7 +18,8 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type StarNoteFixture } from '../../core/agent/fixtures';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { monthDay } from '../../shared/utils/text';
 
 export type StarNote = StarNoteFixture;
 
@@ -34,18 +35,6 @@ export const STAR_CATEGORY_INFO: Record<string, [emoji: string, label: string]> 
 };
 
 const COLLECTION = 'starlight_jar';
-
-const monthDay = (d: Date) => `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-function parseTimestamp(value: unknown): Date {
-  if (value && typeof (value as { toDate?: unknown }).toDate === 'function') return (value as { toDate: () => Date }).toDate();
-  if (typeof value === 'number') return new Date(value);
-  if (typeof value === 'string') {
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? new Date() : d;
-  }
-  return new Date();
-}
 
 function fromDoc(d: QueryDocumentSnapshot<DocumentData>): StarNote {
   const data = d.data();

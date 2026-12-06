@@ -416,3 +416,20 @@ export function withGetTimeout<T>(read: Promise<T>, label = 'firestore read', ms
     );
   });
 }
+
+/** Parses a Firestore Timestamp (or duck-typed `{ toDate() }`), epoch ms, or ISO string. */
+export function parseTimestampOrNull(v: unknown): Date | null {
+  if (v && typeof (v as { toDate?: unknown }).toDate === 'function') {
+    return (v as { toDate: () => Date }).toDate();
+  }
+  if (typeof v === 'number') return new Date(v);
+  if (typeof v === 'string') {
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  return null;
+}
+
+export function parseTimestamp(v: unknown): Date {
+  return parseTimestampOrNull(v) ?? new Date();
+}

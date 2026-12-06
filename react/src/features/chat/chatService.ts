@@ -1,31 +1,16 @@
 // Port of lib/features/chat/data/services/chat_service.dart + domain/models/chat_message.dart.
-import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore';
+import type { DocumentData, QuerySnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type ChatMessageFixture } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, lazySource, parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { monthDay } from '../../shared/utils/text';
 
 export type ChatMessage = ChatMessageFixture & {
   isOptimistic?: boolean;
   isFailed?: boolean;
 };
-
-function parseTimestamp(v: unknown): Date {
-  if (v && typeof (v as Timestamp).toDate === 'function') return (v as Timestamp).toDate();
-  if (typeof v === 'number') return new Date(v);
-  if (typeof v === 'string') {
-    const d = new Date(v);
-    if (!Number.isNaN(d.getTime())) return d;
-  }
-  return new Date();
-}
-
-function monthDay(d: Date): string {
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${m}-${day}`;
-}
 
 function fromDoc(id: string, data: DocumentData): ChatMessage {
   return {
