@@ -240,3 +240,133 @@ test('Cinema & Anime: hover details appear and Anime Continue Watching excludes 
     await context.close();
   });
 });
+
+test('Cinema: Top 10 shows 1-10 at 2:3 aspect, hover preview allows wheel scroll, and header has no bottom hairline', async () => {
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+
+    await page.goto(`${baseUrl}/cinema?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('text=Top 10 in the Philippines', { timeout: 10_000 });
+
+    const topTenCheck = await page.evaluate(() => {
+      const heading = [...document.querySelectorAll('h3')].find((el) =>
+        el.textContent?.includes('Top 10 in the Philippines'),
+      );
+      const section = heading?.closest('section');
+      if (!section) return null;
+      const scroller = section.querySelector('.no-scrollbar');
+      const cards = [...section.querySelectorAll('button[aria-label^="Details for "]')];
+      const ranks = [...section.querySelectorAll('div[aria-hidden="true"]')]
+        .map((el) => el.textContent?.trim() ?? '')
+        .filter((t) => /^\d+$/.test(t));
+      const firstRect = cards[0]?.getBoundingClientRect();
+      const scrollerStyle = scroller ? window.getComputedStyle(scroller) : null;
+      return {
+        cardCount: cards.length,
+        ranks,
+        width: firstRect ? Math.round(firstRect.width) : 0,
+        height: firstRect ? Math.round(firstRect.height) : 0,
+        overflowY: scrollerStyle?.overflowY ?? '',
+      };
+    });
+
+    assert.ok(topTenCheck, 'expected Top 10 in the Philippines section');
+    assert.deepEqual(
+      topTenCheck.ranks,
+      ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'],
+      `expected consecutive ranks 1..10, got ${JSON.stringify(topTenCheck.ranks)}`,
+    );
+    assert.equal(topTenCheck.cardCount, 10, `expected 10 cards in Top 10, got ${topTenCheck.cardCount}`);
+    const aspect = topTenCheck.width / Math.max(1, topTenCheck.height);
+    assert.ok(
+      aspect >= 0.6 && aspect <= 0.72,
+      `expected ~2:3 poster aspect ratio for Top 10 card, got ${topTenCheck.width}x${topTenCheck.height} (${aspect.toFixed(2)})`,
+    );
+    assert.equal(topTenCheck.overflowY, 'hidden', 'expected horizontal row scroller to lock overflowY: hidden');
+
+    // Hover a card until the hover preview opens, then wheel-scroll over the preview.
+    const firstCard = page.locator('button[aria-label^="Details for "]').first();
+    await firstCard.scrollIntoViewIfNeeded();
+    await firstCard.hover();
+    const preview = page.locator('[data-testid="cinema-hover-preview"]').first();
+    await preview.waitFor({ state: 'visible', timeout: 5_000 });
+    const previewBox = await preview.boundingBox();
+    assert.ok(previewBox, 'expected visible hover preview bounding box');
+
+    const beforeScrollTop = await page.evaluate(() => {
+      const scroller = [...document.querySelectorAll('.no-scrollbar')].find(
+        (el) => window.getComputedStyle(el).overflowY === 'auto' && el.scrollHeight > el.clientHeight,
+      );
+      return scroller ? scroller.scrollTop : -1;
+    });
+    assert.ok(beforeScrollTop >= 0, 'expected Cinema page vertical scroll container');
+
+    await page.mouse.move(previewBox.x + previewBox.width / 2, previewBox.y + previewBox.height / 2);
+    await page.mouse.wheel(0, 260);
+    await page.waitForTimeout(150);
+
+    const afterState = await page.evaluate(() => {
+      const scroller = [...document.querySelectorAll('.no-scrollbar')].find(
+        (el) => window.getComputedStyle(el).overflowY === 'auto' && el.scrollHeight > el.clientHeight,
+      );
+      const header = document.querySelector('header');
+      const headerStyle = header ? window.getComputedStyle(header) : null;
+      return {
+        scrollTop: scroller ? scroller.scrollTop : -1,
+        borderBottomWidth: headerStyle?.borderBottomWidth ?? '',
+        previewStillOpen: Boolean(document.querySelector('[data-testid="cinema-hover-preview"]')),
+      };
+    });
+
+    assert.ok(
+      afterState.scrollTop > beforeScrollTop,
+      `expected wheel scroll over hover preview to scroll page (${beforeScrollTop} -> ${afterState.scrollTop})`,
+    );
+    assert.equal(afterState.previewStillOpen, false, 'expected wheel scroll to dismiss hover preview');
+    assert.equal(afterState.borderBottomWidth, '0px', `expected no header bottom hairline when scrolled, got ${afterState.borderBottomWidth}`);
+
+    // Line-mode wheel (Firefox deltaMode === 1) should scale lines into pixels.
+    await firstCard.scrollIntoViewIfNeeded();
+    await firstCard.hover();
+    await preview.waitFor({ state: 'visible', timeout: 5_000 });
+    const lineDeltaScroll = await page.evaluate(() => {
+      const scroller = [...document.querySelectorAll('.no-scrollbar')].find(
+        (el) => window.getComputedStyle(el).overflowY === 'auto' && el.scrollHeight > el.clientHeight,
+      );
+      const pop = document.querySelector('[data-testid="cinema-hover-preview"]');
+      if (!scroller || !pop) return -1;
+      const start = scroller.scrollTop;
+      pop.dispatchEvent(new WheelEvent('wheel', { deltaY: 3, deltaMode: 1, bubbles: true }));
+      return scroller.scrollTop - start;
+    });
+    assert.ok(
+      lineDeltaScroll >= 80,
+      `expected line-mode wheel (deltaMode=1, deltaY=3) to scroll >= 80px, got ${lineDeltaScroll}`,
+    );
+
+    // Browse tab: Type pills must not clip or collide with the Filters button below.
+    await page.goto(`${baseUrl}/cinema?browse=collection-movies&agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('button[aria-label="Filters"]', { timeout: 10_000 });
+    const browseGap = await page.evaluate(() => {
+      const moviesPill = [...document.querySelectorAll('button[aria-pressed]')].find(
+        (el) => el.textContent?.trim() === 'Movies',
+      );
+      const filtersBtn = document.querySelector('button[aria-label="Filters"]');
+      if (!moviesPill || !filtersBtn) return null;
+      const pr = moviesPill.getBoundingClientRect();
+      const fr = filtersBtn.getBoundingClientRect();
+      const row = moviesPill.parentElement;
+      const rr = row?.getBoundingClientRect();
+      return {
+        gap: Math.round(fr.top - pr.bottom),
+        pillClippedBottom: rr ? pr.bottom > rr.bottom : true,
+      };
+    });
+    assert.ok(browseGap, 'expected Movies pill and Filters button on Browse tab');
+    assert.ok(browseGap.gap >= 10, `expected >= 10px gap between Type pills and Filters button, got ${browseGap.gap}px`);
+    assert.equal(browseGap.pillClippedBottom, false, 'expected Type pill bottom border not clipped by scroller');
+
+    await context.close();
+  });
+});

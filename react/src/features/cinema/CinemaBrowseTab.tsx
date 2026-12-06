@@ -222,7 +222,7 @@ export function CinemaBrowseTab({
       {/* Collections stay in reach; the long facet rows open on request, so a
           filter tapped above the grid does not push the posters off-screen. */}
       <FilterGroup group="collection" options={collectionOptions} selection={selection} onPick={pick} h={h} isDesktop={isDesktop} />
-      <div style={{ padding: `0 ${h}px`, display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div style={{ padding: `12px ${h}px 0`, display: 'flex', alignItems: 'center', gap: 10 }}>
         <button
           type="button"
           className="bare-button"
@@ -302,7 +302,10 @@ function FilterGroup({
       >
         {BROWSE_GROUP_META[group].title}
       </div>
-      <div className="no-scrollbar" style={{ height: 48, display: 'flex', gap: 8, padding: `0 ${h}px`, overflowX: 'auto' }}>
+      <div
+        className="no-scrollbar"
+        style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `2px ${h}px`, overflowX: 'auto', overflowY: 'hidden' }}
+      >
         {options.map((o) => (
           <BrowsePill key={o.id} label={o.label} selected={effectiveId === o.id} onTap={() => onPick(o)} />
         ))}

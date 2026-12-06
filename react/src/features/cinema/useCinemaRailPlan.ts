@@ -73,17 +73,10 @@ export function useCinemaRailPlan(input: CinemaRailPlanInput, heroTitles: MediaI
     ) => {
       const items = unique(rawItems);
       if (opts.ranked) {
-        // The ranked row keeps its own order, but a film the page has already
-        // shown is dropped from the row rather than offered a third time; its
-        // numeral still comes from the title's real place in the list.
-        // The pool is the real top ten, so every numeral is the title's actual
-        // place. A title the page has already shown is dropped from the row
-        // rather than offered twice.
-        const pool = items.slice(0, 10);
-        const unseen = pool.filter((m) => !seen.has(catalogKeyOf(m)));
-        // A ranked row may be short: it states places, and it never re-offers a
-        // title the page already showed.
-        const shown = unseen;
+        // A Top 10 rail always shows the full ranked 1–10 list in order.
+        // Never drop titles just because they also appear in the hero billboard
+        // or watchlist — otherwise ranks have gaps like 3, 5, 7, 8, 10.
+        const shown = items.slice(0, 10);
         if (shown.length === 0) return;
         for (const m of shown) seen.add(catalogKeyOf(m));
         recent.unshift(shown.map(catalogKeyOf));

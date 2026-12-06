@@ -119,6 +119,19 @@ function prefetchCinemaDetails(item: MediaItem): Promise<Record<string, unknown>
   }).catch(() => ({}));
 }
 
+function findScrollableAncestor(el: HTMLElement | null): HTMLElement | null {
+  let node = el?.parentElement ?? null;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = window.getComputedStyle(node);
+    const overflowY = style.overflowY;
+    if ((overflowY === 'auto' || overflowY === 'scroll') && node.scrollHeight > node.clientHeight) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
 function NetflixHoverPreview({
   item,
   anchor,
@@ -129,6 +142,7 @@ function NetflixHoverPreview({
   onToggleList,
   onPointerEnter,
   onPointerLeave,
+  onWheel,
 }: {
   item: MediaItem;
   anchor: DOMRect;
@@ -139,6 +153,7 @@ function NetflixHoverPreview({
   onToggleList?: (item: MediaItem, add: boolean) => void;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
+  onWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
 }) {
   const key = `${item.tmdbId}:${item.mediaType}`;
   const [details, setDetails] = useState<Record<string, unknown> | null>(() => cinemaDetailCache.get(key) ?? null);
@@ -223,6 +238,7 @@ function NetflixHoverPreview({
       data-testid="cinema-hover-preview"
       onMouseEnter={onPointerEnter}
       onMouseLeave={onPointerLeave}
+      onWheel={onWheel}
       onClick={(e) => {
         e.stopPropagation();
         onClose();
@@ -461,7 +477,7 @@ export function NetflixPosterCard({
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressedRef = useRef(false);
   const posterUrl = TmdbImages.cardFor(item.posterPath);
-  const cardWidth = compact ? undefined : rank != null ? 118 : rowCardWidth(isDesktop, vw);
+  const cardWidth = compact ? undefined : rowCardWidth(isDesktop, vw);
 
   const closePreview = useCallback(() => {
     window.clearTimeout(showTimerRef.current);
@@ -471,11 +487,15 @@ export function NetflixPosterCard({
   }, []);
 
   useEffect(() => {
-    if (!previewRect) return;
-    const onScroll = () => closePreview();
-    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    return () => window.removeEventListener('scroll', onScroll, { capture: true });
-  }, [previewRect]);
+    if (!hovered && !previewRect) return;
+    const onScrollOrWheel = () => closePreview();
+    window.addEventListener('scroll', onScrollOrWheel, { capture: true, passive: true });
+    window.addEventListener('wheel', onScrollOrWheel, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScrollOrWheel, { capture: true });
+      window.removeEventListener('wheel', onScrollOrWheel, { capture: true });
+    };
+  }, [hovered, previewRect, closePreview]);
 
   useEffect(() => {
     return () => {
@@ -636,6 +656,15 @@ export function NetflixPosterCard({
           onToggleList={onToggleList}
           onPointerEnter={() => window.clearTimeout(hideTimerRef.current)}
           onPointerLeave={handleLeave}
+          onWheel={(e) => {
+            closePreview();
+            const scroller = findScrollableAncestor(cardRef.current);
+            if (scroller) {
+              const scaleY = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? (scroller.clientHeight || 600) : 1;
+              const scaleX = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? (scroller.clientWidth || 600) : 1;
+              scroller.scrollBy({ top: e.deltaY * scaleY, left: e.deltaX * scaleX });
+            }
+          }}
         />
       )}
       {item.remindMe && (
@@ -725,28 +754,29 @@ export function NetflixPosterCard({
 
   if (rank == null) return withCaption(posterBox);
 
-  const boxHeight = height ?? (cardWidth ?? 118) * 1.5;
+  const posterW = cardWidth ?? 118;
+  const boxHeight = height ?? posterW * 1.5;
   const digits = String(rank);
   // Outfit Black advances at a 200px font, in px.
   const textWidth = [...digits].reduce((w, c) => w + (outfitBlackDigit[c] ?? 580) * 0.2 + 0.25, 0);
-  // A 200px font draws ±144px of digit ink inside a 200px line box; fitting the
-  // whole line box (not the ink) keeps the glyph inside the row, so nothing clips.
-  const slotWidth = 62 + (digits.length - 1) * 54;
-  // A numeral shorter than the tile stays a numeral; full height turned "1" into a slab.
-  const scale = Math.min(slotWidth / textWidth, (boxHeight * 0.72) / 200);
-  const boxWidth = (cardWidth ?? 118) + slotWidth;
+  const overlap = Math.round(posterW * 0.08);
+  const maxSlot = Math.round(posterW * (digits.length > 1 ? 0.72 : 0.56));
+  const targetScale = (boxHeight * 0.72) / 200;
+  const scale = Math.min(targetScale, (maxSlot + overlap - 4) / textWidth);
+  const slotWidth = Math.max(Math.round(posterW * 0.32), Math.ceil(textWidth * scale - overlap) + 4);
+  const boxWidth = posterW + slotWidth;
   return (
     <div style={{ position: 'relative', width: boxWidth, height: boxHeight, flexShrink: 0 }}>
       <div
         aria-hidden
         style={{
           position: 'absolute',
-          left: 14,
+          right: posterW - overlap,
           bottom: 0,
           width: textWidth,
           height: 200,
           transform: `scale(${scale})`,
-          transformOrigin: 'bottom left',
+          transformOrigin: 'bottom right',
           fontFamily: 'Outfit, sans-serif',
           fontSize: 200,
           fontWeight: 900,
@@ -880,10 +910,12 @@ export function NetflixRow({
           className="no-scrollbar"
           style={{
             display: 'flex',
+            alignItems: 'center',
             gap: 8,
-            height: rowHeight,
-            padding: `0 ${hPad}px`,
+            height: rowHeight + 16,
+            padding: `8px ${hPad}px`,
             overflowX: 'auto',
+            overflowY: 'hidden',
           }}
         >
           {items.map((item, idx) => (
@@ -1416,9 +1448,10 @@ export function NetflixCinemaTopBar({
         // Over a photo, white links on nothing measured 2.0–4.2:1. The scrim is the
         // fix, not a heavier font: it gives every link the same ground.
         background: scrolled
-          ? 'rgba(0,0,0,0.92)'
+          ? 'rgba(8,8,8,0.94)'
           : 'linear-gradient(180deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.42) 62%, rgba(0,0,0,0) 100%)',
-        borderBottom: `1px solid ${scrolled ? NetflixColors.hairline : 'transparent'}`,
+        boxShadow: scrolled ? '0 6px 20px rgba(0,0,0,0.55)' : 'none',
+        transition: 'background 220ms ease, box-shadow 220ms ease',
         display: 'flex',
         alignItems: 'center',
       }}
