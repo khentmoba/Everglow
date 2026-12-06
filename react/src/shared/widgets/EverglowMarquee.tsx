@@ -54,7 +54,9 @@ export function EverglowMarquee({
       const loopW = Math.max(1, setWidth + gap);
       loopWidthRef.current = loopW;
       setInterSetGap(gap);
-      setRepeatCount(isShort ? 2 : Math.min(12, Math.max(2, 1 + Math.ceil(vw / loopW))));
+      // Two sets are enough: loopW covers the viewport by construction
+      // (short sets stretch to viewport width via `gap` above).
+      setRepeatCount(2);
     };
     measure();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;

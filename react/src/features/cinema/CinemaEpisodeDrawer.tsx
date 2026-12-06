@@ -1840,6 +1840,8 @@ function PhotoOrInitial({ url, label, size, background }: { url: string; label: 
       <img
         src={url}
         alt=""
+        loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
       />
@@ -2067,6 +2069,8 @@ function SimilarCard({ item, onTap }: { item: MediaItem; onTap: () => void }) {
           <img
             src={image}
             alt=""
+            loading="lazy"
+            decoding="async"
             onError={(e) => (e.currentTarget.style.visibility = 'hidden')}
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
@@ -2376,6 +2380,8 @@ function EpisodeRow({
           <img
             src={still}
             alt=""
+            loading="lazy"
+            decoding="async"
             onError={() => setFailed(true)}
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
