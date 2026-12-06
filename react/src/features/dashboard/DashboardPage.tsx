@@ -98,9 +98,19 @@ export function DashboardPage() {
     const scroller = scrollRef.current;
     const onScroll = () => mountLower();
     scroller?.addEventListener('scroll', onScroll, { passive: true, once: true });
+    // The container itself mounts right after first paint so page layout and
+    // scroll height are stable from the start; the heavy zone contents stay
+    // lazy inside LazyZone (IntersectionObserver) below.
+    let rafId = 0;
+    let timerId = 0;
+    rafId = requestAnimationFrame(() => {
+      timerId = window.setTimeout(mountLower, 60);
+    });
     return () => {
       cancelled = true;
       scroller?.removeEventListener('scroll', onScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
     };
   }, [auth.isReady, showLowerZones]);
 
