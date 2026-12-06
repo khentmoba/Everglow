@@ -1,6 +1,6 @@
 // Port of lib/features/starlight_jar/presentation/screens/starlight_jar_widget.dart
 // and widgets/glass_jar.dart.
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -119,6 +119,32 @@ function clipJarInterior(ctx: CanvasRenderingContext2D) {
   ctx.clip();
 }
 
+const SPRITE_SUPER = 2;
+const SPRITE_CACHE_MAX = 256;
+const spriteCache = new Map<string, HTMLCanvasElement>();
+
+function starSprite(color: string, size: number, opacity: number, glowIntensity: number, sparkle: number) {
+  const sizeB = Math.round(size * 2) / 2;
+  const opacityB = Math.round(opacity * 10) / 10;
+  const glowB = Math.round(glowIntensity * 10) / 10;
+  const sparkleB = Math.round(sparkle * 10) / 10;
+  const key = `${color}|${sizeB}|${opacityB}|${glowB}|${sparkleB}`;
+  const hit = spriteCache.get(key);
+  if (hit) return { sprite: hit, half: sizeB * 1.25 };
+  if (spriteCache.size >= SPRITE_CACHE_MAX) spriteCache.clear();
+  const side = Math.max(2, Math.ceil(sizeB * 2.5 * SPRITE_SUPER));
+  const canvas = document.createElement('canvas');
+  canvas.width = side;
+  canvas.height = side;
+  const sctx = canvas.getContext('2d');
+  if (!sctx) return { sprite: canvas, half: sizeB * 1.25 };
+  sctx.translate(side / 2, side / 2);
+  sctx.scale(SPRITE_SUPER, SPRITE_SUPER);
+  drawOrigamiStar(sctx, { color, size: sizeB, opacity: opacityB, glowIntensity: glowB, sparkle: sparkleB });
+  spriteCache.set(key, canvas);
+  return { sprite: canvas, half: sizeB * 1.25 };
+}
+
 /** _JarStarFieldPainter.paint at idle time `t` (0..1 over 14s). */
 function paintField(ctx: CanvasRenderingContext2D, notes: StarNote[], t: number) {
   const top = 84;
@@ -151,13 +177,15 @@ function paintField(ctx: CanvasRenderingContext2D, notes: StarNote[], t: number)
     ctx.save();
     ctx.translate(clamp(rawDx, left, Math.max(left, right)), y);
     ctx.rotate(m.baseRotation + Math.sin(t * tau * m.rotSpeed) * 0.35);
-    drawOrigamiStar(ctx, {
-      color: m.color,
-      size: m.baseSize * (0.94 + Math.sin(t * tau * 1.1 + m.phaseX) * 0.08),
-      opacity: clamp(0.86 + wave * 0.14, 0.7, 1),
-      glowIntensity: clamp(0.68 + wave * 0.32, 0.35, 1),
-      sparkle: clamp(wave - 0.6, 0, 0.4) / 0.4,
-    });
+    const starSize = m.baseSize * (0.94 + Math.sin(t * tau * 1.1 + m.phaseX) * 0.08);
+    const { sprite, half } = starSprite(
+      m.color,
+      starSize,
+      clamp(0.86 + wave * 0.14, 0.7, 1),
+      clamp(0.68 + wave * 0.32, 0.35, 1),
+      clamp(wave - 0.6, 0, 0.4) / 0.4,
+    );
+    ctx.drawImage(sprite, -half, -half, half * 2, half * 2);
     ctx.restore();
   }
   ctx.restore();
@@ -221,12 +249,16 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const pending = optimistic.filter(
     (o) => !serverNotes.some((s) => s.content === o.content && s.author.toLowerCase() === o.author.toLowerCase()),
   );
-  const notes = [...pending, ...serverNotes];
+  const notes = useMemo(() => [...pending, ...serverNotes], [optimistic, serverNotes]); // eslint-disable-line react-hooks/exhaustive-deps
   const query = search.trim().toLowerCase();
-  const filtered = notes.filter(
-    (n) =>
-      (query === '' || n.content.toLowerCase().includes(query) || n.tags.some((t) => t.toLowerCase().includes(query))) &&
-      (selectedCategory == null || n.category === selectedCategory),
+  const filtered = useMemo(
+    () =>
+      notes.filter(
+        (n) =>
+          (query === '' || n.content.toLowerCase().includes(query) || n.tags.some((t) => t.toLowerCase().includes(query))) &&
+          (selectedCategory == null || n.category === selectedCategory),
+      ),
+    [notes, query, selectedCategory],
   );
 
   useEffect(() => {
@@ -281,7 +313,9 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   }, []);
 
   fieldNotes.current = filtered;
-  useEffect(draw);
+  useEffect(() => {
+    draw();
+  }, [draw, filtered]);
 
   useEffect(() => {
     const el = jarContainerRef.current;
@@ -298,7 +332,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const idle = !motionReduced() && jarInView;
   useEffect(() => {
     if (!idle) return;
-    const minFrameMs = compact ? 33 : 0;
+    const minFrameMs = compact ? 67 : 50;
     const start = performance.now() - idleT.current * 14000;
     let lastPaint = 0;
     let raf = 0;
@@ -307,7 +341,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
         raf = 0;
         return;
       }
-      if (minFrameMs === 0 || now - lastPaint >= minFrameMs) {
+      if (now - lastPaint >= minFrameMs) {
         lastPaint = now;
         idleT.current = ((now - start) / 14000) % 1;
         draw();
