@@ -54,14 +54,18 @@
     'https://everglow-1c6db.firebaseapp.com'
   ];
 
+  function isAllowedParentOrigin(origin) {
+    return (
+      ALLOWED_PARENT_ORIGINS.indexOf(origin) !== -1 ||
+      /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
+    );
+  }
+
   function resolveParentOrigin() {
     if (document.referrer) {
       try {
         var refOrigin = new URL(document.referrer).origin;
-        if (
-          ALLOWED_PARENT_ORIGINS.indexOf(refOrigin) !== -1 ||
-          /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(refOrigin)
-        ) {
+        if (isAllowedParentOrigin(refOrigin)) {
           return refOrigin;
         }
       } catch (e) {}
@@ -70,6 +74,11 @@
   }
 
   var PARENT_ORIGIN = resolveParentOrigin();
+  var learnedParentOrigin = null;
+
+  function currentParentOrigin() {
+    return learnedParentOrigin || PARENT_ORIGIN;
+  }
 
   document.addEventListener('wheel', function (e) {
     try {
@@ -78,7 +87,7 @@
         deltaX: Number(e.deltaX) || 0,
         deltaY: Number(e.deltaY) || 0,
         deltaMode: Number(e.deltaMode) || 0
-      }, PARENT_ORIGIN);
+      }, currentParentOrigin());
     } catch (err) {}
   }, { passive: true });
 
@@ -88,6 +97,8 @@
 
     if (d.type === 'cinesrc:command') {
       if (e.source !== window.parent || !frame.contentWindow) return;
+      if (!isAllowedParentOrigin(e.origin)) return;
+      learnedParentOrigin = e.origin;
       if (COMMANDS.indexOf(d.command) === -1) return;
       try {
         frame.contentWindow.postMessage(
@@ -119,7 +130,7 @@
         out.result = d.result;
       }
       try {
-        window.parent.postMessage(out, PARENT_ORIGIN);
+        window.parent.postMessage(out, currentParentOrigin());
       } catch (err) {}
       if (d.type === 'cinesrc:timeupdate') {
         try {
@@ -138,7 +149,7 @@
     try {
       window.parent.postMessage(
         { type: 'cinesrc:nextepisode', season: season, episode: episode },
-        PARENT_ORIGIN
+        currentParentOrigin()
       );
     } catch (err) {}
     try {
@@ -212,7 +223,7 @@
     loader.classList.add('hidden');
     errorBox.classList.add('visible');
     try {
-      window.parent.postMessage({ type: 'everglow-embed-failed' }, PARENT_ORIGIN);
+      window.parent.postMessage({ type: 'everglow-embed-failed' }, currentParentOrigin());
     } catch (e) {}
     try {
       if (window.EverglowPlayer && window.EverglowPlayer.postMessage) {
