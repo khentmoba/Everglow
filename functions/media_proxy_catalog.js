@@ -2,7 +2,7 @@
 
 const common = require('./common.js');
 const {
-  applyCors, authorizeMediaRequest, cappedHttps, enforceRateLimit, _getExternalCache, _setExternalCache,
+  httpRoute, _getExternalCache, _setExternalCache,
 } = common;
 
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -68,21 +68,14 @@ function resolveCatalogUpstream(baseKey, pathParam) {
   return targetUrl;
 }
 
-const proxyCatalog = cappedHttps(20, async (req, res) => {
-  applyCors(req, res, 'GET, OPTIONS');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Only GET is accepted' });
-    return;
-  }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyCatalog', limit: 120, windowMs: 60000 })) return;
-  const mediaAuth = await authorizeMediaRequest(req, res);
-  if (!mediaAuth) return;
+const proxyCatalog = httpRoute(
+  {
+    maxInstances: 20,
+    methods: ['GET'],
+    rateLimit: { endpoint: 'proxyCatalog', limit: 120, windowMs: 60000 },
+    auth: 'media',
+  },
+  async (req, res) => {
 
   let targetUrl;
   try {

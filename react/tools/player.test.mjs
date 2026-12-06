@@ -113,7 +113,7 @@ test('Cinema player page renders accessible EpisodeNavigator, Provider sheet, an
         body: `<!doctype html><html><body><script>
           window.__rx = [];
           window.addEventListener('message', (e) => window.__rx.push(e.data));
-          window.parent.postMessage({ type: 'animex-progress', positionSeconds: 12, durationSeconds: 1200 }, '*');
+          window.parent.postMessage({ type: 'animex-progress', position: 12, duration: 1200, episode: 1 }, '*');
         </script></body></html>`,
       });
     });

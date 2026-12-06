@@ -1,26 +1,19 @@
 'use strict';
 
 const common = require('./common.js');
-const { applyCors, authorizeMediaRequest, cappedHttps, enforceRateLimit } = common;
+const { httpRoute } = common;
 const { streamMediaBody } = require('./stream_media_body');
 
 const RASTER_IMAGE_RE = /^image\/(jpeg|jpg|png|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;|$)/i;
 
-const proxyAnimeImage = cappedHttps(30, async (req, res) => {
-  applyCors(req, res, 'GET, OPTIONS');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Only GET is accepted' });
-    return;
-  }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyAnimeImage', limit: 240, windowMs: 60000 })) return;
-  const mediaAuth = await authorizeMediaRequest(req, res);
-  if (!mediaAuth) return;
+const proxyAnimeImage = httpRoute(
+  {
+    maxInstances: 30,
+    methods: ['GET'],
+    rateLimit: { endpoint: 'proxyAnimeImage', limit: 240, windowMs: 60000 },
+    auth: 'media',
+  },
+  async (req, res) => {
 
 
 

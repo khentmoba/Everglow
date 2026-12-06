@@ -5,20 +5,14 @@ import { CssCurves, orZero } from '../../core/theme/motion';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
-
-const ITEMS = [
-  { label: 'Today', ariaLabel: 'Jump to Today', icon: 'wb_twilight', hue: AppColors.auroraGold, targetId: 'zone-today' },
-  { label: 'Together', ariaLabel: 'Jump to Together', icon: 'favorite', hue: AppColors.auroraRose, targetId: 'zone-together' },
-  { label: 'Places', ariaLabel: 'Jump to Our World', icon: 'public', hue: AppColors.auroraTeal, targetId: 'zone-world' },
-  { label: 'Play', ariaLabel: 'Jump to Play', icon: 'music_note', hue: AppColors.softLavender, targetId: 'zone-play' },
-] as const;
+import { DASHBOARD_ZONES, type DashboardZoneDef, type DashboardZoneId } from './dashboardZones';
 
 export function DashboardJumpBar({
   onJump,
   activeZone,
 }: {
-  onJump: (id: string) => void;
-  activeZone?: string | null;
+  onJump: (id: DashboardZoneId) => void;
+  activeZone?: DashboardZoneId | null;
 }) {
   return (
     <nav
@@ -33,8 +27,8 @@ export function DashboardJumpBar({
         border: `1px solid ${withAlpha(AppColors.moonlight, 0.1)}`,
       }}
     >
-      {ITEMS.map((it) => (
-        <JumpChip key={it.targetId} item={it} active={activeZone === it.targetId} onJump={onJump} />
+      {DASHBOARD_ZONES.map((it) => (
+        <JumpChip key={it.id} item={it} active={activeZone === it.id} onJump={onJump} />
       ))}
     </nav>
   );
@@ -45,9 +39,9 @@ function JumpChip({
   active,
   onJump,
 }: {
-  item: (typeof ITEMS)[number];
+  item: DashboardZoneDef;
   active: boolean;
-  onJump: (id: string) => void;
+  onJump: (id: DashboardZoneId) => void;
 }) {
   const [hovered, setHovered] = useState(false);
   const lit = active || hovered;
@@ -55,11 +49,11 @@ function JumpChip({
     <button
       type="button"
       className="bare-button"
-      aria-label={item.ariaLabel}
+      aria-label={item.jumpAriaLabel}
       aria-current={active ? 'location' : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      onClick={() => onJump(item.targetId)}
+      onClick={() => onJump(item.id)}
       style={{
         minHeight: 40,
         padding: '8px 6px',
@@ -78,7 +72,7 @@ function JumpChip({
         minWidth: 0,
       }}
     >
-      <Icon name={item.icon} size={15} color={lit ? item.hue : withAlpha(item.hue, 0.72)} />
+      <Icon name={item.jumpIcon} size={15} color={lit ? item.hue : withAlpha(item.hue, 0.72)} />
       <span
         style={{
           ...AppTypography.outfitBold,
@@ -90,7 +84,7 @@ function JumpChip({
           textOverflow: 'ellipsis',
         }}
       >
-        {item.label}
+        {item.jumpLabel}
       </span>
     </button>
   );

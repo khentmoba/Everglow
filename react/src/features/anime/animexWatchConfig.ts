@@ -331,23 +331,6 @@ export interface VideasyProgress {
   episode?: number;
 }
 
-const VIDEASY_ORIGINS = new Set(['https://player.videasy.to', 'https://player.videasy.net']);
-const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-
-export function parseVideasyProgress(origin: string, data: string): VideasyProgress | null {
-  if (!VIDEASY_ORIGINS.has(origin)) return null;
-  try {
-    const json = JSON.parse(data) as Record<string, unknown>;
-    if (!json || typeof json !== 'object') return null;
-    const position = json.timestamp;
-    const duration = json.duration;
-    if (!isNum(position) || position < 0 || !isNum(duration) || duration <= 0 || position > duration) return null;
-    return { positionSeconds: position, durationSeconds: duration, episode: isNum(json.episode) ? Math.trunc(json.episode) : undefined };
-  } catch {
-    return null;
-  }
-}
-
 export const ANIMEX_PROXY_ORIGIN = 'https://everglow-stream.khentplaysmoba.workers.dev';
 
 export function isAnimeXProxyPlayerUrl(url: string): boolean {
@@ -366,55 +349,4 @@ export function isAnimeXProxyPlayerUrl(url: string): boolean {
   } catch {
     return false;
   }
-}
-
-export function animeXPlayerMessageOriginAllowed(frameUrl: string, origin: string): boolean {
-  let u: URL;
-  try {
-    u = new URL(frameUrl);
-  } catch {
-    return false;
-  }
-  if (!['http:', 'https:'].includes(u.protocol) || !u.host || u.username || u.password) return false;
-  if (VIDEASY_ORIGINS.has(u.origin)) return VIDEASY_ORIGINS.has(origin);
-  return origin === u.origin;
-}
-
-const decode = (data: unknown): unknown => {
-  if (typeof data !== 'string') return data;
-  try {
-    return JSON.parse(data);
-  } catch {
-    return data;
-  }
-};
-
-export function parseAnimeXProgress(origin: string, frameUrl: string, data: unknown): VideasyProgress | null {
-  if (origin !== ANIMEX_PROXY_ORIGIN || !isAnimeXProxyPlayerUrl(frameUrl)) return null;
-  const d = decode(data) as Record<string, unknown> | null;
-  if (!d || typeof d !== 'object' || d.type !== 'animex-progress') return null;
-  const { position, duration, episode } = d;
-  const expected = Number.parseInt(new URL(frameUrl).searchParams.get('ep') ?? '', 10);
-  if (
-    !isNum(position) ||
-    position < 0 ||
-    !isNum(duration) ||
-    duration <= 0 ||
-    position > duration ||
-    !isNum(episode) ||
-    episode <= 0 ||
-    episode !== expected
-  ) {
-    return null;
-  }
-  return { positionSeconds: position, durationSeconds: duration, episode: Math.trunc(episode) };
-}
-
-export function parseEverglowEmbedScrollDelta(data: unknown): number | null {
-  const d = decode(data) as Record<string, unknown> | null;
-  if (!d || typeof d !== 'object' || d.type !== 'everglow-embed-scroll') return null;
-  if (!isNum(d.deltaY)) return null;
-  const mode = isNum(d.deltaMode) ? Math.trunc(d.deltaMode) : 0;
-  const dy = d.deltaY * (mode === 1 ? 40 : mode === 2 ? 600 : 1);
-  return dy === 0 || !Number.isFinite(dy) ? null : dy;
 }

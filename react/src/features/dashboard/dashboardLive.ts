@@ -1,0 +1,187 @@
+// Unified live-section subscription, deduplication, and snapshot-key owner for Dashboard previews.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AgentMode } from '../../core/agent/agentMode';
+import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+import {
+  readInstantSnapshot,
+  writeInstantSnapshot,
+  type Listener,
+  type Source,
+} from '../../core/utils/liveSource';
+
+export const DASHBOARD_SNAPSHOT_KEYS = {
+  calendar: 'dash:calendar:60',
+  letterbox: 'dash:letterbox:10',
+  gallery: 'dash:gallery:6',
+  milestones: 'dash:milestones:12',
+  journal: 'dash:journal:12',
+  ourBooks: 'dash:our-books:24',
+} as const;
+
+export type DashboardSectionPhase = 'loading' | 'ready' | 'error';
+
+export interface DashboardSectionSnapshot<T> {
+  data: T;
+  phase: DashboardSectionPhase;
+}
+
+type SharedEntry<T> = {
+  listeners: Set<Listener<T>>;
+  hasValue: boolean;
+  lastValue: T | undefined;
+  unsub: (() => void) | null;
+};
+
+const sharedStreamCache = new Map<string, SharedEntry<unknown>>();
+
+function teardownAllSharedStreams(): void {
+  for (const entry of sharedStreamCache.values()) {
+    entry.unsub?.();
+    entry.unsub = null;
+    entry.listeners.clear();
+  }
+  sharedStreamCache.clear();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', teardownAllSharedStreams);
+}
+clearOnLogout(sharedStreamCache);
+
+/**
+ * Shares one live Source across multiple dashboard widgets reading the same query
+ * (e.g. Letterbox preview + Quick Spaces unread badge, or Coming Up + Calendar preview).
+ */
+export function sharedDashboardSource<T>(key: string, make: () => Source<T>): Source<T> {
+  if (!key || AgentMode.demo) return make();
+  return (listener) => {
+    let entry = sharedStreamCache.get(key) as SharedEntry<T> | undefined;
+    if (!entry) {
+      entry = { listeners: new Set(), hasValue: false, lastValue: undefined, unsub: null };
+      setBoundedCache(sharedStreamCache, key, entry as SharedEntry<unknown>, 24);
+    }
+    entry.listeners.add(listener);
+    if (entry.hasValue) {
+      const value = entry.lastValue as T;
+      queueMicrotask(() => {
+        if (entry?.listeners.has(listener)) listener.data(value);
+      });
+    }
+    if (!entry.unsub) {
+      const currentEntry = entry;
+      const detachUnderlying = () => {
+        const u = currentEntry.unsub;
+        currentEntry.unsub = null;
+        u?.();
+      };
+      currentEntry.unsub = make()({
+        data: (v) => {
+          currentEntry.hasValue = true;
+          currentEntry.lastValue = v;
+          for (const l of [...currentEntry.listeners]) l.data(v);
+        },
+        error: (e) => {
+          if (!currentEntry.hasValue) detachUnderlying();
+          for (const l of [...currentEntry.listeners]) l.error?.(e);
+        },
+        done: () => {
+          detachUnderlying();
+          for (const l of [...currentEntry.listeners]) l.done?.();
+        },
+      });
+    }
+    return () => {
+      const current = sharedStreamCache.get(key) as SharedEntry<T> | undefined;
+      if (current !== entry) {
+        entry?.listeners.delete(listener);
+        return;
+      }
+      current.listeners.delete(listener);
+      if (current.listeners.size === 0) {
+        current.unsub?.();
+        current.unsub = null;
+        sharedStreamCache.delete(key);
+      }
+    };
+  };
+}
+
+/**
+ * Headless subscription controller over a Source<T>.
+ * Deduplicates by key, hydrates from instant snapshot, persists fresh emissions,
+ * and surfaces explicit loading / ready / error phases without stacking extra retries.
+ */
+export function subscribeDashboardSection<T>(opts: {
+  key: string;
+  source: Source<T>;
+  hasInitialData: boolean;
+  onData: (value: T) => void;
+  onError: () => void;
+  writeSnapshot?: (key: string, value: T) => void;
+}): () => void {
+  let active = true;
+  let gotData = opts.hasInitialData;
+  const write = opts.writeSnapshot ?? writeInstantSnapshot;
+  const unsub = opts.source({
+    data: (value) => {
+      if (!active) return;
+      gotData = true;
+      write(opts.key, value);
+      opts.onData(value);
+    },
+    error: () => {
+      if (!active) return;
+      if (!gotData) opts.onError();
+    },
+    done: () => {
+      if (!active) return;
+      if (!gotData) opts.onError();
+    },
+  });
+  return () => {
+    active = false;
+    unsub();
+  };
+}
+
+function hasUsableInitial<T>(value: T): boolean {
+  if (value == null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
+export function useDashboardSection<T>(
+  key: string,
+  make: () => Source<T>,
+  fallback: T,
+): DashboardSectionSnapshot<T> & { retry: () => void } {
+  const [state, setState] = useState<DashboardSectionSnapshot<T>>(() => {
+    const initial = readInstantSnapshot<T>(key, fallback);
+    return {
+      data: initial,
+      phase: hasUsableInitial(initial) ? 'ready' : 'loading',
+    };
+  });
+  const [retrySeq, setRetrySeq] = useState(0);
+  const makeRef = useRef(make);
+  makeRef.current = make;
+
+  useEffect(() => {
+    const hasInitial = hasUsableInitial(state.data);
+    return subscribeDashboardSection<T>({
+      key,
+      source: sharedDashboardSource(key, () => makeRef.current()),
+      hasInitialData: hasInitial,
+      onData: (value) => setState({ data: value, phase: 'ready' }),
+      onError: () => setState((prev) => ({ ...prev, phase: 'error' })),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, retrySeq]);
+
+  const retry = useCallback(() => {
+    setState((prev) => ({ ...prev, phase: 'loading' }));
+    setRetrySeq((n) => n + 1);
+  }, []);
+
+  return { ...state, retry };
+}

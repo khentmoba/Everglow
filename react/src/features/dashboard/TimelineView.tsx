@@ -7,11 +7,11 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useInstantSource } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
 import { Icon } from '../../shared/widgets/Icon';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
+import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import {
   MILESTONE_META,
   getCachedMilestoneImageUrl,
@@ -108,7 +108,11 @@ function MilestonePhoto({
 }
 
 export function TimelineView() {
-  const milestones = useInstantSource<Milestone[] | null>('dash:milestones:12', () => milestoneService.milestonesPreview(12), [], null);
+  const { data: milestones } = useDashboardSection<Milestone[] | null>(
+    DASHBOARD_SNAPSHOT_KEYS.milestones,
+    () => milestoneService.milestonesPreview(12),
+    null,
+  );
   const [selected, setSelected] = useState<Milestone | null>(null);
   const [modalPhotoIdx, setModalPhotoIdx] = useState(0);
   const dialogRef = useRef<HTMLDivElement>(null);

@@ -28,8 +28,8 @@ import {
   resolveMegavid,
   resolvePlaylistUrl,
   resolveYumeZone,
-  rewriteCinemaPlaylist,
-  rewritePlaylistWithHosts,
+  resolveProviderProfile,
+  rewriteScopedPlaylist,
   scopedTarget,
   srtToVtt,
   stripAdCues,
@@ -169,7 +169,7 @@ test('Cinema seals bind provider + relay endpoint + inner folder', async () => {
 
 test('rewriteCinemaPlaylist seals a whole relayed film with ONE token', async () => {
   const segs = Array.from({ length: 400 }, (_, i) => `/api/proxy?url=${encodeURIComponent(`${CDN}seg-${i}.ts`)}`).join('\n');
-  const out = await rewriteCinemaPlaylist(`#EXTM3U\n${segs}\n`, relayOf(`${CDN}index.m3u8`), `${HOST}/proxyMegavidHls`, 'fmov', KEY);
+  const out = await rewriteScopedPlaylist(`#EXTM3U\n${segs}\n`, relayOf(`${CDN}index.m3u8`), `${HOST}/proxyMegavidHls`, 'fmov', KEY);
   const urls = [...out.matchAll(/https:\/\/[^?"\s]+\/proxyMegavidHls\?[^"\s]+/g)].map((m) => new URL(m[0]));
   assert.equal(urls.length, 400);
   assert.equal(new Set(urls.map((u) => u.searchParams.get('t'))).size, 1, 'one seal for the folder');
@@ -183,7 +183,7 @@ test('rewriteCinemaPlaylist seals a whole relayed film with ONE token', async ()
 test('vector-shaped relay segments (other folder, extra params) still use one token and the compact form', async () => {
   const seg = (i) => `/api/proxy?url=${encodeURIComponent(`https://cdn2.example/content/ab/cd/page-${i}.html`)}&referer=${encodeURIComponent('https://ref.example/')}&va=1`;
   const text = `#EXTM3U\n${Array.from({ length: 50 }, (_, i) => seg(i)).join('\n')}\n`;
-  const out = await rewriteCinemaPlaylist(text, relayOf('https://cdn2.example/pl/list.m3u8'), `${HOST}/proxyMegavidHls`, 'fmov', KEY);
+  const out = await rewriteScopedPlaylist(text, relayOf('https://cdn2.example/pl/list.m3u8'), `${HOST}/proxyMegavidHls`, 'fmov', KEY);
   const urls = out.split('\n').filter((l) => l.startsWith(HOST)).map((l) => new URL(l));
   assert.equal(urls.length, 50);
   assert.equal(new Set(urls.map((u) => u.searchParams.get('t'))).size, 1);
@@ -196,7 +196,7 @@ test('vector-shaped relay segments (other folder, extra params) still use one to
 
 test('a direct playlist keeps api_key and seals its own folder', async () => {
   const base = 'https://img.rousav.tech/media/a/index.m3u8?api_key=k1';
-  const out = await rewriteCinemaPlaylist('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="track_en.m3u8"\nseg0.ts\n', base, `${HOST}/proxyMegavidHls`, 'fmov', KEY);
+  const out = await rewriteScopedPlaylist('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="track_en.m3u8"\nseg0.ts\n', base, `${HOST}/proxyMegavidHls`, 'fmov', KEY);
   const urls = [...out.matchAll(/https:\/\/[^?"\s]+\/proxyMegavidHls\?[^"\s]+/g)].map((m) => new URL(m[0]));
   assert.equal(urls.length, 2);
   for (const u of urls) {
@@ -208,7 +208,7 @@ test('a direct playlist keeps api_key and seals its own folder', async () => {
 });
 
 test('a URI outside the playlist directory gets its own scope; a relay URI is never folder-sealed', async () => {
-  const out = await rewriteCinemaPlaylist(
+  const out = await rewriteScopedPlaylist(
     '#EXTM3U\nhttps://other.example/deep/x.ts\nhttps://fmov.my/api/proxy?url=y.ts\n',
     'https://img.rousav.tech/media/a/index.m3u8',
     `${HOST}/proxyMegavidHls`,
@@ -222,7 +222,7 @@ test('a URI outside the playlist directory gets its own scope; a relay URI is ne
 });
 
 test('a URI we cannot seal is never echoed, so no upstream host reaches the browser', async () => {
-  const out = await rewriteCinemaPlaylist(
+  const out = await rewriteScopedPlaylist(
     '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI="http://fmov.my/api/proxy?url=x"\nhttp://fmov.my/api/proxy?url=y.ts\nseg0.ts\n',
     'https://img.rousav.tech/media/a/index.m3u8',
     `${HOST}/proxyMegavidHls`,
@@ -237,7 +237,7 @@ test('a URI we cannot seal is never echoed, so no upstream host reaches the brow
 });
 
 test('one unsealable URI does not poison its sealable neighbours', async () => {
-  const out = await rewriteCinemaPlaylist(
+  const out = await rewriteScopedPlaylist(
     '#EXTM3U\nhttps://cdn.example/a/seg0.ts#t=1\nseg1.ts\n',
     'https://cdn.example/a/index.m3u8',
     `${HOST}/proxyMegavidHls`,
@@ -255,7 +255,7 @@ test('one unsealable URI does not poison its sealable neighbours', async () => {
 });
 
 test('a relay URI with a param before url= still gets a real token', async () => {
-  const out = await rewriteCinemaPlaylist(
+  const out = await rewriteScopedPlaylist(
     '#EXTM3U\n/api/proxy?tok=x&url=' +
       encodeURIComponent('https://cdn.example/a/seg0.ts') +
       '\n',
@@ -276,7 +276,7 @@ test('a relay URI with a param before url= still gets a real token', async () =>
 
 test('a folder holding a space or a non-ASCII character still plays', async () => {
   const base = 'https://cdn.example/a b/ëpisode/index.m3u8';
-  const out = await rewriteCinemaPlaylist('#EXTM3U\nseg0.ts\n', base, `${HOST}/proxyMegavidHls`, 'fmov', KEY);
+  const out = await rewriteScopedPlaylist('#EXTM3U\nseg0.ts\n', base, `${HOST}/proxyMegavidHls`, 'fmov', KEY);
   const link = out.split('\n').find((l) => l.startsWith(HOST));
   const sealed = await scopedTarget(new URL(link).searchParams, KEY);
   assert.ok(sealed, 'the sealed link opens');
@@ -284,7 +284,7 @@ test('a folder holding a space or a non-ASCII character still plays', async () =
 });
 
 test('rewritePlaylistWithHosts seals every host, allowlisted or not', async () => {
-  const out = await rewritePlaylistWithHosts(
+  const out = await rewriteScopedPlaylist(
     '#EXTM3U\n#EXTINF:8,\nhttps://s-90.megavid.se/a.ts\nhttps://evil.example/b.ts\n',
     'https://megavid.buzz/v.m3u8',
     `${HOST}/proxyMegavidHls`,
@@ -298,7 +298,7 @@ test('rewritePlaylistWithHosts seals every host, allowlisted or not', async () =
   assert.equal(await upstreamOf(urls[0]), 'https://s-90.megavid.se/a.ts');
   assert.equal(await upstreamOf(urls[1]), 'https://evil.example/b.ts');
 
-  const stamped = await rewritePlaylistWithHosts(
+  const stamped = await rewriteScopedPlaylist(
     '#EXTM3U\n#EXTINF:8,\nhttps://wintergrove.space/a.jpg\n',
     'https://fetch.nexabloom.top/v.m3u8',
     `${HOST}/proxyMegavidHls`,
@@ -3648,7 +3648,7 @@ test('rewriteCinemaPlaylist flips HLS master EXT-X-MEDIA audio defaults to the o
     '#EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO="aud"',
     'https://cdn.example/hls/video.m3u8',
   ].join('\n');
-  const rewritten = await rewriteCinemaPlaylist(
+  const rewritten = await rewriteScopedPlaylist(
     master,
     'https://cdn.example/hls/master.m3u8',
     `${HOST}/proxyMegavidHls`,
@@ -3924,7 +3924,7 @@ test('rewriteCinemaPlaylist handles per-group audio defaults, NAME fallback, and
     '#EXT-X-STREAM-INF:BANDWIDTH=2000000,AUDIO="aac"',
     'video.m3u8',
   ].join('\n');
-  const rewritten = await rewriteCinemaPlaylist(
+  const rewritten = await rewriteScopedPlaylist(
     master,
     'https://cdn.example/stream/master.m3u8',
     'https://w.example/proxyMegavidHls',

@@ -1,11 +1,10 @@
 // Upcoming countdowns card for the Alive Today zone.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, letterSpacing, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
 import {
@@ -14,8 +13,8 @@ import {
   calendarService,
   type CalendarEvent,
 } from '../calendar/calendarService';
+import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { FeatureSection, SectionChevron, SectionPillLink } from './FeatureSection';
-import { sharedDashboardSource } from './dashboardWarmup';
 
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -23,54 +22,13 @@ const formatEventDate = (d: Date) => `${DAYS_SHORT[d.getDay()]}, ${MONTHS_SHORT[
 
 export function UpcomingCountdowns() {
   const navigate = useNavigate();
-  const [events, setEvents] = useState<CalendarEvent[] | null>(() =>
-    readInstantSnapshot<CalendarEvent[] | null>('dash:calendar:60', calendarService.cachedUpcoming),
+  const { data: events, phase, retry } = useDashboardSection<CalendarEvent[] | null>(
+    DASHBOARD_SNAPSHOT_KEYS.calendar,
+    () => calendarService.getUpcomingEvents(60),
+    calendarService.cachedUpcoming,
   );
-  const gotDataRef = useRef(events != null);
-  const [loading, setLoading] = useState(() => events == null);
-  const [hasError, setHasError] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    let retries = 0;
-    let timer = 0;
-    let unsub: (() => void) | null = null;
-    const handleFailure = () => {
-      if (cancelled) return;
-      if (retries < 3) {
-        retries++;
-        timer = window.setTimeout(subscribe, (1 + retries) * 1000);
-      } else {
-        setLoading(false);
-        setHasError(true);
-      }
-    };
-    const subscribe = () => {
-      unsub?.();
-      unsub = sharedDashboardSource('dash:calendar:60', () => calendarService.getUpcomingEvents(60))({
-        data: (list) => {
-          if (cancelled) return;
-          gotDataRef.current = true;
-          retries = 0;
-          writeInstantSnapshot('dash:calendar:60', list);
-          setEvents(list);
-          setLoading(false);
-          setHasError(false);
-        },
-        error: handleFailure,
-        done: () => {
-          if (!gotDataRef.current) handleFailure();
-        },
-      });
-    };
-    subscribe();
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      unsub?.();
-    };
-  }, [retryKey]);
+  const loading = phase === 'loading';
+  const hasError = phase === 'error';
 
   const link = <SectionPillLink label="Calendar" hue={AppColors.warmAmber} onTap={() => navigate('/calendar')} />;
 
@@ -89,9 +47,7 @@ export function UpcomingCountdowns() {
           className="bare-button"
           onClick={(e) => {
             e.stopPropagation();
-            setLoading(true);
-            setHasError(false);
-            setRetryKey((k) => k + 1);
+            retry();
           }}
           style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10 }}
         >

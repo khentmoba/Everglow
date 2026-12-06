@@ -9,13 +9,15 @@ import { OfflineVideoHud } from '../../shared/widgets/OfflineVideoHud';
 import type { AniSkipTimes } from './animexData';
 import { fetchDetailsWithFallback } from './animexData';
 import {
+  buildSeekMessage,
+  decodeInboundPlayerMessage,
+  parseEmbedScrollDelta,
+  PLAYER_MESSAGE_TYPES,
+} from '../../shared/utils/playerProtocol';
+import {
   ANIMEX_PROXY_ORIGIN,
   EmbedPolicy,
-  animeXPlayerMessageOriginAllowed,
   isAnimeXProxyPlayerUrl,
-  parseAnimeXProgress,
-  parseEverglowEmbedScrollDelta,
-  parseVideasyProgress,
   type VideasyProgress,
 } from './animexWatchConfig';
 import { AnimeXTokens, dmSansStyle } from './animeTokens';
@@ -58,9 +60,6 @@ export interface AnimeXPlayerFrameProps {
   onAutoNextChanged?: (autoNext: boolean) => void;
 }
 
-const isWholePositive = (v: unknown): v is number =>
-  typeof v === 'number' && Number.isFinite(v) && v > 0 && v === Math.trunc(v);
-
 export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   const { url, referrerPolicy = 'no-referrer', sandbox = true } = props;
   const hostRef = useRef<HTMLDivElement>(null);
@@ -98,7 +97,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   const sendSeek = () => {
     const seconds = latest.current.seekSeconds;
     if (!loadedRef.current || seconds == null || seconds < 0 || !isAnimeXProxyPlayerUrl(latest.current.url)) return;
-    post({ type: 'animex-seek', seconds });
+    post(buildSeekMessage(seconds));
   };
 
   const applyDirectVideoSeek = () => {
@@ -130,7 +129,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
     const ed = skipTimes?.ending;
     const cleanTitle = title?.trim();
     post({
-      type: 'animex-player-state',
+      type: PLAYER_MESSAGE_TYPES.playerState,
       ...(op ? { op: [op.start, op.end] } : {}),
       ...(ed ? { ed: [ed.start, ed.end] } : {}),
       next: nextToken ?? null,
@@ -144,44 +143,58 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
     const onMessage = (event: MessageEvent) => {
       const frame = iframeRef.current;
       const p = latest.current;
-      if (!frame?.contentWindow || event.source !== frame.contentWindow || !animeXPlayerMessageOriginAllowed(p.url, event.origin)) {
-        return;
+      if (!frame?.contentWindow || event.source !== frame.contentWindow) return;
+      const isProxy = isAnimeXProxyPlayerUrl(p.url);
+      let expectedEpisode: number | undefined;
+      if (isProxy) {
+        try {
+          const parsedEp = Number.parseInt(new URL(p.url).searchParams.get('ep') ?? '', 10);
+          if (Number.isFinite(parsedEp)) expectedEpisode = parsedEp;
+        } catch {
+          // Ignore malformed frame URL.
+        }
       }
-      const obj = event.data as unknown;
-      const owned = parseAnimeXProgress(event.origin, p.url, obj);
-      if (owned) {
-        p.onProgress?.(owned);
-        return;
+      const msg = decodeInboundPlayerMessage({
+        origin: event.origin,
+        frameUrl: p.url,
+        data: event.data,
+        allowEverglowProgress: isProxy && event.origin === ANIMEX_PROXY_ORIGIN,
+        requireEpisode: true,
+        expectedEpisode,
+        allowEverglowControls: true,
+        allowContentError: true,
+        allowCinesrcEpisode: true,
+      });
+      if (!msg) return;
+      switch (msg.kind) {
+        case 'scroll':
+          applyEmbedScroll(msg.deltaY);
+          break;
+        case 'progress':
+          p.onProgress?.({
+            positionSeconds: msg.positionSeconds,
+            durationSeconds: msg.durationSeconds,
+            episode: msg.episode,
+          });
+          break;
+        case 'action':
+          if (msg.action === 'next-episode') p.onNextEpisode?.();
+          else if (msg.action === 'episodes') p.onShowEpisodes?.();
+          else if (msg.action === 'audio' && msg.audio) p.onAudioChanged?.(msg.audio);
+          break;
+        case 'pref':
+          p.onAutoNextChanged?.(msg.value);
+          break;
+        case 'episode-changed':
+          p.onPlayerEpisodeChanged?.(msg.season, msg.episode);
+          break;
+        case 'content-error':
+          if (!contentError.current) {
+            contentError.current = true;
+            p.onContentError?.();
+          }
+          break;
       }
-      const dy = parseEverglowEmbedScrollDelta(obj);
-      if (dy != null) {
-        applyEmbedScroll(dy);
-        return;
-      }
-      const map = obj && typeof obj === 'object' ? (obj as Record<string, unknown>) : null;
-      if (map?.type === 'animex-action') {
-        const act = map.action;
-        if (act === 'next-episode') p.onNextEpisode?.();
-        else if (act === 'episodes') p.onShowEpisodes?.();
-        else if (act === 'audio' && (map.audio === 'sub' || map.audio === 'dub')) p.onAudioChanged?.(map.audio);
-        return;
-      }
-      if (map?.type === 'animex-pref' && map.key === 'autoNext' && typeof map.value === 'boolean') {
-        p.onAutoNextChanged?.(map.value);
-        return;
-      }
-      if (map?.type === 'cinesrc:nextepisode') {
-        if (isWholePositive(map.season) && isWholePositive(map.episode)) p.onPlayerEpisodeChanged?.(map.season, map.episode);
-        return;
-      }
-      const data = typeof obj === 'string' ? obj : '';
-      if ((data === 'animex-content-error' || map?.type === 'everglow-embed-failed') && !contentError.current) {
-        contentError.current = true;
-        p.onContentError?.();
-        return;
-      }
-      const progress = parseVideasyProgress(event.origin, data);
-      if (progress) p.onProgress?.(progress);
     };
     let settle: number | undefined;
     const onFullscreen = () => {
@@ -235,7 +248,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
     const v = videoRef.current;
     if (!v) return;
     const onWheel = (ev: WheelEvent) => {
-      const dy = parseEverglowEmbedScrollDelta({ type: 'everglow-embed-scroll', deltaY: ev.deltaY, deltaMode: ev.deltaMode });
+      const dy = parseEmbedScrollDelta({ type: 'everglow-embed-scroll', deltaY: ev.deltaY, deltaMode: ev.deltaMode });
       if (dy != null) applyEmbedScroll(dy);
     };
     v.addEventListener('wheel', onWheel);

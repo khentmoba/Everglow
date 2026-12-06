@@ -76,9 +76,8 @@ test('timed backend body reads wire the abort-safe helpers', () => {
     assert.match(src, /readJsonOrAbort:\s*readModelJson/, `${file} must import readJsonOrAbort`);
   }
   const chat = fs.readFileSync(path.join(__dirname, 'motchi_chat.js'), 'utf8');
-  for (const name of ['response', 'finalResp', 'repairResp', 'danglingResp']) {
-    assert.match(chat, new RegExp(`await readModelJson\\(${name}\\)`));
-  }
+  assert.match(chat, /await readModelJson\(response\)/);
+  assert.match(chat, /runNonStreamingTurn\(/);
   const planning = fs.readFileSync(path.join(__dirname, 'motchi_exec_planning.js'), 'utf8');
   assert.match(planning, /readTextOrAbort:\s*readWeatherText/);
   assert.match(planning, /await readWeatherText\(weatherRes\)/);

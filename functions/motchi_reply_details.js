@@ -1,7 +1,6 @@
 'use strict';
 
-const WRITE_TOOL_RE = /^(add_|save_|set_|create_|edit_|update_|delete_|remove_|cancel_|complete_|mark_|log_|pin_|send_|remember_)/;
-const isWriteTool = (name) => WRITE_TOOL_RE.test(String(name));
+const { isWriteTool } = require('./motchi_tool_registry.js');
 
 const REPLY_DETAILS_PROMPT = `
 ## Trust and follow-through

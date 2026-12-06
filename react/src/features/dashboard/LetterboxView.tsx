@@ -1,48 +1,27 @@
 // Letterbox preview card for the Alive Today zone.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, letterSpacing, lineHeight, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { AlertDialog, showDialog, TextButton } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { gardenStore } from '../daily_bloom/gardenService';
+import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { FeatureSection, SectionPillLink } from './FeatureSection';
-import { sharedDashboardSource } from './dashboardWarmup';
 import { isNoteUnlocked, letterboxService, type HiddenNote } from './letterboxService';
 import { showNoteDialog } from './NoteDialog';
 
 export function LetterboxView() {
   const navigate = useNavigate();
-  const [notes, setNotes] = useState<HiddenNote[]>(() =>
-    readInstantSnapshot<HiddenNote[]>('dash:letterbox:10', letterboxService.cachedNotes.slice(0, 10)),
+  const { data: notes, phase } = useDashboardSection<HiddenNote[]>(
+    DASHBOARD_SNAPSHOT_KEYS.letterbox,
+    () => letterboxService.notesPreview(10),
+    letterboxService.cachedNotes.slice(0, 10),
   );
-  const [loading, setLoading] = useState(() => notes.length === 0);
-  const [hasError, setHasError] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    const unsub = sharedDashboardSource('dash:letterbox:10', () => letterboxService.notesPreview(10))({
-      data: (list) => {
-        if (cancelled) return;
-        writeInstantSnapshot('dash:letterbox:10', list);
-        setNotes(list);
-        setLoading(false);
-        setHasError(false);
-      },
-      error: () => {
-        if (cancelled) return;
-        setLoading(false);
-        setHasError(true);
-      },
-    });
-    return () => {
-      cancelled = true;
-      unsub();
-    };
-  }, []);
+  const loading = phase === 'loading';
+  const hasError = phase === 'error';
 
   const sealed = notes.filter((n) => !isNoteUnlocked(n)).length;
   const unread = notes.filter((n) => isNoteUnlocked(n) && !n.isRead).length;

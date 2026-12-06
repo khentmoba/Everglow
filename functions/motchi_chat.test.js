@@ -32,10 +32,11 @@ test('fallback persona forbids dangling preambles after tool calls', () => {
 
 test('non-streaming answers run the agent loop (Undo restores)', () => {
   const src = fs.readFileSync(path.join(__dirname, 'motchi_chat.js'), 'utf8');
-  const executions = src.split('await executeToolCall(').length - 1;
-  assert.ok(executions >= 2, `expected streaming + non-streaming executors, saw ${executions}`);
-  assert.match(src, /for \(let round = 0; round < MAX_TOOL_ROUNDS; round\+\+\)/);
-  assert.match(src, /Non-streaming mode: bounded agent loop/);
+  const batches = src.split('executeToolBatch({').length - 1;
+  assert.ok(batches >= 2, `expected streaming + non-streaming tool batches, saw ${batches}`);
+  assert.match(src, /runNonStreamingTurn\(/);
+  const turnSrc = fs.readFileSync(path.join(__dirname, 'motchi_turn.js'), 'utf8');
+  assert.match(turnSrc, /for \(let round = 0; round < maxToolRounds; round\+\+\)/);
 });
 
 test('chess asks route to the Play Zone instead of an HTML copy', () => {
@@ -90,7 +91,8 @@ test('exhausted tool rounds trigger final text synthesis so web searches finish'
   assert.match(src, /if \(toolRound >= MAX_TOOL_ROUNDS\) \{\s*forceTextNextRound = true;\s*\}/);
   assert.match(src, /while \(toolRound < MAX_TOOL_ROUNDS \|\| forceTextNextRound \|\| repairNextRound\)/);
   assert.match(src, /_streamedFinalReply \+= repairText;\s*sendEvent\(\{ content: repairText \}\);\s*streamInterrupted = false;/);
-  assert.match(src, /if \(nsInterrupted && nsMessages\[nsMessages\.length - 1\]\?\.role === 'tool'\)/);
+  const turnSrc = fs.readFileSync(path.join(__dirname, 'motchi_turn.js'), 'utf8');
+  assert.match(turnSrc, /if \(interrupted && currentMessages\[currentMessages\.length - 1\]\?\.role === 'tool'/);
 });
 
 test('circling on repeat tool calls forces text synthesis instead of dropping the turn', () => {
@@ -103,16 +105,16 @@ test('repair rounds detach tools so the model must answer in text', () => {
   assert.match(src, /forceTextNextRound/);
   assert.ok(src.includes('!noToolsThisRound ? { tools, tool_choice: \'auto\' } : {}'));
   assert.match(src, /callLlmOnce\(msgs, withoutTools = false\)/);
-  const textOnlyRepairs = src.split('callLlmOnce(nsMessages, true)').length - 1;
-  assert.equal(textOnlyRepairs, 2);
+  const turnSrc = fs.readFileSync(path.join(__dirname, 'motchi_turn.js'), 'utf8');
+  const textOnlyCalls = turnSrc.split('invokeModel(currentMessages, true)').length - 1;
+  assert.equal(textOnlyCalls, 3, `expected synthesis + artifact + dangling text-only calls, saw ${textOnlyCalls}`);
 });
 
 test('non-streaming model body reads tolerate an aborted response', async () => {
   const src = fs.readFileSync(path.join(__dirname, 'motchi_chat.js'), 'utf8');
   assert.match(src, /readJsonOrAbort:\s*readModelJson/);
-  for (const name of ['response', 'finalResp', 'repairResp', 'danglingResp']) {
-    assert.match(src, new RegExp(`await readModelJson\\(${name}\\)`));
-  }
+  assert.match(src, /await readModelJson\(response\)/);
+  assert.match(src, /runNonStreamingTurn\(/);
 });
 
 test('missing-block repair is wired on both answer paths', () => {

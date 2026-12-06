@@ -9,6 +9,12 @@ import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
 import { fetchAniZipMappings } from '../../shared/utils/catalogProxy';
+import {
+  createFailoverState,
+  stepFailover,
+  type FailoverReason,
+  type FailoverState,
+} from '../../shared/utils/playerFailover';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
@@ -411,8 +417,24 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     scheduleProgressSave();
   };
 
-  const fetchProbeBody = async (url: string): Promise<string | null> => {
-    const get = async (u: string, ms: number) => {
+  const availableServerIndices = (): number[] =>
+    st.servers.map((x, i) => (x.available ? i : -1)).filter((i) => i >= 0);
+
+  const currentFailoverState = (): FailoverState<number> => ({
+    ...createFailoverState(availableServerIndices(), st.serverIndex),
+    failed: new Set(st.failedServerIndices),
+    showingError: st.showErrorCard,
+  });
+
+  const syncFailedIndices = (next: FailoverState<number>) => {
+    st.failedServerIndices.clear();
+    for (const idx of next.failed) st.failedServerIndices.add(idx);
+  };
+
+  type ProbeOutcome = { kind: 'ok'; body: string } | { kind: 'http-error' } | { kind: 'network-error' };
+
+  const fetchProbeOutcome = async (url: string): Promise<ProbeOutcome> => {
+    const get = async (u: string, ms: number): Promise<ProbeOutcome> => {
       const ctrl = new AbortController();
       const timer = window.setTimeout(() => ctrl.abort(), ms);
       try {
@@ -422,8 +444,8 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
           if (token) headers.Authorization = `Bearer ${token}`;
         }
         const resp = await fetch(u, { signal: ctrl.signal, headers });
-        if (resp.status !== 200) return 'no playable stream sources';
-        return await resp.text();
+        if (resp.status !== 200) return { kind: 'http-error' };
+        return { kind: 'ok', body: await resp.text() };
       } finally {
         window.clearTimeout(timer);
       }
@@ -436,7 +458,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       } catch (e) {
         Logger.e(`AnimeX: server probe proxy fallback failed for ${url}`, e);
       }
-      return null;
+      return { kind: 'network-error' };
     }
   };
 
@@ -445,72 +467,64 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     PlayerMemoryService.save(memoryKey(), { server: st.servers[index]!.name });
   };
 
-  const handleContentError = () => {
+  const handleContentError = (reason: FailoverReason = 'content-error') => {
     if (!st.mounted) return;
-    st.failedServerIndices.add(st.serverIndex);
-    setState(() => (st.showErrorCard = true));
+    const { state } = stepFailover(currentFailoverState(), { type: 'failed', reason });
+    syncFailedIndices(state);
+    setState(() => (st.showErrorCard = state.showingError));
   };
 
-  const switchToNextServer = () => {
-    if (!st.mounted) return;
-    const available = st.servers.map((x, i) => (x.available ? i : -1)).filter((i) => i >= 0);
-    if (!available.length) return;
-    st.failedServerIndices.add(st.serverIndex);
-    const next = available.filter((i) => !st.failedServerIndices.has(i));
-    if (!next.length) {
-      setState(() => (st.showErrorCard = true));
-      return;
-    }
-    const nextStart =
-      st.playbackPosition != null
-        ? Math.round(st.playbackPosition)
-        : currentServer()?.supportsResume && st.playerEpisode === st.selectedEpisode
-          ? st.startSeconds
-          : undefined;
-    setState(() => {
-      st.serverIndex = next[0]!;
-      st.startSeconds = nextStart;
-      st.playbackPosition = undefined;
-      st.playerEpisode = st.selectedEpisode;
-      st.showErrorCard = false;
-    });
-    persistServer(next[0]!);
-    void probeCurrentServer(false);
-  };
+  const resumeStartForSwitch = () =>
+    st.playbackPosition != null
+      ? Math.round(st.playbackPosition)
+      : currentServer()?.supportsResume && st.playerEpisode === st.selectedEpisode
+        ? st.startSeconds
+        : undefined;
 
   const handleRetry = async () => {
-    st.failedServerIndices.clear();
-    const preferred = st.servers.findIndex((x) => x.available);
+    const { state } = stepFailover(currentFailoverState(), { type: 'retry' });
+    syncFailedIndices(state);
     setSlowStart(false);
     setState(() => {
       st.showErrorCard = false;
       st.retrySeq += 1;
-      st.serverIndex = preferred >= 0 ? preferred : st.serverIndex;
+      st.serverIndex = state.current ?? st.serverIndex;
       st.startSeconds = st.playbackPosition != null ? Math.round(st.playbackPosition) : st.startSeconds;
     });
-    await probeCurrentServer(false);
+    await probeCurrentServer();
   };
 
   const handleTryAnotherServer = () => {
     if (!st.mounted) return;
-    const available = st.servers.map((x, i) => (x.available ? i : -1)).filter((i) => i >= 0);
-    if (!available.length) return;
-    const hasUntried = available.some((i) => i !== st.serverIndex && !st.failedServerIndices.has(i));
-    if (hasUntried) {
-      switchToNextServer();
-    } else {
+    const { state, action } = stepFailover(currentFailoverState(), { type: 'try-another' });
+    if (action.type === 'switch') {
+      const nextStart = resumeStartForSwitch();
+      syncFailedIndices(state);
+      setState(() => {
+        st.serverIndex = action.provider;
+        st.startSeconds = nextStart;
+        st.playbackPosition = undefined;
+        st.playerEpisode = st.selectedEpisode;
+        st.showErrorCard = false;
+      });
+      persistServer(action.provider);
+      void probeCurrentServer();
+    } else if (action.type === 'retry') {
       void handleRetry();
     }
   };
 
-  const probeCurrentServer = async (_autoAdvance = false) => {
+  const probeCurrentServer = async () => {
     const url = playerUrl();
     if (!url || url.startsWith('blob:') || isAnimeXProxyPlayerUrl(url)) return;
     const seq = ++st.probeSeq;
     try {
-      const body = await fetchProbeBody(url);
-      if (st.mounted && seq === st.probeSeq && url === playerUrl() && body != null && isProviderErrorPage(body)) {
-        handleContentError();
+      const outcome = await fetchProbeOutcome(url);
+      if (!st.mounted || seq !== st.probeSeq || url !== playerUrl()) return;
+      if (outcome.kind === 'http-error') {
+        handleContentError('http-error');
+      } else if (outcome.kind === 'ok' && isProviderErrorPage(outcome.body)) {
+        handleContentError('probe-error-page');
       }
     } catch {
       // Network errors are ambiguous; leave the iframe up.
@@ -519,22 +533,18 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
 
   const selectServer = (index: number) => {
     if (!st.ready) return;
-    const nextStart =
-      st.playbackPosition != null
-        ? Math.round(st.playbackPosition)
-        : currentServer()?.supportsResume && st.playerEpisode === st.selectedEpisode
-          ? st.startSeconds
-          : undefined;
+    const { state } = stepFailover(currentFailoverState(), { type: 'user-picked', provider: index });
+    const nextStart = resumeStartForSwitch();
+    syncFailedIndices(state);
     setState(() => {
       st.serverIndex = index;
       st.startSeconds = nextStart;
       st.playbackPosition = undefined;
       st.playerEpisode = st.selectedEpisode;
-      st.failedServerIndices.clear();
       st.showErrorCard = false;
     });
     persistServer(index);
-    void probeCurrentServer(false);
+    void probeCurrentServer();
   };
 
   const setAudio = (a: string) => {

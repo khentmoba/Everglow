@@ -1,10 +1,10 @@
-// Eager dashboard preloader & shared live-stream deduplicator.
-// Eliminates duplicate Firestore listeners and warms cached photos before scroll.
+// Eager dashboard preloader for Firestore, Storage, and cached lead photos.
 import { AgentMode } from '../../core/agent/agentMode';
 import { loadFirestore, loadStorage } from '../../core/services/firebaseApp';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { readInstantSnapshot, type Listener, type Source } from '../../core/utils/liveSource';
+import { readInstantSnapshot } from '../../core/utils/liveSource';
 import { displayGalleryUrl, type MemoryPhoto } from '../gallery/galleryService';
+import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
 import { getCachedMilestoneImageUrl, resolveMilestoneImageUrl, type Milestone } from './milestoneService';
 
 const PRELOAD_MAX = 36;
@@ -17,89 +17,6 @@ export function preloadImage(url: string | null | undefined): void {
   img.decoding = 'async';
   img.src = url;
   setBoundedCache(preloadedImageCache, url, img, PRELOAD_MAX);
-}
-
-type SharedEntry<T> = {
-  listeners: Set<Listener<T>>;
-  hasValue: boolean;
-  lastValue: T | undefined;
-  unsub: (() => void) | null;
-};
-
-const sharedStreamCache = new Map<string, SharedEntry<unknown>>();
-
-function teardownAllSharedStreams(): void {
-  for (const entry of sharedStreamCache.values()) {
-    entry.unsub?.();
-    entry.unsub = null;
-    entry.listeners.clear();
-  }
-  sharedStreamCache.clear();
-}
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('everglow:logout', teardownAllSharedStreams);
-}
-clearOnLogout(sharedStreamCache);
-
-/**
- * Shares one live Source across multiple dashboard widgets reading the same query
- * (e.g. Letterbox preview + Quick Spaces unread badge, or Coming Up + Calendar preview).
- */
-export function sharedDashboardSource<T>(key: string, make: () => Source<T>): Source<T> {
-  if (!key || AgentMode.demo) return make();
-  return (listener) => {
-    let entry = sharedStreamCache.get(key) as SharedEntry<T> | undefined;
-    if (!entry) {
-      entry = { listeners: new Set(), hasValue: false, lastValue: undefined, unsub: null };
-      setBoundedCache(sharedStreamCache, key, entry as SharedEntry<unknown>, 24);
-    }
-    entry.listeners.add(listener);
-    if (entry.hasValue) {
-      const value = entry.lastValue as T;
-      queueMicrotask(() => {
-        if (entry?.listeners.has(listener)) listener.data(value);
-      });
-    }
-    if (!entry.unsub) {
-      const currentEntry = entry;
-      const detachUnderlying = () => {
-        const u = currentEntry.unsub;
-        currentEntry.unsub = null;
-        u?.();
-      };
-      currentEntry.unsub = make()({
-        data: (v) => {
-          currentEntry.hasValue = true;
-          currentEntry.lastValue = v;
-          for (const l of [...currentEntry.listeners]) l.data(v);
-        },
-        error: (e) => {
-          // liveSource.withFirestoreTimeout treats errors before first data as terminal,
-          // while post-first-data errors leave the Firestore listener alive.
-          if (!currentEntry.hasValue) detachUnderlying();
-          for (const l of [...currentEntry.listeners]) l.error?.(e);
-        },
-        done: () => {
-          detachUnderlying();
-          for (const l of [...currentEntry.listeners]) l.done?.();
-        },
-      });
-    }
-    return () => {
-      const current = sharedStreamCache.get(key) as SharedEntry<T> | undefined;
-      if (current !== entry) {
-        entry?.listeners.delete(listener);
-        return;
-      }
-      current.listeners.delete(listener);
-      if (current.listeners.size === 0) {
-        current.unsub?.();
-        current.unsub = null;
-        sharedStreamCache.delete(key);
-      }
-    };
-  };
 }
 
 let warmedOnce = false;
@@ -122,14 +39,14 @@ export function warmDashboardResources(): void {
     void loadStorage().catch(() => undefined);
   }
 
-  const cachedPhotos = readInstantSnapshot<MemoryPhoto[] | null>('dash:gallery:6', null);
+  const cachedPhotos = readInstantSnapshot<MemoryPhoto[] | null>(DASHBOARD_SNAPSHOT_KEYS.gallery, null);
   if (cachedPhotos) {
     for (const p of cachedPhotos.slice(0, 6)) {
       preloadImage(displayGalleryUrl(p.thumbUrl || p.imageUrl));
     }
   }
 
-  const cachedMilestones = readInstantSnapshot<Milestone[] | null>('dash:milestones:12', null);
+  const cachedMilestones = readInstantSnapshot<Milestone[] | null>(DASHBOARD_SNAPSHOT_KEYS.milestones, null);
   if (cachedMilestones) {
     for (const m of cachedMilestones.slice(0, 6)) {
       const lead = m.imageUrls[0];
