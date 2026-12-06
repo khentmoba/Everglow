@@ -447,6 +447,12 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
 
   const handleContentError = () => {
     if (!st.mounted) return;
+    st.failedServerIndices.add(st.serverIndex);
+    setState(() => (st.showErrorCard = true));
+  };
+
+  const switchToNextServer = () => {
+    if (!st.mounted) return;
     const available = st.servers.map((x, i) => (x.available ? i : -1)).filter((i) => i >= 0);
     if (!available.length) return;
     st.failedServerIndices.add(st.serverIndex);
@@ -469,7 +475,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       st.showErrorCard = false;
     });
     persistServer(next[0]!);
-    void probeCurrentServer();
+    void probeCurrentServer(false);
   };
 
   const handleRetry = async () => {
@@ -491,21 +497,20 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     if (!available.length) return;
     const hasUntried = available.some((i) => i !== st.serverIndex && !st.failedServerIndices.has(i));
     if (hasUntried) {
-      handleContentError();
+      switchToNextServer();
     } else {
       void handleRetry();
     }
   };
 
-  const probeCurrentServer = async (autoAdvance = true) => {
+  const probeCurrentServer = async (_autoAdvance = false) => {
     const url = playerUrl();
     if (!url || url.startsWith('blob:') || isAnimeXProxyPlayerUrl(url)) return;
     const seq = ++st.probeSeq;
     try {
       const body = await fetchProbeBody(url);
       if (st.mounted && seq === st.probeSeq && url === playerUrl() && body != null && isProviderErrorPage(body)) {
-        if (autoAdvance) handleContentError();
-        else setState(() => (st.showErrorCard = true));
+        handleContentError();
       }
     } catch {
       // Network errors are ambiguous; leave the iframe up.

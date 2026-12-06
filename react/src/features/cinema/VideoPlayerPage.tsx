@@ -98,9 +98,6 @@ export function VideoPlayerPage() {
 }
 
 const LOAD_TIMEOUT = 15000;
-const CONTENT_CHECK = 8000;
-const CINESRC_CONTENT_CHECK = 14000;
-const EMBED_CONTENT_CHECK = 22000;
 const UP_NEXT_SECONDS = 10;
 
 /** `parseEverglowEmbedScrollDelta`. */
@@ -172,7 +169,6 @@ class PlayerController {
   iframeFailed = false;
   readonly iframe: HTMLIFrameElement;
   private loadTimer: number | null = null;
-  private contentCheckTimer: number | null = null;
   private readonly writer = new PlaybackProgressWriter();
   private restoreRevision = 0;
   private memoryRevision = 0;
@@ -195,7 +191,6 @@ class PlayerController {
   userName: string;
 
   selectedProvider: VideoSourceConfig;
-  private userSelectedProvider = false;
   resolvedStartSeconds: number | undefined;
   private restoreDone: Promise<void> = Promise.resolve();
   private readonly failedProviderIds = new Set<string>();
@@ -304,7 +299,6 @@ class PlayerController {
     const onLoad = () => {
       this.clearLoadTimer();
       this.setState(() => (this.isLoading = false));
-      this.startContentCheck();
       this.saveWatchProgress();
       this.sendCinemaPlayerState();
     };
@@ -356,7 +350,6 @@ class PlayerController {
     this.startProgressHeartbeat();
     this.persistPlayerMemory();
     this.clearLoadTimer();
-    this.clearContentCheck();
     void this.writer.flush();
     for (const u of this.unsubscribers) u();
     this.unsubscribers = [];
@@ -397,11 +390,6 @@ class PlayerController {
     this.loadTimer = null;
   }
 
-  private clearContentCheck() {
-    if (this.contentCheckTimer != null) clearTimeout(this.contentCheckTimer);
-    this.contentCheckTimer = null;
-  }
-
   private clearUpNextTimer() {
     if (this.upNextTimer != null) clearInterval(this.upNextTimer);
     this.upNextTimer = null;
@@ -415,29 +403,7 @@ class PlayerController {
 
   private restartLoadTimer() {
     this.clearLoadTimer();
-    this.clearContentCheck();
     this.startLoadTimer();
-  }
-
-  private startContentCheck() {
-    if (this.userSelectedProvider) return;
-    const id = this.selectedProvider.id;
-    const timeout =
-      id === 'vidlink'
-        ? CONTENT_CHECK
-        : id === 'everglow-shell' || id === 'flux-cinesrc'
-          ? CINESRC_CONTENT_CHECK
-          : id === 'everglow-embed'
-            ? EMBED_CONTENT_CHECK
-            : null;
-    if (timeout == null) return;
-    this.clearContentCheck();
-    this.contentCheckTimer = window.setTimeout(() => {
-      this.contentCheckTimer = null;
-      if (!this.mounted || this.selectedProvider.id !== id) return;
-      if (this.selectedProvider.id === 'everglow-shell') this.failedProviderIds.add('flux-cinesrc');
-      this.onIframeLoadError();
-    }, timeout);
   }
 
   // --- host mounting ---
@@ -458,7 +424,6 @@ class PlayerController {
 
   private mountOfflineVideo(host: HTMLDivElement, item: OfflineMediaItem) {
     this.clearLoadTimer();
-    this.clearContentCheck();
     this.isOfflinePlayback = true;
     if (!this.video) {
       const v = document.createElement('video');
@@ -654,39 +619,18 @@ class PlayerController {
 
   private onIframeLoadError() {
     this.clearLoadTimer();
-    this.clearContentCheck();
     if (!this.mounted) return;
-    this.failedProviderIds.add(this.selectedProvider.id);
-    this.tryNextProvider();
-  }
-
-  private tryNextProvider() {
-    this.clearContentCheck();
-    ++this.restoreRevision;
-    this.resolvedStartSeconds = this.positionSeconds;
     this.cancelUpNext();
-    this.durationSeconds = 0;
-    this.durationWarning = null;
-    this.durationWarningDismissed = false;
-    const next = this.selectableProviders.find((p) => !this.failedProviderIds.has(p.id));
-    if (next) {
-      this.setState(() => {
-        this.selectedProvider = next;
-        this.isLoading = true;
-        this.iframeFailed = false;
-      });
-      this.startLoadTimer();
-      this.applySandbox(next);
-      this.loadProvider(next);
-    } else {
-      this.setState(() => (this.iframeFailed = true));
-    }
+    this.failedProviderIds.add(this.selectedProvider.id);
+    this.setState(() => {
+      this.isLoading = false;
+      this.iframeFailed = true;
+    });
     this.syncExitButton();
   }
 
   selectProvider(provider: VideoSourceConfig, retry = false) {
     if (provider.id === this.selectedProvider.id && !retry) return;
-    this.userSelectedProvider = true;
     ++this.restoreRevision;
     this.resolvedStartSeconds = this.positionSeconds;
     this.cancelUpNext();
@@ -745,21 +689,6 @@ class PlayerController {
       if (this.durationWarning) this.setState(() => (this.durationWarning = null));
       return false;
     }
-    if (check.kind === 'decoy') {
-      const hasFallback = this.selectableProviders.some(
-        (p) => p.id !== this.selectedProvider.id && !this.failedProviderIds.has(p.id),
-      );
-      if (hasFallback) {
-        const prev = this.selectedProvider.name;
-        Logger.e(
-          `[VideoPlayerScreen] ${prev} returned a short clip (${check.actualMinutes}m vs expected ${check.expectedMinutes}m); failing over`,
-        );
-        showSnackBar(`${prev} returned a short clip — trying next server`, { duration: 3000 });
-        if (this.selectedProvider.id === 'everglow-shell') this.failedProviderIds.add('flux-cinesrc');
-        this.onIframeLoadError();
-        return true;
-      }
-    }
     if (
       !this.durationWarningDismissed &&
       (this.durationWarning?.providerId !== this.selectedProvider.id ||
@@ -773,7 +702,7 @@ class PlayerController {
         };
       });
     }
-    return false;
+    return check.kind === 'decoy';
   }
 
   // --- episodes ---
@@ -793,7 +722,6 @@ class PlayerController {
     });
     this.failedProviderIds.clear();
     this.clearLoadTimer();
-    this.clearContentCheck();
     if (this.tryPlayOfflineEpisode(season, episode)) return;
     this.startLoadTimer();
     this.applySandbox(this.selectedProvider);
@@ -1063,7 +991,6 @@ class PlayerController {
     });
     this.failedProviderIds.clear();
     this.clearLoadTimer();
-    this.clearContentCheck();
     if (this.tryPlayOfflineEpisode(next.season, next.episode)) return;
     this.startLoadTimer();
     this.applySandbox(this.selectedProvider);
@@ -1209,13 +1136,11 @@ class PlayerController {
       }
       const hls = parseEverglowHlsProgress(id, origin, data, this.p.mediaType === 'tv' ? this.currentEpisode : undefined);
       if (hls) {
-        this.clearContentCheck();
         this.onPlaybackTick(hls[0], hls[1]);
         return;
       }
       const videasy = parseVideasyProgress(origin, data);
       if (videasy) {
-        this.clearContentCheck();
         this.onPlaybackTick(videasy[0], videasy[1]);
         return;
       }
@@ -1233,7 +1158,6 @@ class PlayerController {
         if (typeof d === 'number' && Number.isFinite(d) && d > 0) {
           this.durationSeconds = Math.round(d);
           if (this.handleMovieDuration(this.durationSeconds)) return;
-          this.clearContentCheck();
         }
         return;
       }
@@ -1253,7 +1177,6 @@ class PlayerController {
           const ps = Math.round(pos);
           const ds = Math.round(dur);
           if (ds > 0 && ps <= ds) {
-            this.clearContentCheck();
             this.onPlaybackTick(ps, ds);
           }
         }
@@ -1263,7 +1186,6 @@ class PlayerController {
       if (!cfg || origin !== originOf(cfg.movieUrl)) return;
       if (!map) return;
       if (map.type === 'MEDIA_DATA' || map.type === 'PLAYER_EVENT') {
-        this.clearContentCheck();
         const playback = extractPlayback(map);
         if (playback && this.mounted) this.onPlaybackTick(playback[0], playback[1]);
       }
