@@ -1,11 +1,11 @@
-// Port of lib/features/dashboard/presentation/widgets/dashboard_zone_header.dart.
+// Editorial zone header and balanced responsive 2-column grid pair.
 import type { ReactNode } from 'react';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
-import { AppBreakpoint } from '../../core/theme/layout';
+import { AppBreakpoint, AppSpacing } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { HueGlyph } from '../../shared/widgets/HueGlyph';
+import { Icon } from '../../shared/widgets/Icon';
 
 export function DashboardZoneHeader({
   title,
@@ -21,19 +21,33 @@ export function DashboardZoneHeader({
   trailing?: ReactNode;
 }) {
   const { width } = useViewport();
-  const hPad = width < 360 ? 16 : 20;
+  const hPad = AppSpacing.pageH(width);
   return (
-    <div style={{ padding: `40px ${hPad}px 16px` }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-        <HueGlyph icon={icon} hue={hue} size={44} iconSize={20} />
+    <div style={{ padding: `36px ${hPad}px 14px` }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <div
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 11,
+            background: linear([withAlpha(hue, 0.22), withAlpha(hue, 0.06)]),
+            border: `1px solid ${withAlpha(hue, 0.3)}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          <Icon name={icon} size={17} color={hue} />
+        </div>
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
           <h2
             style={{
               margin: 0,
               ...AppTypography.cormorantBoldWhite,
-              fontSize: 30,
-              lineHeight: 1,
-              letterSpacing: -0.4,
+              fontSize: 28,
+              lineHeight: 1.05,
+              letterSpacing: -0.3,
             }}
           >
             {title}
@@ -41,10 +55,10 @@ export function DashboardZoneHeader({
           <span
             style={{
               ...AppTypography.handwrittenBody,
-              fontSize: 18,
-              lineHeight: 1.2,
-              marginTop: 2,
-              color: withAlpha(hue, 0.85),
+              fontSize: 17,
+              lineHeight: 1.15,
+              marginTop: 1,
+              color: withAlpha(hue, 0.88),
             }}
           >
             {subtitle}
@@ -54,7 +68,13 @@ export function DashboardZoneHeader({
       </div>
       <div
         aria-hidden
-        style={{ height: 1, marginTop: 16, background: linear([withAlpha(hue, 0.4), withAlpha(AppColors.moonlight, 0.06), AppColors.transparent], { stops: [0, 0.5, 1] }) }}
+        style={{
+          height: 1,
+          marginTop: 12,
+          background: linear([withAlpha(hue, 0.42), withAlpha(AppColors.moonlight, 0.08), AppColors.transparent], {
+            stops: [0, 0.45, 1],
+          }),
+        }}
       />
     </div>
   );
@@ -63,18 +83,19 @@ export function DashboardZoneHeader({
 export function DashboardPair({ left, right }: { left: ReactNode; right: ReactNode }) {
   const { width } = useViewport();
   const isWide = width >= AppBreakpoint.mobile;
-  if (isWide) {
-    return (
-      <div style={{ padding: '0 16px', display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>{left}</div>
-        <div style={{ flex: 1, minWidth: 0 }}>{right}</div>
-      </div>
-    );
-  }
+  const hPad = AppSpacing.pageH(width);
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div style={{ padding: '0 16px' }}>{left}</div>
-      <div style={{ padding: '0 16px' }}>{right}</div>
+    <div
+      style={{
+        padding: `0 ${hPad}px`,
+        display: 'grid',
+        gridTemplateColumns: isWide ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
+        gap: 14,
+        alignItems: 'stretch',
+      }}
+    >
+      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>{left}</div>
+      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>{right}</div>
     </div>
   );
 }

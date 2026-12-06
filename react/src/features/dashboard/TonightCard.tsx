@@ -1,4 +1,4 @@
-// Port of lib/features/dashboard/presentation/widgets/tonight_card.dart.
+// Evening planner card for the Alive Today zone.
 import { useNavigate } from 'react-router';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
@@ -6,7 +6,6 @@ import { AppTypography } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
 import { EverglowButton } from '../../shared/widgets/EverglowButton';
 import { Icon } from '../../shared/widgets/Icon';
-import { Tooltip } from '../../shared/widgets/Tooltip';
 import {
   activeTonightDocId,
   isMatch,
@@ -16,7 +15,7 @@ import {
   type TonightDecision,
   type TonightOption,
 } from '../tonight/tonightService';
-import { FeatureSection } from './FeatureSection';
+import { FeatureSection, SectionPillLink } from './FeatureSection';
 
 export function TonightCard() {
   const navigate = useNavigate();
@@ -27,24 +26,9 @@ export function TonightCard() {
       icon="bedtime"
       hue={AppColors.roseQuartz}
       title="Tonight"
-      subtitle="A little time for us"
+      subtitle="a little time for us"
       onTap={() => navigate('/tonight')}
-      trailing={
-        <Tooltip message="Choose tonight">
-          <button
-            type="button"
-            className="bare-button"
-            aria-label="Choose tonight"
-            onClick={(e) => {
-              e.stopPropagation();
-              navigate('/tonight');
-            }}
-            style={{ padding: 8, borderRadius: '50%', display: 'flex' }}
-          >
-            <Icon name="arrow_forward" size={24} color={AppColors.roseQuartz} />
-          </button>
-        </Tooltip>
-      }
+      trailing={<SectionPillLink label="Plan" hue={AppColors.roseQuartz} onTap={() => navigate('/tonight')} />}
     >
       {!decision || decision.options.length === 0 ? (
         <ReadyState onStart={() => navigate('/tonight')} />
@@ -59,11 +43,10 @@ export function TonightCard() {
 
 function ReadyState({ onStart }: { onStart: () => void }) {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-      <span style={{ ...AppTypography.bodyMedium, lineHeight: 1.4 }}>
-        A movie, a date, or a little friendly competition. Let&rsquo;s find our evening.
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+      <span style={{ ...AppTypography.bodyMedium, lineHeight: 1.45, flex: '1 1 200px', color: withAlpha(AppColors.petalWhite, 0.8) }}>
+        A movie, a date, or a little friendly competition. Let&rsquo;s pick our evening.
       </span>
-      <div style={{ height: AppSpacing.md }} />
       <EverglowButton
         label="Find our tonight"
         icon="auto_awesome"
@@ -87,14 +70,13 @@ function VotingState({ decision }: { decision: TonightDecision }) {
           : 'Both wishes are in';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
-      <span style={{ ...AppTypography.bodySmall, color: AppColors.blushGold }}>{status}</span>
-      <div style={{ height: AppSpacing.md }} />
-      {decision.options.map((opt) => (
-        <div key={opt.id} style={{ marginBottom: AppSpacing.sm }}>
-          <OptionSummary option={opt} decision={decision} />
-        </div>
-      ))}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <span style={{ ...AppTypography.outfitBold, fontSize: 12, color: AppColors.blushGold }}>{status}</span>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+        {decision.options.map((opt) => (
+          <OptionSummary key={opt.id} option={opt} decision={decision} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -115,15 +97,13 @@ function WinnerState({ decision, onGo }: { decision: TonightDecision; onGo: (rou
         : 'View Calendar';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-      <span style={{ ...AppTypography.labelMedium, color: hue }}>
-        {planned ? `Our evening · ${time}` : isMatch(decision) ? 'It’s a match.' : 'Our pick for tonight'}
-      </span>
-      <div style={{ height: AppSpacing.sm }} />
-      <span style={{ ...AppTypography.cormorantHeading, fontSize: 24, color: AppColors.petalWhite }}>
-        {winner.title}
-      </span>
-      <div style={{ height: AppSpacing.md }} />
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: '1 1 180px' }}>
+        <span style={{ ...AppTypography.outfitBold, fontSize: 11.5, color: hue }}>
+          {planned ? `Our evening · ${time}` : isMatch(decision) ? 'It’s a match.' : 'Our pick for tonight'}
+        </span>
+        <span style={{ ...AppTypography.cormorantBoldWhite, fontSize: 24, lineHeight: 1.1 }}>{winner.title}</span>
+      </div>
       <EverglowButton
         label={label}
         icon={planned ? 'arrow_forward' : 'calendar_month'}
@@ -150,19 +130,20 @@ function OptionSummary({ option, decision }: { option: TonightOption; decision: 
     <div
       style={{
         padding: '10px 12px',
-        background: withAlpha(hue, 0.06),
+        background: withAlpha(hue, votes > 0 ? 0.12 : 0.06),
         borderRadius: AppRadius.md,
-        border: `1px solid ${votes > 0 ? withAlpha(hue, 0.45) : Derived.border}`,
+        border: `1px solid ${votes > 0 ? withAlpha(hue, 0.45) : withAlpha(AppColors.moonlight, 0.1)}`,
         display: 'flex',
         alignItems: 'center',
+        gap: AppSpacing.sm,
       }}
     >
       <Icon name={icon} variant="outlined" size={18} color={hue} />
-      <div style={{ width: AppSpacing.sm }} />
       <span
         className="clamp-2"
         style={{
-          ...AppTypography.bodySmall,
+          ...AppTypography.outfitWhite,
+          fontSize: 13,
           color: Derived.textHigh,
           flex: 1,
         }}
@@ -170,10 +151,18 @@ function OptionSummary({ option, decision }: { option: TonightOption; decision: 
         {option.title}
       </span>
       {votes > 0 && (
-        <>
-          <div style={{ width: AppSpacing.sm }} />
-          <span style={{ ...AppTypography.labelSmall, color: hue }}>{votes}</span>
-        </>
+        <span
+          style={{
+            padding: '2px 8px',
+            borderRadius: 999,
+            background: withAlpha(hue, 0.2),
+            ...AppTypography.outfitBold,
+            fontSize: 11,
+            color: hue,
+          }}
+        >
+          {votes}
+        </span>
       )}
     </div>
   );

@@ -145,9 +145,34 @@ function parseMilestoneDate(v: unknown): Date {
   return new Date();
 }
 
+export function prefetchMilestoneLeadPhotos(milestones: Milestone[], max = 6): void {
+  if (typeof window === 'undefined') return;
+  for (const m of milestones.slice(0, max)) {
+    const lead = m.imageUrls[0];
+    if (!lead) continue;
+    const known = getCachedMilestoneImageUrl(lead);
+    if (known) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.src = known;
+    } else {
+      void resolveMilestoneImageUrl(lead).then((url) => {
+        if (!url) return;
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = url;
+      });
+    }
+  }
+}
+
 class MilestoneService {
   milestonesPreview(max = 12): Source<Milestone[]> {
-    if (AgentMode.demo) return just(dedupeMilestones(AgentFixtures.demoMilestones()).slice(0, max));
+    if (AgentMode.demo) {
+      const demo = dedupeMilestones(AgentFixtures.demoMilestones()).slice(0, max);
+      prefetchMilestoneLeadPhotos(demo, max);
+      return just(demo);
+    }
     const fetchLimit = Math.min(Math.max(max * 3, 24), 50);
     return lazySource(async () => {
       const { db, fs: mod } = await loadFirestore();
@@ -155,8 +180,8 @@ class MilestoneService {
       return withFirestoreTimeout(
         snapshots<QuerySnapshot<DocumentData>, Milestone[]>(
           (next, error) => mod.onSnapshot(q, next, error),
-          (s) =>
-            dedupeMilestones(
+          (s) => {
+            const list = dedupeMilestones(
               s.docs.map((d) => {
                 const data = d.data();
                 const rawUrls = Array.isArray(data.imageUrls)
@@ -175,7 +200,10 @@ class MilestoneService {
                   imageUrls: rawUrls.filter(Boolean),
                 };
               }),
-            ).slice(0, max),
+            ).slice(0, max);
+            prefetchMilestoneLeadPhotos(list, 6);
+            return list;
+          },
         ),
         { label: 'milestones-preview' },
       );

@@ -1,8 +1,12 @@
+// Lower dashboard zones: Just Us, Places & Keepsakes, and Sound & Screen.
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
-import { AppColors } from '../../core/theme/colors';
-import { AppBreakpoint } from '../../core/theme/layout';
+import { AppColors, withAlpha } from '../../core/theme/colors';
+import { AppRadius, AppSpacing } from '../../core/theme/layout';
+import { linear } from '../../core/theme/paint';
+import { AppTypography } from '../../core/theme/typography';
+import { Icon } from '../../shared/widgets/Icon';
 import { RandomizerCard } from '../date_randomizer/RandomizerCard';
 import { ArtistShowdownCard, JukeboxWidget, MusicStatsSection } from '../jukebox/JukeboxCards';
 import { LovedTracksCard, OnThisDayMusicCard } from '../jukebox/JukeboxInsightsCards';
@@ -24,12 +28,20 @@ import {
 import { AcademyPortalCard, PlayZonePortalCard } from './PortalCards';
 import { TimelineView } from './TimelineView';
 
+type MusicArchiveTab = 'capsule' | 'loved';
+
+const MUSIC_ARCHIVE_TABS: Array<{ id: MusicArchiveTab; label: string; icon: string }> = [
+  { id: 'capsule', label: 'On This Day', icon: 'history' },
+  { id: 'loved', label: 'Loved Tracks', icon: 'favorite' },
+];
+
 function LazyZone({
   id,
   registerZone,
   scrollRoot,
   forceMount,
   minHeight,
+  contain = true,
   children,
 }: {
   id: string;
@@ -37,6 +49,7 @@ function LazyZone({
   scrollRoot?: RefObject<HTMLDivElement | null>;
   forceMount: boolean;
   minHeight: number;
+  contain?: boolean;
   children: ReactNode;
 }) {
   const [mounted, setMounted] = useState(
@@ -72,13 +85,88 @@ function LazyZone({
 
   return (
     <div
+      data-zone-id={id}
       ref={(el) => {
         sentinelRef.current = el;
         registerZone(id, el);
       }}
-      style={mounted ? undefined : { minHeight }}
+      style={
+        mounted
+          ? contain
+            ? { contentVisibility: 'auto', containIntrinsicSize: `auto ${minHeight}px` }
+            : undefined
+          : { minHeight }
+      }
     >
       {mounted ? children : null}
+    </div>
+  );
+}
+
+function MusicArchiveTabs() {
+  const [tab, setTab] = useState<MusicArchiveTab>('capsule');
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div
+        role="tablist"
+        aria-label="Music memories"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+          gap: 5,
+          padding: 4,
+          borderRadius: AppRadius.lg,
+          background: withAlpha(AppColors.velvet, 0.56),
+          border: `1px solid ${withAlpha(AppColors.moonlight, 0.1)}`,
+        }}
+      >
+        {MUSIC_ARCHIVE_TABS.map((t) => {
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className="bare-button"
+              onClick={() => setTab(t.id)}
+              style={{
+                padding: '8px 10px',
+                borderRadius: AppRadius.sm,
+                background: active
+                  ? linear([withAlpha(AppColors.softLavender, 0.24), withAlpha(AppColors.softLavender, 0.08)])
+                  : 'transparent',
+                boxShadow: active ? `inset 0 0 0 1px ${withAlpha(AppColors.softLavender, 0.4)}` : 'none',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                minWidth: 0,
+              }}
+            >
+              <Icon
+                name={t.icon}
+                size={15}
+                color={active ? AppColors.softLavender : withAlpha(AppColors.petalWhite, 0.55)}
+              />
+              <span
+                className="ellipsis"
+                style={{
+                  ...AppTypography.outfitBold,
+                  fontSize: 12,
+                  color: active ? AppColors.petalWhite : withAlpha(AppColors.petalWhite, 0.68),
+                }}
+              >
+                {t.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {tab === 'capsule' && <OnThisDayMusicCard />}
+      {tab === 'loved' && <LovedTracksCard />}
     </div>
   );
 }
@@ -97,6 +185,7 @@ export function DashboardLowerZones({
   eagerMount?: boolean;
 }) {
   const auth = useAuth();
+  const hPad = AppSpacing.pageH(width);
 
   useEffect(() => {
     if (!auth.uid || !auth.isCoupleUser || AgentMode.demo) return;
@@ -128,15 +217,7 @@ export function DashboardLowerZones({
           icon="favorite"
           hue={AppColors.auroraRose}
         />
-        {width < AppBreakpoint.mobile ? (
-          <>
-            <StarlightJarWidget embedded />
-            <div style={{ height: 16 }} />
-            <TimelineView />
-          </>
-        ) : (
-          <DashboardPair left={<StarlightJarWidget embedded />} right={<TimelineView />} />
-        )}
+        <DashboardPair left={<StarlightJarWidget embedded />} right={<TimelineView />} />
       </LazyZone>
 
       <LazyZone
@@ -153,7 +234,7 @@ export function DashboardLowerZones({
           hue={AppColors.auroraTeal}
         />
         <DashboardPair left={<GalleryPreview />} right={<CalendarPreview />} />
-        <div style={{ height: 12 }} />
+        <div style={{ height: 14 }} />
         <KeepsakesCluster />
       </LazyZone>
 
@@ -163,6 +244,7 @@ export function DashboardLowerZones({
         scrollRoot={scrollRoot}
         forceMount={eagerMount || requestedZone === 'zone-play'}
         minHeight={900}
+        contain={false}
       >
         <DashboardZoneHeader
           title="Sound & screen"
@@ -170,38 +252,36 @@ export function DashboardLowerZones({
           icon="videogame_asset"
           hue={AppColors.softLavender}
         />
-        <div style={{ padding: '0 16px' }}>
-          <div style={{ maxWidth: 640, margin: '0 auto' }}>
-            <JukeboxWidget />
-          </div>
+        <div style={{ padding: `0 ${hPad}px` }}>
+          <JukeboxWidget />
         </div>
-        <div style={{ height: 16 }} />
-        <div style={{ padding: '0 16px' }}>
+        <div style={{ height: 14 }} />
+        <div style={{ padding: `0 ${hPad}px` }}>
           <MusicStatsSection />
         </div>
-        <div style={{ height: 16 }} />
-        <div style={{ padding: '0 16px' }}>
+        <div style={{ height: 14 }} />
+        <div style={{ padding: `0 ${hPad}px` }}>
           <ArtistShowdownCard />
-          <div style={{ height: 16 }} />
-          <OnThisDayMusicCard />
-          <div style={{ height: 16 }} />
-          <LovedTracksCard />
         </div>
-        <div style={{ height: 16 }} />
+        <div style={{ height: 14 }} />
+        <div style={{ padding: `0 ${hPad}px` }}>
+          <MusicArchiveTabs />
+        </div>
+        <div style={{ height: 14 }} />
         <RandomizerCard />
         <div style={{ height: 16 }} />
         <WatchListsProvider>
           <DashboardPair left={<CurrentlyWatchingPreview />} right={<WatchPartyCard />} />
-          <div style={{ height: 12 }} />
+          <div style={{ height: 14 }} />
           <CinemaPreview />
-          <div style={{ height: 12 }} />
+          <div style={{ height: 14 }} />
           <AnimePreview />
         </WatchListsProvider>
-        <div style={{ height: 12 }} />
+        <div style={{ height: 14 }} />
         <BooksPreview />
-        <div style={{ height: 12 }} />
+        <div style={{ height: 14 }} />
         <MangaPreview />
-        <div style={{ height: 12 }} />
+        <div style={{ height: 18 }} />
         <DashboardPair left={<AcademyPortalCard />} right={<PlayZonePortalCard />} />
       </LazyZone>
     </>

@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Logger } from '../../core/system/logger';
+import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
-import { AppRadius } from '../../core/theme/layout';
+import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { orZero } from '../../core/theme/motion';
 import { Align, boxShadow, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
@@ -90,6 +91,8 @@ function todayCacheKey(): string {
 
 export function OnThisDayCard() {
   const navigate = useNavigate();
+  const { width } = useViewport();
+  const hPad = AppSpacing.pageH(width);
   const [memories, setMemories] = useState<OnThisDayMemory[]>(() =>
     readInstantSnapshot<OnThisDayMemory[]>(todayCacheKey(), []),
   );
@@ -112,7 +115,7 @@ export function OnThisDayCard() {
   if (memories.length === 0) return null;
 
   return (
-    <div style={{ padding: '6px 16px' }}>
+    <div style={{ padding: `0 ${hPad}px 14px` }}>
       <FeatureSection
         icon="history"
         hue={AppColors.blushGold}
