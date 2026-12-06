@@ -345,6 +345,28 @@ test('Cinema: Top 10 shows 1-10 at 2:3 aspect, hover preview allows wheel scroll
       `expected line-mode wheel (deltaMode=1, deltaY=3) to scroll >= 80px, got ${lineDeltaScroll}`,
     );
 
+    // Browse tab: Type pills must not clip or collide with the Filters button below.
+    await page.goto(`${baseUrl}/cinema?browse=collection-movies&agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('button[aria-label="Filters"]', { timeout: 10_000 });
+    const browseGap = await page.evaluate(() => {
+      const moviesPill = [...document.querySelectorAll('button[aria-pressed]')].find(
+        (el) => el.textContent?.trim() === 'Movies',
+      );
+      const filtersBtn = document.querySelector('button[aria-label="Filters"]');
+      if (!moviesPill || !filtersBtn) return null;
+      const pr = moviesPill.getBoundingClientRect();
+      const fr = filtersBtn.getBoundingClientRect();
+      const row = moviesPill.parentElement;
+      const rr = row?.getBoundingClientRect();
+      return {
+        gap: Math.round(fr.top - pr.bottom),
+        pillClippedBottom: rr ? pr.bottom > rr.bottom : true,
+      };
+    });
+    assert.ok(browseGap, 'expected Movies pill and Filters button on Browse tab');
+    assert.ok(browseGap.gap >= 10, `expected >= 10px gap between Type pills and Filters button, got ${browseGap.gap}px`);
+    assert.equal(browseGap.pillClippedBottom, false, 'expected Type pill bottom border not clipped by scroller');
+
     await context.close();
   });
 });

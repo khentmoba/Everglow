@@ -261,7 +261,7 @@ export function CinemaSearchTab({
       {state.results.length > 0 && !state.searching && (
         <div
           className="no-scrollbar"
-          style={{ margin: `10px ${h}px 4px`, height: 48, display: 'flex', gap: 8, overflowX: 'auto' }}
+          style={{ margin: `10px ${h}px 4px`, padding: '2px 0', display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', overflowY: 'hidden' }}
         >
           {chips.map((c) => (
             <SearchPill key={c.label} label={c.label} selected={c.selected} onTap={c.onTap} />
