@@ -49,7 +49,6 @@ import {
   cinemaServer,
   FMOV_ORIGIN,
   MEGAPLAY_HOSTS,
-  VIDBOLT_ORIGIN,
 } from './anime.js';
 import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, __setTokenVerifierForTests } from './worker.js';
 
@@ -124,12 +123,11 @@ test('host predicates match the Node originals', () => {
 
   assert.equal(isAnimeCdnHost('fmov.my'), false);
   assert.equal(isAnimeCdnHost('proxy.vidbolt.xyz'), false);
-    assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['fmov', 'vidbolt']);
+    assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['fmov']);
 });
 
 test('headers follow the stamped provider, never the URL host', () => {
   assert.equal(cinemaHeaders('fmov').Origin, FMOV_ORIGIN);
-  assert.equal(cinemaHeaders('vidbolt').Origin, VIDBOLT_ORIGIN);
   assert.equal(cinemaHeaders('fmov').Referer, `${FMOV_ORIGIN}/`);
   assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Site'], 'same-origin');
   assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Mode'], 'cors');
@@ -585,7 +583,7 @@ test('the Worker answers format=json with the resolved stream for the watch part
     assert.equal(await upstreamOf(src), relayOf(`${CDN}index.m3u8`));
     assert.deepEqual(
       body.servers.map((s) => s.label),
-      ['Reel', 'Matinee', 'Marquee', 'Encore', 'Premiere'],
+      ['Reel', 'Matinee', 'Marquee', 'Encore'],
     );
     assert.equal(body.current, 'cine-3', 'only the fmov core row was allowed to answer');
     assert.ok(body.servers.every((s) => s.url.includes('format=json')));
@@ -757,7 +755,7 @@ test('a picker pick resolves the picked row first, and reports which row is play
     assert.equal(out.server, 'cine-3', 'the row she tapped is the row reported back');
     assert.deepEqual(
       out.servers.map((s) => s.label),
-      ['Reel', 'Matinee', 'Marquee', 'Encore', 'Premiere'],
+      ['Reel', 'Matinee', 'Marquee', 'Encore'],
     );
     assert.ok(!seen.some((u) => u.startsWith('https://vidbolt.xyz/')), 'vidbolt was not asked');
     const sealed = await openSeal(KEY, new URL(out.src).searchParams.get('t'));
@@ -969,7 +967,7 @@ test('a dead picked row falls back to another server lane', async () => {
       if (u.startsWith('https://fmov.my/api/stream/movie/603?source=')) {
         const source = new URL(u).searchParams.get('source');
         apiCalls.push(source);
-        if (source === 'apex') {
+        if (source === 'apex-english') {
           return {
             ok: true,
             status: 200,
@@ -1012,7 +1010,7 @@ test('a dead picked row falls back to another server lane', async () => {
     });
     assert.equal(out.server, 'cine-1', 'the row that actually won is reported');
     assert.ok(apiCalls.includes('core'), 'the picked row was tried');
-    assert.ok(apiCalls.includes('apex'), 'the remaining rows were tried');
+    assert.ok(apiCalls.includes('apex-english'), 'the remaining rows were tried');
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1618,31 +1616,6 @@ test('the Worker serves a sealed relayed playlist with that provider headers', a
     const sealed = await openSeal(KEY, child.searchParams.get('t'));
     assert.equal(sealed.p, 'fmov');
     assert.equal(sealed.s, CDN);
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-});
-
-test('a VidBolt-sealed URL plays back with VidBolt headers, not Megavid ones', async () => {
-  const realFetch = globalThis.fetch;
-  let seen;
-  globalThis.fetch = async (url, init) => {
-    seen = { url: String(url), headers: init.headers };
-    return new Response('#EXTM3U\n#EXTINF:8,\nhttps://vidbolt.xyz/seg1.ts\n', {
-      status: 200,
-      headers: { 'content-type': 'application/vnd.apple.mpegurl' },
-    });
-  };
-  try {
-    const master = 'https://vidbolt.xyz/movie/abc/master.m3u8';
-    const signed = await cinemaProxyUrl(`${HOST}/proxyMegavidHls`, master, 'vidbolt', KEY);
-    const res = await handleProxyHls(new Request(signed), { CDN_STAMP_KEY: KEY });
-    assert.equal(res.status, 200);
-    assert.equal(seen.url, master);
-    assert.equal(seen.headers.Origin, VIDBOLT_ORIGIN);
-    assert.equal(seen.headers.Referer, `${VIDBOLT_ORIGIN}/`);
-    const sealed = await openSeal(KEY, new URL(signed).searchParams.get('t'));
-    assert.equal(sealed.p, 'vidbolt');
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -3321,7 +3294,7 @@ test('resolveCinema races resolve+verify end-to-end without aborting playable pe
       if (u.startsWith('https://fmov.my/api/stream/movie/603?source=')) {
         const src = new URL(u).searchParams.get('source');
         apiCalls.set(src, (apiCalls.get(src) || 0) + 1);
-        if (src === 'apex') {
+        if (src === 'apex-english') {
           return {
             ok: true,
             status: 200,
@@ -3331,7 +3304,7 @@ test('resolveCinema races resolve+verify end-to-end without aborting playable pe
             }),
           };
         }
-        if (src === 'orion') {
+        if (src === 'apex-hindi') {
           await new Promise((r) => setTimeout(r, 25));
           return {
             ok: true,
@@ -3368,7 +3341,7 @@ test('resolveCinema races resolve+verify end-to-end without aborting playable pe
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
     const elapsed = Date.now() - started;
     assert.equal(out.server, 'cine-2');
-    assert.equal(apiCalls.get('orion'), 1, 'orion was never aborted and re-fetched');
+    assert.equal(apiCalls.get('apex-hindi'), 1, 'the live row was never aborted and re-fetched');
     assert.ok(elapsed < 150, `expected parallel end-to-end win, took ${elapsed}ms`);
     assert.equal(out.prefetched.length, 1);
   } finally {

@@ -18,7 +18,6 @@ const NO_SOURCE_MARKER = 'no playable stream sources';
 const MEGAVID_ORIGIN = 'https://megavid.buzz';
 const MEGAPLAY_ORIGIN = 'https://megaplay.buzz';
 const FMOV_ORIGIN = 'https://fmov.my';
-const VIDBOLT_ORIGIN = 'https://vidbolt.xyz';
 
 const MEGAVID_HOSTS = new Set(['megavid.buzz', 'cdn.api-webs.com', 'megavid.se']);
 const MEGAVID_EXACT_HOSTS = new Set(['cdnx.aniwatchtv.site']);
@@ -33,18 +32,25 @@ const MEGAPLAY_HOSTS = new Set([
   'emeralddrift.space',
 ]);
 
-const CINEMA_PROVIDERS = new Set(['fmov', 'vidbolt']);
+const CINEMA_PROVIDERS = new Set(['fmov']);
 
 // Ordered by measured reliability from Cloudflare's edge (the network the Worker
 // actually uses), best first. Row 1 is what the player opens on. Measured on a
-// fixed sweep of 6 titles (4 movies, 2 TV) run through wrangler dev --remote:
-// the count is verified, playable streams and the time is the median.
+// fixed sweep of 3 titles (2 movies, 1 TV) run through wrangler dev --remote:
+// the count is verified, playable streams. Times swing 1-10s per lane, so a
+// tapped row gets 8s alone before the others hedge in (see CINEMA_PICK_HEDGE_MS).
+//
+// Only fmov lanes that play from the edge are listed. Dropped on purpose:
+// `meowtv`/Apex (its CDN is dead), `vidrift`/Orion (the same host and file as
+// `core`), `valence` (its host is gone), `boxmovie`/Cobalt (a 10-second banner ad
+// behind a valid #EXTM3U), `meowtv-dcloud`, `hono`, and `vidbolt` (403 from the
+// edge). vidrock.net and vixsrc.to also serve a broken stream to Cloudflare's
+// edge, so neither is wired: see the PR for the probes.
 const CINEMA_SERVERS = [
-  { id: 'cine-1', label: 'Reel', provider: 'fmov', key: 'apex' }, // 6/6 · 7.6s
-  { id: 'cine-2', label: 'Matinee', provider: 'fmov', key: 'orion' }, // 6/6 · 10.8s
-  { id: 'cine-3', label: 'Marquee', provider: 'fmov', key: 'core' }, // 5/6 · 9.7s
-  { id: 'cine-4', label: 'Encore', provider: 'fmov', key: 'valence' }, // 4/6 · 9.3s
-  { id: 'cine-5', label: 'Premiere', provider: 'vidbolt', key: '' }, // 0/6 · 403 from edge
+  { id: 'cine-1', label: 'Reel', provider: 'fmov', key: 'apex-english' }, // 3/3
+  { id: 'cine-2', label: 'Matinee', provider: 'fmov', key: 'apex-hindi' }, // 3/3
+  { id: 'cine-3', label: 'Marquee', provider: 'fmov', key: 'core' }, // 3/3
+  { id: 'cine-4', label: 'Encore', provider: 'fmov', key: 'prism' }, // 3/3
 ];
 
 const CINEMA_SERVER_IDS = new Set(CINEMA_SERVERS.map((s) => s.id));
@@ -60,7 +66,13 @@ const MEGAPLAY_HMAC_SECRET = 'MpCdnT0k3n!9f2K#xQ7vL5mR8wN1pY4s';
 const CINEMA_BUDGET_MS = 14500;
 const CINEMA_PICK_BUDGET_MS = 14500;
 const CINEMA_PICK_PLAYLIST_MS = 12000;
-const CINEMA_PICK_HEDGE_MS = 2500;
+// A tapped row gets 8s on its own before the other rows join the race. Dead rows
+// reject in 1-3s and fall through at once; this window only exists for a row that
+// is slow but alive, so the picker never reports a row she did not tap. The other
+// rows answer in under a second, so 8s + that still lands inside the app's 15s
+// load timer. The trade: a tapped row that fails slowly is no longer rescued by a
+// slow row, only by a fast one.
+const CINEMA_PICK_HEDGE_MS = 8000;
 const FMOV_RETRY_DELAY_MS = 1200;
 const FMOV_RETRY_FAST_MS = 4000;
 const YUME_BUDGET_MS = 12000;
@@ -239,18 +251,7 @@ function fmovHeaders(extra) {
   };
 }
 
-function vidboltHeaders(extra) {
-  return {
-    'User-Agent': DESKTOP_UA,
-    Accept: '*/*',
-    Referer: `${VIDBOLT_ORIGIN}/`,
-    Origin: VIDBOLT_ORIGIN,
-    ...(extra || {}),
-  };
-}
-
-function cinemaHeaders(provider, extra) {
-  if (provider === 'vidbolt') return vidboltHeaders(extra);
+function cinemaHeaders(_provider, extra) {
   return fmovHeaders(extra);
 }
 
@@ -2076,56 +2077,17 @@ async function resolveFmov(apiPath, srcKey, signal) {
   };
 }
 
-async function resolveVidBolt(mediaType, tmdbId, season, ep, signal) {
-  const isTv = mediaType === 'tv';
-  const query = isTv
-    ? `type=tv&id=${tmdbId}&season=${season}&episode=${ep}`
-    : `type=movie&id=${tmdbId}`;
-  const referer = isTv
-    ? `${VIDBOLT_ORIGIN}/tv/${tmdbId}/${season}/${ep}`
-    : `${VIDBOLT_ORIGIN}/movie/${tmdbId}`;
-  const data = await fetchT(
-    `${VIDBOLT_ORIGIN}/api/resolve?${query}`,
-    {
-      headers: vidboltHeaders({
-        Accept: 'application/json',
-        Referer: referer,
-        'Sec-Fetch-Dest': 'empty',
-        'Sec-Fetch-Mode': 'cors',
-        'Sec-Fetch-Site': 'same-origin',
-      }),
-    },
-    10000,
-    signal,
-    async (res) => {
-      if (!res.ok) throw new Error(`vidbolt ${res.status}`);
-      return readLimitedJsonCf(res, 1024 * 1024);
-    },
-  );
-  const stream = data && data.stream;
-  if (!stream) throw new Error('vidbolt miss');
-  return {
-    key: 'vidbolt',
-    provider: 'vidbolt',
-    candidates: hlsCandidates(stream.sources, 'kind', VIDBOLT_ORIGIN),
-    subtitles: stream.subtitles,
-    baseOrigin: VIDBOLT_ORIGIN,
-  };
-}
-
 // Reliability ranking for the automatic pick. resolveCinema races these and takes
 // the first that verifies, so the fast rows win on their own; the order is the
 // fallback queue once the top ones have missed.
-const CINEMA_SOURCE_ORDER = ['apex', 'orion', 'core', 'valence', 'vidbolt'];
+const CINEMA_SOURCE_ORDER = ['core', 'apex-english', 'apex-hindi', 'prism'];
 
 function cinemaServer(id) {
   return CINEMA_SERVERS.find((s) => s.id === id) || null;
 }
 
 function cinemaServerId(hit) {
-  const row = CINEMA_SERVERS.find(
-    (s) => s.provider === hit.provider && (hit.provider === 'vidbolt' || s.key === hit.key),
-  );
+  const row = CINEMA_SERVERS.find((s) => s.provider === hit.provider && s.key === hit.key);
   return row ? row.id : '';
 }
 
@@ -2191,10 +2153,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   let hedgeTimer = null;
   try {
     const attempt = async (srcKey, verifyOpts) => {
-      const candidate =
-        srcKey === 'vidbolt'
-          ? await resolveVidBolt(mediaType, tmdbId, season, ep, budgetCtrl.signal)
-          : await resolveFmov(apiPath, srcKey, budgetCtrl.signal);
+      const candidate = await resolveFmov(apiPath, srcKey, budgetCtrl.signal);
       if (!fallbackSubs && Array.isArray(candidate.subtitles) && candidate.subtitles.length > 0) {
         const usable = selectCinemaSubtitleTracks(candidate.subtitles, candidate.baseOrigin);
         if (usable.length > 0) {
@@ -2402,14 +2361,12 @@ export {
   megavidHeaders,
   megaplayHeaders,
   fmovHeaders,
-  vidboltHeaders,
   cinemaHeaders,
   MEGAVID_ORIGIN,
   MEGAPLAY_ORIGIN,
   MEGAPLAY_HOSTS,
   MEGAVID_HOSTS,
   FMOV_ORIGIN,
-  VIDBOLT_ORIGIN,
   CINEMA_PROVIDERS,
   CINEMA_SERVERS,
   CINEMA_SERVER_IDS,
