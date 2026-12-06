@@ -17,8 +17,8 @@ egress; on Firebase that is ~$0.76 per movie, here it is $0.
 
 `format=json` on `/proxyAnime` answers `{src, tracks, title, ep, servers, current}`
 instead of the page. `servers` is the player's own picker list; an empty list is
-what hides the picker. Cinema fills it from its five fixed rows plus whichever
-Vidrock servers answered for the title, so the row count moves between films.
+what hides the picker. Cinema fills it from its four fixed rows, so the row
+count does not move between films.
 
 ## Everglow (`source=everglow`)
 
@@ -58,8 +58,8 @@ printed into a playlist at all**. A Worker with no `CDN_STAMP_KEY` mints
 nothing and accepts nothing — it fails closed.
 
 A token covers a folder, not a single URL, so a 1,043-segment film costs one
-seal. Two upstreams run open "fetch anything" relays (`fmov.my/api/proxy?url=…`,
-VidBolt's `*.workers.dev` bridges). A token over a relay's own folder would
+seal. One upstream runs an open "fetch anything" relay (`fmov.my/api/proxy?url=…`).
+A token over a relay's own folder would
 vouch for every URL on the internet — that shipped once as an HMAC bug and was
 caught in review. So:
 
