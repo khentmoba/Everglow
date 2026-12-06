@@ -246,6 +246,47 @@ test('Cinema auto-fails over when a loaded Everglow embed never starts playback'
   }
 });
 
+test('Cinema immediately fails over when Everglow embed posts plain animex-content-error', async () => {
+  const { server, baseUrl } = await startDistServer();
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.route('https://everglow-1c6db.web.app/**', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+    });
+    await page.route('https://everglow-stream.khentplaysmoba.workers.dev/**', async (route) => {
+      await route.fulfill({
+        status: 502,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body><script>window.parent.postMessage('animex-content-error', '*');</script></body></html>`,
+      });
+    });
+
+    const started = Date.now();
+    await page.goto(`${baseUrl}/cinema/video/4348?type=movie&title=Pride%20%26%20Prejudice&agent=1&hud=0`, {
+      waitUntil: 'domcontentloaded',
+    });
+
+    await page.waitForFunction(
+      () => Boolean(document.querySelector('iframe')?.src.includes('everglow-1c6db.web.app')),
+      null,
+      { timeout: 5_000 },
+    );
+    const elapsedMs = Date.now() - started;
+    assert.ok(elapsedMs < 5_000, `expected instant failover (<5s), took ${elapsedMs}ms`);
+    assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Celestia/);
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await context.close();
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('OfflineVideoHud mounts over cached offline video and drives playback, settings, shortcuts, stats, and lock controls', async () => {
   const { server, baseUrl } = await startDistServer();
   const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });

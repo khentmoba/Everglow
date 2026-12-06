@@ -1199,7 +1199,9 @@ class PlayerController {
       }
       if (
         (id === 'everglow-embed' || id === 'everglow-shell') &&
-        (obj === 'animex-content-error' || (obj && typeof obj === 'object' && obj.type === 'everglow-embed-failed'))
+        (data === 'animex-content-error' ||
+          obj === 'animex-content-error' ||
+          (obj && typeof obj === 'object' && obj.type === 'everglow-embed-failed'))
       ) {
         if (id === 'everglow-shell') this.failedProviderIds.add('flux-cinesrc');
         this.onIframeLoadError();
