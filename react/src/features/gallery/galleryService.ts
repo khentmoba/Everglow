@@ -241,20 +241,31 @@ class GalleryService {
     this.searchIndex = null;
   }
 
+  // Bounded fallback scan used only when the server-side prefix/tag search
+  // finds nothing (legacy docs without search fields, mid-caption substrings).
   private async readAllPhotos(): Promise<MemoryPhoto[]> {
     const { db, fs } = await loadFirestore();
-    const pageSize = 250;
-    const photos: MemoryPhoto[] = [];
-    let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-    do {
-      const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
-      const snap: QuerySnapshot<DocumentData> = await fs.getDocs(
-        cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize)),
-      );
-      photos.push(...snap.docs.map(mapDoc));
-      cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
-    } while (cursor);
-    return photos;
+    const snap = await fs.getDocs(
+      fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(1000)),
+    );
+    return snap.docs.map(mapDoc);
+  }
+
+  private async searchViaServer(q: string): Promise<MemoryPhoto[]> {
+    const { db, fs } = await loadFirestore();
+    const col = fs.collection(db, COLLECTION);
+    const [capSnap, tagSnap] = await Promise.all([
+      fs.getDocs(
+        fs.query(col, fs.where('captionLower', '>=', q), fs.where('captionLower', '<=', `${q}\uf8ff`), fs.orderBy('captionLower'), fs.limit(100)),
+      ),
+      fs.getDocs(fs.query(col, fs.where('tagsLower', 'array-contains', q), fs.limit(100))),
+    ]);
+    const byId = new Map<string, MemoryPhoto>();
+    for (const doc of [...capSnap.docs, ...tagSnap.docs]) {
+      const photo = mapDoc(doc);
+      byId.set(photo.id, photo);
+    }
+    return [...byId.values()];
   }
 
   async searchPhotos(term: string, recent: MemoryPhoto[] = []): Promise<MemoryPhoto[]> {
@@ -262,6 +273,16 @@ class GalleryService {
     const matches = (p: MemoryPhoto) => p.caption.toLowerCase().includes(q) || p.tags.some((t) => t.toLowerCase().includes(q));
     if (AgentMode.demo) return AgentFixtures.demoPhotos().filter(matches);
     if (!q) return [];
+    const recentFiltered = recent.filter(matches);
+    try {
+      const serverHits = await this.searchViaServer(q);
+      if (serverHits.length > 0) {
+        const recentIds = new Set(recent.map((p) => p.id));
+        return [...recentFiltered, ...serverHits.filter((p) => !recentIds.has(p.id))].filter(matches);
+      }
+    } catch (e) {
+      Logger.e('Gallery server search failed, falling back to scan', e);
+    }
     const index = (this.searchIndex ??= this.readAllPhotos());
     let all: MemoryPhoto[];
     try {
@@ -387,9 +408,11 @@ class GalleryService {
       imageUrl,
       ...(thumbUrl != null ? { thumbUrl } : {}),
       caption: opts.caption,
+      captionLower: opts.caption.toLowerCase(),
       uploadedBy: opts.uploadedBy,
       uploadedAt: fs.serverTimestamp(),
       tags,
+      tagsLower: tags.map((t) => t.toLowerCase()),
       monthDay: monthDay(new Date()),
       ...(opts.latitude != null ? { latitude: opts.latitude } : {}),
       ...(opts.longitude != null ? { longitude: opts.longitude } : {}),
@@ -446,7 +469,7 @@ class GalleryService {
       return;
     }
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, COLLECTION, id), { caption });
+    await fs.updateDoc(fs.doc(db, COLLECTION, id), { caption, captionLower: caption.toLowerCase() });
   }
 }
 
