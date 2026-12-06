@@ -1,12 +1,11 @@
-// Port of lib/features/dashboard/presentation/widgets/feature_section.dart.
+// Unified night-velvet card shell for dashboard sections.
 import { useState, type ReactNode } from 'react';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { CssCurves, orZero, reduceAmbientMotion } from '../../core/theme/motion';
-import { linear, shadowLayer } from '../../core/theme/paint';
+import { Align, linear, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { HueGlyph } from '../../shared/widgets/HueGlyph';
 import { Icon } from '../../shared/widgets/Icon';
 
 export function FeatureSection({
@@ -37,8 +36,9 @@ export function FeatureSection({
     <div
       style={{
         position: 'relative',
-        transform: activeHover ? 'translateY(-2px)' : undefined,
-        transition: reduceAmbient ? undefined : `transform ${orZero(220)}ms ${CssCurves.easeOutStrong}`,
+        height: '100%',
+        transform: activeHover && onTap ? 'translateY(-2px)' : undefined,
+        transition: reduceAmbient ? undefined : `transform ${orZero(200)}ms ${CssCurves.easeOutStrong}`,
       }}
       onMouseEnter={() => !reduceAmbient && setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -46,7 +46,7 @@ export function FeatureSection({
       {!reduceAmbient && (
         <div
           style={shadowLayer(
-            { color: withAlpha(AppColors.inkDeep, 0.18), blur: 14, offset: [0, 6] },
+            { color: withAlpha(AppColors.inkDeep, 0.34), blur: 18, offset: [0, 8] },
             { radius: AppRadius.xl },
           )}
           aria-hidden
@@ -56,54 +56,74 @@ export function FeatureSection({
         onClick={onTap}
         style={{
           position: 'relative',
-          background: withAlpha(AppColors.velvet, 0.34),
+          height: '100%',
+          overflow: 'hidden',
+          background: linear([withAlpha(AppColors.velvet, 0.56), withAlpha(AppColors.inkDeep, 0.72)], {
+            begin: Align.topLeft,
+            end: Align.bottomRight,
+          }),
           borderRadius: AppRadius.xl,
-          border: `1px solid ${activeHover ? withAlpha(hue, 0.22) : withAlpha(AppColors.moonlight, 0.07)}`,
+          border: `1px solid ${activeHover && onTap ? withAlpha(hue, 0.34) : withAlpha(AppColors.moonlight, 0.1)}`,
           cursor: onTap ? 'pointer' : undefined,
+          transition: `border-color ${orZero(200)}ms ${CssCurves.easeOutStrong}`,
+          display: 'flex',
+          flexDirection: 'column',
         }}
       >
         <div
+          aria-hidden
           style={{
             position: 'absolute',
             top: 0,
-            left: 22,
-            right: 22,
+            left: 24,
+            right: 24,
             height: 1,
-            background: linear([AppColors.transparent, withAlpha(hue, 0.2), AppColors.transparent]),
+            background: linear([AppColors.transparent, withAlpha(hue, activeHover ? 0.55 : 0.3), AppColors.transparent]),
             pointerEvents: 'none',
           }}
         />
-        <div style={{ padding }}>
-          <div style={{ display: 'flex', alignItems: 'center' }}>
-            <HueGlyph icon={icon} hue={hue} size={40} iconSize={19} />
-            <div style={{ width: 12 }} />
+        <div style={{ padding, flex: 1, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+            <div
+              style={{
+                width: 36,
+                height: 36,
+                borderRadius: 11,
+                background: linear([withAlpha(hue, 0.22), withAlpha(hue, 0.06)]),
+                border: `1px solid ${withAlpha(hue, 0.28)}`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Icon name={icon} size={18} color={hue} />
+            </div>
             <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}>
-              <span style={{ ...AppTypography.cormorantBold, fontSize: 20, lineHeight: 1 }}>{title}</span>
+              <span style={{ ...AppTypography.cormorantBoldWhite, fontSize: 21, lineHeight: 1.05 }}>{title}</span>
               {subtitle && (
-                <>
-                  <div style={{ height: 3 }} />
-                  <span
-                    style={{
-                      ...AppTypography.outfitWhite,
-                      fontSize: 11,
-                      fontWeight: 500,
-                      letterSpacing: 0.25,
-                      color: withAlpha(AppColors.petalWhite, 0.48),
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      maxWidth: '100%',
-                    }}
-                  >
-                    {subtitle}
-                  </span>
-                </>
+                <span
+                  style={{
+                    ...AppTypography.outfitWhite,
+                    fontSize: 11.5,
+                    fontWeight: 500,
+                    letterSpacing: 0.15,
+                    color: withAlpha(AppColors.petalWhite, 0.58),
+                    marginTop: 2,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    maxWidth: '100%',
+                  }}
+                >
+                  {subtitle}
+                </span>
               )}
             </div>
             {trailing}
           </div>
           <div style={{ height: 14 }} />
-          {children}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>{children}</div>
         </div>
       </div>
     </div>
@@ -129,16 +149,17 @@ export function SectionPillLink({
         onTap();
       }}
       style={{
-        padding: '7px 12px',
-        background: withAlpha(hue, 0.09),
+        padding: '6px 11px',
+        background: withAlpha(hue, 0.1),
         borderRadius: 999,
         border: `1px solid ${withAlpha(hue, 0.28)}`,
         display: 'inline-flex',
         alignItems: 'center',
+        gap: 2,
+        flexShrink: 0,
       }}
     >
       <span style={{ ...AppTypography.outfitBold, fontSize: 11, color: hue }}>{label}</span>
-      <div style={{ width: 3 }} />
       <Icon name="chevron_right" size={14} color={hue} />
     </button>
   );
@@ -152,10 +173,11 @@ export function SectionChevron({ hue = AppColors.blushGold }: { hue?: string }) 
         height: 28,
         borderRadius: '50%',
         background: withAlpha(hue, 0.1),
-        border: `1px solid ${withAlpha(hue, 0.28)}`,
+        border: `1px solid ${withAlpha(hue, 0.26)}`,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        flexShrink: 0,
       }}
     >
       <Icon name="chevron_right" size={16} color={hue} />

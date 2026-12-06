@@ -3,9 +3,11 @@ import { useNavigate } from 'react-router';
 import { prefetchRoute } from '../../core/router/routeChunks';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
+import { AppRadius } from '../../core/theme/layout';
 import { CssCurves, reduceAmbientMotion } from '../../core/theme/motion';
+import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { HueGlyph } from '../../shared/widgets/HueGlyph';
+import { Icon } from '../../shared/widgets/Icon';
 
 export type QuickAction = {
   label: string;
@@ -45,37 +47,55 @@ export function QuickActionTile({ action, badge = 0 }: { action: QuickAction; ba
       onPointerCancel={() => setPressed(false)}
       onClick={() => navigate(action.route)}
       style={{
+        position: 'relative',
         width: '100%',
-        padding: '6px 2px 4px',
-        borderRadius: 18,
-        background: activeHover ? withAlpha(action.hue, 0.06) : 'transparent',
-        transform: reduceAmbient ? undefined : `translateY(${activeHover ? -2 : 0}px) scale(${activePress ? 0.94 : 1})`,
-        transition: `transform 180ms ${CssCurves.easeOutStrong}, background 180ms ${CssCurves.easeOutStrong}`,
+        padding: '12px 6px 10px',
+        borderRadius: AppRadius.lg,
+        background: linear([
+          withAlpha(action.hue, activeHover ? 0.16 : 0.08),
+          withAlpha(AppColors.velvet, activeHover ? 0.62 : 0.44),
+        ]),
+        border: `1px solid ${withAlpha(activeHover ? action.hue : AppColors.moonlight, activeHover ? 0.36 : 0.09)}`,
+        transform: reduceAmbient ? undefined : `translateY(${activeHover ? -2 : 0}px) scale(${activePress ? 0.96 : 1})`,
+        transition: `transform 160ms ${CssCurves.easeOutStrong}, background 160ms ${CssCurves.easeOutStrong}, border-color 160ms ${CssCurves.easeOutStrong}`,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
+        gap: 7,
         minWidth: 0,
       }}
     >
-      <div style={{ position: 'relative' }}>
-        <HueGlyph icon={action.icon} hue={action.hue} size={56} iconSize={24} />
+      <div
+        style={{
+          position: 'relative',
+          width: 40,
+          height: 40,
+          borderRadius: 12,
+          background: linear([withAlpha(action.hue, 0.24), withAlpha(action.hue, 0.08)]),
+          border: `1px solid ${withAlpha(action.hue, 0.28)}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Icon name={action.icon} size={20} color={action.hue} />
         {badge > 0 && (
           <span
             aria-hidden
             style={{
               position: 'absolute',
-              top: -5,
+              top: -6,
               right: -7,
-              minWidth: 20,
-              height: 20,
-              padding: '0 6px',
+              minWidth: 18,
+              height: 18,
+              padding: '0 5px',
               boxSizing: 'border-box',
               borderRadius: 999,
               background: AppColors.deepRose,
-              boxShadow: `0 0 0 2px ${AppColors.inkDeep}, 0 2px 10px ${withAlpha(AppColors.deepRose, 0.6)}`,
+              boxShadow: `0 0 0 2px ${AppColors.inkDeep}`,
               ...AppTypography.outfitBold,
-              fontSize: 11,
-              lineHeight: '20px',
+              fontSize: 10,
+              lineHeight: '18px',
               textAlign: 'center',
               color: AppColors.petalWhite,
             }}
@@ -84,13 +104,13 @@ export function QuickActionTile({ action, badge = 0 }: { action: QuickAction; ba
           </span>
         )}
       </div>
+
       <span
         style={{
           ...AppTypography.outfitBold,
-          marginTop: 8,
-          fontSize: 12.5,
+          fontSize: 12,
           lineHeight: 1.15,
-          color: withAlpha(AppColors.petalWhite, hovered ? 1 : 0.9),
+          color: withAlpha(AppColors.petalWhite, hovered ? 1 : 0.92),
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
@@ -99,22 +119,6 @@ export function QuickActionTile({ action, badge = 0 }: { action: QuickAction; ba
       >
         {action.label}
       </span>
-      {action.caption && (
-        <span
-          style={{
-            ...AppTypography.handwrittenBody,
-            fontSize: 14,
-            lineHeight: 1.1,
-            color: withAlpha(action.hue, hovered ? 0.95 : 0.72),
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            maxWidth: '100%',
-          }}
-        >
-          {action.caption}
-        </span>
-      )}
     </button>
   );
 }

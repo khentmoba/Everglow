@@ -1,20 +1,16 @@
-// Port of lib/features/dashboard/presentation/screens/dashboard_screen.dart
-// and dashboard_screen_sections.dart.
-import { lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { AgentMode } from '../../core/agent/agentMode';
+// Everglow Dashboard — intimate night-sanctuary home for Khent & Clair.
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { scheduleIdleMediaPrefetch } from '../../core/router/routeChunks';
-import { ScrollMemory, useRememberedScroll } from '../../core/router/scrollMemory';
+import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { useAuth } from '../../core/services/auth';
-import { loadFirestore } from '../../core/services/firebaseApp';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
-import { AppBreakpoint, AppSpacing, responsive } from '../../core/theme/layout';
-import { Align, letterSpacing, lineHeight, linear, shadowLayer, insetBorder } from '../../core/theme/paint';
+import { AppBreakpoint, AppRadius, AppSpacing, responsive } from '../../core/theme/layout';
+import { Align, insetBorder, letterSpacing, linear, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowBackground, type RadialGlow } from '../../shared/widgets/EverglowBackground';
-import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
 import { Icon } from '../../shared/widgets/Icon';
 import { DailyBloom } from '../daily_bloom/DailyBloom';
 import { guardianService } from '../guardian/guardianService';
@@ -23,9 +19,11 @@ import { XpProgressSection } from '../xp/XpProgressSection';
 import { AnniversaryMetrics } from './AnniversaryMetrics';
 import { DashboardJumpBar } from './DashboardJumpBar';
 import { DashboardLoadVeil, DashboardLoadVeilControl } from './DashboardLoadVeil';
+import { DashboardLowerZones } from './DashboardLowerZones';
 import { BreathingEmblem, DashboardAmbience, PulseHeart, ShimmerTitle } from './DashboardMotion';
 import { DashboardOverlays, kTopActionsReserveCss } from './DashboardOverlays';
 import { DashboardPair, DashboardZoneHeader } from './DashboardZoneHeader';
+import { sharedDashboardSource, warmDashboardResources } from './dashboardWarmup';
 import { LetterboxView } from './LetterboxView';
 import { isNoteUnlocked, letterboxService } from './letterboxService';
 import { OnThisDayCard } from './OnThisDayCard';
@@ -33,48 +31,40 @@ import { QuickActionTile, type QuickAction } from './QuickActionTile';
 import { TonightCard } from './TonightCard';
 import { UpcomingCountdowns } from './UpcomingCountdowns';
 
-const loadLowerZones = () => import('./DashboardLowerZones');
-const DashboardLowerZones = lazy(() =>
-  loadLowerZones()
-    .then((m) => ({ default: m.DashboardLowerZones }))
-    .catch(() => ({ default: () => <></> })),
-);
-
 const DASHBOARD_GLOWS: RadialGlow[] = [
-  { color: AppColors.deepRose, alignment: [-0.7, -0.85], size: 0.9, opacity: 0.14 },
-  { color: AppColors.softLavender, alignment: [0.85, 0.95], size: 0.8, opacity: 0.1 },
-  { color: AppColors.auroraGold, alignment: [0.1, 0.45], size: 0.6, opacity: 0.05 },
+  { color: AppColors.deepRose, alignment: [-0.7, -0.85], size: 0.9, opacity: 0.16 },
+  { color: AppColors.softLavender, alignment: [0.85, 0.95], size: 0.8, opacity: 0.11 },
+  { color: AppColors.auroraGold, alignment: [0.1, 0.4], size: 0.65, opacity: 0.06 },
 ];
 
 const PRIMARY_QUICK_ACTIONS: QuickAction[] = [
-  { label: 'Cinema', icon: 'movie', route: '/cinema', hue: AppColors.cinemaRed, caption: 'Movies & TV' },
-  { label: 'Sanctuary', icon: 'chat_bubble', route: '/sanctuary', hue: AppColors.auroraRose, caption: 'Chat' },
-  { label: 'Gallery', icon: 'photo_library', route: '/gallery', hue: AppColors.roseQuartz, caption: 'Memories' },
-  { label: 'Motchi', icon: 'auto_awesome', route: '/motchi', hue: AppColors.auroraGold, caption: 'AI companion' },
-  { label: 'Letterbox', icon: 'mail_outline', route: '/letterbox', hue: AppColors.blushGold, caption: 'Letters' },
-  { label: 'Calendar', icon: 'calendar_month', route: '/calendar', hue: AppColors.warmAmber, caption: 'Dates' },
-  { label: 'Tonight', icon: 'nightlife', route: '/tonight', hue: AppColors.auroraRose, caption: 'What to do' },
-  { label: 'Journal', icon: 'menu_book', route: '/journal', hue: AppColors.softLavender, caption: 'Diary' },
+  { label: 'Cinema', icon: 'movie', route: '/cinema', hue: AppColors.cinemaRed },
+  { label: 'Sanctuary', icon: 'chat_bubble', route: '/sanctuary', hue: AppColors.auroraRose },
+  { label: 'Gallery', icon: 'photo_library', route: '/gallery', hue: AppColors.roseQuartz },
+  { label: 'Motchi', icon: 'auto_awesome', route: '/motchi', hue: AppColors.auroraGold },
+  { label: 'Letterbox', icon: 'mail_outline', route: '/letterbox', hue: AppColors.blushGold },
+  { label: 'Calendar', icon: 'calendar_month', route: '/calendar', hue: AppColors.warmAmber },
+  { label: 'Tonight', icon: 'nightlife', route: '/tonight', hue: AppColors.auroraRose },
+  { label: 'Journal', icon: 'menu_book', route: '/journal', hue: AppColors.softLavender },
 ];
 
 const MORE_QUICK_ACTIONS: QuickAction[] = [
-  { label: 'Canvas', icon: 'brush', route: '/canvas', hue: AppColors.softLavender, caption: 'Draw' },
-  { label: 'Starlight', icon: 'auto_awesome_mosaic', route: '/starlight', hue: AppColors.auroraLilac, caption: 'Gratitude' },
-  { label: 'Bucket List', icon: 'card_travel', route: '/bucket-list', hue: AppColors.auroraTeal, caption: 'Dreams' },
-  { label: 'Trip Kit', icon: 'luggage', route: '/trips', hue: AppColors.warmAmber, caption: 'Lakad' },
-  { label: 'Money', icon: 'savings', route: '/money', hue: AppColors.auroraGold, caption: 'Wallet' },
-  { label: 'Subs', icon: 'subscriptions', route: '/subs', hue: AppColors.warmAmber, caption: 'Tracker' },
-  { label: 'Desktop App', icon: 'desktop_windows', route: '/desktop-app', hue: AppColors.blushGold, caption: 'Updates' },
+  { label: 'Canvas', icon: 'brush', route: '/canvas', hue: AppColors.softLavender },
+  { label: 'Starlight', icon: 'auto_awesome_mosaic', route: '/starlight', hue: AppColors.auroraLilac },
+  { label: 'Bucket List', icon: 'card_travel', route: '/bucket-list', hue: AppColors.auroraTeal },
+  { label: 'Trip Kit', icon: 'luggage', route: '/trips', hue: AppColors.warmAmber },
+  { label: 'Money', icon: 'savings', route: '/money', hue: AppColors.auroraGold },
+  { label: 'Subs', icon: 'subscriptions', route: '/subs', hue: AppColors.warmAmber },
+  { label: 'Desktop App', icon: 'desktop_windows', route: '/desktop-app', hue: AppColors.blushGold },
 ];
 
 export function DashboardPage() {
   const auth = useAuth();
   const { width } = useViewport();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [hadSavedScroll] = useState(() => ScrollMemory.get('dashboard', false) > 0);
   const [showLoadVeil, setShowLoadVeil] = useState(() => DashboardLoadVeilControl.consumePasscodeLoaderRequest());
-  const [showLowerZones, setShowLowerZones] = useState(hadSavedScroll);
   const [requestedZone, setRequestedZone] = useState<string | null>(null);
+  const [activeZone, setActiveZone] = useState<string>('zone-today');
   const zoneRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pendingJumpRef = useRef<string | null>(null);
   useRememberedScroll('dashboard', scrollRef, auth.isReady, { persist: false });
@@ -87,32 +77,31 @@ export function DashboardPage() {
     }
   }, []);
 
+  // Track which zone is currently in view to highlight the jump bar.
   useEffect(() => {
-    if (!auth.isReady || showLowerZones) return;
-    let cancelled = false;
-    const mountLower = () => {
-      if (cancelled) return;
-      void loadLowerZones();
-      startTransition(() => setShowLowerZones(true));
-    };
     const scroller = scrollRef.current;
-    const onScroll = () => mountLower();
-    scroller?.addEventListener('scroll', onScroll, { passive: true, once: true });
-    // The container itself mounts right after first paint so page layout and
-    // scroll height are stable from the start; the heavy zone contents stay
-    // lazy inside LazyZone (IntersectionObserver) below.
-    let rafId = 0;
-    let timerId = 0;
-    rafId = requestAnimationFrame(() => {
-      timerId = window.setTimeout(mountLower, 60);
-    });
-    return () => {
-      cancelled = true;
-      scroller?.removeEventListener('scroll', onScroll);
-      if (rafId) cancelAnimationFrame(rafId);
-      if (timerId) window.clearTimeout(timerId);
-    };
-  }, [auth.isReady, showLowerZones]);
+    if (!scroller || typeof IntersectionObserver === 'undefined') return;
+    const ids = ['zone-today', 'zone-together', 'zone-world', 'zone-play'];
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const id = entry.target.getAttribute('data-zone-id');
+            if (id) setActiveZone(id);
+          }
+        }
+      },
+      { root: scroller, rootMargin: '-25% 0px -65% 0px' },
+    );
+    for (const id of ids) {
+      const node = zoneRefs.current[id];
+      if (node) {
+        node.setAttribute('data-zone-id', id);
+        observer.observe(node);
+      }
+    }
+    return () => observer.disconnect();
+  }, [auth.isReady]);
 
   const dismissLoadVeil = useCallback(() => setShowLoadVeil(false), []);
 
@@ -124,7 +113,7 @@ export function DashboardPage() {
 
   useEffect(() => {
     if (!auth.isReady) return;
-    if (!AgentMode.demo) void loadFirestore().catch(() => undefined);
+    warmDashboardResources();
     scheduleIdleMediaPrefetch();
     const t = window.setTimeout(() => void guardianService.initialize(), 600);
     const user = auth.currentUser;
@@ -145,10 +134,13 @@ export function DashboardPage() {
     );
   }
 
-  const contentMaxWidth = responsive(width, { mobile: 600, tablet: 820, desktop: 980 });
+  const contentMaxWidth = responsive(width, { mobile: 600, tablet: 860, desktop: 1020 });
+  const hPad = AppSpacing.pageH(width);
+  const isWide = width >= AppBreakpoint.mobile;
 
   const jumpTo = (id: string) => {
     setRequestedZone(id);
+    setActiveZone(id);
     const el = zoneRefs.current[id];
     if (el) {
       pendingJumpRef.current = null;
@@ -156,7 +148,6 @@ export function DashboardPage() {
       return;
     }
     pendingJumpRef.current = id;
-    if (!showLowerZones) setShowLowerZones(true);
   };
 
   return (
@@ -178,20 +169,38 @@ export function DashboardPage() {
             paddingRight: 'var(--safe-right, env(safe-area-inset-right, 0px))',
           }}
         >
-          <div style={{ padding: `${kTopActionsReserveCss} ${AppSpacing.pageH(width)}px 24px` }}>
-            <DashboardHeader width={width} />
+          {/* Hero Sanctuary + Anniversary Timepiece (side-by-side on tablet, compact stack on phone) */}
+          <div style={{ padding: `${kTopActionsReserveCss} ${hPad}px 0` }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: isWide ? 'minmax(0, 1fr) minmax(0, 1.15fr)' : 'minmax(0, 1fr)',
+                gap: isWide ? 20 : 14,
+                alignItems: 'center',
+              }}
+            >
+              <DashboardHeader width={width} isWide={isWide} />
+              <AnniversaryMetrics />
+            </div>
           </div>
-          <div style={{ padding: '8px 24px' }}>
+
+          {/* Slim Level & XP Ribbon */}
+          <div style={{ padding: `12px ${hPad}px 0` }}>
             <XpProgressSection uid={auth.uid} />
           </div>
-          <div style={{ padding: '22px 24px 8px' }}>
+
+          {/* Quick Spaces Grid */}
+          <div style={{ padding: `16px ${hPad}px 0` }}>
             <QuickActionsSection width={width} />
           </div>
-          <AnniversaryMetrics />
-          <div style={{ padding: '24px 20px 0' }}>
-            <DashboardJumpBar onJump={jumpTo} />
+
+          {/* Zone Navigation Rail */}
+          <div style={{ padding: `16px ${hPad}px 0` }}>
+            <DashboardJumpBar onJump={jumpTo} activeZone={activeZone} />
           </div>
-          <div ref={(el) => registerZone('zone-today', el)} />
+
+          {/* Zone 1: Alive today */}
+          <div ref={(el) => registerZone('zone-today', el)} data-zone-id="zone-today" />
           <DashboardZoneHeader
             title="Alive today"
             subtitle="memories, dates & letters waiting for you"
@@ -199,28 +208,23 @@ export function DashboardPage() {
             hue={AppColors.auroraGold}
           />
           <OnThisDayCard />
-          <div style={{ height: 12 }} />
-          <div style={{ padding: '0 16px' }}>
+          <div style={{ padding: `0 ${hPad}px` }}>
             <TonightCard />
           </div>
-          <div style={{ height: 12 }} />
+          <div style={{ height: 14 }} />
           <DashboardPair left={<UpcomingCountdowns />} right={<LetterboxView />} />
-          <div style={{ height: 8 }} />
+          <div style={{ height: 14 }} />
           <DailyBloom />
 
-          {showLowerZones && (
-            <Suspense fallback={<div style={{ height: 1200 }} />}>
-              <DashboardLowerZones
-                width={width}
-                registerZone={registerZone}
-                scrollRoot={scrollRef}
-                requestedZone={requestedZone}
-                eagerMount={hadSavedScroll}
-              />
-            </Suspense>
-          )}
+          <DashboardLowerZones
+            width={width}
+            registerZone={registerZone}
+            scrollRoot={scrollRef}
+            requestedZone={requestedZone}
+            eagerMount
+          />
 
-          <div style={{ height: 'calc(110px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))' }} />
+          <div style={{ height: 'calc(116px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))' }} />
         </div>
       </div>
 
@@ -239,34 +243,40 @@ function greetingFor(username: string | null, hour: number): string {
   return `still up, ${name}?`;
 }
 
-function DashboardHeader({ width }: { width: number }) {
+function DashboardHeader({ width, isWide }: { width: number; isWide: boolean }) {
   const auth = useAuth();
-  const titleSize = width < 400 ? 38 : 48;
+  const titleSize = width < 380 ? 34 : isWide ? 44 : 40;
   const greeting = greetingFor(auth.currentUser, new Date().getHours());
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: isWide ? 'column' : 'row',
+        alignItems: 'center',
+        justifyContent: isWide ? 'center' : 'flex-start',
+        gap: isWide ? 10 : 14,
+        padding: isWide ? '8px 6px' : '4px 2px',
+        textAlign: isWide ? 'center' : 'left',
+      }}
+    >
       <BreathingEmblem>
-        <div style={{ position: 'relative', width: 108, height: 108 }}>
+        <div style={{ position: 'relative', width: isWide ? 84 : 70, height: isWide ? 84 : 70, flexShrink: 0 }}>
           <div
-            style={shadowLayer({ color: withAlpha(AppColors.deepRose, 0.2), blur: 36, spread: -6 }, { circle: true })}
-            aria-hidden
-          />
-          <div
-            style={shadowLayer({ color: withAlpha(AppColors.moonlight, 0.08), blur: 22, spread: -10 }, { circle: true })}
+            style={shadowLayer({ color: withAlpha(AppColors.deepRose, 0.28), blur: 26, spread: -4 }, { circle: true })}
             aria-hidden
           />
           <div
             style={{
               position: 'relative',
-              width: 108,
-              height: 108,
+              width: '100%',
+              height: '100%',
               borderRadius: '50%',
               background: linear(
-                [withAlpha(AppColors.moonlight, 0.18), withAlpha(AppColors.deepRose, 0.12), withAlpha(AppColors.inkDeep, 0.9)],
-                { begin: Align.topLeft, end: Align.bottomRight, stops: [0, 0.55, 1], size: [108, 108] },
+                [withAlpha(AppColors.moonlight, 0.2), withAlpha(AppColors.deepRose, 0.14), withAlpha(AppColors.inkDeep, 0.9)],
+                { begin: Align.topLeft, end: Align.bottomRight, stops: [0, 0.55, 1] },
               ),
-              ...insetBorder(withAlpha(AppColors.moonlight, 0.12), 1.2),
-              padding: 14.2,
+              ...insetBorder(withAlpha(AppColors.blushGold, 0.35), 1.2),
+              padding: 7,
             }}
           >
             <img
@@ -280,66 +290,55 @@ function DashboardHeader({ width }: { width: number }) {
         </div>
       </BreathingEmblem>
 
-      <div style={{ height: 16 }} />
-      <span
+      <div
         style={{
-          ...AppTypography.handwrittenBody,
-          fontSize: 23,
-          color: withAlpha(AppColors.blushGold, 0.92),
-          lineHeight: 1,
-          letterSpacing: 0.2,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: isWide ? 'center' : 'flex-start',
+          minWidth: 0,
         }}
       >
-        {greeting}
-      </span>
-      <div style={{ height: 4 }} />
-      <ShimmerTitle>
         <span
           style={{
-            ...AppTypography.cormorantBlack,
-            fontSize: titleSize,
-            lineHeight: 1,
-            letterSpacing: -0.6,
-            textAlign: 'center',
-            display: 'block',
-            textShadow: `0 0 16.7px ${withAlpha(AppColors.deepRose, 0.2)}, 0 0 8.6px ${withAlpha(AppColors.moonlight, 0.1)}`,
+            ...AppTypography.handwrittenBody,
+            fontSize: 21,
+            color: withAlpha(AppColors.blushGold, 0.94),
+            lineHeight: 1.05,
+            letterSpacing: 0.2,
           }}
         >
-          Forever In Bloom
+          {greeting}
         </span>
-      </ShimmerTitle>
-      <div style={{ height: 8 }} />
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ width: 4, height: 4, borderRadius: '50%', background: withAlpha(AppColors.blushGold, 0.7) }} />
-        <div style={{ width: 8 }} />
-        <span
-          style={{
-            ...AppTypography.outfitWhite,
-            fontSize: 12.5,
-            color: withAlpha(AppColors.petalWhite, 0.68),
-            fontWeight: 500,
-            lineHeight: lineHeight(12.5),
-            ...letterSpacing(2.4),
-            whiteSpace: 'pre',
-          }}
-        >
-          since  February  14,  2026
-        </span>
-        <div style={{ width: 8 }} />
-        <div style={{ width: 4, height: 4, borderRadius: '50%', background: withAlpha(AppColors.blushGold, 0.7) }} />
-      </div>
-
-      <div style={{ height: 18 }} />
-
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ width: 42, height: 1, background: linear([AppColors.transparent, withAlpha(AppColors.blushGold, 0.65)]) }} />
-        <div style={{ width: 3, height: 3, margin: '0 8px', borderRadius: '50%', background: withAlpha(AppColors.blushGold, 0.5) }} />
-        <PulseHeart>
-          <Icon name="favorite" size={14} color={AppColors.auroraRose} />
-        </PulseHeart>
-        <div style={{ width: 3, height: 3, margin: '0 8px', borderRadius: '50%', background: withAlpha(AppColors.blushGold, 0.5) }} />
-        <div style={{ width: 42, height: 1, background: linear([withAlpha(AppColors.blushGold, 0.65), AppColors.transparent]) }} />
+        <ShimmerTitle>
+          <span
+            style={{
+              ...AppTypography.cormorantBlack,
+              fontSize: titleSize,
+              lineHeight: 1.02,
+              letterSpacing: -0.6,
+              display: 'block',
+              textShadow: `0 0 18px ${withAlpha(AppColors.deepRose, 0.22)}`,
+            }}
+          >
+            Forever In Bloom
+          </span>
+        </ShimmerTitle>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginTop: 6 }}>
+          <PulseHeart>
+            <Icon name="favorite" size={12} color={AppColors.auroraRose} />
+          </PulseHeart>
+          <span
+            style={{
+              ...AppTypography.outfitWhite,
+              fontSize: 11.5,
+              color: withAlpha(AppColors.petalWhite, 0.68),
+              fontWeight: 500,
+              ...letterSpacing(1.4),
+            }}
+          >
+            since February 14, 2026
+          </span>
+        </div>
       </div>
     </div>
   );
@@ -349,26 +348,19 @@ function QuickActionsSection({ width }: { width: number }) {
   const bp = AppBreakpoint.of(width);
   const columns = bp === 'mobile' ? 4 : 8;
   const [showMore, setShowMore] = useState(false);
-  const letters = useInstantSource('dash:letterbox:10', () => letterboxService.notesPreview(10), [], letterboxService.cachedNotes);
+  const letters = useInstantSource(
+    'dash:letterbox:10',
+    () => sharedDashboardSource('dash:letterbox:10', () => letterboxService.notesPreview(10)),
+    [],
+    letterboxService.cachedNotes,
+  );
   const unreadLetters = letters.filter((n) => isNoteUnlocked(n) && !n.isRead).length;
   const visibleActions = showMore ? [...PRIMARY_QUICK_ACTIONS, ...MORE_QUICK_ACTIONS] : PRIMARY_QUICK_ACTIONS;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
-      <EverglowSectionHeader label="Quick Access" icon="grid_view" hue={AppColors.blushGold} />
-      <div style={{ height: 16 }} />
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-          columnGap: 6,
-          rowGap: 14,
-        }}
-      >
-        {visibleActions.map((action) => (
-          <QuickActionTile key={action.route} action={action} badge={action.route === '/letterbox' ? unreadLetters : 0} />
-        ))}
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+        <span style={{ ...AppTypography.cormorantBoldWhite, fontSize: 19, lineHeight: 1 }}>Quick Access</span>
         <button
           type="button"
           className="bare-button"
@@ -377,19 +369,31 @@ function QuickActionsSection({ width }: { width: number }) {
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 6,
-            padding: '7px 14px',
-            borderRadius: 999,
+            gap: 4,
+            padding: '5px 11px',
+            borderRadius: AppRadius.full,
             background: withAlpha(AppColors.moonlight, 0.06),
             ...insetBorder(withAlpha(AppColors.blushGold, 0.24), 1),
-            ...AppTypography.outfitMedium,
-            fontSize: 12,
-            color: withAlpha(AppColors.petalWhite, 0.86),
+            ...AppTypography.outfitBold,
+            fontSize: 11,
+            color: withAlpha(AppColors.blushGold, 0.92),
           }}
         >
           <span>{showMore ? 'Show less' : `More spaces (${MORE_QUICK_ACTIONS.length})`}</span>
-          <Icon name={showMore ? 'expand_less' : 'expand_more'} size={16} color={AppColors.blushGold} />
+          <Icon name={showMore ? 'expand_less' : 'expand_more'} size={15} color={AppColors.blushGold} />
         </button>
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+          gap: 8,
+        }}
+      >
+        {visibleActions.map((action) => (
+          <QuickActionTile key={action.route} action={action} badge={action.route === '/letterbox' ? unreadLetters : 0} />
+        ))}
       </div>
     </div>
   );

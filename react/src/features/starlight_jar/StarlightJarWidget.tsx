@@ -490,7 +490,19 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   };
 
   return (
-    <div style={{ position: 'relative', overflow: 'hidden' }}>
+    <div
+      style={{
+        position: 'relative',
+        overflow: 'hidden',
+        ...(embedded
+          ? {
+              borderRadius: 20,
+              border: `1px solid ${withAlpha(AppColors.moonlight, 0.1)}`,
+              background: `linear-gradient(155deg, ${withAlpha(AppColors.velvet, 0.56)}, ${withAlpha(AppColors.inkDeep, 0.72)})`,
+            }
+          : {}),
+      }}
+    >
       <Confetti colors={CONFETTI_COLORS} frequency={0.06} particles={20} duration={2000} play={confetti} />
       <EverglowFeatureHeader
         title="Starlight Jar"

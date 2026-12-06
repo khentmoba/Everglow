@@ -315,26 +315,26 @@ export function TimelineView() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-      <div style={{ padding: `${AppSpacing.x3}px 20px ${AppSpacing.sm}px`, width: '100%', boxSizing: 'border-box' }}>
+      <div style={{ padding: `4px 4px ${AppSpacing.sm}px`, width: '100%', boxSizing: 'border-box' }}>
         <EverglowSectionHeader
           label="Living Archive"
           icon="photo_library"
           hue={AppColors.auroraRose}
           trailing={
             milestones && milestones.length > 0 ? (
-              <span style={{ ...AppTypography.handwrittenBody, fontSize: 18, lineHeight: 1, color: withAlpha(AppColors.blushGold, 0.9) }}>
+              <span style={{ ...AppTypography.handwrittenBody, fontSize: 17, lineHeight: 1, color: withAlpha(AppColors.blushGold, 0.9) }}>
                 {milestones.length} kept
               </span>
             ) : undefined
           }
         />
-        <div style={{ ...AppTypography.handwrittenBody, fontSize: 18, lineHeight: 1.2, color: withAlpha(AppColors.roseQuartz, 0.8), margin: '4px 0 0 36px' }}>
+        <div style={{ ...AppTypography.handwrittenBody, fontSize: 16, lineHeight: 1.15, color: withAlpha(AppColors.roseQuartz, 0.8), margin: '2px 0 0 36px' }}>
           little moments, kept for Clair
         </div>
       </div>
 
       <div
-        style={{ width: '100%', height: 520, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}
+        style={{ width: '100%', height: 452, display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}
         onPointerEnter={(e) => {
           if (e.pointerType === 'mouse') setCarouselHovered(true);
         }}
@@ -717,8 +717,8 @@ function MilestoneCarouselCard({
       style={{
         position: 'relative',
         width: CARD_WIDTH,
-        height: 500,
-        borderRadius: AppRadius.x3,
+        height: 432,
+        borderRadius: AppRadius.x2,
         overflow: 'hidden',
         background: linear([AppColors.silk, AppColors.velvet, AppColors.inkDeep], {
           begin: Align.topLeft,

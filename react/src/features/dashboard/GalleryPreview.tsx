@@ -1,57 +1,92 @@
-// Port of lib/features/dashboard/presentation/widgets/gallery_preview.dart.
+// Editorial photo mosaic preview for the Places & Keepsakes zone.
+import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
+import { AppRadius } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
-import { EverglowMarquee } from '../../shared/widgets/EverglowMarquee';
 import { Icon } from '../../shared/widgets/Icon';
 import { displayGalleryUrl, galleryService, type MemoryPhoto } from '../gallery/galleryService';
-import { FeatureSection, SectionChevron } from './FeatureSection';
-import { ShelfCard } from './ShelfWidgets';
+import { FeatureSection, SectionPillLink } from './FeatureSection';
+import { preloadImage } from './dashboardWarmup';
 
 export function GalleryPreview() {
   const navigate = useNavigate();
   const photos = useInstantSource<MemoryPhoto[] | null>('dash:gallery:6', () => galleryService.getRecentPhotos(6), [], null);
 
+  useEffect(() => {
+    if (!photos) return;
+    for (const p of photos.slice(0, 6)) {
+      preloadImage(displayGalleryUrl(p.thumbUrl || p.imageUrl));
+    }
+  }, [photos]);
+
   return (
-    <div style={{ padding: '6px 0' }}>
-      <FeatureSection
-        icon="photo_library"
-        hue={AppColors.roseQuartz}
-        title="Memory Gallery"
-        subtitle={
-          photos == null
-            ? 'loading photos…'
-            : photos.length === 0
-              ? 'no photos yet'
-              : `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}`
-        }
-        trailing={<SectionChevron />}
-        onTap={() => navigate('/gallery')}
-      >
-        {photos == null ? (
-          <div style={{ height: 120, borderRadius: 14, background: AppColors.shimmerBase }} />
-        ) : photos.length === 0 ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Icon name="add_circle_outline" size={18} color={AppColors.roseQuartz} />
-            <span style={{ ...AppTypography.outfitWhite, fontSize: 12, color: withAlpha(AppColors.petalWhite, 0.6) }}>
-              Add the first memory to the album
-            </span>
-          </div>
-        ) : (
-          <EverglowMarquee height={194}>
-            {photos.slice(0, 12).map((p) => (
-              <ShelfCard
-                key={p.id}
-                accent="gallery"
-                imageUrl={displayGalleryUrl(p.thumbUrl || p.imageUrl)}
-                title=""
-                onTap={() => navigate('/gallery')}
+    <FeatureSection
+      icon="photo_library"
+      hue={AppColors.roseQuartz}
+      title="Memory Gallery"
+      subtitle={
+        photos == null
+          ? 'loading photos…'
+          : photos.length === 0
+            ? 'no photos yet'
+            : `${photos.length} recent ${photos.length === 1 ? 'memory' : 'memories'}`
+      }
+      trailing={<SectionPillLink label="Album" hue={AppColors.roseQuartz} onTap={() => navigate('/gallery')} />}
+      onTap={() => navigate('/gallery')}
+    >
+      {photos == null ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+          {[0, 1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={i}
+              style={{ width: '100%', aspectRatio: '4 / 3', borderRadius: AppRadius.sm, background: AppColors.shimmerBase }}
+            />
+          ))}
+        </div>
+      ) : photos.length === 0 ? (
+        <div
+          style={{
+            padding: 16,
+            borderRadius: AppRadius.md,
+            background: withAlpha(AppColors.roseQuartz, 0.06),
+            border: `1px dashed ${withAlpha(AppColors.roseQuartz, 0.25)}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+          }}
+        >
+          <Icon name="add_circle_outline" size={20} color={AppColors.roseQuartz} />
+          <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: withAlpha(AppColors.petalWhite, 0.72) }}>
+            Add the first memory to the album
+          </span>
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+          {photos.slice(0, 6).map((p) => (
+            <div
+              key={p.id}
+              style={{
+                position: 'relative',
+                width: '100%',
+                aspectRatio: photos.length <= 3 ? '3 / 4' : '4 / 3',
+                borderRadius: AppRadius.sm,
+                overflow: 'hidden',
+                background: AppColors.velvet,
+                border: `1px solid ${withAlpha(AppColors.moonlight, 0.12)}`,
+              }}
+            >
+              <img
+                src={displayGalleryUrl(p.thumbUrl || p.imageUrl)}
+                alt={p.caption || 'Memory photo'}
+                decoding="async"
+                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
-            ))}
-          </EverglowMarquee>
-        )}
-      </FeatureSection>
-    </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </FeatureSection>
   );
 }

@@ -165,6 +165,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 }
 .player-focusable:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 .no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
+::selection { background: rgba(255, 111, 145, 0.28); color: #FFF5F5; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
 /* Manga downloads: one column on phones, two on wide screens instead of a stretched strip. */
 .katana-downloads-list { display: flex; flex-direction: column; gap: 12px; }
 @media (min-width: 1024px) {
@@ -309,8 +311,46 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 }
 .heart-pulse { animation: heart-pulse 2.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) infinite; will-change: transform; }
 .heart-glow { animation: heart-glow 2.6s linear infinite; will-change: opacity; }
+
+@keyframes days-gold-sweep {
+  0% { background-position: 140% 50%; }
+  100% { background-position: -40% 50%; }
+}
+@keyframes days-aura-breathe {
+  0%, 100% { opacity: 0.45; transform: scale(0.92); }
+  50% { opacity: 0.85; transform: scale(1.08); }
+}
+@keyframes days-sparkle-twinkle {
+  0%, 100% { opacity: 0.2; transform: scale(0.65) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1.15) rotate(22deg); }
+}
+@keyframes days-burst-spark {
+  0% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--bx), var(--by)) scale(0.2) rotate(90deg); }
+}
+.days-hero-shimmer {
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: days-gold-sweep 4.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+.days-hero-aura {
+  animation: days-aura-breathe 5.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+.days-hero-sparkle {
+  animation: days-sparkle-twinkle 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+.days-burst-spark {
+  animation: days-burst-spark 720ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .emblem-breath, .emblem-spin, .title-shimmer, .heart-pulse, .heart-glow { animation: none; }
+  .emblem-breath, .emblem-spin, .title-shimmer, .heart-pulse, .heart-glow,
+  .days-hero-shimmer, .days-hero-aura, .days-hero-sparkle, .days-burst-spark { animation: none; }
+  .days-hero-shimmer { background: none; color: #F5C97B; }
 }
 
 @keyframes manga-page-fade { from { opacity: 0; } to { opacity: 1; } }

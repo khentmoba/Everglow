@@ -4,8 +4,9 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
+import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
-import { AppRadius } from '../../core/theme/layout';
+import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, letterSpacing, linear, radial, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
@@ -29,6 +30,8 @@ const STARS: Array<[number, number, number, number]> = [
 export function DailyBloom() {
   const auth = useAuth();
   const navigate = useNavigate();
+  const { width } = useViewport();
+  const hPad = AppSpacing.pageH(width);
   const stats = useValue(gardenStore.stats);
   const partnerStats = useValue(gardenStore.partnerStats);
   const [tooltipSide, setTooltipSide] = useState<string | null>(null);
@@ -66,7 +69,7 @@ export function DailyBloom() {
   const singleStageName = singlePlant.stageDescriptions[Math.max(0, Math.min(5, singleStage))];
 
   return (
-    <div style={{ padding: '6px 16px' }}>
+    <div style={{ padding: `0 ${hPad}px` }}>
       <div style={{ position: 'relative' }}>
         <div
           style={shadowLayer({ color: withAlpha(AppColors.inkDeep, 0.35), blur: 24, offset: [0, 12] }, { radius: AppRadius.x2 })}

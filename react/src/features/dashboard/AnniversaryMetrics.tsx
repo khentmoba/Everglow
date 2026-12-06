@@ -1,10 +1,10 @@
-// Port of lib/features/dashboard/presentation/widgets/anniversary_metrics.dart.
-import { useEffect, useRef, useState } from 'react';
+// Compact horological Keepsake Timepiece for time together since Feb 14, 2026.
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
-import { Align, linear, shadowLayer, insetBorder } from '../../core/theme/paint';
+import { motionReduced } from '../../core/theme/motion';
+import { Align, insetBorder, letterSpacing, linear, radial, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
 import { Icon } from '../../shared/widgets/Icon';
 import {
   ANNIVERSARY_DATE,
@@ -12,7 +12,6 @@ import {
   totalDaysSinceAnniversary,
   type AnniversaryCounter,
 } from './anniversaryCounter';
-import { MetricCard } from './MetricCard';
 
 export function AnniversaryMetrics() {
   const [minuteKey, setMinuteKey] = useState(() => Math.floor(Date.now() / 60_000));
@@ -49,20 +48,10 @@ export function AnniversaryMetrics() {
   const counter = calculateAnniversary(ANNIVERSARY_DATE, now);
   const totalDays = totalDaysSinceAnniversary(now);
 
-  return (
-    <div style={{ padding: '20px 24px 0', display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
-      <SectionEyebrow counter={counter} />
-      <div style={{ height: 14 }} />
-      <div style={{ display: 'flex', justifyContent: 'center' }}>
-        <div style={{ width: '100%', maxWidth: 560 }}>
-          <KeepsakeClock counter={counter} totalDays={totalDays} />
-        </div>
-      </div>
-    </div>
-  );
+  return <KeepsakeClock counter={counter} totalDays={totalDays} />;
 }
 
-function LiveSecondsCard() {
+function LiveSecondsUnit() {
   const [seconds, setSeconds] = useState(() => calculateAnniversary(ANNIVERSARY_DATE, new Date()).seconds);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const inViewRef = useRef(true);
@@ -101,33 +90,149 @@ function LiveSecondsCard() {
   }, []);
 
   return (
-    <div ref={hostRef}>
-      <MetricCard label="Seconds" value={seconds} isLive flat />
+    <div ref={hostRef} style={{ minWidth: 0 }}>
+      <TimeUnit label="Sec" value={seconds} isLive />
     </div>
   );
 }
 
-function SectionEyebrow({ counter }: { counter: AnniversaryCounter }) {
-  const tag =
-    counter.years === 0
-      ? counter.months === 1
-        ? '1 month'
-        : `${counter.months} months`
-      : counter.years === 1
-        ? '1 year'
-        : `${counter.years} years`;
+const AMBIENT_SPARKLES = [
+  { top: -4, left: -10, size: 11, delay: '0s', color: AppColors.auroraGold },
+  { top: 2, right: -12, size: 9, delay: '1.1s', color: AppColors.auroraRose },
+  { bottom: 2, right: -4, size: 8, delay: '2.1s', color: AppColors.petalWhite },
+] as const;
+
+const BURST_VECTORS: Array<{ bx: string; by: string; color: string; size: number }> = [
+  { bx: '-34px', by: '-24px', color: AppColors.auroraGold, size: 10 },
+  { bx: '0px', by: '-34px', color: AppColors.petalWhite, size: 8 },
+  { bx: '36px', by: '-22px', color: AppColors.auroraRose, size: 10 },
+  { bx: '-38px', by: '16px', color: AppColors.blushGold, size: 8 },
+  { bx: '38px', by: '18px', color: AppColors.auroraGold, size: 9 },
+  { bx: '4px', by: '30px', color: AppColors.roseQuartz, size: 8 },
+];
+
+function FourPointStar({ size, color }: { size: number; color: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden style={{ display: 'block' }}>
+      <path
+        d="M8 0.5L9.7 6.3L15.5 8L9.7 9.7L8 15.5L6.3 9.7L0.5 8L6.3 6.3L8 0.5Z"
+        fill={color}
+      />
+    </svg>
+  );
+}
+
+function HeroDaysNumber({ value, label }: { value: number; label: string }) {
+  const [burstKey, setBurstKey] = useState(0);
+  const reduced = motionReduced();
 
   return (
-    <EverglowSectionHeader
-      label="Time together"
-      icon="favorite"
-      hue={AppColors.auroraRose}
-      trailing={
-        <span style={{ ...AppTypography.handwrittenBody, fontSize: 18, lineHeight: 1, color: withAlpha(AppColors.blushGold, 0.9) }}>
-          {tag}
+    <button
+      type="button"
+      className="bare-button"
+      aria-label={`${value} ${label} — tap for sparkle`}
+      onClick={() => !reduced && setBurstKey((k) => k + 1)}
+      style={{
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '2px 4px',
+        flexShrink: 0,
+      }}
+    >
+      {/* Breathing warm gold-and-rose lantern aura behind the numerals */}
+      <span
+        aria-hidden
+        className={reduced ? undefined : 'days-hero-aura'}
+        style={{
+          position: 'absolute',
+          inset: '-14px -18px',
+          borderRadius: '50%',
+          background: radial(
+            [withAlpha(AppColors.auroraGold, 0.3), withAlpha(AppColors.auroraRose, 0.14), AppColors.transparent],
+            { size: [120, 84] },
+          ),
+          pointerEvents: 'none',
+        }}
+      />
+
+      {/* Twinkling starlight glints around the number */}
+      {!reduced &&
+        AMBIENT_SPARKLES.map((s, idx) => (
+          <span
+            key={idx}
+            aria-hidden
+            className="days-hero-sparkle"
+            style={{
+              position: 'absolute',
+              top: 'top' in s ? s.top : undefined,
+              bottom: 'bottom' in s ? s.bottom : undefined,
+              left: 'left' in s ? s.left : undefined,
+              right: 'right' in s ? s.right : undefined,
+              animationDelay: s.delay,
+              pointerEvents: 'none',
+            }}
+          >
+            <FourPointStar size={s.size} color={s.color} />
+          </span>
+        ))}
+
+      {/* Tap celebration sparkle burst */}
+      {burstKey > 0 && !reduced && (
+        <span
+          key={burstKey}
+          aria-hidden
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+          }}
+        >
+          {BURST_VECTORS.map((v, idx) => (
+            <span
+              key={idx}
+              className="days-burst-spark"
+              style={
+                {
+                  position: 'absolute',
+                  '--bx': v.bx,
+                  '--by': v.by,
+                } as CSSProperties
+              }
+            >
+              <FourPointStar size={v.size} color={v.color} />
+            </span>
+          ))}
         </span>
-      }
-    />
+      )}
+
+      {/* Metallic liquid-gold sweeping numeral */}
+      <span
+        className={reduced ? 'tabular-nums' : 'tabular-nums days-hero-shimmer'}
+        style={{
+          position: 'relative',
+          ...AppTypography.cormorantExtraBold,
+          fontSize: 52,
+          lineHeight: 0.92,
+          letterSpacing: -1.2,
+          ...(reduced
+            ? {
+                color: AppColors.auroraGold,
+                textShadow: `0 2px 14px ${withAlpha(AppColors.auroraGold, 0.4)}`,
+              }
+            : {
+                backgroundImage: `linear-gradient(108deg, ${AppColors.auroraGold} 18%, ${AppColors.blushGold} 38%, ${AppColors.petalWhite} 50%, ${AppColors.auroraRose} 60%, ${AppColors.auroraGold} 80%)`,
+                filter: `drop-shadow(0 2px 12px ${withAlpha(AppColors.auroraGold, 0.42)}) drop-shadow(0 0 20px ${withAlpha(AppColors.auroraRose, 0.22)})`,
+              }),
+        }}
+      >
+        {value}
+      </span>
+    </button>
   );
 }
 
@@ -135,241 +240,184 @@ function KeepsakeClock({ counter, totalDays }: { counter: AnniversaryCounter; to
   const inYears = counter.years > 0;
   const heroValue = inYears ? counter.years : totalDays;
   const heroLabel = inYears ? (counter.years === 1 ? 'year together' : 'years together') : 'days together';
-  const sinceLine = inYears ? `${totalDays} days · since Feb 14, 2026` : 'since Feb 14, 2026';
+  const milestoneTag =
+    counter.years === 0
+      ? counter.months === 1
+        ? '1 month'
+        : `${counter.months} months`
+      : counter.years === 1
+        ? `${totalDays} days`
+        : `${totalDays} days`;
+
   return (
-    <div style={{ position: 'relative' }}>
-      <div style={{ position: 'relative' }}>
-        <div style={shadowLayer({ color: 'rgba(0,0,0,0.32)', blur: 30, offset: [0, 16] }, { radius: AppRadius.x3 })} aria-hidden />
+    <div style={{ position: 'relative', width: '100%' }}>
+      <div
+        style={shadowLayer({ color: withAlpha(AppColors.inkDeep, 0.45), blur: 24, offset: [0, 10] }, { radius: AppRadius.x2 })}
+        aria-hidden
+      />
+      <div
+        style={{
+          position: 'relative',
+          overflow: 'hidden',
+          borderRadius: AppRadius.x2,
+          border: `1px solid ${withAlpha(AppColors.blushGold, 0.28)}`,
+          background: linear(
+            [
+              withAlpha(AppColors.plum, 0.56),
+              withAlpha(AppColors.velvet, 0.72),
+              withAlpha(AppColors.inkDeep, 0.86),
+            ],
+            { begin: Align.topLeft, end: Align.bottomRight, stops: [0, 0.48, 1] },
+          ),
+          padding: '16px 18px 14px',
+        }}
+      >
         <div
-          style={shadowLayer(
-            { color: withAlpha(AppColors.auroraRose, 0.1), blur: 18, spread: -4, offset: [0, 4] },
-            { radius: AppRadius.x3 },
-          )}
           aria-hidden
-        />
-        <div
           style={{
-            position: 'relative',
-            overflow: 'hidden',
-            borderRadius: AppRadius.x3,
-            border: `1px solid ${withAlpha(AppColors.blushGold, 0.3)}`,
+            position: 'absolute',
+            top: 0,
+            left: 28,
+            right: 28,
+            height: 1.2,
             background: linear(
               [
-                withAlpha(AppColors.moonlight, 0.15),
-                withAlpha(AppColors.velvet, 0.32),
-                withAlpha(AppColors.inkDeep, 0.48),
-                withAlpha(AppColors.plum, 0.24),
+                AppColors.transparent,
+                withAlpha(AppColors.blushGold, 0.45),
+                withAlpha(AppColors.petalWhite, 0.7),
+                withAlpha(AppColors.blushGold, 0.45),
+                AppColors.transparent,
               ],
-              { begin: Align.topLeft, end: Align.bottomRight, stops: [0, 0.3, 0.7, 1], size: [560, 440] },
+              { stops: [0, 0.25, 0.5, 0.75, 1] },
             ),
+            pointerEvents: 'none',
+          }}
+        />
+
+        {/* Hero readout row */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <HeroDaysNumber value={heroValue} label={heroLabel} />
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+              <span
+                style={{
+                  ...AppTypography.handwrittenBody,
+                  fontSize: 20,
+                  lineHeight: 1,
+                  color: withAlpha(AppColors.blushGold, 0.95),
+                }}
+              >
+                {heroLabel}
+              </span>
+              <span
+                style={{
+                  ...AppTypography.outfitWhite,
+                  fontSize: 11,
+                  color: withAlpha(AppColors.petalWhite, 0.62),
+                  marginTop: 2,
+                }}
+              >
+                Time together · {milestoneTag}
+              </span>
+            </div>
+          </div>
+
+          <div
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: '50%',
+              background: linear([withAlpha(AppColors.auroraRose, 0.28), withAlpha(AppColors.deepRose, 0.12)]),
+              ...insetBorder(withAlpha(AppColors.auroraRose, 0.48), 1),
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+            aria-hidden
+          >
+            <Icon name="favorite" size={15} color={AppColors.auroraRose} />
+          </div>
+        </div>
+
+        {/* Hairline divider */}
+        <div
+          aria-hidden
+          style={{
+            height: 1,
+            margin: '12px 0 10px',
+            background: linear([AppColors.transparent, withAlpha(AppColors.moonlight, 0.18), AppColors.transparent]),
+          }}
+        />
+
+        {/* 5-column horological breakdown */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+            gap: 4,
+            alignItems: 'center',
           }}
         >
-          <div
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              height: 150,
-              borderRadius: '28px 28px 0 0',
-              background: linear(
-                [withAlpha(AppColors.petalWhite, 0.12), withAlpha(AppColors.petalWhite, 0.02), AppColors.transparent],
-                { begin: Align.topCenter, end: Align.bottomCenter, stops: [0, 0.45, 1] },
-              ),
-              pointerEvents: 'none',
-            }}
-          />
-          <div style={{ position: 'absolute', left: -16, bottom: 60, pointerEvents: 'none' }} aria-hidden>
-            <Icon name="favorite" size={78} color={withAlpha(AppColors.auroraRose, 0.04)} />
-          </div>
-          <div style={{ position: 'absolute', right: -14, top: -10, pointerEvents: 'none' }} aria-hidden>
-            <Icon name="favorite" size={60} color={withAlpha(AppColors.blushGold, 0.04)} />
-          </div>
-          <div
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 32,
-              right: 32,
-              height: 1.2,
-              background: linear(
-                [
-                  AppColors.transparent,
-                  withAlpha(AppColors.blushGold, 0.4),
-                  withAlpha(AppColors.petalWhite, 0.75),
-                  withAlpha(AppColors.blushGold, 0.4),
-                  AppColors.transparent,
-                ],
-                { stops: [0, 0.2, 0.5, 0.8, 1] },
-              ),
-            }}
-          />
-
-          <div style={{ position: 'relative', padding: '24px 20px 30px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <div style={{ position: 'relative' }}>
-              <div
-                style={shadowLayer(
-                  { color: withAlpha(AppColors.auroraRose, 0.3), blur: 14, spread: -1 },
-                  { circle: true },
-                )}
-                aria-hidden
-              />
-              <div
-                style={{
-                  position: 'relative',
-                  width: 38,
-                  height: 38,
-                  borderRadius: '50%',
-                  background: linear([withAlpha(AppColors.auroraRose, 0.28), withAlpha(AppColors.deepRose, 0.12)], {
-                    begin: Align.topLeft,
-                    end: Align.bottomRight,
-                    size: [38, 38],
-                  }),
-                  ...insetBorder(withAlpha(AppColors.auroraRose, 0.5), 1.2),
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Icon name="favorite" size={15} color={AppColors.auroraRose} />
-              </div>
-            </div>
-
-            <div style={{ height: 10 }} />
-            <span style={{ ...AppTypography.handwrittenBody, fontSize: 21, lineHeight: 1.1, color: withAlpha(AppColors.blushGold, 0.95) }}>
-              {heroLabel}
-            </span>
-            <div style={{ height: 2 }} />
-            <span
-              style={{
-                ...AppTypography.cormorantExtraBold,
-                color: AppColors.auroraGold,
-                fontSize: 66,
-                lineHeight: 1,
-                letterSpacing: -1,
-                textShadow: `0 2px 12px ${withAlpha(AppColors.auroraGold, 0.45)}, 0 4px 6.3px ${withAlpha(AppColors.goldShadow, 0.35)}`,
-              }}
-            >
-              {heroValue}
-            </span>
-            <div style={{ height: 10 }} />
-            <DiamondDivider />
-            <div style={{ height: 10 }} />
-            <span
-              style={{
-                ...AppTypography.outfitWhite,
-                fontSize: 12.5,
-                letterSpacing: 0.4,
-                fontWeight: 500,
-                color: withAlpha(AppColors.petalWhite, 0.72),
-              }}
-            >
-              {sinceLine}
-            </span>
-            <div style={{ height: 18 }} />
-
-            <div style={{ position: 'relative', alignSelf: 'stretch' }}>
-              <div style={shadowLayer({ color: 'rgba(0,0,0,0.2)', blur: 16, offset: [0, 4] }, { radius: AppRadius.xl })} aria-hidden />
-              <div
-                style={{
-                  position: 'relative',
-                  overflow: 'hidden',
-                  borderRadius: AppRadius.xl,
-                  border: `1px solid ${withAlpha(AppColors.moonlight, 0.16)}`,
-                  background: linear(
-                    [withAlpha(AppColors.moonlight, 0.09), withAlpha(AppColors.inkDeep, 0.34), withAlpha(AppColors.velvet, 0.2)],
-                    { begin: Align.topLeft, end: Align.bottomRight, stops: [0, 0.5, 1], size: [520, 221] },
-                  ),
-                }}
-              >
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 20,
-                    right: 20,
-                    height: 1,
-                    background: linear([AppColors.transparent, withAlpha(AppColors.petalWhite, 0.25), AppColors.transparent]),
-                  }}
-                />
-                <div style={{ height: 112, display: 'flex' }}>
-                  <div style={{ flex: 1 }}>
-                    <MetricCard label="Months" value={counter.months} flat />
-                  </div>
-                  <VDivider />
-                  <div style={{ flex: 1 }}>
-                    <MetricCard label="Days" value={counter.days} flat />
-                  </div>
-                </div>
-                <HDivider />
-                <div style={{ height: 108, display: 'flex' }}>
-                  <div style={{ flex: 1 }}>
-                    <MetricCard label="Hours" value={counter.hours} flat />
-                  </div>
-                  <VDivider />
-                  <div style={{ flex: 1 }}>
-                    <MetricCard label="Minutes" value={counter.minutes} flat />
-                  </div>
-                  <VDivider />
-                  <div style={{ flex: 1 }}>
-                    <LiveSecondsCard />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <TimeUnit label="Mos" value={counter.months} />
+          <TimeUnit label="Days" value={counter.days} />
+          <TimeUnit label="Hrs" value={counter.hours} />
+          <TimeUnit label="Min" value={counter.minutes} />
+          <LiveSecondsUnit />
         </div>
       </div>
     </div>
   );
 }
 
-function DiamondDivider() {
+function TimeUnit({ label, value, isLive = false }: { label: string; value: number; isLive?: boolean }) {
+  const padded = String(value).padStart(2, '0');
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div style={{ width: 36, height: 1, background: linear([AppColors.transparent, withAlpha(AppColors.blushGold, 0.55)]) }} />
-      <div style={{ margin: '0 8px' }}>
-        <div
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        padding: '5px 2px',
+        borderRadius: AppRadius.sm,
+        background: isLive ? withAlpha(AppColors.auroraRose, 0.08) : withAlpha(AppColors.moonlight, 0.04),
+        border: `1px solid ${isLive ? withAlpha(AppColors.auroraRose, 0.22) : withAlpha(AppColors.moonlight, 0.07)}`,
+      }}
+    >
+      <span
+        className="tabular-nums"
+        style={{
+          ...AppTypography.cormorantBold,
+          color: isLive ? AppColors.auroraRose : AppColors.auroraGold,
+          fontSize: 22,
+          lineHeight: 1.05,
+        }}
+      >
+        {padded}
+      </span>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, marginTop: 2 }}>
+        {isLive && (
+          <span
+            aria-hidden
+            style={{
+              width: 4,
+              height: 4,
+              borderRadius: '50%',
+              background: AppColors.auroraRose,
+            }}
+          />
+        )}
+        <span
           style={{
-            width: 5,
-            height: 5,
-            transform: 'rotate(45deg)',
-            background: AppColors.auroraGold,
-            boxShadow: `0 0 4px ${withAlpha(AppColors.auroraGold, 0.6)}`,
+            ...AppTypography.outfitBold,
+            fontSize: 8.5,
+            ...letterSpacing(1.1),
+            color: withAlpha(AppColors.roseQuartz, 0.8),
           }}
-        />
+        >
+          {label.toUpperCase()}
+        </span>
       </div>
-      <div style={{ width: 36, height: 1, background: linear([withAlpha(AppColors.blushGold, 0.55), AppColors.transparent]) }} />
     </div>
-  );
-}
-
-function VDivider() {
-  return (
-    <div
-      style={{
-        width: 1,
-        margin: '18px 0',
-        background: linear(
-          [AppColors.transparent, withAlpha(AppColors.moonlight, 0.2), withAlpha(AppColors.petalWhite, 0.12), AppColors.transparent],
-          { begin: Align.topCenter, end: Align.bottomCenter, stops: [0, 0.4, 0.6, 1] },
-        ),
-      }}
-    />
-  );
-}
-
-function HDivider() {
-  return (
-    <div
-      style={{
-        height: 1,
-        margin: '0 20px',
-        background: linear(
-          [AppColors.transparent, withAlpha(AppColors.moonlight, 0.2), withAlpha(AppColors.petalWhite, 0.12), AppColors.transparent],
-          { stops: [0, 0.4, 0.6, 1] },
-        ),
-      }}
-    />
   );
 }
