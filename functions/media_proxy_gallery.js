@@ -1,6 +1,6 @@
 'use strict';
 
-const { applyCors, cappedHttps, enforceRateLimit, getAdmin, getVerifiedUsername, requireAuth } = require('./common.js');
+const { applyCors, authorizeMediaRequest, cappedHttps, enforceRateLimit, getAdmin, getVerifiedUsername, requireAuth } = require('./common.js');
 const { parseProjectStorageUrl, resolveGalleryDeletePath } = require('./media_proxy_core.js');
 const { streamMediaBody } = require('./stream_media_body');
 
@@ -29,6 +29,8 @@ const proxyGalleryImage = cappedHttps(30, async (req, res) => {
     return;
   }
   if (enforceRateLimit(req, res, { endpoint: 'proxyGalleryImage', limit: 240, windowMs: 60000 })) return;
+  const mediaAuth = await authorizeMediaRequest(req, res);
+  if (!mediaAuth) return;
 
   const targetUrl = req.query.url;
   if (typeof targetUrl !== 'string' || targetUrl.length === 0) {
@@ -148,11 +150,19 @@ async function deleteGalleryDocs(docs, deleteFile, workerCount = 20) {
       const doc = docs[cursor++];
       const d = doc.data();
       const urls = new Set([d.imageUrl, d.thumbUrl].filter((u) => typeof u === 'string' && u.includes('firebasestorage.googleapis.com')));
+      let fileDeleteFailed = false;
       for (const url of urls) {
         try {
           const path = resolveGalleryDeletePath(url);
           if (path) await deleteFile(path);
-        } catch (_) { /* A missing file must not strand its Firestore doc. */ }
+        } catch (_) { fileDeleteFailed = true; }
+      }
+      if (fileDeleteFailed) {
+        // Keep the doc: the cleanup scan is doc-based, so deleting it now
+        // would orphan the Storage file(s) with no retry path. The caller
+        // passes ignoreNotFound, so a throw here is a real failure.
+        failed++;
+        continue;
       }
       try {
         await doc.ref.delete();

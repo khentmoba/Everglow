@@ -1,7 +1,9 @@
 'use strict';
 
 const common = require('./common.js');
-const { applyCors, cappedHttps, enforceRateLimit, getAdmin, _getExternalCache, _setExternalCache } = common;
+const {
+  applyCors, authorizeMediaRequest, cappedHttps, enforceRateLimit, _getExternalCache, _setExternalCache,
+} = common;
 
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const CATALOG_MAX_BYTES = 2 * 1024 * 1024;
@@ -79,16 +81,8 @@ const proxyCatalog = cappedHttps(20, async (req, res) => {
     return;
   }
   if (enforceRateLimit(req, res, { endpoint: 'proxyCatalog', limit: 120, windowMs: 60000 })) return;
-  const header = req.get('Authorization') || req.headers.authorization || '';
-  const idToken = header ? String(header).replace(/^Bearer\s+/i, '') : '';
-  if (idToken) {
-    try {
-      await getAdmin().auth().verifyIdToken(idToken, true);
-    } catch (e) {
-      res.status(401).json({ error: 'Invalid or expired auth token' });
-      return;
-    }
-  }
+  const mediaAuth = await authorizeMediaRequest(req, res);
+  if (!mediaAuth) return;
 
   let targetUrl;
   try {

@@ -3,9 +3,9 @@
 const common = require('./common.js');
 const {
   applyCors,
+  authorizeMediaRequest,
   cappedHttps,
   enforceRateLimit,
-  getAdmin,
   _getExternalCache,
   _setExternalCache,
 } = common;
@@ -33,16 +33,8 @@ const proxyScanlation = cappedHttps(30, async (req, res) => {
     return;
   }
   if (enforceRateLimit(req, res, { endpoint: 'proxyScanlation', limit: 240, windowMs: 60000 })) return;
-  const header = req.get('Authorization') || req.headers.authorization || '';
-  const idToken = header ? String(header).replace(/^Bearer\s+/i, '') : '';
-  if (idToken) {
-    try {
-      await getAdmin().auth().verifyIdToken(idToken, true);
-    } catch (e) {
-      res.status(401).json({ error: 'Invalid or expired auth token' });
-      return;
-    }
-  }
+  const mediaAuth = await authorizeMediaRequest(req, res);
+  if (!mediaAuth) return;
 
 
 

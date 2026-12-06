@@ -149,6 +149,13 @@ test('proxyCatalog strips credential-like query params before calling upstream',
 });
 
 test('proxyCatalog caches 200 responses in memory and skips opentdb', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-catalog-cache',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   let hits = 0;
   t.mock.method(common, 'fetchPublicUrl', async () => {
     hits++;
@@ -168,7 +175,7 @@ test('proxyCatalog caches 200 responses in memory and skips opentdb', async (t) 
       send(b) { this.body = b; },
       json(b) { this.body = b; },
     };
-    await proxyCatalog({ method: 'GET', query: { base, path }, headers: {}, get: () => '', ip: '203.0.113.9' }, res);
+    await proxyCatalog({ method: 'GET', query: { base, path }, headers: { authorization: 'Bearer test-token' }, get: () => '', ip: '203.0.113.9' }, res);
     return res;
   };
   const first = await call('jikan', 'anime?q=frieren-cache-test');

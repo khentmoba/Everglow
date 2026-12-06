@@ -1,7 +1,7 @@
 'use strict';
 
 const common = require('./common.js');
-const { applyCors, cappedHttps, enforceRateLimit, getAdmin } = common;
+const { applyCors, authorizeMediaRequest, cappedHttps, enforceRateLimit } = common;
 const { streamMediaBody } = require('./stream_media_body');
 
 const RASTER_IMAGE_RE = /^image\/(jpeg|jpg|png|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;|$)/i;
@@ -19,16 +19,8 @@ const proxyAnimeImage = cappedHttps(30, async (req, res) => {
     return;
   }
   if (enforceRateLimit(req, res, { endpoint: 'proxyAnimeImage', limit: 240, windowMs: 60000 })) return;
-  const header = req.get('Authorization') || req.headers.authorization || '';
-  const idToken = header ? String(header).replace(/^Bearer\s+/i, '').trim() : '';
-  if (idToken) {
-    try {
-      await getAdmin().auth().verifyIdToken(idToken, true);
-    } catch (e) {
-      res.status(401).json({ error: 'Invalid or expired auth token' });
-      return;
-    }
-  }
+  const mediaAuth = await authorizeMediaRequest(req, res);
+  if (!mediaAuth) return;
 
 
 
