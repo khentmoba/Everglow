@@ -10,6 +10,7 @@ import {
   type TonightStatus,
 } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
+import { Logger } from '../../core/system/logger';
 import { Changes, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type EveningEnergy = 'quiet' | 'playful' | 'adventurous';
@@ -375,22 +376,27 @@ class TonightService {
       this.demoChanges.emit();
       return;
     }
-    const { db, fs: mod } = await loadFirestore();
-    const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
-    await mod.runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return;
-      const current = fromMap(snap.data(), snap.id);
-      if (current.status !== 'voting' || !current.options.some((o) => o.id === optionId)) return;
-      const votes = { ...current.votes, [username]: optionId };
-      const match = votes.khentsgdz != null && votes.khentsgdz === votes.clairjassen;
-      tx.update(ref, {
-        votes,
-        status: match ? 'decided' : current.status,
-        ...(match ? { winnerOptionId: optionId } : {}),
-        updatedAt: mod.serverTimestamp(),
+    try {
+      const { db, fs: mod } = await loadFirestore();
+      const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
+      await mod.runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        const current = fromMap(snap.data(), snap.id);
+        if (current.status !== 'voting' || !current.options.some((o) => o.id === optionId)) return;
+        const votes = { ...current.votes, [username]: optionId };
+        const match = votes.khentsgdz != null && votes.khentsgdz === votes.clairjassen;
+        tx.update(ref, {
+          votes,
+          status: match ? 'decided' : current.status,
+          ...(match ? { winnerOptionId: optionId } : {}),
+          updatedAt: mod.serverTimestamp(),
+        });
       });
-    });
+    } catch (e) {
+      Logger.e('Tonight castVote failed', e);
+      throw e;
+    }
   }
 
   async decideWinner(optionId: string): Promise<void> {
@@ -400,15 +406,20 @@ class TonightService {
       this.demoChanges.emit();
       return;
     }
-    const { db, fs: mod } = await loadFirestore();
-    const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
-    await mod.runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return;
-      const current = fromMap(snap.data(), snap.id);
-      if (current.status !== 'voting') return;
-      tx.update(ref, { winnerOptionId: optionId, status: 'decided', updatedAt: mod.serverTimestamp() });
-    });
+    try {
+      const { db, fs: mod } = await loadFirestore();
+      const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
+      await mod.runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        const current = fromMap(snap.data(), snap.id);
+        if (current.status !== 'voting') return;
+        tx.update(ref, { winnerOptionId: optionId, status: 'decided', updatedAt: mod.serverTimestamp() });
+      });
+    } catch (e) {
+      Logger.e('Tonight decideWinner failed', e);
+      throw e;
+    }
   }
 
   async makePlan(option: TonightOption, planTime: Date, createdBy: string): Promise<CalendarEventFixture | null> {
@@ -437,7 +448,8 @@ class TonightService {
       type: 'dateNight',
       createdBy,
     };
-    await mod.runTransaction(db, async (tx) => {
+    try {
+      await mod.runTransaction(db, async (tx) => {
       const snap = await tx.get(decisionRef);
       if (!snap.exists()) throw new Error('Tonight decision missing');
       tx.set(eventRef, {
@@ -454,7 +466,11 @@ class TonightService {
         planTime: mod.Timestamp.fromDate(planTime),
         updatedAt: mod.serverTimestamp(),
       });
-    });
+      });
+    } catch (e) {
+      Logger.e('Tonight makePlan failed', e);
+      throw e;
+    }
     return event;
   }
 

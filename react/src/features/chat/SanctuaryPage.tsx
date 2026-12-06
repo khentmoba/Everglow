@@ -12,6 +12,7 @@ import { AppSpacing } from '../../core/theme/layout';
 import { Curves, motionReduced, orZero } from '../../core/theme/motion';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { copyTextToClipboard } from '../../shared/utils/clipboard';
 import { displayNameFor } from '../../shared/utils/text';
 import { useDraft } from '../../shared/utils/draft';
 import { TextButton } from '../../shared/widgets/Dialogs';
@@ -20,7 +21,6 @@ import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeade
 import { FadeIn } from '../../shared/widgets/FadeIn';
 import { Icon } from '../../shared/widgets/Icon';
 import { PartnerPresenceIndicator } from '../../shared/widgets/PartnerPresenceIndicator';
-import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { chatService, type ChatMessage } from './chatService';
 
@@ -50,8 +50,7 @@ function dayLabel(date: Date): string {
 }
 
 function copyText(text: string) {
-  void navigator.clipboard?.writeText(text).catch(() => {});
-  showSnackBar('Copied to clipboard', { duration: 1000, background: AppColors.velvet });
+  void copyTextToClipboard(text, { snackOptions: { duration: 1000, background: AppColors.velvet } });
 }
 
 /** `_mergeMessages`: an optimistic message disappears once the server copy (same sender + text within 45s) arrives. */
@@ -197,12 +196,18 @@ export function SanctuaryPage() {
       },
     ]);
     clearDraft();
-    chatService.sendMessage(words, currentUser, auth.uid ?? 'anonymous').catch(() => markFailed(tempId, true));
+    chatService.sendMessage(words, currentUser, auth.uid ?? 'anonymous').catch((e) => {
+      Logger.e('Sanctuary send failed', e);
+      markFailed(tempId, true);
+    });
   };
 
   const retryMessage = (msg: ChatMessage) => {
     markFailed(msg.id, false);
-    chatService.sendMessage(msg.text, msg.sender, auth.uid ?? 'anonymous').catch(() => markFailed(msg.id, true));
+    chatService.sendMessage(msg.text, msg.sender, auth.uid ?? 'anonymous').catch((e) => {
+      Logger.e('Sanctuary send failed', e);
+      markFailed(msg.id, true);
+    });
   };
 
   const canSend = authChecked && authError == null && text.trim() !== '';

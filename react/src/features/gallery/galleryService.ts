@@ -268,6 +268,7 @@ class GalleryService {
       all = await index;
     } catch (e) {
       if (this.searchIndex === index) this.searchIndex = null;
+      Logger.e('Gallery searchPhotos failed', e);
       throw e;
     }
     const recentIds = new Set(recent.map((p) => p.id));
@@ -278,15 +279,29 @@ class GalleryService {
     if (AgentMode.demo) {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
-    const { db, fs } = await loadFirestore();
-    const snap = await fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max)));
-    return snap.docs.map(mapDoc).filter((p) => p.latitude != null && p.longitude != null);
+    try {
+      const { db, fs } = await loadFirestore();
+      const snap = await fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max)));
+      return snap.docs.map(mapDoc).filter((p) => p.latitude != null && p.longitude != null);
+    } catch (e) {
+      Logger.e('Gallery getPhotosWithLocation failed', e);
+      throw e;
+    }
   }
 
   async getPhotosFromThisWeek(): Promise<MemoryPhoto[]> {
     if (AgentMode.demo) {
       return this.ensureDemo();
     }
+    try {
+      return await this.getPhotosFromThisWeekInner();
+    } catch (e) {
+      Logger.e('Gallery getPhotosFromThisWeek failed', e);
+      throw e;
+    }
+  }
+
+  private async getPhotosFromThisWeekInner(): Promise<MemoryPhoto[]> {
     const { db, fs } = await loadFirestore();
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());

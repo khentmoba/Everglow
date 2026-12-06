@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
 import { OfflineIds, offlineMedia } from '../../core/services/offlineMedia';
+import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { motionReduced, reduceAmbientMotion } from '../../core/theme/motion';
@@ -1490,6 +1491,8 @@ export function MangaReaderView({
           prev.some((s) => s.chapter.id === following.id) ? prev : [...prev, { chapter: following, pages: nextPages }],
         );
       }
+    } catch (e) {
+      Logger.e('MangaReader seamless next-chapter append failed', e);
     } finally {
       if (navEpochRef.current === myEpoch) {
         appendingNextRef.current = false;
@@ -1503,6 +1506,7 @@ export function MangaReaderView({
     settings.skipReadChapters,
     params.chapters,
     readIds,
+    chapterNavOpts,
     loadChapterPages,
     server,
   ]);

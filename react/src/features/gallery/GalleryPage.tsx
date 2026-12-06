@@ -36,9 +36,11 @@ export function GalleryPage() {
 
   const [mapPhotos, setMapPhotos] = useState<MemoryPhoto[] | null>(null);
   const [mapLoading, setMapLoading] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
 
   const [weekPhotos, setWeekPhotos] = useState<MemoryPhoto[] | null>(null);
   const [weekLoading, setWeekLoading] = useState(false);
+  const [weekFailed, setWeekFailed] = useState(false);
 
   const [viewer, setViewer] = useState<{ photos: MemoryPhoto[]; index: number } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
@@ -148,6 +150,7 @@ export function GalleryPage() {
           if (!cancelled) setSearchResults(res);
         })
         .catch(() => {
+          // galleryService.searchPhotos already logged the failure.
           if (!cancelled) setSearchResults([]);
         })
         .finally(() => {
@@ -161,26 +164,31 @@ export function GalleryPage() {
   }, [searchQuery, photos]);
 
   useEffect(() => {
-    if (tab === 1 && mapPhotos == null && !mapLoading) {
+    if (tab === 1 && mapPhotos == null && !mapLoading && !mapFailed) {
       setMapLoading(true);
       void galleryService
         .getPhotosWithLocation(100)
         .then(setMapPhotos)
-        .catch(() => setMapPhotos([]))
+        .catch(() => setMapFailed(true))
         .finally(() => setMapLoading(false));
     }
-    if (tab === 2 && weekPhotos == null && !weekLoading) {
+    if (tab === 2 && weekPhotos == null && !weekLoading && !weekFailed) {
       setWeekLoading(true);
       void galleryService
         .getPhotosFromThisWeek()
         .then(setWeekPhotos)
-        .catch(() => setWeekPhotos([]))
+        .catch(() => setWeekFailed(true))
         .finally(() => setWeekLoading(false));
     }
-  }, [tab, mapPhotos, mapLoading, weekPhotos, weekLoading]);
+  }, [tab, mapPhotos, mapLoading, mapFailed, weekPhotos, weekLoading, weekFailed]);
 
   const handleDelete = async (photo: MemoryPhoto) => {
-    await galleryService.deletePhoto(photo);
+    try {
+      await galleryService.deletePhoto(photo);
+    } catch {
+      showSnackBar('Couldn’t delete that photo. Please try again.', { background: AppColors.velvet, duration: 3000 });
+      return;
+    }
     setOlder((o) => o.filter((p) => p.id !== photo.id));
   };
   const closeViewer = useCallback(() => setViewer(null), []);
@@ -270,9 +278,9 @@ export function GalleryPage() {
 
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {tab === 1 ? (
-          <GalleryMapView photos={mapPhotos ?? []} loading={mapLoading} />
+          <GalleryMapView photos={mapPhotos ?? []} loading={mapLoading} failed={mapFailed} onRetry={() => setMapFailed(false)} />
         ) : tab === 2 ? (
-          <ThisWeekView photos={weekPhotos ?? []} loading={weekLoading} />
+          <ThisWeekView photos={weekPhotos ?? []} loading={weekLoading} failed={weekFailed} onRetry={() => setWeekFailed(false)} />
         ) : searchQuery.trim() ? (
           searching ? (
             <SkeletonGrid cols={cols} />
@@ -508,7 +516,18 @@ function thumbOf(p: MemoryPhoto): string {
   return displayGalleryUrl(p.thumbUrl && p.thumbUrl.length > 0 ? p.thumbUrl : p.imageUrl, true);
 }
 
-function GalleryMapView({ photos, loading }: { photos: MemoryPhoto[]; loading: boolean }) {
+function GalleryMapView({ photos, loading, failed, onRetry }: { photos: MemoryPhoto[]; loading: boolean; failed: boolean; onRetry: () => void }) {
+  if (failed && photos.length === 0) {
+    return (
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ padding: 32, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          <div style={{ ...AppTypography.outfitBold, fontSize: 14 }}>Couldn’t load the map</div>
+          <div style={{ height: 6 }} />
+          <TextButton onPressed={onRetry}>Try again</TextButton>
+        </div>
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div style={{ padding: 20 }}>
@@ -804,7 +823,18 @@ function openMapPhoto(p: MemoryPhoto) {
   ));
 }
 
-function ThisWeekView({ photos, loading }: { photos: MemoryPhoto[]; loading: boolean }) {
+function ThisWeekView({ photos, loading, failed, onRetry }: { photos: MemoryPhoto[]; loading: boolean; failed: boolean; onRetry: () => void }) {
+  if (failed && photos.length === 0) {
+    return (
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ padding: 32, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          <div style={{ ...AppTypography.outfitBold, fontSize: 13 }}>Couldn’t load memories this week</div>
+          <div style={{ height: 6 }} />
+          <TextButton onPressed={onRetry}>Try again</TextButton>
+        </div>
+      </div>
+    );
+  }
   if (loading) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', padding: 32 }}>

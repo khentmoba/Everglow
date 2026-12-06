@@ -162,17 +162,32 @@ class CanvasService {
 
   async deleteStroke(id: string): Promise<void> {
     if (AgentMode.demo) return;
-    await deleteDoc(doc(db, STROKES, id));
+    try {
+      await deleteDoc(doc(db, STROKES, id));
+    } catch (e) {
+      Logger.e('Canvas deleteStroke failed', e);
+      throw e;
+    }
   }
 
   async updateActiveStroke(userId: string, stroke: DoodleStroke): Promise<void> {
     if (AgentMode.demo) return;
-    await setDoc(doc(db, LIVE, userId), strokeToMap(stroke));
+    try {
+      await setDoc(doc(db, LIVE, userId), strokeToMap(stroke));
+    } catch (e) {
+      Logger.e('Canvas updateActiveStroke failed', e);
+      throw e;
+    }
   }
 
   async clearActiveStroke(userId: string): Promise<void> {
     if (AgentMode.demo) return;
-    await deleteDoc(doc(db, LIVE, userId));
+    try {
+      await deleteDoc(doc(db, LIVE, userId));
+    } catch (e) {
+      Logger.e('Canvas clearActiveStroke failed', e);
+      throw e;
+    }
   }
 
   getLiveStrokesStream(): Source<DoodleStroke[]> {

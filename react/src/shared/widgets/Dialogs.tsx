@@ -138,7 +138,8 @@ function DialogRoute({ entry }: { entry: Entry }) {
   useEffect(() => {
     const raf = requestAnimationFrame(() => setShown(true));
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && entry.dismissible !== false) closeEntry(entry, null);
+      const isTopmost = stack.value[stack.value.length - 1]?.id === entry.id;
+      if (ev.key === 'Escape' && entry.dismissible !== false && isTopmost) closeEntry(entry, null);
     };
     window.addEventListener('keydown', onKey);
     return () => {

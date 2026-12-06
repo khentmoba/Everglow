@@ -121,6 +121,7 @@ export function CanvasPage() {
   const lastSync = useRef(0);
   const lastPresence = useRef(0);
   const dragging = useRef(false);
+  const erasedThisGesture = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setSaved({ data: null, error: null });
@@ -160,10 +161,12 @@ export function CanvasPage() {
   const erase = (clientX: number, clientY: number) => {
     const { lx, ly, w, h } = localPoint(clientX, clientY);
     for (const stroke of history) {
+      if (erasedThisGesture.current.has(stroke.id)) continue;
       for (const p of stroke.points) {
         const sp = mapCanvasPointToViewport(p.x, p.y, w, h, stroke.canvasAspectRatio);
         if ((sp.x - lx) ** 2 + (sp.y - ly) ** 2 < ERASER_RADIUS * ERASER_RADIUS) {
-          void canvasService.deleteStroke(stroke.id);
+          erasedThisGesture.current.add(stroke.id);
+          canvasService.deleteStroke(stroke.id).catch((e) => Logger.e('Canvas erase delete failed', e));
           break;
         }
       }
@@ -255,6 +258,7 @@ export function CanvasPage() {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     dragging.current = true;
+    erasedThisGesture.current.clear();
     if (tool === 'eraser') erase(e.clientX, e.clientY);
     else if (tool === 'text') textTool(e.clientX, e.clientY);
     else {
@@ -271,7 +275,7 @@ export function CanvasPage() {
       };
       activeRef.current = stroke;
       setActive(stroke);
-      void canvasService.updateActiveStroke(userId, stroke);
+      canvasService.updateActiveStroke(userId, stroke).catch((e) => Logger.e('Canvas live stroke sync failed', e));
       lastSync.current = Date.now();
     }
     bumpPresence();
@@ -291,7 +295,7 @@ export function CanvasPage() {
         setActive(next);
         const now = Date.now();
         if (now - lastSync.current > 250) {
-          void canvasService.updateActiveStroke(userId, next);
+          canvasService.updateActiveStroke(userId, next).catch((e) => Logger.e('Canvas live stroke sync failed', e));
           lastSync.current = now;
         }
       }
@@ -301,9 +305,10 @@ export function CanvasPage() {
 
   const onUp = () => {
     dragging.current = false;
+    erasedThisGesture.current.clear();
     const cur = activeRef.current;
     if (!cur) return;
-    void canvasService.clearActiveStroke(userId);
+    canvasService.clearActiveStroke(userId).catch((e) => Logger.e('Canvas clear live stroke failed', e));
     if (cur.points.length >= 2) {
       canvasService
         .saveStroke({ ...cur, points: simplifyCanvasPoints(cur.points) })
