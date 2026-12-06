@@ -516,6 +516,7 @@ function mapSpotifyTrackPayload(raw: Record<string, unknown>, username: string):
 }
 
 const SPOTIFY_PLAYBACK_TTL_MS = 10_000;
+const SPOTIFY_PLAYBACK_CACHE_MAX = 16;
 const spotifyPlaybackInFlight = new Map<string, Promise<SpotifyPlaybackResult | null>>();
 const spotifyPlaybackCache = new Map<string, { at: number; value: SpotifyPlaybackResult }>();
 clearOnLogout(spotifyPlaybackInFlight, spotifyPlaybackCache);
@@ -548,7 +549,7 @@ export async function fetchSpotifyPlayback(
       const data = (await resp.json()) as Record<string, unknown>;
       if (data.connected !== true) {
         const res: SpotifyPlaybackResult = { connected: false, isPlaying: false, current: null, recentTracks: [] };
-        if (isCurrentSession(gen, uid)) spotifyPlaybackCache.set(cacheKey, { at: Date.now(), value: res });
+        if (isCurrentSession(gen, uid)) setBoundedCache(spotifyPlaybackCache, cacheKey, { at: Date.now(), value: res }, SPOTIFY_PLAYBACK_CACHE_MAX);
         return res;
       }
       const current = mapSpotifyTrackPayload(data, username);
@@ -566,7 +567,7 @@ export async function fetchSpotifyPlayback(
         recentTracks,
         needsRecentScope: data.needsRecentScope === true,
       };
-      if (isCurrentSession(gen, uid)) spotifyPlaybackCache.set(cacheKey, { at: Date.now(), value: res });
+      if (isCurrentSession(gen, uid)) setBoundedCache(spotifyPlaybackCache, cacheKey, { at: Date.now(), value: res }, SPOTIFY_PLAYBACK_CACHE_MAX);
       return res;
     } catch (e) {
       Logger.w(`Spotify playback fetch failed: ${String(e)}`);
