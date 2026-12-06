@@ -9,6 +9,7 @@ import { AppColors, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { Curves, motionReduced } from '../../core/theme/motion';
 import { boxShadow, letterSpacing, lineHeight, mixedLineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { setBoundedCache } from '../../core/utils/boundedCache';
 import { readInstantSnapshot, useInstantSource, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { DartRandom, dartStringHash } from '../../shared/utils/dart';
 import { Confetti } from '../../shared/widgets/Confetti';
@@ -121,6 +122,7 @@ function clipJarInterior(ctx: CanvasRenderingContext2D) {
 
 const SPRITE_SUPER = 2;
 const SPRITE_CACHE_MAX = 256;
+// ci:logout-safe-cache — pre-rendered star sprites from the static palette; no user data.
 const spriteCache = new Map<string, HTMLCanvasElement>();
 
 function starSprite(color: string, size: number, opacity: number, glowIntensity: number, sparkle: number) {
@@ -131,7 +133,6 @@ function starSprite(color: string, size: number, opacity: number, glowIntensity:
   const key = `${color}|${sizeB}|${opacityB}|${glowB}|${sparkleB}`;
   const hit = spriteCache.get(key);
   if (hit) return { sprite: hit, half: sizeB * 1.25 };
-  if (spriteCache.size >= SPRITE_CACHE_MAX) spriteCache.clear();
   const side = Math.max(2, Math.ceil(sizeB * 2.5 * SPRITE_SUPER));
   const canvas = document.createElement('canvas');
   canvas.width = side;
@@ -141,7 +142,7 @@ function starSprite(color: string, size: number, opacity: number, glowIntensity:
   sctx.translate(side / 2, side / 2);
   sctx.scale(SPRITE_SUPER, SPRITE_SUPER);
   drawOrigamiStar(sctx, { color, size: sizeB, opacity: opacityB, glowIntensity: glowB, sparkle: sparkleB });
-  spriteCache.set(key, canvas);
+  setBoundedCache(spriteCache, key, canvas, SPRITE_CACHE_MAX);
   return { sprite: canvas, half: sizeB * 1.25 };
 }
 
