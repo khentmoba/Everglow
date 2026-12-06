@@ -51,7 +51,10 @@ import {
   MEGAPLAY_HOSTS,
   VIDBOLT_ORIGIN,
 } from './anime.js';
-import { handleProxyHls, handleProxyAnime } from './worker.js';
+import { handleProxyHls, handleProxyAnime, __setTokenVerifierForTests } from './worker.js';
+
+__setTokenVerifierForTests(async (token) => token === 'test-token');
+const AUTH_HEADERS = { Authorization: 'Bearer test-token' };
 import { yumeSig } from './yumezone.js';
 
 const KEY = 'demo-cdn-key';
@@ -567,7 +570,7 @@ test('the Worker answers format=json with the resolved stream for the watch part
     u.searchParams.set('tmdbId', '603');
     u.searchParams.set('title', 'Demo Film');
     u.searchParams.set('format', 'json');
-    const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type'), /application\/json/);
     const body = await res.json();
@@ -588,11 +591,22 @@ test('the Worker answers format=json with the resolved stream for the watch part
   }
 });
 
+test('handleProxyAnime rejects missing and invalid tokens with 401', async () => {
+  const url = `${HOST}/proxyAnime?source=cinema&type=movie&tmdbId=603&format=json`;
+  const noToken = await handleProxyAnime(new Request(url), { CDN_STAMP_KEY: KEY });
+  assert.equal(noToken.status, 401);
+  const badToken = await handleProxyAnime(
+    new Request(url, { headers: { Authorization: 'Bearer nope' } }),
+    { CDN_STAMP_KEY: KEY },
+  );
+  assert.equal(badToken.status, 401);
+});
+
 test('the Worker answers format=json errors as JSON', async () => {
   const u = new URL(`${HOST}/proxyAnime`);
   u.searchParams.set('source', 'cinema');
   u.searchParams.set('format', 'json');
-  const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+  const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
   assert.equal(res.status, 400);
   assert.match(res.headers.get('content-type'), /application\/json/);
   const body = await res.json();
@@ -1050,7 +1064,7 @@ test('a keyless Worker answers with the failover marker, not a dead player page'
     u.searchParams.set('malId', '21');
     u.searchParams.set('ep', '1');
     u.searchParams.set('audio', 'sub');
-    const res = await handleProxyAnime(new Request(u.toString()), {});
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), {});
     assert.equal(res.status, 502, 'not a 200 page with var src=null');
     const body = await res.text();
     assert.ok(body.includes(NO_SOURCE_MARKER), 'the app probe can advance');
@@ -1225,7 +1239,7 @@ test('the Worker answers format=json for yumezone with the server list', async (
     u.searchParams.set('ep', '1');
     u.searchParams.set('audio', 'sub');
     u.searchParams.set('format', 'json');
-    const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.current, 'yume-1');
@@ -1388,7 +1402,7 @@ test('the Worker answers format=json for everglow with the whole shelf', async (
     u.searchParams.set('ep', '1');
     u.searchParams.set('audio', 'sub');
     u.searchParams.set('format', 'json');
-    const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.current, 'megavid', 'the picker knows which one is playing');
@@ -3381,14 +3395,14 @@ test('edge cache serves warm /proxyAnime hits, pre-warms playlists, and bypasses
     };
 
     const u = `${HOST}/proxyAnime?source=cinema&type=movie&tmdbId=603&format=json`;
-    const r1 = await handleProxyAnime(new Request(u), { CDN_STAMP_KEY: KEY }, ctx);
+    const r1 = await handleProxyAnime(new Request(u, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY }, ctx);
     assert.equal(r1.status, 200);
     await Promise.all(pending.splice(0));
     const body1 = await r1.json();
     const afterFirst = upstreamCount;
 
     const r2 = await handleProxyAnime(
-      new Request(u, { headers: { Origin: 'http://localhost:5173' } }),
+      new Request(u, { headers: { Origin: 'http://localhost:5173', ...AUTH_HEADERS } }),
       { CDN_STAMP_KEY: KEY },
       ctx,
     );
@@ -3900,7 +3914,7 @@ test('handleProxyAnime notifies parent frame on anime 502 failure so failover tr
   globalThis.fetch = async () => new Response('down', { status: 503 });
   try {
     const res = await handleProxyAnime(
-      new Request('https://w.example/proxyAnime?source=megavid&anilistId=21&ep=2&audio=sub'),
+      new Request('https://w.example/proxyAnime?source=megavid&anilistId=21&ep=2&audio=sub', { headers: AUTH_HEADERS }),
       { CDN_STAMP_KEY: KEY },
     );
     assert.equal(res.status, 502);

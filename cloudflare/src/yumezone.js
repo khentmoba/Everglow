@@ -96,6 +96,32 @@ function yumeDecrypt(ct, sig) {
   }
 }
 
+async function readLimitedJsonYume(res, maxBytes = 1024 * 1024) {
+  if (!res.body || typeof res.body.getReader !== 'function') return res.json();
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Upstream response exceeded size limit');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const all = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.byteLength; }
+  return JSON.parse(new TextDecoder().decode(all));
+}
+
 async function yumeSources({ animeId, episode, language, provider, signal, timeoutMs = 9000 }) {
   const ts = Math.floor(Date.now() / 1000);
   const sig = await yumeSig(animeId, episode, ts);
@@ -126,7 +152,7 @@ async function yumeSources({ animeId, episode, language, provider, signal, timeo
       await res.body?.cancel?.().catch(() => {});
       throw new Error(`yumezone ${provider} ${res.status}`);
     }
-    body = await res.json();
+    body = await readLimitedJsonYume(res);
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);

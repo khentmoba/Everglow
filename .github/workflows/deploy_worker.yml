@@ -40,6 +40,8 @@ jobs:
       # Same runner, same minute as the after-check: region quirks and upstream
       # outages show on both sides and become warnings, not failures.
       - name: Smoke the live Worker before deploying
+        env:
+          FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB }}
         run: node scripts/smoke.mjs --url https://everglow-stream.khentplaysmoba.workers.dev --save "$RUNNER_TEMP/smoke-before.json"
       - name: Deploy
         env:
@@ -54,4 +56,6 @@ jobs:
       # Red only when this deploy broke something that played a minute ago,
       # or added a server row that plays nothing.
       - name: Smoke the live Worker after deploying
+        env:
+          FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB }}
         run: node scripts/smoke.mjs --url https://everglow-stream.khentplaysmoba.workers.dev --compare "$RUNNER_TEMP/smoke-before.json"
