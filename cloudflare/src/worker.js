@@ -405,6 +405,19 @@ async function handleProxyAnime(request, env, ctx) {
         }
       }
     }
+    // The embedded player's server picker re-fetches these URLs without any
+    // Authorization header, so carry the just-verified token on each one.
+    // Applied at response time only: cached payloads stay token-free.
+    const authedServers = (Array.isArray(out.servers) ? out.servers : []).map((s) => {
+      if (!s || typeof s.url !== 'string') return s;
+      try {
+        const u = new URL(s.url, selfOrigin);
+        u.searchParams.set('t', workerToken);
+        return { ...s, url: u.toString() };
+      } catch {
+        return s;
+      }
+    });
     const isCinema = params.source === 'cinema';
     const named = String(query.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const title = isCinema && named
@@ -418,7 +431,7 @@ async function handleProxyAnime(request, env, ctx) {
           title,
           ep: out.ep,
           hasEpisodes: isCinema && params.mediaType === 'tv',
-          servers: Array.isArray(out.servers) ? out.servers : [],
+          servers: authedServers,
           current: out.server || '',
           ...(typeof out.hardsub === 'boolean' ? { hardsub: out.hardsub } : {}),
         }),
@@ -441,7 +454,7 @@ async function handleProxyAnime(request, env, ctx) {
       token: '',
       ep: out.ep,
       audio: params.audio,
-      servers: Array.isArray(out.servers) ? out.servers : [],
+      servers: authedServers,
       current: out.server || '',
     });
     return new Response(page, {

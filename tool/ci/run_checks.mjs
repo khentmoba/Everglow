@@ -321,7 +321,7 @@ export function findMechanicalViolations({
   for (const { path, content } of reactFiles) {
     const wildcardVars = [...content.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*['"`]\*['"`]/g)].map((m) => m[1]);
     const pmRe = wildcardVars.length
-      ? new RegExp(`postMessage\\s*\\([^)]*(?:['"\`]\\*['"\`]\\b|\\b(?:${wildcardVars.join('|')})\\b)`)
+      ? new RegExp(`postMessage\\s*\\([^)]*(?:['"\`]\\*['"\`]|\\b(?:${wildcardVars.join('|')})\\b)`)
       : /postMessage\s*\([^)]*['"`]\*['"`]/;
     for (const m of content.matchAll(new RegExp(pmRe.source, 'g'))) {
       if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:postmessage-wildcard', 3)) {

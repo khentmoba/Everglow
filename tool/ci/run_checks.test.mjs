@@ -233,6 +233,12 @@ test('guards catch split hosts, variable postMessage targets, and exported cache
   );
   assert.equal(
     findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/a.ts', content: "const TARGET = '*'; parent.postMessage('hi', '*');" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
       reactFiles: [{ path: 'react/src/features/books/x.ts', content: 'export const detailCache = new Map<string, string>();' }],
     }).length,
     2,

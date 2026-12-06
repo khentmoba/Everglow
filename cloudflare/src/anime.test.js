@@ -644,6 +644,30 @@ test('handleProxyAnime rejects missing and invalid tokens with 401', async () =>
   assert.equal(badToken.status, 401);
 });
 
+test('server picker URLs carry the verified token and resolve through the gate', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = mockMegavid('https://megavid.buzz/stream/master.m3u8?token=t');
+  try {
+    const u = `${HOST}/proxyAnime?source=megavid&anilistId=21&malId=21&ep=1&audio=sub&format=json`;
+    const res = await handleProxyAnime(new Request(u, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.ok(body.servers.length >= 1, 'expected server picker rows');
+    for (const s of body.servers) {
+      assert.equal(new URL(s.url).searchParams.get('t'), 'test-token', s.url);
+    }
+    const megavidServer = body.servers.find((s) => new URL(s.url).searchParams.get('source') === 'megavid');
+    assert.ok(megavidServer, `expected a megavid picker row: ${JSON.stringify(body.servers)}`);
+    const picked = await handleProxyAnime(
+      new Request(megavidServer.url, { headers: { Origin: 'https://everglow-1c6db.web.app' } }),
+      { CDN_STAMP_KEY: KEY },
+    );
+    assert.equal(picked.status, 200);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('the Worker answers format=json errors as JSON', async () => {
   const u = new URL(`${HOST}/proxyAnime`);
   u.searchParams.set('source', 'cinema');
