@@ -160,24 +160,74 @@ test('BookReaderPage waits for loaded chapters and settled remote sync before sa
   assert.match(src, /const latest = loadProgress\(book\.workKey\);\s*if \(latest && latest\.updatedAt > saved\.updatedAt\) return;/);
 });
 
-test('AnimeXWatchPage error card retries when all servers failed and keeps phone Playback settings visible', () => {
+test('playerFailover ladder advances through untried servers, retries when exhausted, and never auto-switches on failure', async () => {
+  const { createFailoverState, nextAlternativeProvider, stepFailover } = await import('../src/shared/utils/playerFailover.ts');
+  let s = createFailoverState([0, 1, 2], 0);
+  const f1 = stepFailover(s, { type: 'failed', reason: 'content-error' });
+  assert.equal(f1.action.type, 'show-error');
+  assert.equal(f1.state.current, 0, 'failure must not auto-switch servers');
+  assert.equal(f1.state.showingError, true);
+  assert.equal(nextAlternativeProvider(f1.state), 1);
+
+  const t1 = stepFailover(f1.state, { type: 'try-another' });
+  assert.deepEqual(t1.action, { type: 'switch', provider: 1 });
+  const t2 = stepFailover(t1.state, { type: 'try-another' });
+  assert.deepEqual(t2.action, { type: 'switch', provider: 2 });
+  const t3 = stepFailover(t2.state, { type: 'try-another' });
+  assert.deepEqual(t3.action, { type: 'retry', provider: 0 });
+  assert.equal(t3.state.failed.size, 0);
+
   const src = read('src/features/anime/AnimeXWatchPage.tsx');
-  assert.match(src, /const handleTryAnotherServer = \(\) => \{[\s\S]*?if \(hasUntried\) \{\s*switchToNextServer\(\);\s*\} else \{\s*void handleRetry\(\);/);
   assert.match(src, /<AnimeXPrimaryButton label="Try another server" icon="swap_horiz" onClick=\{handleTryAnotherServer\} \/>/);
   assert.match(src, /key=\{`player-\$\{url\}-\$\{st\.retrySeq\}`\}/);
   assert.doesNotMatch(src, /\{!contentError && \(\s*<button[\s\S]{0,200}aria-label="Playback settings"/);
 });
 
+test('playerProtocol decodes progress, scroll, actions, and rejects mismatched origins', async () => {
+  const { decodeInboundPlayerMessage } = await import('../src/shared/utils/playerProtocol.ts');
+  const frameUrl = 'https://everglow-stream.khentplaysmoba.workers.dev/proxyAnime?source=everglow&ep=3';
+  const origin = 'https://everglow-stream.khentplaysmoba.workers.dev';
+  assert.deepEqual(
+    decodeInboundPlayerMessage({
+      origin,
+      frameUrl,
+      data: { type: 'animex-progress', position: 42, duration: 1400, episode: 3 },
+      allowEverglowProgress: true,
+      requireEpisode: true,
+      expectedEpisode: 3,
+    }),
+    { kind: 'progress', positionSeconds: 42, durationSeconds: 1400, episode: 3 },
+  );
+  assert.equal(
+    decodeInboundPlayerMessage({
+      origin: 'https://evil.example',
+      frameUrl,
+      data: { type: 'animex-progress', position: 42, duration: 1400, episode: 3 },
+      allowEverglowProgress: true,
+    }),
+    null,
+  );
+  assert.deepEqual(
+    decodeInboundPlayerMessage({
+      origin,
+      frameUrl,
+      data: 'animex-content-error',
+      allowContentError: true,
+    }),
+    { kind: 'content-error' },
+  );
+});
+
 test('VideoPlayerPage and AnimeXWatchPage never automatically switch source servers', () => {
   const cinema = read('src/features/cinema/VideoPlayerPage.tsx');
   assert.doesNotMatch(cinema, /startContentCheck|tryNextProvider/);
-  assert.match(cinema, /private onIframeLoadError\(\) \{[\s\S]*?this\.iframeFailed = true;[\s\S]*?\}/);
+  assert.match(cinema, /private onIframeLoadError\([\s\S]*?this\.iframeFailed = true;[\s\S]*?\}/);
 
   const anime = read('src/features/anime/AnimeXWatchPage.tsx');
-  const onErrorMatch = anime.match(/const handleContentError = \(\) => \{[\s\S]*?\n  \};/);
+  const onErrorMatch = anime.match(/const handleContentError = \([\s\S]*?\n  \};/);
   assert.ok(onErrorMatch, 'handleContentError should exist');
   assert.doesNotMatch(onErrorMatch[0], /st\.serverIndex\s*=/);
-  assert.match(onErrorMatch[0], /st\.showErrorCard = true/);
+  assert.match(onErrorMatch[0], /st\.showErrorCard = state\.showingError/);
 });
 
 test('SanctuaryPage refreshes optimistic timestamp on retry so mergeMessages deduplicates after >45s', () => {

@@ -1,7 +1,5 @@
 'use strict';
 
-const { CORE_TOOLS, selectToolNames, FOLLOW_THROUGH_TOOLS, isBareYes, hasOffer } = require('./motchi_tools.js');
-
 const MOTCHI_TOOLS = [
   {
     type: 'function',
@@ -1107,6 +1105,7 @@ function isLightChat(message) {
 }
 
 function selectToolsForRequest(reqFeature, userMsg, prevAssistantText = '', prevUserText = '') {
+  const { CORE_TOOLS, selectToolNames, FOLLOW_THROUGH_TOOLS, isBareYes, hasOffer } = require('./motchi_tools.js');
   if (reqFeature === 'guardian') {
     const allowed = new Set(['set_mood', 'save_to_starlight_jar', 'remember_fact', 'get_xp_stats']);
     return MOTCHI_TOOLS.filter(t => allowed.has(t.function.name));
@@ -1140,6 +1139,7 @@ function selectToolsForRequest(reqFeature, userMsg, prevAssistantText = '', prev
 const REQUEST_TOOLS_SCHEMA = MOTCHI_TOOLS.find(t => t.function.name === 'request_tools');
 
 function selectInitialToolsForTurn(reqFeature, userMsg, prevAssistantText = '', _prevUserText = '') {
+  const { CORE_TOOLS, FOLLOW_THROUGH_TOOLS, isBareYes, hasOffer } = require('./motchi_tools.js');
   if (reqFeature === 'guardian') {
     const allowed = new Set(['set_mood', 'save_to_starlight_jar', 'remember_fact', 'get_xp_stats']);
     return MOTCHI_TOOLS.filter(t => allowed.has(t.function.name));

@@ -1,5 +1,5 @@
 // Lower dashboard zones: Just Us, Places & Keepsakes, and Sound & Screen.
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -14,6 +14,7 @@ import { prefetchMusicData } from '../jukebox/jukeboxService';
 import { StarlightJarWidget } from '../starlight_jar/StarlightJarWidget';
 import { WatchPartyCard } from '../watch_party/WatchPartyCard';
 import { CalendarPreview } from './CalendarPreview';
+import { DASHBOARD_ZONE_BY_ID, type DashboardZoneId } from './dashboardZones';
 import { DashboardPair, DashboardZoneHeader } from './DashboardZoneHeader';
 import { GalleryPreview } from './GalleryPreview';
 import { KeepsakesCluster } from './KeepsakesCluster';
@@ -35,70 +36,33 @@ const MUSIC_ARCHIVE_TABS: Array<{ id: MusicArchiveTab; label: string; icon: stri
   { id: 'loved', label: 'Loved Tracks', icon: 'favorite' },
 ];
 
-function LazyZone({
+function DashboardZoneSection({
   id,
   registerZone,
-  scrollRoot,
-  forceMount,
-  minHeight,
-  contain = true,
   children,
 }: {
-  id: string;
-  registerZone: (id: string, el: HTMLDivElement | null) => void;
-  scrollRoot?: RefObject<HTMLDivElement | null>;
-  forceMount: boolean;
-  minHeight: number;
-  contain?: boolean;
+  id: DashboardZoneId;
+  registerZone: (id: DashboardZoneId, el: HTMLDivElement | null) => void;
   children: ReactNode;
 }) {
-  const [mounted, setMounted] = useState(
-    () => forceMount || typeof IntersectionObserver === 'undefined',
-  );
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (forceMount && !mounted) setMounted(true);
-  }, [forceMount, mounted]);
-
-  useEffect(() => {
-    if (mounted) return;
-    const node = sentinelRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') {
-      setMounted(true);
-      return;
-    }
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setMounted(true);
-          observer.disconnect();
-        }
-      },
-      { root: scrollRoot?.current ?? null, rootMargin: '400px 0px' },
-    );
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, [mounted, scrollRoot]);
-
+  const zone = DASHBOARD_ZONE_BY_ID[id];
   return (
     <div
       data-zone-id={id}
-      ref={(el) => {
-        sentinelRef.current = el;
-        registerZone(id, el);
-      }}
+      ref={(el) => registerZone(id, el)}
       style={
-        mounted
-          ? contain
-            ? { contentVisibility: 'auto', containIntrinsicSize: `auto ${minHeight}px` }
-            : undefined
-          : { minHeight }
+        zone.contain
+          ? { contentVisibility: 'auto', containIntrinsicSize: `auto ${zone.minHeight}px` }
+          : undefined
       }
     >
-      {mounted ? children : null}
+      <DashboardZoneHeader
+        title={zone.title}
+        subtitle={zone.subtitle}
+        icon={zone.headerIcon}
+        hue={zone.hue}
+      />
+      {children}
     </div>
   );
 }
@@ -174,15 +138,9 @@ function MusicArchiveTabs() {
 export function DashboardLowerZones({
   width,
   registerZone,
-  scrollRoot,
-  requestedZone,
-  eagerMount = false,
 }: {
   width: number;
-  registerZone: (id: string, el: HTMLDivElement | null) => void;
-  scrollRoot?: RefObject<HTMLDivElement | null>;
-  requestedZone?: string | null;
-  eagerMount?: boolean;
+  registerZone: (id: DashboardZoneId, el: HTMLDivElement | null) => void;
 }) {
   const auth = useAuth();
   const hPad = AppSpacing.pageH(width);
@@ -204,54 +162,17 @@ export function DashboardLowerZones({
 
   return (
     <>
-      <LazyZone
-        id="zone-together"
-        registerZone={registerZone}
-        scrollRoot={scrollRoot}
-        forceMount={eagerMount || requestedZone === 'zone-together'}
-        minHeight={420}
-      >
-        <DashboardZoneHeader
-          title="Just us"
-          subtitle="gratitude, words & the long story of us"
-          icon="favorite"
-          hue={AppColors.auroraRose}
-        />
+      <DashboardZoneSection id="zone-together" registerZone={registerZone}>
         <DashboardPair left={<StarlightJarWidget embedded />} right={<TimelineView />} />
-      </LazyZone>
+      </DashboardZoneSection>
 
-      <LazyZone
-        id="zone-world"
-        registerZone={registerZone}
-        scrollRoot={scrollRoot}
-        forceMount={eagerMount || requestedZone === 'zone-world'}
-        minHeight={520}
-      >
-        <DashboardZoneHeader
-          title="Places & keepsakes"
-          subtitle="photos, plans & little universes you built"
-          icon="public"
-          hue={AppColors.auroraTeal}
-        />
+      <DashboardZoneSection id="zone-world" registerZone={registerZone}>
         <DashboardPair left={<GalleryPreview />} right={<CalendarPreview />} />
         <div style={{ height: 14 }} />
         <KeepsakesCluster />
-      </LazyZone>
+      </DashboardZoneSection>
 
-      <LazyZone
-        id="zone-play"
-        registerZone={registerZone}
-        scrollRoot={scrollRoot}
-        forceMount={eagerMount || requestedZone === 'zone-play'}
-        minHeight={900}
-        contain={false}
-      >
-        <DashboardZoneHeader
-          title="Sound & screen"
-          subtitle="jukebox, watch party, shelves & games"
-          icon="videogame_asset"
-          hue={AppColors.softLavender}
-        />
+      <DashboardZoneSection id="zone-play" registerZone={registerZone}>
         <div style={{ padding: `0 ${hPad}px` }}>
           <JukeboxWidget />
         </div>
@@ -283,7 +204,7 @@ export function DashboardLowerZones({
         <MangaPreview />
         <div style={{ height: 18 }} />
         <DashboardPair left={<AcademyPortalCard />} right={<PlayZonePortalCard />} />
-      </LazyZone>
+      </DashboardZoneSection>
     </>
   );
 }

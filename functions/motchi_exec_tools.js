@@ -262,21 +262,10 @@ function _setIdempotencyEntry(key, result) {
   }
 }
 
-const IDEMPOTENT_CREATE_TOOLS = new Set([
-  'add_to_watchlist',
-  'create_reminder',
-  'add_calendar_event',
-  'save_to_starlight_jar',
-  'create_journal_entry',
-  'add_bucket_item',
-  'add_trip',
-  'add_trip_pin',
-  'add_subscription',
-  'remember_fact',
-]);
+const { isIdempotentCreateTool, requiresToolConfirmation } = require('./motchi_tool_registry.js');
 
 function shouldCheckIdempotency(toolName, args) {
-  if (!IDEMPOTENT_CREATE_TOOLS.has(toolName)) return false;
+  if (!isIdempotentCreateTool(toolName)) return false;
   const content = String(args.title || args.name || args.note || args.fact || args.query || '').trim();
   return content.length > 0;
 }
@@ -305,7 +294,7 @@ async function executeToolCall(ctx, toolName, args, opts = {}) {
   const fn = TOOL_EXECUTORS[toolName];
   if (!fn) return JSON.stringify({ error: `Unknown tool: ${toolName}` });
   if (ctx.signal?.aborted) return JSON.stringify({ error: 'Request stopped before this action started.' });
-  const confirmationOnly = /^(delete_|remove_|cancel_)/.test(toolName) || toolName === 'save_profile_note';
+  const confirmationOnly = requiresToolConfirmation(toolName);
   if (ctx.actionScopeId && ctx.db.runTransaction && isWriteTool(toolName) && toolName !== 'add_xp' &&
       !(confirmationOnly && normalized.confirm !== true) && !opts.reserved) {
     const ref = ctx.db.collection('motchi_actions').doc(actionKey(ctx.caller, ctx.actionScopeId, toolName, normalized));

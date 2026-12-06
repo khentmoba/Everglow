@@ -1165,28 +1165,38 @@ async function rewriteScopedPlaylist(
   return out.join('\n');
 }
 
-function rewriteCinemaPlaylist(
-  text,
-  playlistUrl,
-  proxyBase,
-  provider,
-  key,
-  audioLang = '',
-  headers = null,
-) {
-  return rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, key, audioLang, headers);
-}
-
-function rewritePlaylistWithHosts(
-  text,
-  playlistUrl,
-  proxyBase,
-  provider,
-  stampKey,
-  audioLang = '',
-  headers = null,
-) {
-  return rewriteScopedPlaylist(text, playlistUrl, proxyBase, provider, stampKey, audioLang, headers);
+function resolveProviderProfile(provider, hostname = '', sealedHeaders = null) {
+  const normalized = provider || 'megavid';
+  if (CINEMA_PROVIDERS.has(normalized)) {
+    return {
+      provider: normalized,
+      rewriteProvider: normalized,
+      headers: cinemaHeaders(normalized, sealedHeaders || undefined),
+      rewriteHeaders: sealedHeaders || null,
+    };
+  }
+  if (normalized === 'yumezone') {
+    return {
+      provider: 'yumezone',
+      rewriteProvider: 'yumezone',
+      headers: yumeHeaders(),
+      rewriteHeaders: null,
+    };
+  }
+  if (normalized === 'megaplay' || (hostname && isMegaPlayHost(hostname))) {
+    return {
+      provider: normalized,
+      rewriteProvider: 'megaplay',
+      headers: megaplayHeaders(),
+      rewriteHeaders: null,
+    };
+  }
+  return {
+    provider: normalized,
+    rewriteProvider: normalized,
+    headers: megavidHeaders(),
+    rewriteHeaders: sealedHeaders || null,
+  };
 }
 
 async function fetchPlaylist(url, timeoutMs, label, headers = megavidHeaders(), signal) {
@@ -2080,25 +2090,6 @@ function cinemaServerId(hit) {
   return row ? row.id : '';
 }
 
-function cinemaServerLinks(proxyBase, mediaType, tmdbId, season, ep, lang = '') {
-  let origin;
-  try {
-    origin = new URL(proxyBase).origin;
-  } catch {
-    return [];
-  }
-  const tail =
-    mediaType === 'tv'
-      ? `&type=tv&tmdbId=${tmdbId}&s=${season}&e=${ep}`
-      : `&type=movie&tmdbId=${tmdbId}`;
-  const langParam = lang ? `&lang=${encodeURIComponent(lang)}` : '';
-  return CINEMA_SERVERS.map((server) => ({
-    id: server.id,
-    label: server.label,
-    url: `${origin}/proxyAnime?source=cinema&format=json${tail}${langParam}&server=${server.id}`,
-  }));
-}
-
 function selectPreferredTsAudioLang(verified, preferredLang) {
   if (!preferredLang) return '';
   const audioTracks = verified?.audioTracks;
@@ -2232,7 +2223,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
     tracks,
     title: isTv ? `S${season} E${ep}` : 'Movie',
     ep: isTv ? ep : 1,
-    servers: cinemaServerLinks(proxyBase, mediaType, tmdbId, season, ep, preferredLang),
+    servers: CINEMA_SERVERS.map(({ id, label }) => ({ id, label })),
     server: cinemaServerId(hit),
     prefetched: (verified?.prefetched || []).map((p) => ({
       ...p,
@@ -2361,7 +2352,6 @@ export {
   CINEMA_SERVER_IDS,
   cinemaServer,
   cinemaServerId,
-  cinemaServerLinks,
   CINEMA_SOURCE_ORDER,
   sealTarget,
   openSeal,
@@ -2378,8 +2368,8 @@ export {
   parseTsAudioTracks,
   filterTsPmtAudio,
   megaplayProxyUrl,
-  rewritePlaylistWithHosts,
-  rewriteCinemaPlaylist,
+  resolveProviderProfile,
+  rewriteScopedPlaylist,
   assertPlayableHead,
   verifyStream,
   verifyMegavidStream,

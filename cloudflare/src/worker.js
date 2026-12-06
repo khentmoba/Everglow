@@ -1,25 +1,19 @@
 import {
   failHtml,
   hlsPlayerHtml,
-  isMegaPlayHost,
-  megavidHeaders,
-  megaplayHeaders,
-  cinemaHeaders,
-  CINEMA_PROVIDERS,
   resolveCinema,
   resolveEverglow,
   resolveMegaPlay,
   resolveMegavid,
+  resolveProviderProfile,
   resolveYumeZone,
-  rewriteCinemaPlaylist,
-  rewritePlaylistWithHosts,
+  rewriteScopedPlaylist,
   scopedTarget,
   srtToVtt,
   stripAdCues,
   filterTsPmtAudio,
   validateAnimeParams,
 } from './anime.js';
-import { yumeHeaders } from './yumezone.js';
 
 const ALLOWED_ORIGINS = new Set([
   'https://everglow-1c6db.web.app',
@@ -258,24 +252,22 @@ async function prewarmPlaylists(prefetched, base, selfOrigin, sealKey, edgeCache
     prefetched.map(async (item) => {
       if (!item || !item.url || !item.text || !item.text.includes('#EXTM3U')) return;
       try {
-        const provider = item.provider || 'megavid';
         const audioLang = item.audioLang || '';
-        const headers = item.headers || null;
-        const megaplay =
-          provider === 'megaplay' ||
-          (!CINEMA_PROVIDERS.has(provider) && isMegaPlayHost(new URL(item.url).hostname));
-        const rewritten = megaplay
-          ? await rewritePlaylistWithHosts(item.text, item.url, base, 'megaplay', sealKey, audioLang)
-          : await rewriteCinemaPlaylist(
-              item.text,
-              item.url,
-              base,
-              provider,
-              sealKey,
-              audioLang,
-              headers,
-            );
-        const key = hlsCacheKey(provider, selfOrigin, item.url, audioLang);
+        const profile = resolveProviderProfile(
+          item.provider || 'megavid',
+          new URL(item.url).hostname,
+          item.headers || null,
+        );
+        const rewritten = await rewriteScopedPlaylist(
+          item.text,
+          item.url,
+          base,
+          profile.rewriteProvider,
+          sealKey,
+          audioLang,
+          profile.rewriteHeaders,
+        );
+        const key = hlsCacheKey(profile.provider, selfOrigin, item.url, audioLang);
         const res = new Response(rewritten, {
           status: 200,
           headers: {
@@ -456,20 +448,31 @@ async function handleProxyAnime(request, env, ctx) {
         }
       }
     }
+    const isCinema = params.source === 'cinema';
+    const cinemaTail =
+      params.mediaType === 'tv'
+        ? `&type=tv&tmdbId=${params.tmdbId}&s=${params.season}&e=${params.ep}`
+        : `&type=movie&tmdbId=${params.tmdbId}`;
+    const cinemaLangParam = params.lang ? `&lang=${encodeURIComponent(params.lang)}` : '';
     // The embedded player's server picker re-fetches these URLs without any
-    // Authorization header, so carry the just-verified token on each one.
-    // Applied at response time only: cached payloads stay token-free.
+    // Authorization header, so build/carry the just-verified token at response time only.
     const authedServers = (Array.isArray(out.servers) ? out.servers : []).map((s) => {
-      if (!s || typeof s.url !== 'string') return s;
+      if (!s) return s;
+      const rawUrl =
+        typeof s.url === 'string'
+          ? s.url
+          : isCinema && s.id
+            ? `${selfOrigin}/proxyAnime?source=cinema&format=json${cinemaTail}${cinemaLangParam}&server=${encodeURIComponent(s.id)}`
+            : '';
+      if (!rawUrl) return s;
       try {
-        const u = new URL(s.url, selfOrigin);
+        const u = new URL(rawUrl, selfOrigin);
         u.searchParams.set('t', workerToken);
         return { ...s, url: u.toString() };
       } catch {
         return s;
       }
     });
-    const isCinema = params.source === 'cinema';
     const named = String(query.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const title = isCinema && named
       ? params.mediaType === 'tv' ? `${named} · ${out.title}` : named
@@ -704,14 +707,8 @@ async function handleProxyHls(request, env, ctx) {
     } catch {}
   }
 
-  const megaplay =
-    provider === 'megaplay' ||
-    (!CINEMA_PROVIDERS.has(provider) && isMegaPlayHost(parsed.hostname));
-  let headers;
-  if (CINEMA_PROVIDERS.has(provider)) headers = cinemaHeaders(provider, sealed.headers || undefined);
-  else if (provider === 'yumezone') headers = yumeHeaders();
-  else if (megaplay) headers = megaplayHeaders();
-  else headers = megavidHeaders();
+  const profile = resolveProviderProfile(provider, parsed.hostname, sealed.headers || null);
+  const headers = { ...profile.headers };
   if (range) headers.Range = range;
 
   let upstream;
@@ -769,17 +766,15 @@ async function handleProxyHls(request, env, ctx) {
       const base = proxyBase(request);
       const sealKey = env.CDN_STAMP_KEY || null;
       const finalUrl = upstream.url || target;
-      const rewritten = megaplay
-        ? await rewritePlaylistWithHosts(text, finalUrl, base, 'megaplay', sealKey, audioLang)
-        : await rewriteCinemaPlaylist(
-            text,
-            finalUrl,
-            base,
-            provider,
-            sealKey,
-            audioLang,
-            sealed.headers || null,
-          );
+      const rewritten = await rewriteScopedPlaylist(
+        text,
+        finalUrl,
+        base,
+        profile.rewriteProvider,
+        sealKey,
+        audioLang,
+        profile.rewriteHeaders,
+      );
       const response = new Response(rewritten, {
         status: 200,
         headers: {

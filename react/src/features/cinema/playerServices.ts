@@ -102,32 +102,6 @@ export function trustsCinesrcProgressEvent(providerId: string, origin: string): 
   return (providerId === 'everglow-embed' || providerId === 'everglow-shell') && origin === WRAPPER_ORIGIN;
 }
 
-export const decodeMessage = (raw: unknown): unknown => {
-  if (typeof raw !== 'string') return raw;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-};
-
-/** CinemaVideoSources.parseEverglowHlsProgress → [position, duration]. */
-export function parseEverglowHlsProgress(
-  providerId: string,
-  origin: string,
-  raw: unknown,
-  expectedEpisode?: number,
-): [number, number] | null {
-  if (providerId !== 'everglow-embed' || origin !== PROXY_CINEMA_ORIGIN) return null;
-  const d = decodeMessage(raw) as Record<string, unknown> | null;
-  if (!d || typeof d !== 'object' || d.type !== 'animex-progress') return null;
-  const { position, duration, episode } = d;
-  if (typeof position !== 'number' || !Number.isFinite(position) || position < 0) return null;
-  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0 || position > duration) return null;
-  if (expectedEpisode != null && typeof episode === 'number' && Math.trunc(episode) !== expectedEpisode) return null;
-  return [Math.round(position), Math.round(duration)];
-}
-
 interface UrlOpts {
   mediaType: string;
   id: string;

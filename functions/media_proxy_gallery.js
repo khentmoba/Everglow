@@ -1,6 +1,6 @@
 'use strict';
 
-const { applyCors, authorizeMediaRequest, cappedHttps, enforceRateLimit, getAdmin, getVerifiedUsername, requireAuth } = require('./common.js');
+const { enforceRateLimit, getAdmin, getVerifiedUsername, httpRoute } = require('./common.js');
 const { parseProjectStorageUrl, resolveGalleryDeletePath } = require('./media_proxy_core.js');
 const { streamMediaBody } = require('./stream_media_body');
 
@@ -16,21 +16,14 @@ function safeUrlPath(raw) {
   }
 }
 
-const proxyGalleryImage = cappedHttps(30, async (req, res) => {
-  applyCors(req, res, 'GET, OPTIONS');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Only GET is accepted' });
-    return;
-  }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyGalleryImage', limit: 240, windowMs: 60000 })) return;
-  const mediaAuth = await authorizeMediaRequest(req, res);
-  if (!mediaAuth) return;
+const proxyGalleryImage = httpRoute(
+  {
+    maxInstances: 30,
+    methods: ['GET'],
+    rateLimit: { endpoint: 'proxyGalleryImage', limit: 240, windowMs: 60000 },
+    auth: 'media',
+  },
+  async (req, res) => {
 
   const targetUrl = req.query.url;
   if (typeof targetUrl !== 'string' || targetUrl.length === 0) {
@@ -97,28 +90,17 @@ const proxyGalleryImage = cappedHttps(30, async (req, res) => {
   }
 });
 
-const cleanupGallery = cappedHttps(5, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Only POST is accepted' });
-    return;
-  }
-
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
+const cleanupGallery = httpRoute(
+  {
+    maxInstances: 5,
+    methods: ['POST'],
+    cache: 'private, no-store',
+    varyAuth: true,
+    auth: 'admin',
+    adminError: 'Only khentsgdz can run cleanup',
+  },
+  async (req, res, { auth: decoded }) => {
   const admin = getAdmin();
-  if (await getVerifiedUsername(decoded) !== 'khentsgdz') {
-    res.status(403).json({ error: 'Only khentsgdz can run cleanup' });
-    return;
-  }
   if (enforceRateLimit(req, res, { endpoint: 'cleanupGallery', limit: 10, windowMs: 60000, uid: decoded.uid })) return;
 
   if (req.body?.confirm !== true) {
@@ -176,23 +158,15 @@ async function deleteGalleryDocs(docs, deleteFile, workerCount = 20) {
   return { deleted, failed };
 }
 
-const deleteGalleryPhoto = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Only POST is accepted' });
-    return;
-  }
-
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
+const deleteGalleryPhoto = httpRoute(
+  {
+    maxInstances: 10,
+    methods: ['POST'],
+    cache: 'private, no-store',
+    varyAuth: true,
+    auth: 'auth',
+  },
+  async (req, res, { auth: decoded }) => {
   const username = await getVerifiedUsername(decoded);
   if (username !== 'khentsgdz' && username !== 'clairjassen') {
     res.status(403).json({ error: 'Couple only' });

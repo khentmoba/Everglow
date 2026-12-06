@@ -24,6 +24,7 @@ const {
   getVerifiedUsername,
   readJsonOrAbort: readModelJson,
 } = require('./common.js');
+const { executeToolBatch, runNonStreamingTurn } = require('./motchi_turn.js');
 const { logToolCall } = require('./triggers.js');
 const { buildContextForFeature, invalidateContextBlock } = require('./motchi_context.js');
 const {
@@ -1103,94 +1104,35 @@ ${HTML_GAME_GUIDE}
           })),
         });
 
-        const toolPromises = collectedToolCalls.map(async (tc) => {
-          const fnName = tc.function.name;
-          let fnArgs;
-          try { fnArgs = JSON.parse(tc.function.arguments); } catch { fnArgs = {}; }
-
-          sendEvent({ tool_status: fnName === 'request_tools' ? 'thinking' : fnName });
-          const toolStartedAt = Date.now();
-          let result;
-          try {
-            result = await executeToolCall(toolCtx, fnName, fnArgs);
-          } catch (err) {
-            result = JSON.stringify({ error: err.message || 'Tool execution failed', outcome_unknown: true });
-          }
-
-          if (TOOL_INVALIDATIONS[fnName]) {
-            try { invalidateContextBlock(TOOL_INVALIDATIONS[fnName]); } catch (_) {}
-          }
-
-          try {
-            if (typeof logToolCall === 'function') {
-              logToolCall(fnName, caller, result, Date.now() - toolStartedAt).catch(() => {});
-            }
-          } catch (_) {}
-          turnTools.push({
-            name: fnName,
-            args: fnArgs,
-            resultSummary: typeof result === 'string' ? result.slice(0, 500) : JSON.stringify(result).slice(0, 500),
-            elapsedMs: Date.now() - toolStartedAt,
-          });
-
-          if (fnName === 'remember_fact') {
-            try { if (JSON.parse(result).success) _rememberSaved = true; } catch (_) {}
-          }
-
-          if (fnName === 'request_tools') {
-            try {
-              const parsedReq = JSON.parse(result);
-              if (Array.isArray(parsedReq.memories)) {
-                availableMemories.push(...parsedReq.memories);
+        const { executedResults, nextTools } = await executeToolBatch({
+          calls: collectedToolCalls,
+          executeTool: (fnName, fnArgs) => executeToolCall(toolCtx, fnName, fnArgs),
+          toolInvalidations: TOOL_INVALIDATIONS,
+          invalidateContextBlock,
+          logToolCall,
+          caller,
+          turnTools,
+          captureResult,
+          onStart: (fnName) => sendEvent({ tool_status: fnName === 'request_tools' ? 'thinking' : fnName }),
+          onRememberSaved: () => { _rememberSaved = true; },
+          onRequestToolsMemories: (mems) => { availableMemories.push(...mems); },
+          onResult: ({ fnName, parsed, step }) => {
+            if (parsed) {
+              sendEvent({ tool_result: { tool: fnName, ...parsed, step } });
+              if (parsed.needs_confirmation) {
+                sendEvent({ tool_status: `${fnName}:needs_confirmation` });
               }
-            } catch (_) {}
-          }
-
-          try {
-            const parsed = JSON.parse(result);
-            const step = captureResult(fnName, fnArgs, result);
-            sendEvent({ tool_result: { tool: fnName, ...parsed, step } });
-            if (parsed.needs_confirmation) {
-              sendEvent({ tool_status: `${fnName}:needs_confirmation` });
+            } else {
+              sendEvent({ tool_result: { tool: fnName, step } });
             }
-          } catch (_) {
-            const step = captureResult(fnName, fnArgs, result);
-            sendEvent({ tool_result: { tool: fnName, step } });
-          }
-
-          const llmLimit = (fnName === 'web_search' || fnName === 'read_web_page' || fnName === 'browse_web') ? 6000 : 3000;
-          const llmResult = result.length > llmLimit
-            ? result.slice(0, llmLimit) + '…[trimmed]'
-            : result;
-          return {
-            toolMsg: {
-              role: 'tool',
-              tool_call_id: tc.id,
-              name: fnName,
-              content: llmResult,
-            },
-            fullResult: result,
-          };
+          },
+          resolveToolsForCapabilities,
+          allTools: MOTCHI_TOOLS,
+          currentTools: tools,
         });
-
-        const executedResults = await Promise.all(toolPromises);
+        tools = nextTools;
         for (const tr of executedResults) {
           currentMessages.push(tr.toolMsg);
-        }
-
-        const requestCall = collectedToolCalls.find((tc) => tc.function?.name === 'request_tools');
-        if (requestCall) {
-          let reqArgs = {};
-          try { reqArgs = JSON.parse(requestCall.function?.arguments || '{}'); } catch (_) {}
-          const caps = Array.isArray(reqArgs.capabilities)
-            ? reqArgs.capabilities
-            : (reqArgs.capability ? [reqArgs.capability] : []);
-          const tls = Array.isArray(reqArgs.tools) ? reqArgs.tools : [];
-          const mountedNames = resolveToolsForCapabilities(caps, tls);
-          if (mountedNames.length > 0) {
-            const mountedSet = new Set(mountedNames);
-            tools = MOTCHI_TOOLS.filter((t) => mountedSet.has(t.function.name));
-          }
         }
         const visionMsg = visionMessageForResults(executedResults.map((tr) => tr.fullResult));
         if (visionMsg) currentMessages.push(visionMsg);
@@ -1372,175 +1314,64 @@ ${HTML_GAME_GUIDE}
     });
   }
 
-  // ── Non-streaming mode: bounded agent loop ───────────────
-  // Mirrors the streaming loop without SSE. One-shot callers (Undo
-  // restores, recommendations, date ideas) answer with tool calls just
-  // like chat does — dropping them silently broke Undo restores.
-  const nsMessages = [...nimMessages];
-  const nsSeen = new Set();
-  let nsReply = '';
-  let nsReasoning = '';
+  // ── Non-streaming mode: bounded agent turn ───────────────
   let _nsRememberSaved = false;
-  let didNsActionRepair = false;
-  let nsModel = model;
-  let nsInterrupted = true;
-  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    if (workSignal.aborted) break;
-    let response;
-    try {
-      response = await callLlmOnce(nsMessages);
-    } catch (_) {
-      response = null;
-    }
-    if (!response || !response.ok) {
-      if (round > 0) break;
-      nonStreamError(response ? response.status : 502, 'No response from the model');
-      return;
-    }
-    const data = await readModelJson(response);
-    if (!data) break;
-    nsModel = data.model || nsModel;
-    const message = data.choices?.[0]?.message || {};
-    if (message.reasoning) nsReasoning += message.reasoning;
-    if (message.reasoning_content) nsReasoning += message.reasoning_content;
-    if (message.content) nsReply += message.content;
-    const freshCalls = (message.tool_calls || []).filter(Boolean).filter((tc) => {
-      const key = `${tc.function?.name || ''}:${tc.function?.arguments || ''}`;
-      if (nsSeen.has(key)) return false;
-      nsSeen.add(key);
-      return true;
-    });
-    if (freshCalls.length === 0) {
-      if (!didNsActionRepair) {
-        const mismatch = findActionClaimMismatch(nsReply, steps);
-        if (mismatch && round < MAX_TOOL_ROUNDS - 1) {
-          didNsActionRepair = true;
-          requestTrace.repairs++;
-          nsMessages.push({ role: 'assistant', content: nsReply });
-          nsMessages.push({
-            role: 'user',
-            content: `You told the user you added or scheduled this to their ${mismatch.name}, but you did NOT actually call the ${mismatch.tool} tool! You must call ${mismatch.tool} right now to save it, or clarify that it was not saved yet.`,
-          });
-          const missingTool = MOTCHI_TOOLS.find((t) => t.function.name === mismatch.tool);
-          if (missingTool && !tools.some((t) => t.function.name === mismatch.tool)) {
-            tools = [...tools, missingTool];
-          }
-          continue;
-        }
-      }
-      nsInterrupted = false;
-      break;
-    }
-    requestTrace.toolRounds++;
-    nsMessages.push({
-      role: 'assistant',
-      content: message.content || null,
-      tool_calls: freshCalls.map((tc) => ({
-        id: tc.id,
-        type: 'function',
-        function: { name: tc.function.name, arguments: tc.function.arguments },
-      })),
-    });
-    const results = await Promise.all(freshCalls.map(async (tc) => {
-      const fnName = tc.function.name;
-      let fnArgs;
-      try { fnArgs = JSON.parse(tc.function.arguments); } catch { fnArgs = {}; }
-      const toolStartedAt = Date.now();
-      let result;
+  const nsTurn = await runNonStreamingTurn({
+    messages: nimMessages,
+    tools,
+    maxToolRounds: MAX_TOOL_ROUNDS,
+    maxCalls: budget.calls,
+    signal: workSignal,
+    callModel: async (msgs, activeTools, synthesizeOnly) => {
+      tools = activeTools;
+      let response;
       try {
-        result = await executeToolCall(toolCtx, fnName, fnArgs);
-      } catch (err) {
-        result = JSON.stringify({ error: err.message || 'Tool execution failed', outcome_unknown: true });
+        response = await callLlmOnce(msgs, synthesizeOnly);
+      } catch (_) {
+        return { ok: false, status: 502 };
       }
-      if (TOOL_INVALIDATIONS[fnName]) {
-        try { invalidateContextBlock(TOOL_INVALIDATIONS[fnName]); } catch (_) {}
-      }
-      try {
-        if (typeof logToolCall === 'function') {
-          logToolCall(fnName, caller, result, Date.now() - toolStartedAt).catch(() => {});
-        }
-      } catch (_) {}
-      turnTools.push({
-        name: fnName,
-        args: fnArgs,
-        resultSummary: typeof result === 'string' ? result.slice(0, 500) : JSON.stringify(result).slice(0, 500),
-        elapsedMs: Date.now() - toolStartedAt,
-      });
-      captureResult(fnName, fnArgs, result);
-      if (fnName === 'remember_fact') {
-        try { if (JSON.parse(result).success) _nsRememberSaved = true; } catch (_) {}
-      }
-      const llmLimit = (fnName === 'web_search' || fnName === 'read_web_page') ? 6000 : 3000;
-      const llmResult = result.length > llmLimit
-        ? result.slice(0, llmLimit) + '…[trimmed]'
-        : result;
-      return {
-        toolMsg: { role: 'tool', tool_call_id: tc.id, name: fnName, content: llmResult },
-        fullResult: result,
-      };
-    }));
-    for (const r of results) nsMessages.push(r.toolMsg);
-
-    const nsRequestCall = freshCalls.find((tc) => tc.function?.name === 'request_tools');
-    if (nsRequestCall) {
-      let reqArgs = {};
-      try { reqArgs = JSON.parse(nsRequestCall.function?.arguments || '{}'); } catch (_) {}
-      const caps = Array.isArray(reqArgs.capabilities)
-        ? reqArgs.capabilities
-        : (reqArgs.capability ? [reqArgs.capability] : []);
-      const tls = Array.isArray(reqArgs.tools) ? reqArgs.tools : [];
-      const mountedNames = resolveToolsForCapabilities(caps, tls);
-      if (mountedNames.length > 0) {
-        const mountedSet = new Set(mountedNames);
-        tools = MOTCHI_TOOLS.filter((t) => mountedSet.has(t.function.name));
-      }
-    }
-    const visionMsg = visionMessageForResults(results.map((r) => r.fullResult));
-    if (visionMsg) nsMessages.push(visionMsg);
+      if (!response || !response.ok) return { ok: false, status: response ? response.status : 502 };
+      const data = await readModelJson(response);
+      if (!data) return { ok: false, status: 502 };
+      return { ok: true, model: data.model || model, message: data.choices?.[0]?.message || {} };
+    },
+    executeBatch: (freshCalls, currentTools) =>
+      executeToolBatch({
+        calls: freshCalls,
+        executeTool: (fnName, fnArgs) => executeToolCall(toolCtx, fnName, fnArgs),
+        toolInvalidations: TOOL_INVALIDATIONS,
+        invalidateContextBlock,
+        logToolCall,
+        caller,
+        turnTools,
+        captureResult,
+        onRememberSaved: () => { _nsRememberSaved = true; },
+        resolveToolsForCapabilities,
+        allTools: MOTCHI_TOOLS,
+        currentTools,
+      }),
+    findActionMismatch: (replyText) => findActionClaimMismatch(replyText, steps),
+    allTools: MOTCHI_TOOLS,
+    visionMessageForResults,
+    onToolRound: () => { requestTrace.toolRounds++; },
+    onRepair: () => { requestTrace.repairs++; },
+    artifactRepair: {
+      shouldRepair: (replyText) => canvasSectionOn && wantsArtifact && !hasCompleteArtifact(replyText),
+      nudge: ARTIFACT_REPAIR_NUDGE,
+    },
+    danglingRepair: {
+      shouldRepair: (replyText) => endsWithDanglingColon(replyText),
+      nudge: DANGLING_REPLY_NUDGE,
+    },
+  });
+  if (nsTurn.firstRoundFailed) {
+    nonStreamError(nsTurn.firstRoundStatus, 'No response from the model');
+    return;
   }
-
-  if (nsInterrupted && nsMessages[nsMessages.length - 1]?.role === 'tool') {
-    try {
-      const synthesizeOnly = true;
-      const finalResp = await callLlmOnce(nsMessages, synthesizeOnly);
-      if (finalResp && finalResp.ok) {
-        const finalData = await readModelJson(finalResp);
-        const finalMsg = finalData?.choices?.[0]?.message || {};
-        if (finalMsg.content) {
-          nsReply += finalMsg.content;
-          nsInterrupted = false;
-        }
-      }
-    } catch (_) {}
-  }
-
-  if (canvasSectionOn && wantsArtifact && !hasCompleteArtifact(nsReply)) {
-    requestTrace.repairs++;
-    if (nsReply) nsMessages.push({ role: 'assistant', content: nsReply });
-    nsMessages.push({ role: 'user', content: ARTIFACT_REPAIR_NUDGE });
-    try {
-      const repairResp = await callLlmOnce(nsMessages, true);
-      if (repairResp && repairResp.ok) {
-        const repairData = await readModelJson(repairResp);
-        const repairMsg = repairData?.choices?.[0]?.message || {};
-        if (repairMsg.content) nsReply += repairMsg.content;
-      }
-    } catch (_) {}
-  }
-
-  if (endsWithDanglingColon(nsReply)) {
-    requestTrace.repairs++;
-    if (nsReply) nsMessages.push({ role: 'assistant', content: nsReply });
-    nsMessages.push({ role: 'user', content: DANGLING_REPLY_NUDGE });
-    try {
-      const danglingResp = await callLlmOnce(nsMessages, true);
-      if (danglingResp && danglingResp.ok) {
-        const danglingData = await readModelJson(danglingResp);
-        const danglingMsg = danglingData?.choices?.[0]?.message || {};
-        if (danglingMsg.content) nsReply += danglingMsg.content;
-      }
-    } catch (_) {}
-  }
+  const nsReply = nsTurn.reply;
+  const nsReasoning = nsTurn.reasoning;
+  const nsModel = nsTurn.model || model;
+  const nsInterrupted = nsTurn.interrupted;
 
   const details = replyDetails(nsReply, nsInterrupted);
   const reply = stripMemoryCitations(nsReply).trim();

@@ -4,15 +4,19 @@ import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
-import { useInstantSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { displayGalleryUrl, galleryService, type MemoryPhoto } from '../gallery/galleryService';
+import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { FeatureSection, SectionPillLink } from './FeatureSection';
 import { preloadImage } from './dashboardWarmup';
 
 export function GalleryPreview() {
   const navigate = useNavigate();
-  const photos = useInstantSource<MemoryPhoto[] | null>('dash:gallery:6', () => galleryService.getRecentPhotos(6), [], null);
+  const { data: photos } = useDashboardSection<MemoryPhoto[] | null>(
+    DASHBOARD_SNAPSHOT_KEYS.gallery,
+    () => galleryService.getRecentPhotos(6),
+    null,
+  );
 
   useEffect(() => {
     if (!photos) return;

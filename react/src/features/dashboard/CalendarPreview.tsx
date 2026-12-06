@@ -4,21 +4,19 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, letterSpacing, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useInstantSource } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
 import { calendarService, type CalendarEvent } from '../calendar/calendarService';
+import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { FeatureSection, SectionPillLink } from './FeatureSection';
-import { sharedDashboardSource } from './dashboardWarmup';
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
 export function CalendarPreview() {
   const navigate = useNavigate();
-  const events = useInstantSource<CalendarEvent[] | null>(
-    'dash:calendar:60',
-    () => sharedDashboardSource('dash:calendar:60', () => calendarService.getUpcomingEvents(60)),
-    [],
+  const { data: events, phase } = useDashboardSection<CalendarEvent[] | null>(
+    DASHBOARD_SNAPSHOT_KEYS.calendar,
+    () => calendarService.getUpcomingEvents(60),
     calendarService.cachedUpcoming,
   );
 
@@ -28,11 +26,13 @@ export function CalendarPreview() {
       hue={AppColors.warmAmber}
       title="Upcoming Dates"
       subtitle={
-        events == null
-          ? 'loading dates…'
-          : events.length === 0
-            ? 'nothing on the calendar'
-            : `next ${events.length} ${events.length === 1 ? 'date' : 'dates'}`
+        phase === 'error'
+          ? 'could not load dates'
+          : events == null
+            ? 'loading dates…'
+            : events.length === 0
+              ? 'nothing on the calendar'
+              : `next ${events.length} ${events.length === 1 ? 'date' : 'dates'}`
       }
       trailing={<SectionPillLink label="Open" hue={AppColors.warmAmber} onTap={() => navigate('/calendar')} />}
       onTap={() => navigate('/calendar')}

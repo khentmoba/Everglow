@@ -1,7 +1,7 @@
 'use strict';
 
 const common = require('./common.js');
-const { applyCors, authorizeMediaRequest, cappedHttps, enforceRateLimit } = common;
+const { httpRoute } = common;
 const { streamMediaBody } = require('./stream_media_body');
 
 const LASTFM_IMAGE_HOSTS = new Set([
@@ -26,21 +26,14 @@ function isAllowedLastfmImageUrl(targetUrl) {
   );
 }
 
-const proxyLastfmImage = cappedHttps(30, async (req, res) => {
-  applyCors(req, res, 'GET, OPTIONS');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Only GET is accepted' });
-    return;
-  }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyLastfmImage', limit: 240, windowMs: 60000 })) return;
-  const mediaAuth = await authorizeMediaRequest(req, res);
-  if (!mediaAuth) return;
+const proxyLastfmImage = httpRoute(
+  {
+    maxInstances: 30,
+    methods: ['GET'],
+    rateLimit: { endpoint: 'proxyLastfmImage', limit: 240, windowMs: 60000 },
+    auth: 'media',
+  },
+  async (req, res) => {
 
   const targetUrl = req.query.url;
   if (typeof targetUrl !== 'string' || targetUrl.length === 0) {

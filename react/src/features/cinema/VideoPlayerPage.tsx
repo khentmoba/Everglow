@@ -13,6 +13,19 @@ import { AppRadius } from '../../core/theme/layout';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { fetchAniZipTmdbId } from '../../shared/utils/catalogProxy';
+import {
+  createFailoverState,
+  nextAlternativeProvider as nextAlternativeInLadder,
+  stepFailover,
+  type FailoverReason,
+  type FailoverState,
+} from '../../shared/utils/playerFailover';
+import {
+  decodeInboundPlayerMessage,
+  originOfUrl,
+  parseEmbedScrollDelta,
+  PLAYER_MESSAGE_TYPES,
+} from '../../shared/utils/playerProtocol';
 import { showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { isEditableTarget, resolveEverglowPlayerKey } from '../../shared/widgets/everglowPlayerKeys';
 import { Icon } from '../../shared/widgets/Icon';
@@ -24,9 +37,7 @@ import { NetflixColors, resumeSecondsOf, type MediaItem } from './cinemaTypes';
 import { checkMovieStreamDuration, formatMinutesShort } from './movieDurationGuard';
 import {
   buildVideoSourceUrl,
-  decodeMessage,
   nextEpisodeLabel,
-  parseEverglowHlsProgress,
   PlaybackProgressWriter,
   PlayerMemoryService,
   PROXY_CINEMA_ORIGIN,
@@ -100,65 +111,6 @@ export function VideoPlayerPage() {
 const LOAD_TIMEOUT = 15000;
 const UP_NEXT_SECONDS = 10;
 
-/** `parseEverglowEmbedScrollDelta`. */
-function parseEmbedScrollDelta(data: unknown): number | null {
-  const d = decodeMessage(data) as Record<string, unknown> | null;
-  if (!d || typeof d !== 'object' || d.type !== 'everglow-embed-scroll') return null;
-  const rawY = d.deltaY;
-  if (typeof rawY !== 'number' || !Number.isFinite(rawY)) return null;
-  const mode = typeof d.deltaMode === 'number' && Number.isFinite(d.deltaMode) ? Math.trunc(d.deltaMode) : 0;
-  const dy = rawY * (mode === 1 ? 40 : mode === 2 ? 600 : 1);
-  return dy === 0 || !Number.isFinite(dy) ? null : dy;
-}
-
-/** animex_videasy_progress.dart `parseVideasyProgress`. */
-function parseVideasyProgress(origin: string, data: unknown): [number, number] | null {
-  if (origin !== 'https://player.videasy.to' && origin !== 'https://player.videasy.net') return null;
-  if (typeof data !== 'string') return null;
-  const json = decodeMessage(data) as Record<string, unknown> | null;
-  if (!json || typeof json !== 'object') return null;
-  const position = json.timestamp;
-  const duration = json.duration;
-  if (typeof position !== 'number' || !Number.isFinite(position) || position < 0) return null;
-  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0 || position > duration) return null;
-  return [Math.round(position), Math.round(duration)];
-}
-
-/** `_extractPlayback`: finds currentTime/position/time plus duration anywhere in a payload. */
-function extractPlayback(value: unknown): [number, number] | null {
-  if (Array.isArray(value)) {
-    for (const child of value) {
-      const found = extractPlayback(child);
-      if (found) return found;
-    }
-    return null;
-  }
-  if (!value || typeof value !== 'object') return null;
-  let position = -1;
-  let duration = 0;
-  for (const [key, child] of Object.entries(value)) {
-    const name = key.replace(/_/g, '').toLowerCase();
-    if (typeof child === 'number' && child >= 0) {
-      if (name === 'currenttime' || name === 'position' || name === 'time') position = Math.round(child);
-      else if (name === 'duration') duration = Math.round(child);
-    }
-  }
-  if (position >= 0 && duration > 0) return [position, duration];
-  for (const child of Object.values(value)) {
-    const found = extractPlayback(child);
-    if (found) return found;
-  }
-  return null;
-}
-
-const originOf = (url: string) => {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return '';
-  }
-};
-
 /** The page's mutable state and timers (Flutter's `_VideoPlayerScreenStateBase`). */
 class PlayerController {
   p: PlayerProps;
@@ -193,7 +145,7 @@ class PlayerController {
   selectedProvider: VideoSourceConfig;
   resolvedStartSeconds: number | undefined;
   private restoreDone: Promise<void> = Promise.resolve();
-  private readonly failedProviderIds = new Set<string>();
+  private failover: FailoverState<string> = createFailoverState<string>([], null);
 
   isFullscreen = false;
   hostHidden = false;
@@ -372,7 +324,11 @@ class PlayerController {
     if (!this.mounted) return;
     const list = this.selectableProviders;
     if (!list.length || !this.iframeFailed) return;
-    this.failedProviderIds.clear();
+    this.failover = stepFailover(this.failover, {
+      type: 'providers-changed',
+      providers: list.map((p) => p.id),
+      current: list[0].id,
+    }).state;
     this.selectedProvider = list[0];
     this.setState(() => {
       this.iframeFailed = false;
@@ -617,11 +573,18 @@ class PlayerController {
 
   // --- provider switching ---
 
-  private onIframeLoadError() {
+  private onIframeLoadError(reason: FailoverReason = 'load-error', extraFailed?: readonly string[]) {
     this.clearLoadTimer();
     if (!this.mounted) return;
     this.cancelUpNext();
-    this.failedProviderIds.add(this.selectedProvider.id);
+    this.failover = stepFailover(
+      {
+        ...this.failover,
+        providers: this.selectableProviders.map((p) => p.id),
+        current: this.selectedProvider.id,
+      },
+      { type: 'failed', reason, extraFailed },
+    ).state;
     this.setState(() => {
       this.isLoading = false;
       this.iframeFailed = true;
@@ -634,7 +597,14 @@ class PlayerController {
     ++this.restoreRevision;
     this.resolvedStartSeconds = this.positionSeconds;
     this.cancelUpNext();
-    this.failedProviderIds.clear();
+    this.failover = stepFailover(
+      {
+        ...this.failover,
+        providers: this.selectableProviders.map((p) => p.id),
+        current: this.selectedProvider.id,
+      },
+      { type: 'user-picked', provider: provider.id },
+    ).state;
     this.durationSeconds = 0;
     this.durationWarning = null;
     this.durationWarningDismissed = false;
@@ -651,13 +621,12 @@ class PlayerController {
   }
 
   get nextAlternativeProvider(): VideoSourceConfig | null {
-    return (
-      this.selectableProviders.find(
-        (p) => p.id !== this.selectedProvider.id && !this.failedProviderIds.has(p.id),
-      ) ??
-      this.selectableProviders.find((p) => p.id !== this.selectedProvider.id) ??
-      null
-    );
+    const nextId = nextAlternativeInLadder({
+      ...this.failover,
+      providers: this.selectableProviders.map((p) => p.id),
+      current: this.selectedProvider.id,
+    });
+    return nextId ? (this.selectableProviders.find((p) => p.id === nextId) ?? null) : null;
   }
 
   dismissDurationWarning = () => {
@@ -720,7 +689,7 @@ class PlayerController {
       this.isLoading = true;
       this.iframeFailed = false;
     });
-    this.failedProviderIds.clear();
+    this.failover = stepFailover(this.failover, { type: 'reset', current: this.selectedProvider.id }).state;
     this.clearLoadTimer();
     if (this.tryPlayOfflineEpisode(season, episode)) return;
     this.startLoadTimer();
@@ -898,7 +867,7 @@ class PlayerController {
     try {
       this.iframe.contentWindow?.postMessage(
         {
-          type: 'animex-player-state',
+          type: PLAYER_MESSAGE_TYPES.playerState,
           ...(next ? { next: `S${next.season} E${next.episode}`, nextKind: 'episode' } : {}),
           ...(this.p.mediaType === 'tv' && !this.p.isAnime ? { hasEpisodes: true } : {}),
           theater: this.isFullscreen,
@@ -989,7 +958,7 @@ class PlayerController {
       this.positionSeconds = 0;
       this.durationSeconds = 0;
     });
-    this.failedProviderIds.clear();
+    this.failover = stepFailover(this.failover, { type: 'reset', current: this.selectedProvider.id }).state;
     this.clearLoadTimer();
     if (this.tryPlayOfflineEpisode(next.season, next.episode)) return;
     this.startLoadTimer();
@@ -1030,7 +999,7 @@ class PlayerController {
       const savedId = VideoSourceService.loadDefaultSourceId();
       match = savedId ? this.providerById(savedId) : null;
     }
-    if (match && !this.failedProviderIds.has(match.id) && match.id !== this.selectedProvider.id) {
+    if (match && !this.failover.failed.has(match.id) && match.id !== this.selectedProvider.id) {
       this.selectedProvider = match;
       this.applySandbox(match);
       needsReload = true;
@@ -1098,96 +1067,50 @@ class PlayerController {
       const origin = e.origin;
       const data: unknown = e.data;
       if (data == null || e.source !== this.iframe.contentWindow) return;
-      if (origin !== originOf(this.iframe.src)) return;
       const id = this.selectedProvider.id;
-      const dy = parseEmbedScrollDelta(data);
-      if (dy != null) {
-        this.applyEmbedScroll(dy);
-        return;
-      }
-      const obj = decodeMessage(data) as Record<string, unknown> | string | null;
-      if (id === 'everglow-embed' && obj && typeof obj === 'object' && !Array.isArray(obj)) {
-        const msg = obj as Record<string, unknown>;
-        if (msg.type === 'animex-action') {
-          const action = msg.action;
-          if (action === 'next-episode') {
+      const cfg = this.providerById(id);
+      const msg = decodeInboundPlayerMessage({
+        origin,
+        frameUrl: this.iframe.src,
+        data,
+        allowEverglowControls: id === 'everglow-embed',
+        allowContentError: id === 'everglow-embed' || id === 'everglow-shell',
+        allowEverglowProgress: id === 'everglow-embed' && origin === PROXY_CINEMA_ORIGIN,
+        expectedEpisode: this.p.mediaType === 'tv' ? this.currentEpisode : undefined,
+        allowCinesrcEpisode: trustsCinesrcEpisodeEvent(id, origin),
+        allowCinesrcProgress: trustsCinesrcProgressEvent(id, origin),
+        allowGenericPlayback: Boolean(cfg && origin === originOfUrl(cfg.movieUrl)),
+      });
+      if (!msg) return;
+      switch (msg.kind) {
+        case 'scroll':
+          this.applyEmbedScroll(msg.deltaY);
+          break;
+        case 'action':
+          if (msg.action === 'next-episode') {
             if (this.mounted) this.playNextEpisode();
-          } else if (action === 'episodes') {
+          } else if (msg.action === 'episodes') {
             if (this.mounted && this.p.mediaType === 'tv' && !this.p.isAnime) this.onShowEpisodesSheet?.();
-          } else if (action === 'exit-theater') {
+          } else if (msg.action === 'exit-theater') {
             if (this.mounted && this.isFullscreen) this.toggleFullScreen();
           }
-          return;
-        }
-        if (msg.type === 'animex-pref' && msg.key === 'autoNext' && typeof msg.value === 'boolean') {
+          break;
+        case 'pref':
           if (this.mounted) cinemaPreferences.setAutoplayNext(msg.value);
-          return;
-        }
-      }
-      if (
-        (id === 'everglow-embed' || id === 'everglow-shell') &&
-        (data === 'animex-content-error' ||
-          obj === 'animex-content-error' ||
-          (obj && typeof obj === 'object' && obj.type === 'everglow-embed-failed'))
-      ) {
-        if (id === 'everglow-shell') this.failedProviderIds.add('flux-cinesrc');
-        this.onIframeLoadError();
-        return;
-      }
-      const hls = parseEverglowHlsProgress(id, origin, data, this.p.mediaType === 'tv' ? this.currentEpisode : undefined);
-      if (hls) {
-        this.onPlaybackTick(hls[0], hls[1]);
-        return;
-      }
-      const videasy = parseVideasyProgress(origin, data);
-      if (videasy) {
-        this.onPlaybackTick(videasy[0], videasy[1]);
-        return;
-      }
-      const map = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
-      if (map?.type === 'cinesrc:nextepisode') {
-        if (trustsCinesrcEpisodeEvent(id, origin)) {
-          const season = typeof map.season === 'number' ? Math.trunc(map.season) : null;
-          const episode = typeof map.episode === 'number' ? Math.trunc(map.episode) : null;
-          if (season != null && episode != null && this.mounted) this.onPlayerEpisodeChanged(season, episode);
-        }
-        return;
-      }
-      if (map?.type === 'cinesrc:loadedmetadata' && trustsCinesrcProgressEvent(id, origin)) {
-        const d = map.duration;
-        if (typeof d === 'number' && Number.isFinite(d) && d > 0) {
-          this.durationSeconds = Math.round(d);
-          if (this.handleMovieDuration(this.durationSeconds)) return;
-        }
-        return;
-      }
-      if (map?.type === 'cinesrc:timeupdate') {
-        const pos = map.currentTime;
-        const dur = map.duration;
-        if (
-          trustsCinesrcProgressEvent(id, origin) &&
-          typeof pos === 'number' &&
-          typeof dur === 'number' &&
-          Number.isFinite(pos) &&
-          Number.isFinite(dur) &&
-          pos >= 0 &&
-          dur > 0 &&
-          pos <= dur
-        ) {
-          const ps = Math.round(pos);
-          const ds = Math.round(dur);
-          if (ds > 0 && ps <= ds) {
-            this.onPlaybackTick(ps, ds);
-          }
-        }
-        return;
-      }
-      const cfg = this.providerById(id);
-      if (!cfg || origin !== originOf(cfg.movieUrl)) return;
-      if (!map) return;
-      if (map.type === 'MEDIA_DATA' || map.type === 'PLAYER_EVENT') {
-        const playback = extractPlayback(map);
-        if (playback && this.mounted) this.onPlaybackTick(playback[0], playback[1]);
+          break;
+        case 'content-error':
+          this.onIframeLoadError('content-error', id === 'everglow-shell' ? ['flux-cinesrc'] : undefined);
+          break;
+        case 'progress':
+          if (this.mounted) this.onPlaybackTick(Math.round(msg.positionSeconds), Math.round(msg.durationSeconds));
+          break;
+        case 'episode-changed':
+          if (this.mounted) this.onPlayerEpisodeChanged(msg.season, msg.episode);
+          break;
+        case 'loaded-metadata':
+          this.durationSeconds = msg.durationSeconds;
+          this.handleMovieDuration(this.durationSeconds);
+          break;
       }
     } catch (err) {
       Logger.e('[VideoPlayerScreen] Cross-origin postMessage parse error', err);

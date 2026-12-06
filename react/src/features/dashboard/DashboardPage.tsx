@@ -18,6 +18,7 @@ import { moodController } from '../heartbeat/moodService';
 import { XpProgressSection } from '../xp/XpProgressSection';
 import { AnniversaryMetrics } from './AnniversaryMetrics';
 import { DashboardJumpBar } from './DashboardJumpBar';
+import { DASHBOARD_ZONE_BY_ID, useDashboardZones } from './dashboardZones';
 import { DashboardLoadVeil, DashboardLoadVeilControl } from './DashboardLoadVeil';
 import { BreathingEmblem, DashboardAmbience, PulseHeart, ShimmerTitle } from './DashboardMotion';
 
@@ -26,7 +27,8 @@ const LazyDashboardLowerZones = lazy(() =>
 );
 import { DashboardOverlays, kTopActionsReserveCss } from './DashboardOverlays';
 import { DashboardPair, DashboardZoneHeader } from './DashboardZoneHeader';
-import { sharedDashboardSource, warmDashboardResources } from './dashboardWarmup';
+import { DASHBOARD_SNAPSHOT_KEYS, sharedDashboardSource } from './dashboardLive';
+import { warmDashboardResources } from './dashboardWarmup';
 import { LetterboxView } from './LetterboxView';
 import { isNoteUnlocked, letterboxService } from './letterboxService';
 import { OnThisDayCard } from './OnThisDayCard';
@@ -66,58 +68,8 @@ export function DashboardPage() {
   const { width } = useViewport();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showLoadVeil, setShowLoadVeil] = useState(() => DashboardLoadVeilControl.consumePasscodeLoaderRequest());
-  const [requestedZone, setRequestedZone] = useState<string | null>(null);
-  const [activeZone, setActiveZone] = useState<string>('zone-today');
-  const zoneRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const zoneObserverRef = useRef<IntersectionObserver | null>(null);
-  const pendingJumpRef = useRef<string | null>(null);
   useRememberedScroll('dashboard', scrollRef, auth.isReady, { persist: false });
-
-  const registerZone = useCallback((id: string, el: HTMLDivElement | null) => {
-    const prev = zoneRefs.current[id];
-    if (prev && prev !== el) {
-      zoneObserverRef.current?.unobserve(prev);
-    }
-    zoneRefs.current[id] = el;
-    if (el) {
-      el.setAttribute('data-zone-id', id);
-      zoneObserverRef.current?.observe(el);
-      if (pendingJumpRef.current === id) {
-        pendingJumpRef.current = null;
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }
-    }
-  }, []);
-
-  // Track which zone is currently in view to highlight the jump bar.
-  useEffect(() => {
-    const scroller = scrollRef.current;
-    if (!scroller || typeof IntersectionObserver === 'undefined') return;
-    const ids = ['zone-today', 'zone-together', 'zone-world', 'zone-play'];
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            const id = entry.target.getAttribute('data-zone-id');
-            if (id) setActiveZone(id);
-          }
-        }
-      },
-      { root: scroller, rootMargin: '-25% 0px -65% 0px' },
-    );
-    zoneObserverRef.current = observer;
-    for (const id of ids) {
-      const node = zoneRefs.current[id];
-      if (node) {
-        node.setAttribute('data-zone-id', id);
-        observer.observe(node);
-      }
-    }
-    return () => {
-      if (zoneObserverRef.current === observer) zoneObserverRef.current = null;
-      observer.disconnect();
-    };
-  }, [auth.isReady]);
+  const { activeZone, registerZone, jumpTo } = useDashboardZones(scrollRef, auth.isReady);
 
   const dismissLoadVeil = useCallback(() => setShowLoadVeil(false), []);
 
@@ -153,18 +105,7 @@ export function DashboardPage() {
   const contentMaxWidth = responsive(width, { mobile: 600, tablet: 860, desktop: 1020 });
   const hPad = AppSpacing.pageH(width);
   const isWide = width >= AppBreakpoint.mobile;
-
-  const jumpTo = (id: string) => {
-    setRequestedZone(id);
-    setActiveZone(id);
-    const el = zoneRefs.current[id];
-    if (el) {
-      pendingJumpRef.current = null;
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      return;
-    }
-    pendingJumpRef.current = id;
-  };
+  const todayZone = DASHBOARD_ZONE_BY_ID['zone-today'];
 
   return (
     <div style={{ position: 'fixed', inset: 0, overflow: 'hidden' }}>
@@ -218,10 +159,10 @@ export function DashboardPage() {
           {/* Zone 1: Alive today */}
           <div ref={(el) => registerZone('zone-today', el)} data-zone-id="zone-today" />
           <DashboardZoneHeader
-            title="Alive today"
-            subtitle="memories, dates & letters waiting for you"
-            icon="wb_twilight"
-            hue={AppColors.auroraGold}
+            title={todayZone.title}
+            subtitle={todayZone.subtitle}
+            icon={todayZone.headerIcon}
+            hue={todayZone.hue}
           />
           <OnThisDayCard />
           <div style={{ padding: `0 ${hPad}px` }}>
@@ -233,13 +174,7 @@ export function DashboardPage() {
           <DailyBloom />
 
           <Suspense fallback={<div style={{ minHeight: 1840 }} />}>
-            <LazyDashboardLowerZones
-              width={width}
-              registerZone={registerZone}
-              scrollRoot={scrollRef}
-              requestedZone={requestedZone}
-              eagerMount
-            />
+            <LazyDashboardLowerZones width={width} registerZone={registerZone} />
           </Suspense>
 
           <div style={{ height: 'calc(116px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))' }} />
@@ -367,8 +302,8 @@ function QuickActionsSection({ width }: { width: number }) {
   const columns = bp === 'mobile' ? 4 : 8;
   const [showMore, setShowMore] = useState(false);
   const letters = useInstantSource(
-    'dash:letterbox:10',
-    () => sharedDashboardSource('dash:letterbox:10', () => letterboxService.notesPreview(10)),
+    DASHBOARD_SNAPSHOT_KEYS.letterbox,
+    () => sharedDashboardSource(DASHBOARD_SNAPSHOT_KEYS.letterbox, () => letterboxService.notesPreview(10)),
     [],
     letterboxService.cachedNotes,
   );

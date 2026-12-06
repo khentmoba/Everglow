@@ -441,6 +441,67 @@ async function readTextOrAbort(resp) {
   }
 }
 
+function createRouteHandler(spec, handler) {
+  const {
+    methods = ['GET'],
+    corsHeaders = 'Content-Type, Authorization',
+    rateLimit = null,
+    auth = 'none',
+    cache = null,
+    varyAuth = false,
+    adminError = 'Admin access required',
+  } = spec || {};
+  const allowed = Array.isArray(methods) ? methods : [methods];
+  const corsMethods = [...new Set([...allowed, 'OPTIONS'])].join(', ');
+
+  return async (req, res) => {
+    applyCors(req, res, corsMethods, corsHeaders);
+    if (cache) res.set('Cache-Control', cache);
+    if (varyAuth) res.set('Vary', 'Origin, Authorization');
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).send('');
+      return;
+    }
+
+    if (!allowed.includes(req.method)) {
+      res.status(405).json({ error: `Only ${allowed.join('/')} is accepted` });
+      return;
+    }
+
+    if (rateLimit && enforceRateLimit(req, res, rateLimit)) return;
+
+    let authContext = null;
+    if (auth === 'media') {
+      authContext = await authorizeMediaRequest(req, res);
+      if (!authContext) return;
+    } else if (auth === 'auth' || auth === 'admin') {
+      authContext = await requireAuth(req, res);
+      if (!authContext) return;
+      if (auth === 'admin' && (await getVerifiedUsername(authContext)) !== 'khentsgdz') {
+        res.status(403).json({ error: adminError });
+        return;
+      }
+    }
+
+    try {
+      await handler(req, res, { auth: authContext });
+    } catch (e) {
+      if (res.headersSent || res.destroyed) {
+        if (!res.destroyed && typeof res.destroy === 'function') res.destroy(e);
+        return;
+      }
+      console.error(`[httpRoute:${rateLimit?.endpoint || 'handler'}]`, e?.message || e);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  };
+}
+
+function httpRoute(spec, handler) {
+  const { maxInstances = 30, runWith = {} } = spec || {};
+  return cappedHttps(maxInstances, createRouteHandler(spec, handler), runWith);
+}
+
 function cappedHttps(maxInstances, handler, opts = {}) {
   const functions = require('firebase-functions/v1');
   return functions.runWith({ maxInstances, ...opts }).https.onRequest(handler);
@@ -451,6 +512,8 @@ module.exports = {
   getAdmin,
   getDb,
   cappedHttps,
+  createRouteHandler,
+  httpRoute,
   allowedCorsOrigin,
   applyCors,
   requireAuth,

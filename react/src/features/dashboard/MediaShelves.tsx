@@ -15,6 +15,7 @@ import {
   type WatchMediaItem,
 } from '../cinema/watchlistService';
 import { katanaChapterNumFromId, watchKatanaBookmarks, type KatanaBookmark } from '../manga/katanaService';
+import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
 import { SHELF_ACCENTS, ShelfCard, ShelfHeader, type ShelfAccentKey, type ShelfOwner } from './ShelfWidgets';
 
 const isSeriesCompleted = (m: WatchMediaItem) => {
@@ -251,7 +252,7 @@ export function AnimePreview() {
 export function BooksPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
-  const items = useInstantSource<OurBooksItem[]>('dash:our-books:24', () => watchOurBooks(24), [], []);
+  const items = useInstantSource<OurBooksItem[]>(DASHBOARD_SNAPSHOT_KEYS.ourBooks, () => watchOurBooks(24), [], []);
   const shelf = mergeByOwner(
     [
       { user: me, items: items.filter((b) => b.addedBy === me) },

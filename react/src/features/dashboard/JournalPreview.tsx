@@ -5,13 +5,14 @@ import { AppRadius } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
 import { journalService, type JournalEntry } from '../journal/journalService';
+import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
 import { FeatureSection, SectionPillLink } from './FeatureSection';
 
 const HUE = AppColors.softLavender;
 
 export function JournalPreview() {
   const navigate = useNavigate();
-  const entries = useInstantSource<JournalEntry[] | null>('dash:journal:12', () => journalService.watchPreview(12), [], null);
+  const entries = useInstantSource<JournalEntry[] | null>(DASHBOARD_SNAPSHOT_KEYS.journal, () => journalService.watchPreview(12), [], null);
 
   const count = entries?.length ?? 0;
   const pinned = entries?.filter((e) => e.isPinned).length ?? 0;
