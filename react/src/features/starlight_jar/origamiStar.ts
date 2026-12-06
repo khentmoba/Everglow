@@ -56,16 +56,16 @@ export function drawOrigamiStar(
   const outer = size * 0.5;
   const inner = size * 0.26;
   const glow = size * 1.25;
-  const circle = (r: number, fill: string) => {
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
-  };
 
   if (glowIntensity > 0.05) {
-    circle(glow, css(c, 0.12 * glowIntensity * o));
-    circle(glow * 0.68, css(c, 0.24 * glowIntensity * o));
+    const halo = ctx.createRadialGradient(0, 0, size * 0.08, 0, 0, glow);
+    halo.addColorStop(0, css(c, 0.36 * glowIntensity * o));
+    halo.addColorStop(0.45, css(c, 0.14 * glowIntensity * o));
+    halo.addColorStop(1, css(c, 0));
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, glow, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   const facet = (factor: number, ax: number, ay: number, bx: number, by: number) => {
@@ -87,8 +87,8 @@ export function drawOrigamiStar(
     facet(f2, prevValley[0] * inner, prevValley[1] * inner, tip[0] * outer, tip[1] * outer);
   }
 
-  ctx.strokeStyle = css(WHITE, 0.32 * o);
-  ctx.lineWidth = 0.65;
+  ctx.strokeStyle = css(WHITE, 0.35 * o);
+  ctx.lineWidth = 0.7;
   ctx.beginPath();
   for (const [ux, uy] of UNIT_TIPS) {
     ctx.moveTo(0, 0);
@@ -96,10 +96,15 @@ export function drawOrigamiStar(
   }
   ctx.stroke();
 
-  const core = size * 0.16;
-  circle(core, css(c, 0.45 * o));
-  circle(core * 0.55, css(WHITE, 0.75 * o));
-  circle(size * 0.05, css(WHITE, 0.9 * o));
+  const core = size * 0.19;
+  const centerGlow = ctx.createRadialGradient(0, 0, 0, 0, 0, core);
+  centerGlow.addColorStop(0, css(WHITE, 0.92 * o));
+  centerGlow.addColorStop(0.45, css(WHITE, 0.48 * o));
+  centerGlow.addColorStop(1, css(c, 0));
+  ctx.fillStyle = centerGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, core, 0, Math.PI * 2);
+  ctx.fill();
 
   if (sparkle > 0.05) {
     const len = size * 0.55 * sparkle;

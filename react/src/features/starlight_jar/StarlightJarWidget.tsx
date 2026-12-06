@@ -1,6 +1,6 @@
 // Port of lib/features/starlight_jar/presentation/screens/starlight_jar_widget.dart
 // and widgets/glass_jar.dart.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -67,11 +67,11 @@ function motionFor(id: string): Motion {
     const r = new DartRandom(seed);
     const d = () => r.nextDouble();
     m = {
-      baseX: 32 + d() * 196,
-      baseY: 52 + d() * 224,
+      baseX: 46 + d() * 188,
+      baseY: 96 + d() * 212,
       baseSize: 20 + d() * 8,
-      ampX: 6 + d() * 10,
-      ampY: 5 + d() * 8,
+      ampX: 5 + d() * 9,
+      ampY: 4 + d() * 7,
       speedX: 0.45 + d() * 0.4,
       speedY: 0.35 + d() * 0.35,
       phaseX: d() * 2 * Math.PI,
@@ -89,22 +89,67 @@ function motionFor(id: string): Motion {
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
+const STARDUST = Array.from({ length: 14 }, (_, i) => {
+  const r = new DartRandom(7919 + i * 313);
+  return {
+    x: 42 + r.nextDouble() * 196,
+    y: 84 + r.nextDouble() * 234,
+    r: 1.1 + r.nextDouble() * 1.4,
+    ampX: 4 + r.nextDouble() * 8,
+    ampY: 5 + r.nextDouble() * 9,
+    phase: r.nextDouble() * Math.PI * 2,
+    speed: 0.5 + r.nextDouble() * 0.8,
+    color: i % 3 === 0 ? AppColors.blushGold : i % 3 === 1 ? AppColors.petalWhite : AppColors.auroraLilac,
+  };
+});
+
+/** Clips the canvas to the curved interior of the apothecary glass jar. */
+function clipJarInterior(ctx: CanvasRenderingContext2D) {
+  ctx.beginPath();
+  ctx.moveTo(86, 56);
+  ctx.lineTo(194, 56);
+  ctx.bezierCurveTo(212, 58, 258, 76, 258, 122);
+  ctx.lineTo(258, 272);
+  ctx.bezierCurveTo(258, 316, 224, 336, 174, 338);
+  ctx.lineTo(106, 338);
+  ctx.bezierCurveTo(56, 336, 22, 316, 22, 272);
+  ctx.lineTo(22, 122);
+  ctx.bezierCurveTo(22, 76, 68, 58, 86, 56);
+  ctx.closePath();
+  ctx.clip();
+}
+
 /** _JarStarFieldPainter.paint at idle time `t` (0..1 over 14s). */
 function paintField(ctx: CanvasRenderingContext2D, notes: StarNote[], t: number) {
-  const left = 18;
-  const top = 40;
-  const right = JAR_W - 18;
-  const bottom = JAR_H - 18;
+  const top = 84;
+  const bottom = JAR_H - 32;
   const tau = 2 * Math.PI;
+  ctx.save();
+  clipJarInterior(ctx);
+
+  for (const d of STARDUST) {
+    const dx = d.x + Math.sin(t * tau * d.speed + d.phase) * d.ampX;
+    const dy = d.y + Math.cos(t * tau * d.speed * 0.8 + d.phase) * d.ampY;
+    const alpha = 0.16 + 0.34 * (0.5 + 0.5 * Math.sin(t * tau * 1.4 + d.phase));
+    ctx.fillStyle = withAlpha(d.color, alpha);
+    ctx.beginPath();
+    ctx.arc(dx, dy, d.r, 0, tau);
+    ctx.fill();
+  }
+
   for (const note of notes) {
     const m = motionFor(note.id);
     const tX = t * m.speedX;
     const tY = t * m.speedY;
     const rawDx = m.baseX + Math.sin(tX * tau + m.phaseX) * m.ampX + Math.sin(tX * tau * 0.37 + m.phaseX * 1.7) * m.ampX * 0.3;
     const rawDy = m.baseY + Math.cos(tY * tau + m.phaseY) * m.ampY + Math.cos(tY * tau * 0.43 + m.phaseY * 1.3) * m.ampY * 0.25;
+    const y = clamp(rawDy, top, bottom);
+    const shoulderInset = y < 120 ? ((120 - y) / 36) * 24 : y > 286 ? ((y - 286) / 36) * 20 : 0;
+    const left = 40 + shoulderInset;
+    const right = JAR_W - 40 - shoulderInset;
     const wave = Math.sin(t * tau * 1.8 + m.twinklePhase);
     ctx.save();
-    ctx.translate(clamp(rawDx, left, Math.max(left, right)), clamp(rawDy, top, Math.max(top, bottom)));
+    ctx.translate(clamp(rawDx, left, Math.max(left, right)), y);
     ctx.rotate(m.baseRotation + Math.sin(t * tau * m.rotSpeed) * 0.35);
     drawOrigamiStar(ctx, {
       color: m.color,
@@ -115,6 +160,7 @@ function paintField(ctx: CanvasRenderingContext2D, notes: StarNote[], t: number)
     });
     ctx.restore();
   }
+  ctx.restore();
 }
 
 /** A StarWidget: a `size` box at `left/top` with the star painted in its centre. */
@@ -497,8 +543,8 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
 
       <div style={{ height: 4 }} />
 
-      <div ref={jarContainerRef} style={{ height: 390, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ position: 'relative', width: JAR_W, height: 370, flexShrink: 0 }}>
+      <div ref={jarContainerRef} style={{ height: 378, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ position: 'relative', width: JAR_W, height: 364, flexShrink: 0 }}>
           <button
             type="button"
             className="bare-button"
@@ -506,74 +552,67 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
             onClick={() => void onJarTap()}
             style={{
               position: 'absolute',
-              top: 20,
+              top: 10,
               left: 0,
               width: JAR_W,
               height: JAR_H,
-              borderRadius: '40px 40px 80px 80px',
+              borderRadius: '44px 44px 84px 84px',
               transform: `scale(${tapScale}) rotate(${shake}rad)`,
               transition: 'transform 150ms cubic-bezier(0.19, 1, 0.22, 1)',
               cursor: 'pointer',
             }}
           >
-            <GlassJar />
+            <GlassJar starCount={notes.length} />
           </button>
-
-          {notes.length > 0 && (
-            <div
-              style={{
-                position: 'absolute',
-                top: 22,
-                left: 0,
-                right: 0,
-                display: 'flex',
-                justifyContent: 'center',
-                pointerEvents: 'none',
-              }}
-            >
-              <div
-                style={{
-                  padding: '4px 12px',
-                  borderRadius: 12,
-                  background: withAlpha(AppColors.deepRose, 0.8),
-                  boxShadow: boxShadow([{ color: withAlpha(AppColors.deepRose, 0.3), blur: 8 }]),
-                }}
-              >
-                <div
-                  style={{
-                    ...AppTypography.outfitWhite,
-                    fontSize: 11,
-                    lineHeight: lineHeight(11),
-                    fontWeight: 700,
-                    color: AppColors.petalWhite,
-                    ...letterSpacing(0.5),
-                  }}
-                >
-                  {notes.length} {notes.length === 1 ? 'star' : 'stars'}
-                </div>
-              </div>
-            </div>
-          )}
 
           <div
             style={{
               position: 'absolute',
-              top: 20,
+              top: 10,
               left: 0,
               width: JAR_W,
               height: JAR_H,
-              borderRadius: 28,
-              overflow: 'hidden',
               pointerEvents: 'none',
+              transform: `scale(${tapScale}) rotate(${shake}rad)`,
+              transition: 'transform 150ms cubic-bezier(0.19, 1, 0.22, 1)',
             }}
           >
             <canvas ref={canvas} aria-hidden style={{ width: JAR_W, height: JAR_H, display: 'block' }} />
           </div>
         </div>
       </div>
+
       {notes.length > 0 && (
-        <div style={{ textAlign: 'center', ...AppTypography.handwrittenBody, fontSize: 17, color: withAlpha(AppColors.blushGold, 0.8), marginTop: -8 }}>
-          tap the jar to read a star
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, paddingBottom: 14 }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '4px 12px',
+              borderRadius: 999,
+              background: withAlpha(AppColors.velvet, 0.78),
+              border: `1px solid ${withAlpha(AppColors.blushGold, 0.28)}`,
+              boxShadow: boxShadow([{ color: withAlpha(AppColors.inkDeep, 0.45), blur: 10, offset: [0, 3] }]),
+            }}
+          >
+            <Icon name="auto_awesome" size={12} color={AppColors.auroraGold} />
+            <span
+              style={{
+                ...AppTypography.outfitWhite,
+                fontSize: 11,
+                lineHeight: lineHeight(11),
+                fontWeight: 700,
+                color: AppColors.blushGold,
+                ...letterSpacing(0.6),
+              }}
+            >
+              {notes.length} {notes.length === 1 ? 'star' : 'stars'}
+            </span>
+          </div>
+          <div style={{ textAlign: 'center', ...AppTypography.handwrittenBody, fontSize: 17, color: withAlpha(AppColors.blushGold, 0.82) }}>
+            tap the jar to read a star
+          </div>
         </div>
       )}
 
@@ -681,115 +720,198 @@ function CategoryChip({ label, selected, onTap }: { label: string; selected: boo
   );
 }
 
-/** GlassJar: a curved glass body with rim light and inner glow, a neck, and a ribbon-tied cloth lid. */
-function GlassJar() {
-  const neckW = JAR_W * 0.56;
+/** GlassJar: sculpted apothecary glass jar with rim refraction, starlight base glow, beveled rose lid, and gold ribbon bow. */
+function GlassJar({ starCount }: { starCount: number }) {
+  const uid = useId().replace(/:/g, '');
+  const warmGlow = Math.min(1, 0.45 + starCount * 0.025);
+  const bodyPath =
+    'M 82 52 L 198 52 C 218 54 264 72 264 120 L 264 272 C 264 318 228 342 174 344 L 106 344 C 52 342 16 318 16 272 L 16 120 C 16 72 62 54 82 52 Z';
+
   return (
     <div style={{ position: 'relative', width: JAR_W, height: JAR_H }}>
       <div
         aria-hidden
         style={{
           position: 'absolute',
-          inset: '-18% -22%',
-          background: `radial-gradient(closest-side, ${withAlpha(AppColors.blushGold, 0.16)}, transparent 72%)`,
+          inset: '-14% -18%',
+          background: [
+            `radial-gradient(65% 58% at 50% 62%, ${withAlpha(AppColors.blushGold, 0.16 * warmGlow)}, transparent 72%)`,
+            `radial-gradient(50% 42% at 50% 24%, ${withAlpha(AppColors.auroraRose, 0.12)}, transparent 70%)`,
+          ].join(', '),
           pointerEvents: 'none',
         }}
       />
-      <div
-        style={{
-          position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 26,
-          bottom: 0,
-          borderRadius: '46px 46px 84px 84px',
-          background: [
-            `radial-gradient(120% 70% at 50% 100%, ${withAlpha(AppColors.blushGold, 0.16)}, transparent 60%)`,
-            `linear-gradient(105deg, ${withAlpha(AppColors.petalWhite, 0.16)} 0%, ${withAlpha(AppColors.petalWhite, 0.04)} 38%, ${withAlpha(AppColors.petalWhite, 0.02)} 62%, ${withAlpha(AppColors.petalWhite, 0.12)} 100%)`,
-          ].join(', '),
-          boxShadow: [
-            `inset 0 0 0 1.5px ${withAlpha(AppColors.petalWhite, 0.28)}`,
-            `inset 0 -18px 30px ${withAlpha(AppColors.blushGold, 0.12)}`,
-            `0 24px 40px ${withAlpha(AppColors.inkDeep, 0.5)}`,
-          ].join(', '),
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: 30,
-          top: 74,
-          width: 14,
-          height: 130,
-          borderRadius: 10,
-          background: `linear-gradient(180deg, ${withAlpha(AppColors.petalWhite, 0.42)}, ${withAlpha(AppColors.petalWhite, 0)})`,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          left: 52,
-          top: 80,
-          width: 6,
-          height: 46,
-          borderRadius: 4,
-          background: withAlpha(AppColors.petalWhite, 0.22),
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          top: 16,
-          left: (JAR_W - neckW) / 2,
-          width: neckW,
-          height: 18,
-          borderRadius: 6,
-          background: withAlpha(AppColors.petalWhite, 0.1),
-          boxShadow: `inset 0 0 0 1.5px ${withAlpha(AppColors.petalWhite, 0.26)}`,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: (JAR_W - neckW * 1.12) / 2,
-          width: neckW * 1.12,
-          height: 22,
-          borderRadius: '12px 12px 8px 8px',
-          background: `linear-gradient(180deg, ${AppColors.roseQuartz}, ${withAlpha(AppColors.deepRose, 0.85)})`,
-          boxShadow: `0 4px 10px ${withAlpha(AppColors.inkDeep, 0.35)}`,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          top: 18,
-          left: (JAR_W - neckW) / 2 - 2,
-          width: neckW + 4,
-          height: 5,
-          borderRadius: 3,
-          background: AppColors.blushGold,
-        }}
-      />
-      <div
+      <svg
+        viewBox="0 0 280 350"
+        width={JAR_W}
+        height={JAR_H}
         aria-hidden
-        style={{
-          position: 'absolute',
-          top: 14,
-          left: JAR_W / 2 + neckW / 2 - 14,
-          width: 16,
-          height: 16,
-          borderRadius: '50% 50% 50% 0',
-          transform: 'rotate(-45deg)',
-          border: `3px solid ${AppColors.blushGold}`,
-          boxSizing: 'border-box',
-        }}
-      />
+        style={{ display: 'block', overflow: 'visible' }}
+      >
+        <defs>
+          <linearGradient id={`${uid}-glass`} x1="0" y1="0" x2="1" y2="0.18">
+            <stop offset="0%" stopColor={AppColors.petalWhite} stopOpacity="0.18" />
+            <stop offset="20%" stopColor={AppColors.petalWhite} stopOpacity="0.06" />
+            <stop offset="52%" stopColor={AppColors.twilight} stopOpacity="0.16" />
+            <stop offset="84%" stopColor={AppColors.petalWhite} stopOpacity="0.05" />
+            <stop offset="100%" stopColor={AppColors.petalWhite} stopOpacity="0.15" />
+          </linearGradient>
+
+          <radialGradient id={`${uid}-pool`} cx="50%" cy="86%" r="58%">
+            <stop offset="0%" stopColor={AppColors.auroraGold} stopOpacity={0.22 * warmGlow} />
+            <stop offset="52%" stopColor={AppColors.roseQuartz} stopOpacity={0.08 * warmGlow} />
+            <stop offset="100%" stopColor={AppColors.inkDeep} stopOpacity="0" />
+          </radialGradient>
+
+          <linearGradient id={`${uid}-rim`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={AppColors.petalWhite} stopOpacity="0.46" />
+            <stop offset="45%" stopColor={AppColors.blushGold} stopOpacity="0.22" />
+            <stop offset="100%" stopColor={AppColors.petalWhite} stopOpacity="0.34" />
+          </linearGradient>
+
+          <linearGradient id={`${uid}-glare`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={AppColors.petalWhite} stopOpacity="0.44" />
+            <stop offset="65%" stopColor={AppColors.petalWhite} stopOpacity="0.14" />
+            <stop offset="100%" stopColor={AppColors.petalWhite} stopOpacity="0" />
+          </linearGradient>
+
+          <linearGradient id={`${uid}-lid`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={AppColors.roseQuartz} />
+            <stop offset="48%" stopColor={AppColors.deepRose} />
+            <stop offset="100%" stopColor={AppColors.velvet} />
+          </linearGradient>
+
+          <linearGradient id={`${uid}-ribbon`} x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor={AppColors.auroraGold} />
+            <stop offset="50%" stopColor={AppColors.blushGold} />
+            <stop offset="100%" stopColor={AppColors.auroraGold} />
+          </linearGradient>
+
+          <radialGradient id={`${uid}-shadow`} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor={AppColors.inkDeep} stopOpacity="0.58" />
+            <stop offset="100%" stopColor={AppColors.inkDeep} stopOpacity="0" />
+          </radialGradient>
+        </defs>
+
+        <ellipse cx="140" cy="346" rx="94" ry="11" fill={`url(#${uid}-shadow)`} />
+
+        <path d={bodyPath} fill={`url(#${uid}-glass)`} />
+        <path d={bodyPath} fill={`url(#${uid}-pool)`} />
+
+        <path
+          d="M 46 310 C 66 330 98 336 140 336 C 182 336 214 330 234 310"
+          fill="none"
+          stroke={withAlpha(AppColors.blushGold, 0.24)}
+          strokeWidth="4.5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 68 326 C 92 336 116 339 140 339 C 164 339 188 336 212 326"
+          fill="none"
+          stroke={withAlpha(AppColors.petalWhite, 0.28)}
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+
+        <path
+          d="M 74 68 C 46 80 30 98 30 128 L 30 232"
+          fill="none"
+          stroke={`url(#${uid}-glare)`}
+          strokeWidth="5"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 52 104 C 46 112 44 122 44 134 L 44 168"
+          fill="none"
+          stroke={withAlpha(AppColors.petalWhite, 0.2)}
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+        <path
+          d="M 248 124 L 248 254 C 248 274 240 292 226 304"
+          fill="none"
+          stroke={withAlpha(AppColors.petalWhite, 0.14)}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+
+        <path d={bodyPath} fill="none" stroke={`url(#${uid}-rim)`} strokeWidth="1.6" />
+
+        <rect
+          x="80"
+          y="28"
+          width="120"
+          height="24"
+          rx="6"
+          fill={withAlpha(AppColors.petalWhite, 0.08)}
+          stroke={withAlpha(AppColors.petalWhite, 0.28)}
+          strokeWidth="1.4"
+        />
+        <line x1="84" y1="36" x2="196" y2="36" stroke={withAlpha(AppColors.petalWhite, 0.22)} strokeWidth="1.2" strokeLinecap="round" />
+        <line x1="84" y1="45" x2="196" y2="45" stroke={withAlpha(AppColors.petalWhite, 0.16)} strokeWidth="1.2" strokeLinecap="round" />
+
+        <rect
+          x="68"
+          y="6"
+          width="144"
+          height="24"
+          rx="11"
+          fill={`url(#${uid}-lid)`}
+          stroke={withAlpha(AppColors.roseQuartz, 0.55)}
+          strokeWidth="1.1"
+        />
+        <path
+          d="M 82 11.5 L 198 11.5"
+          stroke={withAlpha(AppColors.petalWhite, 0.42)}
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+
+        <rect
+          x="76"
+          y="29"
+          width="128"
+          height="6"
+          rx="3"
+          fill={`url(#${uid}-ribbon)`}
+        />
+        <g transform="translate(194, 32)">
+          <path
+            d="M 0 0 C -10 -10 -20 -6 -16 2 C -13 8 -4 5 0 0 Z"
+            fill={withAlpha(AppColors.blushGold, 0.22)}
+            stroke={AppColors.blushGold}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M 0 0 C 10 -10 20 -4 15 3 C 11 9 4 5 0 0 Z"
+            fill={withAlpha(AppColors.blushGold, 0.22)}
+            stroke={AppColors.blushGold}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M -1 2 C -5 10 -8 18 -11 23"
+            fill="none"
+            stroke={AppColors.blushGold}
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <path
+            d="M 2 2 C 6 10 10 17 13 21"
+            fill="none"
+            stroke={AppColors.auroraGold}
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+          <circle cx="0" cy="0.5" r="3" fill={AppColors.blushGold} stroke={AppColors.inkDeep} strokeWidth="0.8" />
+        </g>
+      </svg>
     </div>
   );
 }
 
-/** Material 3 FloatingActionButton (theme elevation 0): 56px radius 16, or mini 40px radius 12 in a 48px tap slot. */
+/** Material 3 FloatingActionButton (theme elevation 0): 56px radius 18, or mini 40px radius 14 in a 48px tap slot. */
 function Fab({
   mini = false,
   background,
@@ -825,10 +947,16 @@ function Fab({
         style={{
           width: size,
           height: size,
-          borderRadius: mini ? 12 : 16,
+          borderRadius: mini ? 14 : 18,
           background: hovered
-            ? `linear-gradient(${withAlpha(mini ? AppColors.velvet : AppColors.petalWhite, 0.08)}, ${withAlpha(mini ? AppColors.velvet : AppColors.petalWhite, 0.08)}), ${background}`
+            ? `linear-gradient(${withAlpha(mini ? AppColors.velvet : AppColors.petalWhite, 0.1)}, ${withAlpha(mini ? AppColors.velvet : AppColors.petalWhite, 0.1)}), ${background}`
             : background,
+          boxShadow: [
+            `inset 0 1px 0 ${withAlpha(AppColors.petalWhite, mini ? 0.35 : 0.28)}`,
+            `0 8px 20px ${withAlpha(background, mini ? 0.24 : 0.36)}`,
+          ].join(', '),
+          transform: hovered ? 'translateY(-2px)' : undefined,
+          transition: 'transform 160ms ease, box-shadow 160ms ease',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
