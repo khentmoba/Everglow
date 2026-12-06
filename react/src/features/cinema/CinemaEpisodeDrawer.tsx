@@ -9,6 +9,7 @@ import { useAuth } from '../../core/services/auth';
 import { auth as firebaseAuth } from '../../core/services/firebaseApp';
 import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
 import { useValue } from '../../core/system/store';
+import { withMediaToken } from '../../core/utils/mediaToken';
 import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppSpacing } from '../../core/theme/layout';
@@ -2163,7 +2164,7 @@ function proxyIfBlocked(url: string): string {
   try {
     const host = new URL(url).host;
     if (host.endsWith('.crunchyroll.com') || host.endsWith('.funimation.com')) {
-      return `https://us-central1-everglow-1c6db.cloudfunctions.net/proxyAnimeImage?url=${encodeURIComponent(url)}`;
+      return withMediaToken(`https://us-central1-everglow-1c6db.cloudfunctions.net/proxyAnimeImage?url=${encodeURIComponent(url)}`);
     }
   } catch {
     /* keep the url */

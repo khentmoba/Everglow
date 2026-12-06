@@ -3,6 +3,7 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, type Source } from '../../core/utils/liveSource';
+import { withMediaToken } from '../../core/utils/mediaToken';
 import { catalogKeyOf, type MediaItem } from '../cinema/cinemaTypes';
 import { fetchAniZipMappings } from '../../shared/utils/catalogProxy';
 import { clearWatchProgress, saveWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
@@ -780,7 +781,7 @@ export function buildAnimeServers(opts: {
       supportsSeek: true,
       supportsResume: true,
       urlFor: (ep, audio, start) =>
-        appendStart(`${PROXY_ANIME_BASE}?source=everglow&anilistId=${aniId}&malId=${malId}&ep=${ep}&audio=${audio}`, start),
+        withMediaToken(appendStart(`${PROXY_ANIME_BASE}?source=everglow&anilistId=${aniId}&malId=${malId}&ep=${ep}&audio=${audio}`, start)),
     },
     {
       name: 'CineSrc',

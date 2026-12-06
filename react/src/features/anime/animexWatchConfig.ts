@@ -1,5 +1,6 @@
 // Faithful port of animex_watch_page_config.dart (the AnimeXWatchPage statics),
 // animex_embed_policy.dart and animex_videasy_progress.dart.
+import { withMediaToken } from '../../core/utils/mediaToken';
 import type { MediaItem } from '../cinema/cinemaTypes';
 import { isWatchedItem } from '../cinema/tmdbService';
 import { mediaIsMovie, skipVisibleAt, type AniListDetail, type AniListEpisode, type AniSkipTime, type EpisodeSlots } from './animexData';
@@ -141,7 +142,7 @@ export function mapPlayerEpisodeToMal(o: { tmdbSeason: number; tmdbEpisode: numb
 export const PROXY_ANIME_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev/proxyAnime';
 
 export const everglowProxyUrl = (o: { anilistId: number; malId: number; episode: number; audio: string }) =>
-  `${PROXY_ANIME_BASE}?source=everglow&anilistId=${o.anilistId}&malId=${o.malId}&ep=${o.episode}&audio=${o.audio}`;
+  withMediaToken(`${PROXY_ANIME_BASE}?source=everglow&anilistId=${o.anilistId}&malId=${o.malId}&ep=${o.episode}&audio=${o.audio}`);
 
 export function defaultServerIndex(servers: AnimeServerOption[], rememberedServer?: string | null): number {
   const remembered = normalizeServerName(rememberedServer);

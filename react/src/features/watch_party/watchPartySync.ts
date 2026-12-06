@@ -5,6 +5,7 @@ import { NetworkQualityService } from '../../core/network/networkQuality';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
+import { withMediaToken } from '../../core/utils/mediaToken';
 import { fetchMediaDetails } from '../cinema/tmdbService';
 import type { WatchPartyRoom } from './watchPartyService';
 
@@ -255,7 +256,7 @@ export async function resolveWatchPartyStream(room: WatchPartyRoom, signal?: Abo
   const timer = window.setTimeout(() => ctrl.abort(), NetworkQualityService.timeoutMs(22000));
   const onAbort = () => ctrl.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
-  const url = `${PROXY_CINEMA_ORIGIN}/proxyAnime?${params.toString()}`;
+  const url = withMediaToken(`${PROXY_CINEMA_ORIGIN}/proxyAnime?${params.toString()}`);
   let resp: Response;
   try {
     resp = await fetch(url, { signal: ctrl.signal });

@@ -9,6 +9,7 @@ import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { ValueNotifier } from '../../core/system/store';
 import { withGetTimeout } from '../../core/utils/liveSource';
+import { withMediaToken } from '../../core/utils/mediaToken';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { fetchImdbId, fetchMediaDetails, fetchSeasonEpisodes, type TvEpisode } from './tmdbService';
 
@@ -145,8 +146,8 @@ function cinemaUrl(p: VideoSourceConfig, o: UrlOpts): string | null {
     const rawLang = (o.originalLanguage ?? '').trim().toLowerCase();
     const langParam = /^[a-z]{2,3}$/.test(rawLang) ? `&lang=${rawLang}` : '';
     return o.mediaType === 'tv'
-      ? `${PROXY_CINEMA_BASE}?source=cinema&type=tv&tmdbId=${o.id}&s=${o.season}&e=${o.episode}${titleParam}${langParam}`
-      : `${PROXY_CINEMA_BASE}?source=cinema&type=movie&tmdbId=${o.id}${titleParam}${langParam}`;
+      ? withMediaToken(`${PROXY_CINEMA_BASE}?source=cinema&type=tv&tmdbId=${o.id}&s=${o.season}&e=${o.episode}${titleParam}${langParam}`)
+      : withMediaToken(`${PROXY_CINEMA_BASE}?source=cinema&type=movie&tmdbId=${o.id}${titleParam}${langParam}`);
   }
   if (p.id === 'everglow-shell') {
     return o.mediaType === 'tv'

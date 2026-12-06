@@ -5,6 +5,7 @@ import { AgentFixtures, type MemoryPhotoFixture } from '../../core/agent/fixture
 import { auth, loadFirestore, loadStorage } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, withInstantCache, type Source } from '../../core/utils/liveSource';
+import { withMediaToken } from '../../core/utils/mediaToken';
 
 export type MemoryPhoto = MemoryPhotoFixture & {
   latitude?: number;
@@ -17,7 +18,7 @@ const COLLECTION = 'gallery';
 export function displayGalleryUrl(url: string, _thumb = false): string {
   if (!url) return '';
   if (url.includes('firebasestorage.googleapis.com')) {
-    return `https://us-central1-everglow-1c6db.cloudfunctions.net/proxyGalleryImage?url=${encodeURIComponent(url)}`;
+    return withMediaToken(`https://us-central1-everglow-1c6db.cloudfunctions.net/proxyGalleryImage?url=${encodeURIComponent(url)}`);
   }
   if (url.startsWith('http') || url.startsWith('/')) return url;
   if (url.startsWith('assets/')) return `/${url.slice('assets/'.length)}`;
