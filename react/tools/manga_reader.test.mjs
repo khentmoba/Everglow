@@ -552,8 +552,24 @@ test('Webtoon Next chapter button advances even after seamless next-chapter appe
     await page.waitForFunction(() => document.querySelectorAll('[data-chapter-id="c43"]').length > 0, null, { timeout: 5000 });
 
     // Show HUD if scroll hid it, then click Next chapter
-    await page.mouse.click(206, 446);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(250);
+    const hudHidden = await page.evaluate(() => {
+      const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+      return !closeBtn?.parentElement || getComputedStyle(closeBtn.parentElement).pointerEvents === 'none';
+    });
+    if (hudHidden) {
+      await page.mouse.click(206, 446);
+      await page.waitForFunction(
+        () => {
+          const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+          if (!closeBtn?.parentElement) return false;
+          const style = getComputedStyle(closeBtn.parentElement);
+          return style.pointerEvents === 'auto' && Number(style.opacity) >= 0.99;
+        },
+        null,
+        { timeout: 3000 },
+      );
+    }
     await page.locator('button[aria-label="Next chapter"]').click();
     await page.waitForFunction(
       () => /Chapter 43.*1 \/ 6/.test(document.querySelector('div[aria-live="polite"]')?.textContent ?? ''),
