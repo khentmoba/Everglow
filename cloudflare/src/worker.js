@@ -93,9 +93,9 @@ function base64UrlBytes(seg) {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
-async function loadFirebaseJwks() {
-  if (_jwksKeys && Date.now() < _jwksExpiresAt) return _jwksKeys;
-  const res = await fetch(FIREBASE_JWKS_URL, { cf: { cacheTtl: 3600 } });
+async function loadFirebaseJwks(force = false) {
+  if (!force && _jwksKeys && Date.now() < _jwksExpiresAt) return _jwksKeys;
+  const res = await fetch(FIREBASE_JWKS_URL, { cf: { cacheTtl: force ? 0 : 3600 } });
   if (!res.ok) throw new Error(`jwks ${res.status}`);
   const body = await res.json();
   const keys = new Map();
@@ -119,9 +119,15 @@ async function verifyFirebaseIdToken(token) {
     if (!payload.sub || typeof payload.exp !== 'number' || payload.exp <= now) return false;
     if (typeof payload.iat === 'number' && payload.iat > now + 300) return false;
     if (payload.firebase?.sign_in_provider === 'anonymous') return false;
-    const keys = await loadFirebaseJwks();
-    const jwk = keys.get(header.kid);
-    if (!jwk) return false;
+    let keys = await loadFirebaseJwks();
+    let jwk = keys.get(header.kid);
+    if (!jwk) {
+      // Unknown kid: Google may have rotated keys since we cached the JWKS.
+      // Refetch once (bypassing memo and edge cache) before rejecting.
+      keys = await loadFirebaseJwks(true);
+      jwk = keys.get(header.kid);
+      if (!jwk) return false;
+    }
     let cryptoKey = _cryptoKeyCache.get(header.kid);
     if (!cryptoKey) {
       cryptoKey = await crypto.subtle.importKey(

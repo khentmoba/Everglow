@@ -241,14 +241,24 @@ class GalleryService {
     this.searchIndex = null;
   }
 
-  // Bounded fallback scan used only when the server-side prefix/tag search
-  // finds nothing (legacy docs without search fields, mid-caption substrings).
+  // Fallback scan used only when the server-side prefix/tag search finds
+  // nothing (legacy docs without search fields, mid-caption substrings).
+  // Paginates the whole collection so older photos stay reachable; the
+  // server-side fast path above is the bounded common case.
   private async readAllPhotos(): Promise<MemoryPhoto[]> {
     const { db, fs } = await loadFirestore();
-    const snap = await fs.getDocs(
-      fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(1000)),
-    );
-    return snap.docs.map(mapDoc);
+    const pageSize = 250;
+    const photos: MemoryPhoto[] = [];
+    let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+    do {
+      const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
+      const snap: QuerySnapshot<DocumentData> = await fs.getDocs(
+        cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize)),
+      );
+      photos.push(...snap.docs.map(mapDoc));
+      cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
+    } while (cursor);
+    return photos;
   }
 
   private async searchViaServer(q: string): Promise<MemoryPhoto[]> {
