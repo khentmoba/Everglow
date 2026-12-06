@@ -10,6 +10,7 @@ const SNAPSHOT_PREFIX = 'everglow:snap:v2:';
 const LEGACY_SNAPSHOT_PREFIX = 'everglow:snap:v1:';
 const SNAPSHOT_MAX_CHARS = 120_000;
 const memorySnapshots = new Map<string, unknown>();
+const lastWrittenRaw = new Map<string, string>();
 
 function serializeSnapshot(value: unknown): string | null {
   try {
@@ -57,6 +58,7 @@ function removeSnapshotsWithPrefix(prefix: string): void {
 
 export function clearInstantSnapshots(): void {
   memorySnapshots.clear();
+  lastWrittenRaw.clear();
   removeSnapshotsWithPrefix(SNAPSHOT_PREFIX);
   removeSnapshotsWithPrefix(LEGACY_SNAPSHOT_PREFIX);
 }
@@ -76,6 +78,7 @@ export function readInstantSnapshot<T>(key: string, fallback: T): T {
     const parsed = parseSnapshot<T>(raw);
     if (parsed === undefined) return fallback;
     memorySnapshots.set(key, parsed);
+    lastWrittenRaw.set(key, raw);
     return parsed;
   } catch {
     return fallback;
@@ -86,9 +89,10 @@ export function writeInstantSnapshot<T>(key: string, value: T): void {
   if (!key || AgentMode.demo) return;
   memorySnapshots.set(key, value);
   const raw = serializeSnapshot(value);
-  if (!raw) return;
+  if (!raw || raw === lastWrittenRaw.get(key)) return;
   try {
     localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
+    lastWrittenRaw.set(key, raw);
   } catch {
     // storage full or unavailable
   }

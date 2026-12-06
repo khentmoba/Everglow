@@ -21,20 +21,20 @@
 @font-face { font-family: 'DM Sans'; src: url('./assets/fonts/DMSans-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Bebas Neue'; src: url('./assets/fonts/BebasNeue-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 
-/* Material Icons (WOFF2-only, skipping legacy .woff payloads). */
+/* Material Icons (subsetted WOFF2-only, ~4.2x smaller than full iconfont). */
 @font-face {
   font-family: "Material Icons Round";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("material-icons/iconfont/material-icons-round.woff2") format("woff2");
+  src: url("./assets/fonts/material-icons-round.woff2") format("woff2");
 }
 @font-face {
   font-family: "Material Icons Outlined";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("material-icons/iconfont/material-icons-outlined.woff2") format("woff2");
+  src: url("./assets/fonts/material-icons-outlined.woff2") format("woff2");
 }
 .material-icons-round,
 .material-icons-outlined {

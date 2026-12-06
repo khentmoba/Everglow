@@ -12,13 +12,20 @@ const {
 const { selectBlockKeys, formatChatContext, formatSessionContext, phtDateLabel, phtDateString, PHT_OFFSET_MS } = require('./motchi_core.js');
 
 const _blockCache = new Map();
+const _inFlightBlocks = new Map();
+const _blockGenerations = new Map();
+let _globalGeneration = 0;
 
 function invalidateContextBlock(key) {
   if (!key) {
+    _globalGeneration += 1;
     _blockCache.clear();
+    _inFlightBlocks.clear();
     return;
   }
+  _blockGenerations.set(key, (_blockGenerations.get(key) || 0) + 1);
   _blockCache.delete(key);
+  _inFlightBlocks.delete(key);
 }
 
 async function getCachedBlock(key, ttlMs, fetcher) {
@@ -26,14 +33,28 @@ async function getCachedBlock(key, ttlMs, fetcher) {
   if (cached && (Date.now() - cached.ts) < ttlMs) {
     return cached.value;
   }
-  try {
-    const value = await fetcher();
-    _blockCache.set(key, { ts: Date.now(), value: value || '' });
-    return value || '';
-  } catch (err) {
-    if (cached) return cached.value;
-    return '';
-  }
+  const existing = _inFlightBlocks.get(key);
+  if (existing) return existing;
+  const globalGen = _globalGeneration;
+  const keyGen = _blockGenerations.get(key) || 0;
+  const task = (async () => {
+    try {
+      const value = await fetcher();
+      if (globalGen === _globalGeneration && keyGen === (_blockGenerations.get(key) || 0)) {
+        _blockCache.set(key, { ts: Date.now(), value: value || '' });
+      }
+      return value || '';
+    } catch (err) {
+      if (cached && globalGen === _globalGeneration && keyGen === (_blockGenerations.get(key) || 0)) {
+        return cached.value;
+      }
+      return '';
+    } finally {
+      if (_inFlightBlocks.get(key) === task) _inFlightBlocks.delete(key);
+    }
+  })();
+  _inFlightBlocks.set(key, task);
+  return task;
 }
 
 async function buildContextForFeature(feature, _callerUid, userMessage = '') {

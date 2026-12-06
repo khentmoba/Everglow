@@ -360,6 +360,13 @@ function webShellPlugin(): Plugin {
           rmSync(join(distRoot, entry), { force: true });
         }
       }
+      // Remove legacy Flutter raw .ttf fonts copied via publicDir while preserving font license files.
+      const distGoogleFonts = join(distRoot, 'google_fonts');
+      if (existsSync(distGoogleFonts)) {
+        for (const entry of readdirSync(distGoogleFonts)) {
+          if (/\.ttf$/i.test(entry)) rmSync(join(distGoogleFonts, entry), { force: true });
+        }
+      }
       for (const f of WEB_FOLDERS) {
         const src = join(webRoot, f);
         if (existsSync(src)) cpSync(src, join(distRoot, f), { recursive: true });
@@ -421,7 +428,11 @@ function webShellPlugin(): Plugin {
           if (hit) routeChunkMap[route] = `/assets/${hit}`;
         }
         const preloadScript = `<script>(function(){var m=${JSON.stringify(routeChunkMap)};var p=location.pathname;var q=new URLSearchParams(location.search);var a=(q.get('agent')||q.get('demo')||'').toLowerCase().trim();if(p==='/'&&a&&m['/'+a])p='/'+a;var h=m[p];if(!h)return;var l=document.createElement('link');l.rel='modulepreload';l.href=h;document.head.appendChild(l);})();</script>`;
-        indexHtml = indexHtml.replace('</head>', `${preloadScript}\n  </head>`);
+        const criticalFonts = assetFiles.filter((n) => /^(?:Outfit-Medium|material-icons-round)-.*\.woff2$/.test(n));
+        const fontPreloads = criticalFonts
+          .map((n) => `<link rel="preload" as="font" type="font/woff2" href="/assets/${n}" crossorigin>`)
+          .join('\n    ');
+        indexHtml = indexHtml.replace('</head>', `${fontPreloads ? `${fontPreloads}\n    ` : ''}${preloadScript}\n  </head>`);
         writeFileSync(indexHtmlPath, indexHtml, 'utf8');
       }
       const firebaseCompatFiles = ['firebase-app-compat.js', 'firebase-messaging-compat.js'];
@@ -473,6 +484,7 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
+        experimentalMinChunkSize: 12_000,
         manualChunks(id) {
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/') || id.includes('node_modules/scheduler') || id.includes('node_modules/react-router')) {
             return 'react-vendor';

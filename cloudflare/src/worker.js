@@ -73,6 +73,10 @@ const FIREBASE_JWKS_URL =
 let _jwksKeys = null;
 let _jwksExpiresAt = 0;
 const _cryptoKeyCache = new Map();
+const _verifiedTokenCache = new Map();
+const VERIFIED_TOKEN_MAX = 256;
+const VERIFIED_TOKEN_TTL_MS = 300_000;
+const _inFlightResolves = new Map();
 let _tokenVerifierOverride = null;
 
 /** Test seam only: production code never calls this. */
@@ -108,12 +112,19 @@ async function loadFirebaseJwks(force = false) {
 
 async function verifyFirebaseIdToken(token) {
   try {
-    const parts = String(token || '').split('.');
+    const rawToken = String(token || '');
+    const nowMs = Date.now();
+    const cachedExp = _verifiedTokenCache.get(rawToken);
+    if (cachedExp !== undefined) {
+      if (nowMs < cachedExp) return true;
+      _verifiedTokenCache.delete(rawToken);
+    }
+    const parts = rawToken.split('.');
     if (parts.length !== 3) return false;
     const header = base64UrlJson(parts[0]);
     const payload = base64UrlJson(parts[1]);
     if (header.alg !== 'RS256' || !header.kid) return false;
-    const now = Math.floor(Date.now() / 1000);
+    const now = Math.floor(nowMs / 1000);
     if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return false;
     if (payload.aud !== FIREBASE_PROJECT_ID) return false;
     if (!payload.sub || typeof payload.exp !== 'number' || payload.exp <= now) return false;
@@ -139,12 +150,25 @@ async function verifyFirebaseIdToken(token) {
       );
       _cryptoKeyCache.set(header.kid, cryptoKey);
     }
-    return await crypto.subtle.verify(
+    const valid = await crypto.subtle.verify(
       'RSASSA-PKCS1-v1_5',
       cryptoKey,
       base64UrlBytes(parts[2]),
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
     );
+    if (valid) {
+      if (_verifiedTokenCache.size >= VERIFIED_TOKEN_MAX) {
+        for (const [k, exp] of _verifiedTokenCache) {
+          if (nowMs >= exp) _verifiedTokenCache.delete(k);
+        }
+        if (_verifiedTokenCache.size >= VERIFIED_TOKEN_MAX) {
+          const oldest = _verifiedTokenCache.keys().next().value;
+          if (oldest !== undefined) _verifiedTokenCache.delete(oldest);
+        }
+      }
+      _verifiedTokenCache.set(rawToken, Math.min(payload.exp * 1000, nowMs + VERIFIED_TOKEN_TTL_MS));
+    }
+    return valid;
   } catch (e) {
     console.warn('[worker] Firebase token verification error:', e?.message || e);
     return false;
@@ -333,46 +357,50 @@ async function handleProxyAnime(request, env, ctx) {
     }
 
     if (!out) {
-      if (params.source === 'yumezone') {
-        out = await resolveYumeZone(
-          params.anilistId,
-          params.ep,
-          params.audio,
-          params.server,
-          base,
-          key,
-          { malId: params.malId },
-        );
-      } else if (params.source === 'megavid') {
-        out = await resolveMegavid(
-          params.anilistId,
-          params.malId,
-          params.ep,
-          params.audio,
-          base,
-          key,
-        );
-      } else if (params.source === 'megaplay') {
-        out = await resolveMegaPlay(
-          params.anilistId,
-          params.malId,
-          params.ep,
-          params.audio,
-          base,
-          key,
-        );
-      } else if (params.source === 'everglow') {
-        out = await resolveEverglow(
-          params.anilistId,
-          params.malId,
-          params.ep,
-          params.audio,
-          params.server,
-          base,
-          key,
-        );
-      } else {
-        out = await resolveCinema(
+      const resolveOnce = async () => {
+        if (params.source === 'yumezone') {
+          return resolveYumeZone(
+            params.anilistId,
+            params.ep,
+            params.audio,
+            params.server,
+            base,
+            key,
+            { malId: params.malId },
+          );
+        }
+        if (params.source === 'megavid') {
+          return resolveMegavid(
+            params.anilistId,
+            params.malId,
+            params.ep,
+            params.audio,
+            base,
+            key,
+          );
+        }
+        if (params.source === 'megaplay') {
+          return resolveMegaPlay(
+            params.anilistId,
+            params.malId,
+            params.ep,
+            params.audio,
+            base,
+            key,
+          );
+        }
+        if (params.source === 'everglow') {
+          return resolveEverglow(
+            params.anilistId,
+            params.malId,
+            params.ep,
+            params.audio,
+            params.server,
+            base,
+            key,
+          );
+        }
+        return resolveCinema(
           params.mediaType,
           params.tmdbId,
           params.season,
@@ -381,9 +409,26 @@ async function handleProxyAnime(request, env, ctx) {
           key,
           { server: params.server, lang: params.lang },
         );
+      };
+      const flightKey = resCacheKey ? resCacheKey.url : null;
+      let shared = flightKey ? _inFlightResolves.get(flightKey) : null;
+      let isLeader = false;
+      if (!shared) {
+        shared = resolveOnce();
+        if (flightKey) {
+          _inFlightResolves.set(flightKey, shared);
+          isLeader = true;
+        }
+      }
+      try {
+        out = await shared;
+      } finally {
+        if (isLeader && flightKey && _inFlightResolves.get(flightKey) === shared) {
+          _inFlightResolves.delete(flightKey);
+        }
       }
       if (!out || !out.src) throw new Error('resolver returned no src');
-      if (edgeCache && key) {
+      if ((isLeader || !flightKey) && edgeCache && key) {
         prewarmPlaylists(out.prefetched, base, selfOrigin, key, edgeCache, ctx);
         if (resCacheKey) {
           const ttl = out.server === 'megaplay' ? 30 : 90;
