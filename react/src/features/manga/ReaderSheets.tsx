@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { copyTextToClipboard } from '../../shared/utils/clipboard';
 import { Icon } from '../../shared/widgets/Icon';
 import { chapterDisplayTitle, proxyKatanaImageUrl, type KatanaChapter } from './katanaService';
 import { KatanaColors, KatanaType } from './katanaTokens';
@@ -1876,9 +1877,10 @@ export function PageActionSheet({
         onClose();
         return;
       }
-      await navigator.clipboard?.writeText(imageUrl);
-      setStatusMsg('Link copied to share');
-      window.setTimeout(onClose, 500);
+      if (await copyTextToClipboard(imageUrl, { successMessage: null })) {
+        setStatusMsg('Link copied to share');
+        window.setTimeout(onClose, 500);
+      }
     } catch {
       onClose();
     }
@@ -1934,11 +1936,10 @@ export function PageActionSheet({
             icon: 'content_copy',
             label: 'Copy Image Link',
             onClick: async () => {
-              try {
-                await navigator.clipboard?.writeText(imageUrl);
+              if (await copyTextToClipboard(imageUrl, { successMessage: null })) {
                 setStatusMsg('Copied image link');
                 window.setTimeout(onClose, 450);
-              } catch {
+              } else {
                 onClose();
               }
             },

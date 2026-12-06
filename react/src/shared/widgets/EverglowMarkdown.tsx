@@ -4,8 +4,8 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { Icon } from './Icon';
-import { showSnackBar } from './SnackBar';
 
 const e2 = '0 6px 16px rgba(0,0,0,0.25)';
 type Block = { kind: 'heading' | 'subhead' | 'label' | 'list' | 'table' | 'other'; node: ReactNode };
@@ -565,8 +565,7 @@ function CodeBlock({ code }: { code: string }) {
           className="bare-button"
           aria-label="Copy code"
           onClick={() => {
-            void navigator.clipboard?.writeText(code);
-            showSnackBar('Code copied', { duration: 1000 });
+            void copyTextToClipboard(code, { successMessage: 'Code copied' });
           }}
           style={{ padding: 5, borderRadius: 8, display: 'flex' }}
         >

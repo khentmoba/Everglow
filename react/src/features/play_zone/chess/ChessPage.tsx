@@ -10,7 +10,7 @@ import { AlertDialog, TextButton, showDialog } from '../../../shared/widgets/Dia
 import { EverglowBackground } from '../../../shared/widgets/EverglowBackground';
 import { EverglowFeatureHeader } from '../../../shared/widgets/EverglowFeatureHeader';
 import { Icon } from '../../../shared/widgets/Icon';
-import { showSnackBar } from '../../../shared/widgets/SnackBar';
+import { copyTextToClipboard } from '../../../shared/utils/clipboard';
 import { Tooltip } from '../../../shared/widgets/Tooltip';
 import { usePlayZoneBack } from '../table_tennis/TTFrame';
 import { ChessGame, isWhitePiece, material, pieceGlyph, toPgn } from './chessGame';
@@ -738,8 +738,10 @@ function SidePanel({
                 type="button"
                 className="bare-button"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(toPgn(sans)).catch(() => {});
-                  showSnackBar('PGN copied', { background: AppColors.deepRose, duration: 2000 });
+                  void copyTextToClipboard(toPgn(sans), {
+                    successMessage: 'PGN copied',
+                    snackOptions: { background: AppColors.deepRose, duration: 2000 },
+                  });
                 }}
                 style={{
                   padding: '4px 8px',
