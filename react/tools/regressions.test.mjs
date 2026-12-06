@@ -816,3 +816,69 @@ test('Startup skips route restoration and always opens Dashboard at the top', as
     server.close();
   }
 });
+
+test('Dashboard restores scroll position after returning from Cinema and shelf hover does not clip', async () => {
+  const { server, baseUrl } = await startDistServer();
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  try {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/dashboard?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-shelf="cinema-vault"]', { timeout: 15_000 });
+    await page.waitForTimeout(400);
+
+    const viewAll = page.locator('[data-shelf="cinema-vault"] button', { hasText: 'View All' });
+    await viewAll.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+
+    const beforeScrollTop = await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => getComputedStyle(d).overflowY === 'auto' && d.scrollHeight > d.clientHeight,
+      );
+      return scroller ? scroller.scrollTop : -1;
+    });
+    assert.ok(beforeScrollTop > 2000, `expected Cinema Vault to be far down Dashboard, got scrollTop=${beforeScrollTop}`);
+
+    const card = page.locator('[data-shelf="cinema-vault"] button').nth(1);
+    await card.hover({ force: true });
+    await page.waitForTimeout(350);
+    const clip = await card.evaluate((btn) => {
+      let marquee = btn.parentElement;
+      while (marquee && getComputedStyle(marquee).overflow !== 'hidden') marquee = marquee.parentElement;
+      const cardRect = btn.getBoundingClientRect();
+      const marqueeRect = marquee.getBoundingClientRect();
+      return { cardTop: cardRect.top, marqueeTop: marqueeRect.top };
+    });
+    assert.ok(
+      clip.cardTop >= clip.marqueeTop,
+      `hovered ShelfCard top (${clip.cardTop}) must not clip above marquee top (${clip.marqueeTop})`,
+    );
+
+    await viewAll.click();
+    await page.waitForSelector('button[aria-label="Exit Cinema"]', { timeout: 15_000 });
+    await page.waitForTimeout(200);
+    await page.locator('button[aria-label="Exit Cinema"]').click();
+    await page.waitForSelector('text=Quick Access', { timeout: 15_000 });
+    await page.waitForTimeout(800);
+
+    const afterScrollTop = await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => getComputedStyle(d).overflowY === 'auto' && d.scrollHeight > d.clientHeight,
+      );
+      return scroller ? scroller.scrollTop : -1;
+    });
+    assert.ok(
+      Math.abs(afterScrollTop - beforeScrollTop) <= 80,
+      `expected Dashboard to restore near scrollTop=${beforeScrollTop}, got ${afterScrollTop}`,
+    );
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await context.close();
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});

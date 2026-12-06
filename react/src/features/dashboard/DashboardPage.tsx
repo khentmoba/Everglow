@@ -3,7 +3,7 @@
 import { lazy, startTransition, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
 import { scheduleIdleMediaPrefetch } from '../../core/router/routeChunks';
-import { useRememberedScroll } from '../../core/router/scrollMemory';
+import { ScrollMemory, useRememberedScroll } from '../../core/router/scrollMemory';
 import { useAuth } from '../../core/services/auth';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { useViewport } from '../../core/system/viewport';
@@ -71,8 +71,9 @@ export function DashboardPage() {
   const auth = useAuth();
   const { width } = useViewport();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [hadSavedScroll] = useState(() => ScrollMemory.get('dashboard', false) > 0);
   const [showLoadVeil, setShowLoadVeil] = useState(() => DashboardLoadVeilControl.consumePasscodeLoaderRequest());
-  const [showLowerZones, setShowLowerZones] = useState(false);
+  const [showLowerZones, setShowLowerZones] = useState(hadSavedScroll);
   const [requestedZone, setRequestedZone] = useState<string | null>(null);
   const zoneRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pendingJumpRef = useRef<string | null>(null);
@@ -211,6 +212,7 @@ export function DashboardPage() {
                 registerZone={registerZone}
                 scrollRoot={scrollRef}
                 requestedZone={requestedZone}
+                eagerMount={hadSavedScroll}
               />
             </Suspense>
           )}

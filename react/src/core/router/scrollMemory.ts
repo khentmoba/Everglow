@@ -72,7 +72,6 @@ export function useRememberedScroll(
     let restoring = target > 0;
     restoringRef.current = restoring;
     let userTouched = false;
-    let lastApplied = 0;
     lastKnownScrollRef.current = el.scrollTop;
 
     const tryRestore = () => {
@@ -82,7 +81,6 @@ export function useRememberedScroll(
       const next = Math.min(target, maxScroll);
       if (Math.abs(el.scrollTop - next) > 1) {
         el.scrollTop = next;
-        lastApplied = el.scrollTop;
         lastKnownScrollRef.current = el.scrollTop;
       }
       if (el.scrollTop >= target - 2) {
@@ -96,14 +94,15 @@ export function useRememberedScroll(
     const stopRestoreTimer = window.setTimeout(() => {
       restoring = false;
       restoringRef.current = false;
-    }, 2000);
+    }, 2500);
 
     const observer =
-      typeof ResizeObserver !== 'undefined' && el.firstElementChild
+      typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => tryRestore())
         : null;
-    if (observer && el.firstElementChild) {
-      observer.observe(el.firstElementChild);
+    if (observer) {
+      observer.observe(el);
+      if (el.firstElementChild) observer.observe(el.firstElementChild);
     }
 
     const cancelRestore = () => {
@@ -112,13 +111,22 @@ export function useRememberedScroll(
       restoringRef.current = false;
     };
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === 'ArrowUp' ||
+        e.key === 'ArrowDown' ||
+        e.key === 'PageUp' ||
+        e.key === 'PageDown' ||
+        e.key === 'Home' ||
+        e.key === 'End' ||
+        e.key === ' '
+      ) {
+        cancelRestore();
+      }
+    };
+
     let saveTimer: number | undefined;
     const onScroll = () => {
-      if (restoring && lastApplied > 0 && Math.abs(el.scrollTop - lastApplied) > 16) {
-        restoring = false;
-        restoringRef.current = false;
-        userTouched = true;
-      }
       if (restoring) return;
       lastKnownScrollRef.current = el.scrollTop;
       const clamped = Math.max(0, Math.round(el.scrollTop));
@@ -134,6 +142,7 @@ export function useRememberedScroll(
     el.addEventListener('wheel', cancelRestore, { passive: true });
     el.addEventListener('touchstart', cancelRestore, { passive: true });
     el.addEventListener('pointerdown', cancelRestore, { passive: true });
+    window.addEventListener('keydown', onKeyDown, { passive: true });
 
     return () => {
       window.cancelAnimationFrame(raf);
@@ -144,6 +153,7 @@ export function useRememberedScroll(
       el.removeEventListener('wheel', cancelRestore);
       el.removeEventListener('touchstart', cancelRestore);
       el.removeEventListener('pointerdown', cancelRestore);
+      window.removeEventListener('keydown', onKeyDown);
     };
   }, [key, ref, ready, persist]);
 }
