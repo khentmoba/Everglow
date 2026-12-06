@@ -162,10 +162,22 @@ test('BookReaderPage waits for loaded chapters and settled remote sync before sa
 
 test('AnimeXWatchPage error card retries when all servers failed and keeps phone Playback settings visible', () => {
   const src = read('src/features/anime/AnimeXWatchPage.tsx');
-  assert.match(src, /const handleTryAnotherServer = \(\) => \{[\s\S]*?if \(hasUntried\) \{\s*handleContentError\(\);\s*\} else \{\s*void handleRetry\(\);/);
+  assert.match(src, /const handleTryAnotherServer = \(\) => \{[\s\S]*?if \(hasUntried\) \{\s*switchToNextServer\(\);\s*\} else \{\s*void handleRetry\(\);/);
   assert.match(src, /<AnimeXPrimaryButton label="Try another server" icon="swap_horiz" onClick=\{handleTryAnotherServer\} \/>/);
   assert.match(src, /key=\{`player-\$\{url\}-\$\{st\.retrySeq\}`\}/);
   assert.doesNotMatch(src, /\{!contentError && \(\s*<button[\s\S]{0,200}aria-label="Playback settings"/);
+});
+
+test('VideoPlayerPage and AnimeXWatchPage never automatically switch source servers', () => {
+  const cinema = read('src/features/cinema/VideoPlayerPage.tsx');
+  assert.doesNotMatch(cinema, /startContentCheck|tryNextProvider/);
+  assert.match(cinema, /private onIframeLoadError\(\) \{[\s\S]*?this\.iframeFailed = true;[\s\S]*?\}/);
+
+  const anime = read('src/features/anime/AnimeXWatchPage.tsx');
+  const onErrorMatch = anime.match(/const handleContentError = \(\) => \{[\s\S]*?\n  \};/);
+  assert.ok(onErrorMatch, 'handleContentError should exist');
+  assert.doesNotMatch(onErrorMatch[0], /st\.serverIndex\s*=/);
+  assert.match(onErrorMatch[0], /st\.showErrorCard = true/);
 });
 
 test('SanctuaryPage refreshes optimistic timestamp on retry so mergeMessages deduplicates after >45s', () => {

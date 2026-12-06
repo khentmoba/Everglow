@@ -202,7 +202,7 @@ test('Cinema player page renders accessible EpisodeNavigator, Provider sheet, an
   }
 });
 
-test('Cinema auto-fails over when a loaded Everglow embed never starts playback', async () => {
+test('Cinema stays on a loaded Everglow embed instead of auto-switching when playback has not started', async () => {
   const { server, baseUrl } = await startDistServer();
   const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
   try {
@@ -226,18 +226,12 @@ test('Cinema auto-fails over when a loaded Everglow embed never starts playback'
     await embedLoaded;
     await page.waitForSelector('[data-testid="player-source"]', { timeout: 10_000 });
 
-    await page.waitForTimeout(20_000);
+    await page.waitForTimeout(23_000);
     assert.ok(
       await page.evaluate(() => Boolean(document.querySelector('iframe')?.src.includes('everglow-stream.khentplaysmoba.workers.dev'))),
-      'a loaded embed with no playback must not fail over before the 22s content check',
+      'a loaded embed must stay on Everglow instead of auto-switching',
     );
-
-    await page.waitForFunction(
-      () => Boolean(document.querySelector('iframe')?.src.includes('everglow-1c6db.web.app')),
-      null,
-      { timeout: 6_000 },
-    );
-    assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Celestia/);
+    assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Everglow/);
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
@@ -246,7 +240,7 @@ test('Cinema auto-fails over when a loaded Everglow embed never starts playback'
   }
 });
 
-test('Cinema immediately fails over when Everglow embed posts plain animex-content-error', async () => {
+test('Cinema shows the error card instead of auto-switching when Everglow embed posts animex-content-error', async () => {
   const { server, baseUrl } = await startDistServer();
   const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
   try {
@@ -266,19 +260,12 @@ test('Cinema immediately fails over when Everglow embed posts plain animex-conte
       });
     });
 
-    const started = Date.now();
     await page.goto(`${baseUrl}/cinema/video/4348?type=movie&title=Pride%20%26%20Prejudice&agent=1&hud=0`, {
       waitUntil: 'domcontentloaded',
     });
 
-    await page.waitForFunction(
-      () => Boolean(document.querySelector('iframe')?.src.includes('everglow-1c6db.web.app')),
-      null,
-      { timeout: 5_000 },
-    );
-    const elapsedMs = Date.now() - started;
-    assert.ok(elapsedMs < 5_000, `expected instant failover (<5s), took ${elapsedMs}ms`);
-    assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Celestia/);
+    await page.waitForSelector('text=Retry this source', { timeout: 5_000 });
+    assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Everglow/);
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
@@ -514,7 +501,7 @@ test('checkMovieStreamDuration detects decoy clips and wrong-movie runtime misma
   assert.equal(formatMinutesShort(42), '42m');
 });
 
-test('Cinema movie player warns on runtime mismatch with 1-tap switch and auto-fails over on short decoy clips', async () => {
+test('Cinema movie player warns on runtime mismatch and short decoy clips with 1-tap switch instead of auto-switching', async () => {
   const { server, baseUrl } = await startDistServer();
   const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
   try {
@@ -530,6 +517,7 @@ test('Cinema movie player warns on runtime mismatch with 1-tap switch and auto-f
         contentType: 'text/html',
         body: `<!doctype html><html><body><script>
           window.parent.postMessage({ type: 'cinesrc:loadedmetadata', duration: ${shellDuration} }, '*');
+          window.parent.postMessage({ type: 'cinesrc:timeupdate', currentTime: 45, duration: ${shellDuration} }, '*');
         </script></body></html>`,
       });
     });
@@ -553,18 +541,23 @@ test('Cinema movie player warns on runtime mismatch with 1-tap switch and auto-f
     );
     assert.equal(await page.locator('text=may be the wrong movie').count(), 0);
 
-    // 2. Short decoy clip (3m vs 181m): auto-fails over from Celestia to Everglow.
+    // 2. Short decoy clip (3m vs 181m): warns with 1-tap Try Everglow button instead of auto-switching.
     shellDuration = 180;
     await page.goto(`${baseUrl}/cinema/video/872585?type=movie&title=Oppenheimer&agent=1&hud=0`, {
       waitUntil: 'domcontentloaded',
     });
     await page.waitForSelector('[data-testid="player-source"]', { timeout: 10_000 });
     await pickProvider(page, 'Celestia');
+    await page.waitForSelector('text=may be the wrong movie', { timeout: 10_000 });
+    assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Celestia/);
+    await page.getByRole('button', { name: 'Try Everglow' }).click();
     await page.waitForFunction(
       () => Boolean(document.querySelector('iframe')?.src.includes('everglow-stream.khentplaysmoba.workers.dev')),
       null,
-      { timeout: 10_000 },
+      { timeout: 5_000 },
     );
+    const switchedUrl = new URL(await page.evaluate(() => document.querySelector('iframe')?.src ?? ''));
+    assert.ok(!switchedUrl.searchParams.get('start') || switchedUrl.searchParams.get('start') === '0', `expected start=0 or unset after decoy switch, got ${switchedUrl.toString()}`);
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
