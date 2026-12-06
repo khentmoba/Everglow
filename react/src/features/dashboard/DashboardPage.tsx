@@ -98,16 +98,9 @@ export function DashboardPage() {
     const scroller = scrollRef.current;
     const onScroll = () => mountLower();
     scroller?.addEventListener('scroll', onScroll, { passive: true, once: true });
-    let rafId = 0;
-    let timerId = 0;
-    rafId = requestAnimationFrame(() => {
-      timerId = window.setTimeout(mountLower, 60);
-    });
     return () => {
       cancelled = true;
       scroller?.removeEventListener('scroll', onScroll);
-      if (rafId) cancelAnimationFrame(rafId);
-      if (timerId) window.clearTimeout(timerId);
     };
   }, [auth.isReady, showLowerZones]);
 
