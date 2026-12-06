@@ -9,6 +9,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('/system/logger')) return { url: 'mock:logger', shortCircuit: true };
   if (specifier.endsWith('/system/prefs')) return { url: 'mock:prefs', shortCircuit: true };
   if (specifier.endsWith('/system/store')) return { url: 'mock:store', shortCircuit: true };
+  if (specifier.endsWith('/utils/mediaToken')) return { url: 'mock:mediaToken', shortCircuit: true };
   return nextResolve(specifier, context);
 }
 
@@ -34,6 +35,13 @@ export async function load(url, context, nextLoad) {
       format: 'module',
       shortCircuit: true,
       source: 'export class ValueNotifier { constructor(v) { this.value = v; } } export function useValue(n) { return n.value; }',
+    };
+  }
+  if (url === 'mock:mediaToken') {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: 'export function setCachedMediaToken() {} export function cachedMediaToken() { return null; } export function withMediaToken(url) { return url; }',
     };
   }
   return nextLoad(url, context);

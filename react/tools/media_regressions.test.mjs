@@ -83,14 +83,25 @@ test('Dashboard: Living Archive images, Jukebox artwork, carousels, and scroll r
     await page.waitForSelector('text=LIVING ARCHIVE', { timeout: 10_000 });
 
     // Living Archive renders real milestone images with non-zero naturalWidth and sliding inner photo tracks.
+    await page.waitForFunction(() => {
+      const imgs = [...document.querySelectorAll('button[aria-label^="Open memory "] img')];
+      return imgs.filter((img) => img.complete && img.naturalWidth > 0).length >= 2;
+    }, null, { timeout: 10_000 });
     const archiveImgs = await page.evaluate(() => {
       const imgs = [...document.querySelectorAll('button[aria-label^="Open memory "] img')];
       return imgs.map((img) => ({ complete: img.complete, w: img.naturalWidth }));
     });
     assert.ok(archiveImgs.length >= 2, `expected Living Archive photos, got ${archiveImgs.length}`);
-    for (const img of archiveImgs) {
-      assert.ok(img.complete && img.w > 0, `Living Archive image failed to load: ${JSON.stringify(img)}`);
-    }
+    // The carousel auto-advances and mounts neighbour photos lazily, so only
+    // require loaded images to exist and none to be broken (complete but 0px).
+    assert.ok(
+      archiveImgs.filter((img) => img.complete && img.w > 0).length >= 2,
+      `expected loaded Living Archive images: ${JSON.stringify(archiveImgs)}`,
+    );
+    assert.ok(
+      !archiveImgs.some((img) => img.complete && img.w === 0),
+      `Living Archive image failed to load: ${JSON.stringify(archiveImgs)}`,
+    );
     const innerTrackBefore = await page.locator('[data-archive-photo-track]').first().evaluate((el) => el.style.transform);
     assert.ok(innerTrackBefore.startsWith('translate3d(0%'), `expected inner archive photo track at slide 0, got ${innerTrackBefore}`);
     await page.locator('button[aria-label^="Show photo 2 of "]').first().click();
