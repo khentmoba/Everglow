@@ -846,6 +846,17 @@ test('Dashboard restores scroll position after returning from Cinema and shelf h
     page.on('pageerror', (e) => errors.push(e.message));
 
     await page.goto(`${baseUrl}/dashboard?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    // Lower zones mount lazily as they approach the viewport; scroll the
+    // dashboard the way a user would until the Cinema Vault shelf exists.
+    for (let i = 0; i < 30 && (await page.locator('[data-shelf="cinema-vault"]').count()) === 0; i++) {
+      await page.evaluate(() => {
+        const els = [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 50);
+        const sc = els.sort((a, b) => b.scrollHeight - b.clientHeight - (a.scrollHeight - a.clientHeight))[0];
+        if (sc) sc.scrollTop += 600;
+        window.scrollBy(0, 600);
+      });
+      await page.waitForTimeout(200);
+    }
     await page.waitForSelector('[data-shelf="cinema-vault"]', { timeout: 15_000 });
     await page.waitForTimeout(400);
 
