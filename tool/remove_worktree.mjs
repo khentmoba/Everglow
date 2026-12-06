@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {readFileSync, realpathSync, lstatSync} from 'node:fs';
+import {existsSync, readFileSync, realpathSync, lstatSync} from 'node:fs';
 import {resolve, dirname, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -31,7 +31,8 @@ export function removeWorktree(target, inventoryFile, {remove = false} = {}) {
   if (canonical(dirname(target)) !== canonical(root)) {
     throw new Error('Target must be directly inside the Everglow T3 worktree folder.');
   }
-  if (!lstatSync(join(target, '.git')).isFile()) {
+  const gitPath = join(target, '.git');
+  if (!existsSync(gitPath) || !lstatSync(gitPath).isFile()) {
     throw new Error('Target is not a linked Git worktree.');
   }
   const git = (...args) => execFileSync('git', ['-C', target, ...args], {encoding: 'utf8'}).trim();
@@ -43,9 +44,9 @@ export function removeWorktree(target, inventoryFile, {remove = false} = {}) {
   if (git('ls-files', '--others', '--ignored', '--exclude-standard')) {
     throw new Error('Worktree has ignored files; inspect them before cleanup.');
   }
+  checkOwnership(JSON.parse(readFileSync(inventoryFile, 'utf8')), target);
   git('fetch', 'origin', 'main');
   git('merge-base', '--is-ancestor', 'HEAD', 'origin/main');
-  checkOwnership(JSON.parse(readFileSync(inventoryFile, 'utf8')), target);
   if (remove) git('worktree', 'remove', target);
   return `${remove ? 'Removed' : 'Safe to remove (dry-run)'}: ${target}`;
 }

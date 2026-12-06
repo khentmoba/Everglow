@@ -16,7 +16,7 @@ test('agent smoke fails when a page throws after mounting', () => {
     writeFileSync(
       join(dist, 'index.html'),
       `<!doctype html><div id="root"><p>Mounted</p></div>
-<script>setTimeout(() => { throw new Error('boom from smoke self-test'); }, 0);</script>`,
+<script>setTimeout(() => { throw new Error('boom from smoke self-test'); }, 300);</script>`,
     );
     const run = spawnSync(process.execPath, [smoke, dist], { encoding: 'utf8', timeout: 60_000 });
     assert.notEqual(run.status, 0, `smoke passed a throwing page:\n${run.stdout}`);

@@ -198,11 +198,7 @@ async function captureOne(cdp, port, shot) {
   });
   const pngBuf = Buffer.from(img.result.data, 'base64');
   const sha256 = createHash('sha256').update(pngBuf).digest('hex');
-  const outPath = resolve(shot.out);
-  mkdirSync(dirname(outPath), { recursive: true });
-  writeFileSync(outPath, pngBuf);
-  console.log(`[proof] saved ${outPath} (${vp.width}x${vp.height} @${vp.deviceScaleFactor}x, route=${shot.route})`);
-  return { out: shot.out, route: shot.route, viewport: vp, sha256 };
+  return { result: { out: shot.out, route: shot.route, viewport: vp, sha256 }, pngBuf };
 }
 
 async function capture(opts) {
@@ -220,9 +216,20 @@ async function capture(opts) {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     const port = server.address().port;
-    const results = [];
+    const captured = [];
     for (const shot of shots) {
-      results.push(await captureOne(cdp, port, shot));
+      captured.push(await captureOne(cdp, port, shot));
+    }
+    const results = captured.map((c) => c.result);
+    if (opts.pack && !opts.allowDuplicates) {
+      const dupes = detectDuplicateShots(results);
+      if (dupes.length) throw new Error(dupes.join('\n'));
+    }
+    for (const { result, pngBuf } of captured) {
+      const outPath = resolve(result.out);
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, pngBuf);
+      console.log(`[proof] saved ${outPath} (${result.viewport.width}x${result.viewport.height} @${result.viewport.deviceScaleFactor}x, route=${result.route})`);
     }
     if (opts.pack) {
       const metaPath = join(dirname(resolve(shots[0].out)), 'pack-meta.json');
@@ -231,10 +238,6 @@ async function capture(opts) {
         `${JSON.stringify({ generatedAt: new Date().toISOString(), shots: results }, null, 2)}\n`,
       );
       console.log(`[proof] wrote metadata ${metaPath}`);
-      if (!opts.allowDuplicates) {
-        const dupes = detectDuplicateShots(results);
-        if (dupes.length) throw new Error(dupes.join('\n'));
-      }
     }
   } finally {
     server.closeAllConnections?.();

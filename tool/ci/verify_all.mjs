@@ -2,26 +2,35 @@
 // Checks node_modules (or installs them with --install), then runs react, functions, cloudflare, and tool/ci checks.
 // Usage: node tool/ci/verify_all.mjs [--quick] [--install] [--tool-tests]
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BROWSER_ONLY_TOOL_TESTS = new Set(['tool/ci/agent_smoke.test.mjs']);
 
 export function listToolUnitTests(rootDir = process.cwd()) {
   const found = [];
-  for (const relDir of ['tool', 'tool/ci']) {
-    const absDir = resolve(rootDir, relDir);
-    if (!existsSync(absDir)) continue;
-    const names = readdirSync(absDir)
-      .filter((name) => name.endsWith('.test.mjs'))
-      .sort();
-    for (const name of names) {
+  const visit = (absDir, relDir) => {
+    if (!existsSync(absDir)) return;
+    for (const name of readdirSync(absDir).sort()) {
+      if (name === 'node_modules') continue;
+      const absPath = join(absDir, name);
       const relPath = `${relDir}/${name}`;
-      if (!BROWSER_ONLY_TOOL_TESTS.has(relPath)) found.push(relPath);
+      if (statSync(absPath).isDirectory()) visit(absPath, relPath);
+      else if (name.endsWith('.test.mjs') && !BROWSER_ONLY_TOOL_TESTS.has(relPath)) found.push(relPath);
     }
-  }
-  return found;
+  };
+  visit(resolve(rootDir, 'tool'), 'tool');
+  return found.sort();
+}
+
+function depsStale(dir) {
+  const modulesDir = resolve(dir, 'node_modules');
+  if (!existsSync(modulesDir)) return true;
+  const marker = resolve(modulesDir, '.package-lock.json');
+  const lock = resolve(dir, 'package-lock.json');
+  if (!existsSync(marker) || !existsSync(lock)) return true;
+  return statSync(lock).mtimeMs > statSync(marker).mtimeMs;
 }
 
 function main() {
@@ -50,7 +59,7 @@ function main() {
   const npmArgs = (...a) => (process.platform === 'win32' ? ['/d', '/s', '/c', 'npm', ...a] : a);
 
   const missingDeps = ['react', 'functions', 'cloudflare'].filter(
-    (dir) => !existsSync(resolve(dir, 'node_modules')),
+    (dir) => !existsSync(resolve(dir, 'node_modules')) || (autoInstall && depsStale(dir)),
   );
   if (missingDeps.length > 0) {
     if (!autoInstall) {
@@ -98,7 +107,7 @@ function main() {
     }
   }
 
-  console.log('\n[verify_all] ALL CHECKS PASSED.');
+  console.log(quick ? '\n[verify_all] ALL CHECKS PASSED. (--quick: browser tests skipped)' : '\n[verify_all] ALL CHECKS PASSED.');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

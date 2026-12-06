@@ -62,7 +62,7 @@ async function withDistServer(fn) {
     s.listen(0, '127.0.0.1', () => done(s));
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome() });
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio', '--no-sandbox'] });
   try {
     await fn(baseUrl, browser);
   } finally {

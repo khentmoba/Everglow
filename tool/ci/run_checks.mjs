@@ -36,9 +36,71 @@ export function functionsVersionMatches(commonJs, ver) {
   return appVersion?.split('+')[0] === ver;
 }
 
-/** A live collection stream must call limit(), an aliased import of it, or limitToLast(). */
+/** Blank out // and block comments (same length, newlines kept) so indexes still align. */
+export function blankComments(src) {
+  let out = '';
+  let state = 'code';
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const n = src[i + 1] ?? '';
+    if (state === 'code') {
+      if (c === '/' && n === '/') { out += '  '; i++; state = 'line'; }
+      else if (c === '/' && n === '*') { out += '  '; i++; state = 'block'; }
+      else if (c === "'") { out += c; state = 'single'; }
+      else if (c === '"') { out += c; state = 'double'; }
+      else if (c === '`') { out += c; state = 'template'; }
+      else out += c;
+    } else if (state === 'line') {
+      out += c === '\n' ? '\n' : ' ';
+      if (c === '\n') state = 'code';
+    } else if (state === 'block') {
+      if (c === '*' && n === '/') { out += '  '; i++; state = 'code'; }
+      else out += c === '\n' ? '\n' : ' ';
+    } else {
+      out += c;
+      if (c === '\\') { out += n; i++; }
+      else if ((state === 'single' && c === "'") || (state === 'double' && c === '"') || (state === 'template' && c === '`')) state = 'code';
+      else if (c === '\n' && state !== 'template') state = 'code';
+    }
+  }
+  return out;
+}
+
+function firestoreLimitNames(cleanSrc) {
+  const names = new Set(['limit', 'limitToLast']);
+  const addFromList = (list) => {
+    for (const part of list.split(',')) {
+      const bits = part.trim().split(/\s+as\s+/);
+      const orig = bits[0].trim();
+      if (orig === 'limit' || orig === 'limitToLast') names.add(bits[1]?.trim() || orig);
+    }
+  };
+  for (const m of cleanSrc.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]firebase\/firestore['"]/g)) addFromList(m[1]);
+  for (const m of cleanSrc.matchAll(/\{([^}]*)\}\s*=\s*(?:await\s+)?import\(\s*['"]firebase\/firestore['"]\s*\)/g)) addFromList(m[1]);
+  return names;
+}
+
+function hasLimitCall(windowSrc, names) {
+  const re = new RegExp(`\\b(?:${[...names].join('|')})\\s*\\(`);
+  return re.test(windowSrc);
+}
+
+/** A live collection stream must call limit(), an aliased import of it, or limitToLast() (in code, not comments). */
 export function hasStreamLimit(src) {
-  return /\b(?:\w*Limit|limit|limitToLast)\(/.test(src);
+  const clean = blankComments(src);
+  return hasLimitCall(clean, firestoreLimitNames(clean));
+}
+
+function waivedNearLine(content, lineIdx, token, before = 3, after = 0) {
+  const lines = content.split(/\r?\n/);
+  for (let i = Math.max(0, lineIdx - before); i <= Math.min(lines.length - 1, lineIdx + after); i++) {
+    if (lines[i].includes(token)) return true;
+  }
+  return false;
+}
+
+function lineOfIndex(src, idx) {
+  return src.slice(0, idx).split('\n').length - 1;
 }
 
 function checkReleaseSync() {
@@ -58,14 +120,24 @@ function checkReleaseSync() {
 }
 
 function checkDemoPrivacy() {
+  let tracked = '';
+  let gitOk = true;
   try {
-    const tracked = execFileSync('git', ['ls-files', 'assets/env.txt'], { encoding: 'utf8' }).trim();
-    assert.equal(tracked, '', 'assets/env.txt must never be git-tracked');
+    tracked = execFileSync('git', ['ls-files', 'assets/env.txt'], { encoding: 'utf8' }).trim();
   } catch {
-    // ignore outside git
+    gitOk = false; // outside a git checkout; the assert below only runs when git answered
+  }
+  if (gitOk) {
+    assert.equal(tracked, '', 'assets/env.txt must never be git-tracked');
   }
   const forbidden = /(?:CLAIR|KHENT|BREYAN|OCTAGRAM)_(?:PASSCODE|PASSWORD|EMAIL)/;
-  for (const file of [...walk('react/src', ['.ts', '.tsx']), 'react/vite.config.ts', 'react/package.json']) {
+  const scanFiles = [
+    ...walk('react/src', ['.ts', '.tsx', '.css']),
+    'react/vite.config.ts',
+    'react/package.json',
+    ...(existsSync('react/index.html') ? ['react/index.html'] : []),
+  ];
+  for (const file of scanFiles) {
     const src = readFileSync(file, 'utf8');
     assert.ok(!forbidden.test(src), `${file}: forbidden secret identifier detected`);
   }
@@ -74,7 +146,11 @@ function checkDemoPrivacy() {
 
 function checkNoAds() {
   const banned = ['googlesyndication', 'doubleclick', 'admob', 'unityads', 'applovin', 'ironsource'];
-  const files = [...walk('react/src', ['.ts', '.tsx']), 'react/package.json'];
+  const files = [
+    ...walk('react/src', ['.ts', '.tsx', '.css']),
+    'react/package.json',
+    ...(existsSync('react/index.html') ? ['react/index.html'] : []),
+  ];
   for (const f of files) {
     const lower = readFileSync(f, 'utf8').toLowerCase();
     for (const b of banned) {
@@ -99,19 +175,68 @@ function checkFirestoreCollectionsAndLimits() {
       collRefs++;
       assert.ok(ruleCollections.has(m[1]), `${file}: collection "${m[1]}" missing from firestore.rules`);
     }
-    if (src.includes('onSnapshot(') && src.includes('collection(')) {
+    const clean = blankComments(src);
+    if (clean.includes('onSnapshot(') && (clean.includes('collection(') || clean.includes('collectionGroup('))) {
       streamFiles++;
-      const waived = src.includes('ci:unbounded-stream');
-      assert.ok(waived || hasStreamLimit(src), `${file}: live collection onSnapshot() without limit()`);
+      const names = firestoreLimitNames(clean);
+      const firstArgOf = (callIdx) => {
+        let i = clean.indexOf('(', callIdx);
+        if (i < 0) return '';
+        const start = i + 1;
+        i++;
+        let depth = 0;
+        for (; i < clean.length; i++) {
+          const c = clean[i];
+          if (c === '(' || c === '[' || c === '{') depth++;
+          else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth--; }
+          else if (c === ',' && depth === 0) break;
+        }
+        return clean.slice(start, i).trim();
+      };
+      const defSliceOf = (name, beforeIdx = Infinity) => {
+        const re = new RegExp(`(?:function\\s+${name}\\b|(?:const|let|var)\\s+${name}\\b|\\b${name}\\s*=)`, 'g');
+        let chosen = null;
+        for (const m of clean.matchAll(re)) {
+          if (m.index <= beforeIdx) chosen = m;
+          else break;
+        }
+        return chosen ? clean.slice(chosen.index, chosen.index + 600) : '';
+      };
+      for (const m of clean.matchAll(/onSnapshot\s*\(/g)) {
+        const lineIdx = lineOfIndex(src, m.index);
+        const waived = waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 8);
+        const winStart = Math.max(0, m.index - 800);
+        const winEnd = Math.min(clean.length, m.index + 800);
+        let ok = waived || hasLimitCall(clean.slice(winStart, winEnd), names);
+        if (!ok) {
+          const arg = firstArgOf(m.index);
+          if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
+            const def = defSliceOf(arg, m.index);
+            if (/\b\w*[Dd]oc\w*\s*\(/.test(def) && !/\bcollection\s*\(/.test(def)) ok = true;
+            else if (hasLimitCall(def, names)) ok = true;
+          } else if (/^[A-Za-z_$][\w$]*\s*\(/.test(arg) && !/^(query|collection|collectionGroup|doc)\s*\(/.test(arg)) {
+            const fn = arg.match(/^([A-Za-z_$][\w$]*)/)[1];
+            const def = defSliceOf(fn, m.index);
+            if (/\b\w*[Dd]oc\w*\s*\(/.test(def) || hasLimitCall(def, names)) ok = true;
+          } else if (/\bdoc\s*\(/.test(arg)) {
+            ok = true;
+          }
+        }
+        assert.ok(
+          ok,
+          `${file}:${lineIdx + 1}: live collection onSnapshot() without limit() nearby`,
+        );
+      }
     }
   }
   console.log(`[firestore] OK: ${collRefs} collection refs match rules; ${streamFiles} live collection stream files bounded.`);
 }
 
-function checkBuiltDistIfPresent() {
+function checkBuiltDistIfPresent(skipDist = false) {
   const dist = resolve('react/dist');
   if (!existsSync(dist)) {
-    console.log('[dist] skipped (react/dist not yet built).');
+    assert.ok(skipDist, 'react/dist is missing: run `npm --prefix react run build` first (or pass --skip-dist to run_checks.mjs).');
+    console.log('[dist] skipped (--skip-dist).');
     return;
   }
   for (const name of ['index.html', 'version.json', 'sw.js', 'manifest.json', 'firebase-messaging-sw.js', 'embed.html']) {
@@ -129,8 +254,8 @@ export function findMechanicalViolations({
   functionsFiles = [],
   reactFiles = [],
   testToolFiles = [],
-  cinemaAnimeJs = '',
-  cinemaPlayerTsx = '',
+  cinemaAnimeJs,
+  cinemaPlayerTsx,
   outlineNoneMax = OUTLINE_NONE_BASELINE_MAX,
 } = {}) {
   const errors = [];
@@ -141,20 +266,21 @@ export function findMechanicalViolations({
     if (/Access-Control-Allow-Origin['"\s:,]+\*/i.test(content)) {
       errors.push(`${path}: banned wildcard Access-Control-Allow-Origin (*).`);
     }
-    if (/\bfetch\s*\(/.test(content) && !content.includes('ci:raw-fetch-allow')) {
-      errors.push(`${path}: raw fetch() in media_proxy_*.js (use fetchPublicUrl or add // ci:raw-fetch-allow).`);
+    for (const m of content.matchAll(/\bfetch\s*\(/g)) {
+      if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:raw-fetch-allow', 4)) {
+        errors.push(`${path}: raw fetch() in media_proxy_*.js (use fetchPublicUrl or add // ci:raw-fetch-allow near the call).`);
+        break;
+      }
     }
   }
   for (const { path, content } of functionsFiles) {
-    if (!content.includes('ci:skip-revocation-check')) {
-      for (const m of content.matchAll(/\.verifyIdToken\s*\(([^)]*)\)/g)) {
-        if (!/,\s*true\s*$/.test(m[1])) {
-          errors.push(`${path}: verifyIdToken() without checkRevoked=true (pass literal true as 2nd arg or // ci:skip-revocation-check).`);
-          break;
-        }
+    for (const m of content.matchAll(/\.verifyIdToken\s*\(([^)]*)\)/g)) {
+      if (!/,\s*true\s*$/.test(m[1]) && !waivedNearLine(content, lineOfIndex(content, m.index), 'ci:skip-revocation-check', 3)) {
+        errors.push(`${path}: verifyIdToken() without checkRevoked=true (pass literal true as 2nd arg or // ci:skip-revocation-check near the call).`);
+        break;
       }
     }
-    if (path !== 'functions/common.js' && !content.includes('ci:public-cache-ok')) {
+    if (path !== 'functions/common.js') {
       const lines = content.split(/\r?\n/);
       const authCallLines = [];
       for (let i = 0; i < lines.length; i++) {
@@ -193,51 +319,72 @@ export function findMechanicalViolations({
     'generativelanguage.googleapis.com',
   ];
   for (const { path, content } of reactFiles) {
-    if (/postMessage\([^)]*['"]\*['"]/.test(content) && !content.includes('ci:postmessage-wildcard')) {
-      errors.push(`${path}: banned postMessage(..., '*') (use explicit origin or // ci:postmessage-wildcard).`);
+    const wildcardVars = [...content.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*['"`]\*['"`]/g)].map((m) => m[1]);
+    const pmRe = wildcardVars.length
+      ? new RegExp(`postMessage\\s*\\([^)]*(?:['"\`]\\*['"\`]\\b|\\b(?:${wildcardVars.join('|')})\\b)`)
+      : /postMessage\s*\([^)]*['"`]\*['"`]/;
+    for (const m of content.matchAll(new RegExp(pmRe.source, 'g'))) {
+      if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:postmessage-wildcard', 3)) {
+        errors.push(`${path}: banned postMessage(..., '*') (use explicit origin or // ci:postmessage-wildcard near the call).`);
+        break;
+      }
     }
     if (/\bAbortSignal\.any\b/.test(content)) {
       errors.push(`${path}: banned AbortSignal.any() (unsupported on older iOS Safari).`);
     }
-    if (/\boutline\s*:\s*['"]?none\b/.test(content) && !content.includes('ci:outline-none')) {
-      outlineNoneFiles.push(path);
+    for (const m of content.matchAll(/\boutline\s*:\s*['"]?none\b/g)) {
+      if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:outline-none', 1)) {
+        outlineNoneFiles.push(path);
+        break;
+      }
     }
-    if (
-      /^react\/src\/features\/.*service[^/]*\.ts$/i.test(path) &&
-      /from\s+['"][^'"]*core\/services\/auth['"]/.test(content) &&
-      !content.includes('ci:auth-import-allow')
-    ) {
-      errors.push(
-        `${path}: feature service imports core/services/auth (causes circular-init mount crashes; listen to 'everglow:logout' or use clearOnLogout() from react/src/core/utils/boundedCache.ts).`,
-      );
-    }
-    if (!content.includes('ci:direct-api-allow')) {
-      for (const host of bannedClientApiHosts) {
-        if (content.includes(host)) {
+    if (/^react\/src\/features\/.*service[^/]*\.ts$/i.test(path)) {
+      for (const m of content.matchAll(/from\s+['"][^'"]*core\/services\/auth['"]/g)) {
+        if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:auth-import-allow', 2)) {
           errors.push(
-            `${path}: direct third-party API host "${host}" (route through Cloud Functions / proxyCatalog with a Firebase ID token).`,
+            `${path}: feature service imports core/services/auth (causes circular-init mount crashes; listen to 'everglow:logout' or use clearOnLogout() from react/src/core/utils/boundedCache.ts).`,
           );
+          break;
         }
       }
-      if (/\bfetch\s*\([^)]*https?:\/\/(?:www\.)?openlibrary\.org/i.test(content)) {
+    }
+    const joined = content.replace(/(['"])\s*\+\s*(['"])/g, '');
+    for (const host of bannedClientApiHosts) {
+      const at = joined.indexOf(host);
+      if (at >= 0 && !waivedNearLine(content, lineOfIndex(joined, at), 'ci:direct-api-allow', 2)) {
         errors.push(
-          `${path}: direct fetch() to openlibrary.org (route through proxyCatalog with a Firebase ID token).`,
+          `${path}: direct third-party API host "${host}" (route through Cloud Functions / proxyCatalog with a Firebase ID token).`,
         );
       }
     }
-    if (
-      path.startsWith('react/src/features/') &&
-      /^const\s+\w*Cache\s*=\s*new\s+Map\b/m.test(content)
-    ) {
-      if (!content.includes('setBoundedCache') && !content.includes('ci:unbounded-cache')) {
-        errors.push(`${path}: module-level *Cache Map without setBoundedCache() (use react/src/core/utils/boundedCache.ts or // ci:unbounded-cache).`);
+    for (const m of joined.matchAll(/\bfetch\s*\([^)]*https?:\/\/(?:www\.)?openlibrary\.org/gi)) {
+      if (!waivedNearLine(content, lineOfIndex(joined, m.index), 'ci:direct-api-allow', 2)) {
+        errors.push(
+          `${path}: direct fetch() to openlibrary.org (route through proxyCatalog with a Firebase ID token).`,
+        );
+        break;
       }
-      if (
-        !content.includes('clearOnLogout') &&
-        !content.includes('everglow:logout') &&
-        !content.includes('ci:logout-safe-cache')
-      ) {
-        errors.push(`${path}: module-level *Cache Map without clearOnLogout()/everglow:logout cleanup (use react/src/core/utils/boundedCache.ts or // ci:logout-safe-cache).`);
+    }
+    if (path.startsWith('react/src/features/')) {
+      const cacheRe = /^(?:export\s+)?(?:const|let|var)\s+(\w*[Cc]ache\w*)\s*=\s*new\s+Map\b/gm;
+      for (const m of content.matchAll(cacheRe)) {
+        const cacheName = m[1];
+        const declLine = lineOfIndex(content, m.index);
+        const bounded =
+          new RegExp(`setBoundedCache\\(\\s*${cacheName}\\b`).test(content) ||
+          waivedNearLine(content, declLine, 'ci:unbounded-cache', 5, 5);
+        if (!bounded) {
+          errors.push(`${path}: module-level *Cache Map without setBoundedCache() (use react/src/core/utils/boundedCache.ts or // ci:unbounded-cache near the declaration).`);
+        }
+        const logoutSafe =
+          [...content.matchAll(/clearOnLogout\s*\(([^;]*?)\)\s*;/gs)].some((call) =>
+            new RegExp(`\\b${cacheName}\\b`).test(call[1]),
+          ) ||
+          waivedNearLine(content, declLine, 'everglow:logout', 5, 5) ||
+          waivedNearLine(content, declLine, 'ci:logout-safe-cache', 5, 5);
+        if (!logoutSafe) {
+          errors.push(`${path}: module-level *Cache Map without clearOnLogout()/everglow:logout cleanup (use react/src/core/utils/boundedCache.ts or // ci:logout-safe-cache near the declaration).`);
+        }
       }
     }
   }
@@ -249,6 +396,20 @@ export function findMechanicalViolations({
   for (const { path, content } of testToolFiles) {
     if (/\bwaitForFunction\s*\([^,]+,\s*\{\s*timeout\b/.test(content)) {
       errors.push(`${path}: 2-arg waitForFunction(fn, { timeout }) ignores timeout; pass null as 2nd arg.`);
+    }
+    for (const m of content.matchAll(/\.launch\s*\(/g)) {
+      const windowSrc = content.slice(m.index, m.index + 400);
+      const nextLaunch = windowSrc.indexOf('.launch(', 1);
+      const scoped = nextLaunch > 0 ? windowSrc.slice(0, nextLaunch) : windowSrc;
+      if (!scoped.includes('--mute-audio') && !waivedNearLine(content, lineOfIndex(content, m.index), 'ci:allow-sound', 2)) {
+        errors.push(`${path}: browser launch without --mute-audio (tests must never reach the user's speakers).`);
+        break;
+      }
+    }
+  }
+  if (cinemaAnimeJs !== undefined || cinemaPlayerTsx !== undefined) {
+    if (!cinemaAnimeJs || !cinemaPlayerTsx) {
+      errors.push('cinema timeout guard: cloudflare/src/anime.js or react/src/features/cinema/VideoPlayerPage.tsx is missing or empty.');
     }
   }
   if (cinemaAnimeJs && cinemaPlayerTsx) {
@@ -274,13 +435,11 @@ export function findMechanicalViolations({
 
 function checkMechanicalGuards() {
   const rules = readFileSync('firestore.rules', 'utf8');
-  const functionsFiles = existsSync('functions')
-    ? readdirSync('functions')
-        .filter((n) => n.endsWith('.js') && !n.endsWith('.test.js'))
-        .map((n) => ({ path: `functions/${n}`, content: readFileSync(join('functions', n), 'utf8') }))
-    : [];
-  const mediaProxyFiles = functionsFiles.filter((f) => /^functions\/media_proxy_.*\.js$/.test(f.path));
-  const reactFiles = walk('react/src', ['.ts', '.tsx']).map((p) => ({
+  const functionsFiles = walk('functions', ['.js'])
+    .filter((p) => !p.replace(/\\/g, '/').endsWith('.test.js'))
+    .map((p) => ({ path: p.replace(/\\/g, '/'), content: readFileSync(p, 'utf8') }));
+  const mediaProxyFiles = functionsFiles.filter((f) => /\/media_proxy_[^/]*\.js$/.test(f.path));
+  const reactFiles = walk('react/src', ['.ts', '.tsx', '.css']).map((p) => ({
     path: p.replace(/\\/g, '/'),
     content: readFileSync(p, 'utf8'),
   }));
@@ -307,12 +466,12 @@ function checkMechanicalGuards() {
   );
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   checkFirebaseHosting();
   checkReleaseSync();
   checkDemoPrivacy();
   checkNoAds();
   checkFirestoreCollectionsAndLimits();
   checkMechanicalGuards();
-  checkBuiltDistIfPresent();
+  checkBuiltDistIfPresent(process.argv.includes('--skip-dist'));
 }
