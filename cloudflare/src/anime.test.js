@@ -130,8 +130,11 @@ test('host predicates match the Node originals', () => {
 test('headers follow the stamped provider, never the URL host', () => {
   assert.equal(cinemaHeaders('fmov').Origin, FMOV_ORIGIN);
   assert.equal(cinemaHeaders('vidbolt').Origin, VIDBOLT_ORIGIN);
-    assert.equal(cinemaHeaders('fmov').Referer, `${FMOV_ORIGIN}/`);
-  });
+  assert.equal(cinemaHeaders('fmov').Referer, `${FMOV_ORIGIN}/`);
+  assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Mode'], 'cors');
+  assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Dest'], 'empty');
+});
 
 test('stampParts splits relays and refuses URLs that must never be stamped', () => {
   assert.deepEqual(stampParts(relayOf(`${CDN}index.m3u8`)), { relay: RELAY, inner: `${CDN}index.m3u8` });

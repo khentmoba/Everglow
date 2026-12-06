@@ -232,6 +232,9 @@ function fmovHeaders(extra) {
     Accept: '*/*',
     Referer: `${FMOV_ORIGIN}/`,
     Origin: FMOV_ORIGIN,
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'same-origin',
     ...(extra || {}),
   };
 }
