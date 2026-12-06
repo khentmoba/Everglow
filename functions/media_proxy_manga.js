@@ -13,9 +13,10 @@ const {
 const { resolveRasterImageStream, streamMediaBody } = require('./stream_media_body');
 
 const SANDBOX_CSP = "default-src 'none'; sandbox";
-const MANGA_API_CACHE_TTL_MS = 3 * 60 * 1000;
+const MANGA_API_CACHE_TTL_MS = 5 * 60 * 1000;
 const MANGA_API_MAX_CACHE_BYTES = 512 * 1024;
-const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=86400, stale-while-revalidate=604800';
+const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=2592000';
+const mangaApiInFlight = new Map();
 const IMAGE_PROXY_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const MANGADEX_USER_AGENT = 'Everglow/1.0 (https://github.com/everglow)';
@@ -388,32 +389,44 @@ const proxyComick = cappedHttps(30, async (req, res) => {
     res.set('Content-Type', cached.contentType);
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Security-Policy', SANDBOX_CSP);
-    res.set('Cache-Control', 'private, max-age=60');
+    res.set('Cache-Control', 'private, max-age=180');
     res.set('X-Cache', 'HIT');
     res.send(cached.body);
     return;
   }
 
   try {
-    const upstream = await common.fetchPublicUrl(targetUrl, {
-      headers: {
-        'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
-        'Accept': 'application/json',
-      },
-      signal: AbortSignal.timeout(20000),
-      httpsOnly: true,
-      isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.comick.dev',
-    });
-    const body = await common.readLimitedText(upstream.body, 2 * 1024 * 1024);
-    const contentType = safeJsonContentType(upstream.headers.get('content-type'));
-    if (upstream.status === 200 && Buffer.byteLength(body, 'utf8') <= MANGA_API_MAX_CACHE_BYTES) {
-      _setExternalCache(cacheKey, { status: 200, contentType, body });
+    let pending = mangaApiInFlight.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        const upstream = await common.fetchPublicUrl(targetUrl, {
+          headers: {
+            'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+            'Accept': 'application/json',
+          },
+          signal: AbortSignal.timeout(14000),
+          httpsOnly: true,
+          isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.comick.dev',
+        });
+        const body = await common.readLimitedText(upstream.body, 2 * 1024 * 1024);
+        const contentType = safeJsonContentType(upstream.headers.get('content-type'));
+        if (upstream.status === 200 && Buffer.byteLength(body, 'utf8') <= MANGA_API_MAX_CACHE_BYTES) {
+          _setExternalCache(cacheKey, { status: 200, contentType, body });
+        }
+        return { status: upstream.status, contentType, body };
+      })();
+      mangaApiInFlight.set(cacheKey, pending);
+      const cleanup = () => {
+        if (mangaApiInFlight.get(cacheKey) === pending) mangaApiInFlight.delete(cacheKey);
+      };
+      pending.then(cleanup, cleanup);
     }
-    res.status(upstream.status);
+    const { status, contentType, body } = await pending;
+    res.status(status);
     res.set('Content-Type', contentType);
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Security-Policy', SANDBOX_CSP);
-    res.set('Cache-Control', upstream.status === 200 ? 'private, max-age=60' : 'private, no-store');
+    res.set('Cache-Control', status === 200 ? 'private, max-age=180' : 'private, no-store');
     res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {
@@ -461,32 +474,44 @@ const proxyMangaDex = cappedHttps(30, async (req, res) => {
     res.set('Content-Type', cached.contentType);
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Security-Policy', SANDBOX_CSP);
-    res.set('Cache-Control', 'private, max-age=60');
+    res.set('Cache-Control', 'private, max-age=180');
     res.set('X-Cache', 'HIT');
     res.send(cached.body);
     return;
   }
 
   try {
-    const upstream = await common.fetchPublicUrl(targetUrl, {
-      headers: {
-        'User-Agent': MANGADEX_USER_AGENT,
-        'Accept': 'application/json',
-      },
-      signal: AbortSignal.timeout(20000),
-      httpsOnly: true,
-      isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.mangadex.org',
-    });
-    const body = await common.readLimitedText(upstream.body, 2 * 1024 * 1024);
-    const contentType = safeJsonContentType(upstream.headers.get('content-type'));
-    if (upstream.status === 200 && Buffer.byteLength(body, 'utf8') <= MANGA_API_MAX_CACHE_BYTES) {
-      _setExternalCache(cacheKey, { status: 200, contentType, body });
+    let pending = mangaApiInFlight.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        const upstream = await common.fetchPublicUrl(targetUrl, {
+          headers: {
+            'User-Agent': MANGADEX_USER_AGENT,
+            'Accept': 'application/json',
+          },
+          signal: AbortSignal.timeout(14000),
+          httpsOnly: true,
+          isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.mangadex.org',
+        });
+        const body = await common.readLimitedText(upstream.body, 2 * 1024 * 1024);
+        const contentType = safeJsonContentType(upstream.headers.get('content-type'));
+        if (upstream.status === 200 && Buffer.byteLength(body, 'utf8') <= MANGA_API_MAX_CACHE_BYTES) {
+          _setExternalCache(cacheKey, { status: 200, contentType, body });
+        }
+        return { status: upstream.status, contentType, body };
+      })();
+      mangaApiInFlight.set(cacheKey, pending);
+      const cleanup = () => {
+        if (mangaApiInFlight.get(cacheKey) === pending) mangaApiInFlight.delete(cacheKey);
+      };
+      pending.then(cleanup, cleanup);
     }
-    res.status(upstream.status);
+    const { status, contentType, body } = await pending;
+    res.status(status);
     res.set('Content-Type', contentType);
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Security-Policy', SANDBOX_CSP);
-    res.set('Cache-Control', upstream.status === 200 ? 'private, max-age=60' : 'private, no-store');
+    res.set('Cache-Control', status === 200 ? 'private, max-age=180' : 'private, no-store');
     res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {

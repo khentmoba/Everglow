@@ -1209,10 +1209,48 @@ function buildDemoCatalog(): KatanaManga[] {
   });
 }
 
-const HOME_MEMORY_CACHE_TTL_MS = 3 * 60 * 1000;
-const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
-const DETAIL_CACHE_TTL_MS = 5 * 60 * 1000;
-const CHAPTER_PAGES_CACHE_TTL_MS = 10 * 60 * 1000;
+const HOME_MEMORY_CACHE_TTL_MS = 5 * 60 * 1000;
+const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
+const DETAIL_CACHE_TTL_MS = 10 * 60 * 1000;
+const CHAPTER_PAGES_CACHE_TTL_MS = 20 * 60 * 1000;
+const SESSION_DETAIL_PREFIX = 'eg_kdetail_v1:';
+const SESSION_CHAPTER_PREFIX = 'eg_kchap_v1:';
+
+function readSessionCache<T>(prefix: string, key: string, ttlMs: number): { savedAt: number; value: T } | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(prefix + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; value?: T };
+    if (!parsed || typeof parsed.savedAt !== 'number' || parsed.value === undefined || Date.now() - parsed.savedAt > ttlMs) {
+      sessionStorage.removeItem(prefix + key);
+      return null;
+    }
+    return { savedAt: parsed.savedAt, value: parsed.value };
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCache<T>(prefix: string, key: string, value: T, maxEntries = 24): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    const fullKey = prefix + key;
+    const payload = JSON.stringify({ savedAt: Date.now(), value });
+    if (payload.length > 220_000) return;
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith(prefix)) keys.push(k);
+    }
+    if (keys.length >= maxEntries && !keys.includes(fullKey)) {
+      sessionStorage.removeItem(keys[0]);
+    }
+    sessionStorage.setItem(fullKey, payload);
+  } catch {
+    // Ignore sessionStorage quota or privacy errors.
+  }
+}
 
 let homeMemoryCache: { savedAt: number; data: KatanaHomeData } | null = null;
 let homeInFlight: Promise<KatanaHomeData> | null = null;
@@ -1232,6 +1270,18 @@ if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
     homeMemoryCache = null;
     homeInFlight = null;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const k = sessionStorage.key(i);
+          if (k && (k.startsWith(SESSION_DETAIL_PREFIX) || k.startsWith(SESSION_CHAPTER_PREFIX))) {
+            sessionStorage.removeItem(k);
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
   });
 }
 
@@ -1316,12 +1366,31 @@ export function getCachedBatoCatalog(optsOrQuery: string | MangaDexCatalogOption
 export function getCachedKatanaDetail(slug: string): KatanaManga | null {
   if (!slug) return null;
   const hit = detailCache.get(slug);
-  if (!hit) return null;
-  if (Date.now() - hit.savedAt > DETAIL_CACHE_TTL_MS) {
+  if (hit) {
+    if (Date.now() - hit.savedAt <= DETAIL_CACHE_TTL_MS) return hit.detail;
     detailCache.delete(slug);
-    return null;
   }
-  return hit.detail;
+  const sessionHit = readSessionCache<KatanaManga>(SESSION_DETAIL_PREFIX, slug, DETAIL_CACHE_TTL_MS);
+  if (sessionHit) {
+    setBoundedCache(detailCache, slug, { savedAt: sessionHit.savedAt, detail: sessionHit.value }, 50);
+    return sessionHit.value;
+  }
+  return null;
+}
+
+export function prefetchKatanaDetail(slug: string): void {
+  if (!slug || AgentMode.demo || !ConnectivityService.isOnline) return;
+  if (getCachedKatanaDetail(slug) || detailInFlight.has(slug)) return;
+  void fetchKatanaDetail(slug).catch(() => null);
+}
+
+export function prefetchKatanaChapterPages(slug: string, chapterId: string, preferredServer = ''): void {
+  if (!slug || !chapterId || AgentMode.demo || !ConnectivityService.isOnline) return;
+  const cacheKey = `${slug}|${chapterId}|${preferredServer}`;
+  const hit = chapterPagesCache.get(cacheKey);
+  if (hit && Date.now() - hit.savedAt <= CHAPTER_PAGES_CACHE_TTL_MS) return;
+  if (chapterPagesInFlight.has(cacheKey)) return;
+  void fetchKatanaChapterPages(slug, chapterId, preferredServer).catch(() => []);
 }
 
 export async function fetchKatanaHome(options?: { force?: boolean }): Promise<KatanaHomeData> {
@@ -2218,12 +2287,27 @@ export async function fetchKatanaDetail(slug: string, options?: { force?: boolea
   try {
     const out = await work;
     if (out && detailInFlight.get(slug) === work) {
-      setBoundedCache(detailCache, slug, { savedAt: Date.now(), detail: out }, 40);
+      setBoundedCache(detailCache, slug, { savedAt: Date.now(), detail: out }, 50);
+      writeSessionCache(SESSION_DETAIL_PREFIX, slug, out, 24);
     }
     return out;
   } finally {
     if (detailInFlight.get(slug) === work) detailInFlight.delete(slug);
   }
+}
+
+function extractKatanaPagesFromHtml(html: string | null): string[] {
+  if (!html) return [];
+  for (const name of ['thzq', 'ytaw']) {
+    const m = new RegExp(`var ${name}=\\[(.*?)\\];`, 's').exec(html);
+    if (!m) continue;
+    const pages = m[1]
+      .split(',')
+      .map((s) => s.trim().replace(/^'/, '').replace(/'$/, ''))
+      .filter((s) => s.startsWith('http'));
+    if (pages.length) return pages;
+  }
+  return [];
 }
 
 export async function fetchKatanaChapterPages(slug: string, chapterId: string, preferredServer = ''): Promise<string[]> {
@@ -2233,29 +2317,79 @@ export async function fetchKatanaChapterPages(slug: string, chapterId: string, p
   if (cached && Date.now() - cached.savedAt <= CHAPTER_PAGES_CACHE_TTL_MS) {
     return cached.pages;
   }
+  const sessionCached = readSessionCache<string[]>(SESSION_CHAPTER_PREFIX, cacheKey, CHAPTER_PAGES_CACHE_TTL_MS);
+  if (sessionCached && sessionCached.value.length > 0) {
+    setBoundedCache(chapterPagesCache, cacheKey, { savedAt: sessionCached.savedAt, pages: sessionCached.value }, 60);
+    return sessionCached.value;
+  }
   const pending = chapterPagesInFlight.get(cacheKey);
   if (pending) return pending;
 
   const work = (async (): Promise<string[]> => {
     const isExternalSourceSlug = /^(md-|ck-|bt-)/i.test(slug);
     if (!isExternalSourceSlug) {
-      const servers = [preferredServer, ...['', '?sv=mk', '?sv=3'].filter((s) => s !== preferredServer)];
-      for (const server of servers) {
+      const fetchServer = async (server: string): Promise<string[]> => {
         const cookie = server === '?sv=mk' ? 's_r=sv2' : server === '?sv=3' ? 's_r=sv3' : '';
         const html = await fetchHtml(`${BASE_URL}/manga/${slug}/${chapterId}${server}`, cookie);
-        if (!html) continue;
-        for (const name of ['thzq', 'ytaw']) {
-          const m = new RegExp(`var ${name}=\\[(.*?)\\];`, 's').exec(html);
-          if (!m) continue;
-          const pages = m[1]
-            .split(',')
-            .map((s) => s.trim().replace(/^'/, '').replace(/'$/, ''))
-            .filter((s) => s.startsWith('http'));
-          if (pages.length) return pages;
-        }
-      }
+        return extractKatanaPagesFromHtml(html);
+      };
+      const secondaryServers = ['', '?sv=mk', '?sv=3'].filter((s) => s !== preferredServer);
+      // Hedged parallel race: start primary server immediately; if it fails or takes >2s, race backup servers in parallel.
+      const primaryPromise = fetchServer(preferredServer);
+      const hedged = await new Promise<string[]>((resolve) => {
+        let settled = false;
+        let backupsStarted = false;
+        let pendingCount = 1;
+        const finishIfDone = () => {
+          if (!settled && pendingCount <= 0) {
+            settled = true;
+            resolve([]);
+          }
+        };
+        const startBackups = () => {
+          if (backupsStarted || settled) return;
+          backupsStarted = true;
+          pendingCount += secondaryServers.length;
+          for (const srv of secondaryServers) {
+            void fetchServer(srv)
+              .then((pages) => {
+                if (!settled && pages.length > 0) {
+                  settled = true;
+                  resolve(pages);
+                  return;
+                }
+                pendingCount -= 1;
+                finishIfDone();
+              })
+              .catch(() => {
+                pendingCount -= 1;
+                finishIfDone();
+              });
+          }
+        };
+        const hedgeTimer = setTimeout(startBackups, 2000);
+        void primaryPromise
+          .then((pages) => {
+            clearTimeout(hedgeTimer);
+            if (!settled && pages.length > 0) {
+              settled = true;
+              resolve(pages);
+              return;
+            }
+            pendingCount -= 1;
+            if (!backupsStarted) startBackups();
+            else finishIfDone();
+          })
+          .catch(() => {
+            clearTimeout(hedgeTimer);
+            pendingCount -= 1;
+            if (!backupsStarted) startBackups();
+            else finishIfDone();
+          });
+      });
+      if (hedged.length > 0) return hedged;
     }
-    // Multi-source fallback (MangaDex -> ComicK -> Bato -> Scanlation) when MangaKatana fails or slug is non-Katana.
+    // Multi-source fallback (MangaDex / ComicK / Bato / Scanlation) when MangaKatana fails or slug is non-Katana.
     const fallback = await fetchFallbackChapterPages(slug, chapterId);
     if (fallback.pages.length > 0) return fallback.pages;
     if (AgentMode.demo) return getDemoChapterPages(chapterId);
@@ -2265,7 +2399,8 @@ export async function fetchKatanaChapterPages(slug: string, chapterId: string, p
   try {
     const pages = await work;
     if (pages.length > 0 && chapterPagesInFlight.get(cacheKey) === work) {
-      setBoundedCache(chapterPagesCache, cacheKey, { savedAt: Date.now(), pages }, 40);
+      setBoundedCache(chapterPagesCache, cacheKey, { savedAt: Date.now(), pages }, 60);
+      writeSessionCache(SESSION_CHAPTER_PREFIX, cacheKey, pages, 30);
     }
     return pages;
   } finally {

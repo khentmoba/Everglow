@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { reduceAmbientMotion } from '../../core/system/device';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
@@ -15,6 +14,7 @@ import {
   formatKatanaTime,
   getRecentMangaSearches,
   katanaCdnFallback,
+  prefetchKatanaDetail,
   proxyKatanaImageUrl,
   pushRecentMangaSearch,
   removeRecentMangaSearch,
@@ -1337,7 +1337,33 @@ export function KatanaBottomBar({
 
 // Covers & cards -------------------------------------------------------------
 
-export function KatanaCoverImage({
+const loadedCoverUrls = new Set<string>();
+function rememberLoadedCoverUrl(url: string): void {
+  if (!url || loadedCoverUrls.has(url)) return;
+  if (loadedCoverUrls.size >= 500) {
+    const oldest = loadedCoverUrls.values().next().value;
+    if (oldest) loadedCoverUrls.delete(oldest);
+  }
+  loadedCoverUrls.add(url);
+}
+
+let prefetchTimer: number | null = null;
+function schedulePrefetchDetail(slug: string): void {
+  if (!slug || typeof window === 'undefined') return;
+  if (prefetchTimer != null) window.clearTimeout(prefetchTimer);
+  prefetchTimer = window.setTimeout(() => {
+    prefetchTimer = null;
+    prefetchKatanaDetail(slug);
+  }, 90);
+}
+function cancelScheduledPrefetch(): void {
+  if (prefetchTimer != null && typeof window !== 'undefined') {
+    window.clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+}
+
+export const KatanaCoverImage = memo(function KatanaCoverImage({
   url,
   title,
   emptyIcon = 'menu_book',
@@ -1357,7 +1383,8 @@ export function KatanaCoverImage({
   const [failed, setFailed] = useState(false);
   const resolved = url ? proxyKatanaImageUrl(katanaCdnFallback(url, step)) : '';
   const isInlineSrc = resolved.startsWith('data:') || resolved.startsWith('blob:');
-  const [loaded, setLoaded] = useState(isInlineSrc);
+  const alreadyLoaded = isInlineSrc || loadedCoverUrls.has(resolved);
+  const [loaded, setLoaded] = useState(alreadyLoaded);
   const imgRef = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
@@ -1366,17 +1393,18 @@ export function KatanaCoverImage({
   }, [url]);
 
   useEffect(() => {
-    if (isInlineSrc) {
+    if (alreadyLoaded) {
       setLoaded(true);
       return;
     }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
+      rememberLoadedCoverUrl(resolved);
       setLoaded(true);
     } else {
       setLoaded(false);
     }
-  }, [resolved, isInlineSrc]);
+  }, [resolved, alreadyLoaded]);
 
   if (!resolved || failed) {
     const cleanTitle = (title ?? '').trim();
@@ -1430,7 +1458,10 @@ export function KatanaCoverImage({
         loading={priority ? 'eager' : 'lazy'}
         decoding="async"
         fetchPriority={priority ? 'high' : 'auto'}
-        onLoad={() => setLoaded(true)}
+        onLoad={() => {
+          rememberLoadedCoverUrl(resolved);
+          setLoaded(true);
+        }}
         onError={() => {
           const currentUrl = katanaCdnFallback(url, step);
           const nextUrl = step < 5 ? katanaCdnFallback(url, step + 1) : currentUrl;
@@ -1448,12 +1479,12 @@ export function KatanaCoverImage({
           objectFit: 'cover',
           display: 'block',
           opacity: loaded ? 1 : 0,
-          transition: 'opacity 180ms ease-out',
+          transition: alreadyLoaded ? undefined : 'opacity 160ms ease-out',
         }}
       />
     </>
   );
-}
+});
 
 /** Skeleton placeholders so loading states preserve page layout instead of a bare spinner. */
 export function KatanaSkeletonGrid({ count = 6, columns = 3 }: { count?: number; columns?: number }) {
@@ -1681,7 +1712,7 @@ function ItemCover({
   );
 }
 
-export function KatanaItemCard({
+export const KatanaItemCard = memo(function KatanaItemCard({
   manga,
   compact,
   dense = false,
@@ -1700,11 +1731,6 @@ export function KatanaItemCard({
   onSelectGenre?: (genre: KatanaGenre) => void;
   onOpenChapter?: (manga: KatanaManga, chapterId: string) => void;
 }) {
-  const viewport = useViewport();
-  const [hovered, setHovered] = useState(false);
-  const interactive = !reduceAmbientMotion(viewport);
-  const lit = interactive && hovered;
-
   const coverW = compact ? 92 : 114;
   const coverH = compact ? 132 : 162;
   const genres = manga.genres.slice(0, compact ? 3 : 5);
@@ -1713,17 +1739,20 @@ export function KatanaItemCard({
 
   return (
     <article
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="katana-item-card"
+      onPointerEnter={() => schedulePrefetchDetail(manga.slug)}
+      onPointerLeave={cancelScheduledPrefetch}
+      onFocus={() => schedulePrefetchDetail(manga.slug)}
       style={{
         display: 'flex',
         gap: compact ? 12 : 16,
         padding: compact ? 12 : 14,
         borderRadius: 12,
-        background: lit ? KatanaColors.surfaceGlow : KatanaColors.surface,
-        border: `1px solid ${lit ? KatanaColors.borderStrong : withAlpha(KatanaColors.border, 0.5)}`,
-        transition: interactive ? 'background 160ms ease, border-color 160ms ease' : undefined,
+        background: KatanaColors.surface,
+        border: `1px solid ${withAlpha(KatanaColors.border, 0.5)}`,
         alignItems: 'flex-start',
+        contentVisibility: 'auto',
+        containIntrinsicSize: `auto ${compact ? 176 : 210}px`,
       }}
     >
       <button
@@ -1752,7 +1781,7 @@ export function KatanaItemCard({
           onClick={() => onSelectManga(manga.slug)}
           style={{ width: '100%', textAlign: 'left' }}
         >
-          <div className="clamp-2" style={bodyText(15.5, 700, lit ? KatanaColors.accentSoft : KatanaColors.text, 1.3)}>
+          <div className="clamp-2 katana-card-title" style={bodyText(15.5, 700, KatanaColors.text, 1.3)}>
             {manga.title}
           </div>
         </button>
@@ -1871,10 +1900,10 @@ export function KatanaItemCard({
       </div>
     </article>
   );
-}
+});
 
 /** Responsive poster card for tablet & desktop discovery grids. */
-export function KatanaPosterCard({
+export const KatanaPosterCard = memo(function KatanaPosterCard({
   manga,
   unreadCount,
   downloadedCount,
@@ -1885,27 +1914,26 @@ export function KatanaPosterCard({
   downloadedCount?: number;
   onSelect: () => void;
 }) {
-  const viewport = useViewport();
-  const [hovered, setHovered] = useState(false);
-  const interactive = !reduceAmbientMotion(viewport);
-  const lit = interactive && hovered;
   const completed = manga.status === 'completed';
 
   return (
     <article
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="katana-poster-card"
+      onPointerEnter={() => schedulePrefetchDetail(manga.slug)}
+      onPointerLeave={cancelScheduledPrefetch}
+      onFocus={() => schedulePrefetchDetail(manga.slug)}
       style={{
         display: 'flex',
         flexDirection: 'column',
         background: 'transparent',
-        transform: lit ? 'translateY(-2px)' : undefined,
-        transition: interactive ? 'transform 160ms ease' : undefined,
+        contentVisibility: 'auto',
+        containIntrinsicSize: 'auto 280px',
       }}
     >
       <div
         role="button"
         tabIndex={0}
+        className="katana-poster-frame"
         aria-label={`Open ${manga.title}`}
         onClick={onSelect}
         onKeyDown={onActivateKey(onSelect)}
@@ -1917,8 +1945,6 @@ export function KatanaPosterCard({
           background: KatanaColors.surfaceAlt,
           cursor: 'pointer',
           overflow: 'hidden',
-          boxShadow: lit ? boxShadow([{ color: '#00000080', blur: 20, offset: [0, 10] }]) : '0 4px 14px rgba(0,0,0,0.35)',
-          transition: interactive ? 'box-shadow 160ms ease' : undefined,
         }}
       >
         <KatanaCoverImage url={manga.coverUrl} title={manga.title} iconSize={28} />
@@ -1973,7 +1999,7 @@ export function KatanaPosterCard({
           padding: '8px 2px 2px',
         }}
       >
-        <div className="clamp-2" style={bodyText(13.5, 600, lit ? KatanaColors.accentSoft : KatanaColors.text, 1.28)}>
+        <div className="clamp-2 katana-card-title" style={bodyText(13.5, 600, KatanaColors.text, 1.28)}>
           {manga.title}
         </div>
         <span
@@ -1987,9 +2013,9 @@ export function KatanaPosterCard({
       </button>
     </article>
   );
-}
+});
 
-export function KatanaCompactCard({
+export const KatanaCompactCard = memo(function KatanaCompactCard({
   manga,
   width,
   reason,
@@ -2002,33 +2028,25 @@ export function KatanaCompactCard({
   onSelect: () => void;
   onOpenChapter?: (manga: KatanaManga, chapterId: string) => void;
 }) {
-  const viewport = useViewport();
-  const [hovered, setHovered] = useState(false);
-  const interactive = !reduceAmbientMotion(viewport);
-  const lit = interactive && hovered;
   const completed = manga.status === 'completed';
 
   return (
     <div
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      className="katana-compact-card"
+      onPointerEnter={() => schedulePrefetchDetail(manga.slug)}
+      onPointerLeave={cancelScheduledPrefetch}
+      onFocus={() => schedulePrefetchDetail(manga.slug)}
       style={{ width, flexShrink: 0, display: 'flex', flexDirection: 'column' }}
     >
       <button
         type="button"
-        className="bare-button"
+        className="bare-button katana-compact-frame"
         aria-label={`Open ${manga.title}`}
         title={manga.title}
         onClick={onSelect}
         style={{
           borderRadius: 10,
           padding: 0,
-          border: lit ? `1.5px solid ${withAlpha(KatanaColors.accent, 0.55)}` : '1px solid transparent',
-          boxShadow: lit
-            ? boxShadow([{ color: '#00000078', blur: 16, offset: [0, 6] }])
-            : boxShadow([{ color: '#00000044', blur: 10, offset: [0, 3] }]),
-          transform: lit ? 'translateY(-2px)' : undefined,
-          transition: interactive ? 'border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease' : undefined,
           overflow: 'hidden',
           width,
           height: Math.round(width * 1.44),
@@ -2067,7 +2085,7 @@ export function KatanaCompactCard({
         onClick={onSelect}
         style={{ textAlign: 'left', width: '100%', minHeight: 40, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '2px 0' }}
       >
-        <div className="clamp-2" style={bodyText(13, 600, lit ? KatanaColors.accentSoft : KatanaColors.text, 1.25)}>
+        <div className="clamp-2 katana-card-title" style={bodyText(13, 600, KatanaColors.text, 1.25)}>
           {manga.title}
         </div>
       </button>
@@ -2104,9 +2122,9 @@ export function KatanaCompactCard({
       )}
     </div>
   );
-}
+});
 
-export function KatanaPagination({
+export const KatanaPagination = memo(function KatanaPagination({
   page,
   hasPrev,
   hasNext,
@@ -2141,4 +2159,4 @@ export function KatanaPagination({
       <KatanaButton label="Next" icon="chevron_right" filled={false} disabled={!hasNext} onClick={() => hasNext && onPageChange(page + 1)} />
     </div>
   );
-}
+});

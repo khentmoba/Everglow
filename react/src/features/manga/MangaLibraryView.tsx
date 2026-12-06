@@ -7,7 +7,6 @@ import {
   isBookmarkCaughtUp,
   resolveLibraryStatus,
   type KatanaBookmark,
-  type KatanaLibraryStatus,
 } from './katanaService';
 import { getKatanaGridColumns, KatanaColors, KatanaType } from './katanaTokens';
 import {
@@ -17,13 +16,8 @@ import {
 } from './MangaUi';
 import { loadResumeAnchor } from './readerSettings';
 
-export const STATUS_LABELS: Record<KatanaLibraryStatus, { label: string; icon: string; color: string }> = {
-  reading: { label: 'Reading', icon: 'auto_stories', color: KatanaColors.accent },
-  on_hold: { label: 'On Hold', icon: 'pause_circle_outline', color: KatanaColors.orange },
-  completed: { label: 'Completed', icon: 'check_circle', color: KatanaColors.green },
-  planned: { label: 'Plan to Read', icon: 'schedule', color: KatanaColors.link },
-  dropped: { label: 'Dropped', icon: 'cancel', color: KatanaColors.textLight },
-};
+export { STATUS_LABELS } from './mangaPageHelpers';
+import { STATUS_LABELS } from './mangaPageHelpers';
 
 export interface MangaLibraryCollectionViewProps {
   savedBookmarks: KatanaBookmark[];

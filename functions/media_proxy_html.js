@@ -12,9 +12,11 @@ const {
 const { resolveKatanaServerCookie } = require('./media_proxy_core.js');
 const { resolveRasterImageStream, streamMediaBody } = require('./stream_media_body');
 
-const HTML_PROXY_CACHE_TTL_MS = 60 * 1000;
+const HTML_PROXY_CACHE_TTL_MS = 3 * 60 * 1000;
+const HTML_CHAPTER_CACHE_TTL_MS = 5 * 60 * 1000;
 const HTML_PROXY_MAX_CACHE_BYTES = 512 * 1024;
-const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=86400, stale-while-revalidate=604800';
+const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=2592000';
+const htmlInFlight = new Map();
 const IMAGE_PROXY_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -219,52 +221,63 @@ const proxyFetchHtml = cappedHttps(20, async (req, res) => {
     req.query.cookie,
   );
 
-  const cacheable = !serverCookie;
-  const cacheKey = `html:proxy:${targetUrl}`;
-  if (cacheable) {
-    const cached = _getExternalCache(cacheKey, HTML_PROXY_CACHE_TTL_MS);
-    if (cached) {
-      res.status(200);
-      res.set('Content-Type', 'text/plain; charset=utf-8');
-      res.set('X-Content-Type-Options', 'nosniff');
-      res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-      res.set('Cache-Control', 'private, max-age=60');
-      res.set('X-Cache', 'HIT');
-      res.send(cached.body);
-      return;
-    }
+  const isChapterUrl = /\/manga\/[^/]+\/(?:(?:v\d+)?c[^/]+|fc)(?:\/|$|\?)/i.test(parsed.pathname);
+  const cacheTtlMs = isChapterUrl ? HTML_CHAPTER_CACHE_TTL_MS : HTML_PROXY_CACHE_TTL_MS;
+  const cacheKey = serverCookie ? `html:proxy:${serverCookie}:${targetUrl}` : `html:proxy:${targetUrl}`;
+  const cached = _getExternalCache(cacheKey, cacheTtlMs);
+  if (cached) {
+    res.status(200);
+    res.set('Content-Type', 'text/plain; charset=utf-8');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.set('Cache-Control', isChapterUrl ? 'private, max-age=300' : 'private, max-age=180');
+    res.set('X-Cache', 'HIT');
+    res.send(cached.body);
+    return;
   }
 
   try {
-    let body = '';
-    let status = 502;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const upstream = await common.fetchPublicUrl(targetUrl, {
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          Referer: parsed.origin + '/',
-          ...(serverCookie ? { Cookie: serverCookie } : {}),
-        },
-        signal: AbortSignal.timeout(15000),
-        httpsOnly: true,
-        isAllowedUrl: isAllowedHtmlUrl,
-      });
-      body = await common.readLimitedText(upstream.body, 4 * 1024 * 1024);
-      status = upstream.status;
-      if (status !== 200 || body.length > 0) break;
-      await new Promise((r) => setTimeout(r, 350));
+    let pending = htmlInFlight.get(cacheKey);
+    if (!pending) {
+      pending = (async () => {
+        let body = '';
+        let status = 502;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const upstream = await common.fetchPublicUrl(targetUrl, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              Referer: parsed.origin + '/',
+              ...(serverCookie ? { Cookie: serverCookie } : {}),
+            },
+            signal: AbortSignal.timeout(10000),
+            httpsOnly: true,
+            isAllowedUrl: isAllowedHtmlUrl,
+          });
+          body = await common.readLimitedText(upstream.body, 4 * 1024 * 1024);
+          status = upstream.status;
+          if (status !== 200 || body.length > 0) break;
+          await new Promise((r) => setTimeout(r, 150));
+        }
+        if (status === 200 && body.length > 0 && Buffer.byteLength(body, 'utf8') <= HTML_PROXY_MAX_CACHE_BYTES) {
+          _setExternalCache(cacheKey, { body });
+        }
+        return { status, body };
+      })();
+      htmlInFlight.set(cacheKey, pending);
+      const cleanup = () => {
+        if (htmlInFlight.get(cacheKey) === pending) htmlInFlight.delete(cacheKey);
+      };
+      pending.then(cleanup, cleanup);
     }
-    if (cacheable && status === 200 && body.length > 0 && Buffer.byteLength(body, 'utf8') <= HTML_PROXY_MAX_CACHE_BYTES) {
-      _setExternalCache(cacheKey, { body });
-    }
+    const { status, body } = await pending;
     res.status(status);
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.set('Cache-Control', body.length > 0 ? 'private, max-age=60' : 'private, no-store');
-    if (cacheable) res.set('X-Cache', 'MISS');
+    res.set('Cache-Control', body.length > 0 ? (isChapterUrl ? 'private, max-age=300' : 'private, max-age=180') : 'private, no-store');
+    res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {
     console.warn(`proxyFetchHtml failed (${targetUrl}):`, e.message);

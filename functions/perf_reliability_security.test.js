@@ -222,7 +222,7 @@ test('proxyFetchHtml sets hardened CSP and private Cache-Control', async (t) => 
   );
   assert.equal(res.code, 200);
   assert.equal(res.headers['Content-Security-Policy'], "default-src 'none'; sandbox");
-  assert.equal(res.headers['Cache-Control'], 'private, max-age=60');
+  assert.equal(res.headers['Cache-Control'], 'private, max-age=180');
 });
 
 test('exec_plan_date_night falls back to Weather unavailable if body stream aborts', async (t) => {

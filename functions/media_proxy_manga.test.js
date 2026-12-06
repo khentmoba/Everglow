@@ -61,7 +61,7 @@ test('proxyMangaKatana streams application/octet-stream JPEG pages with sniffed 
   assert.equal(res.headers['Content-Type'], 'image/jpeg');
   assert.equal(res.headers['X-Content-Type-Options'], 'nosniff');
   assert.equal(res.headers['Content-Security-Policy'], "default-src 'none'; sandbox");
-  assert.match(res.headers['Cache-Control'], /max-age=86400/);
+  assert.match(res.headers['Cache-Control'], /max-age=604800/);
   assert.deepEqual(Buffer.concat(res.chunks), Buffer.concat([chunk1, chunk2]));
 });
 
@@ -185,14 +185,14 @@ test('proxyMangaDex caches 200 responses in memory with private Cache-Control', 
   const res1 = makeRes();
   await manga.proxyMangaDex(req, res1);
   assert.equal(res1.code, 200);
-  assert.equal(res1.headers['Cache-Control'], 'private, max-age=60');
+  assert.equal(res1.headers['Cache-Control'], 'private, max-age=180');
   assert.equal(res1.headers['X-Cache'], 'MISS');
   assert.equal(fetches, 1);
 
   const res2 = makeRes();
   await manga.proxyMangaDex(req, res2);
   assert.equal(res2.code, 200);
-  assert.equal(res2.headers['Cache-Control'], 'private, max-age=60');
+  assert.equal(res2.headers['Cache-Control'], 'private, max-age=180');
   assert.equal(res2.headers['X-Cache'], 'HIT');
   assert.equal(fetches, 1);
 });

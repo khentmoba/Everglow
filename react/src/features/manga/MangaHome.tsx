@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { reduceAmbientMotion } from '../../core/system/device';
 import { withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
@@ -1060,7 +1060,7 @@ function ReleaseCalendarRail({
   );
 }
 
-export function MangaHome({
+export const MangaHome = memo(function MangaHome({
   width,
   userName,
   syncedPreferredGenres,
@@ -2824,4 +2824,4 @@ export function MangaHome({
       )}
     </div>
   );
-}
+});

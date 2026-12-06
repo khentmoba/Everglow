@@ -208,6 +208,32 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function raceFirstNonEmpty<T>(
+  tasks: Array<() => Promise<T | null>>,
+): Promise<T | null> {
+  if (tasks.length === 0) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    let remaining = tasks.length;
+    let settled = false;
+    for (const run of tasks) {
+      void run()
+        .then((val) => {
+          if (!settled && val != null) {
+            settled = true;
+            resolve(val);
+            return;
+          }
+          remaining -= 1;
+          if (!settled && remaining <= 0) resolve(null);
+        })
+        .catch(() => {
+          remaining -= 1;
+          if (!settled && remaining <= 0) resolve(null);
+        });
+    }
+  });
+}
+
 async function tryScanlation(title: string, chapterNum: string): Promise<string[]> {
   if (!title || !chapterNum) return [];
   const slug = title
@@ -216,43 +242,45 @@ async function tryScanlation(title: string, chapterNum: string): Promise<string[
     .replace(/^-|-$/g, '');
   if (!slug) return [];
   const headers = await authHeaders('text/html');
-  for (const site of SCANLATION_SITES) {
-    try {
-      const seriesUrl = `${site.baseUrl}${site.seriesPath}${slug}/`;
-      const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(seriesUrl)}`, {
-        headers,
-        signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(7000)),
-      });
-      if (!resp.ok) continue;
-      const html = await resp.text();
-      const chRe = new RegExp(`href="(https?:\\/\\/[^"]*?(?:chapter|ch)[-_]${escapeRegExp(chapterNum)}(?:[^0-9"][^"]*)?)"`, 'i');
-      const chMatch = chRe.exec(html);
-      if (!chMatch) continue;
-      const chResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(chMatch[1])}`, {
-        headers,
-        signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(7000)),
-      });
-      if (!chResp.ok) continue;
-      const chHtml = await chResp.text();
-      const imgs: string[] = [];
-      const seen = new Set<string>();
-      const imgRe = /<img[^>]*src="(https?:\/\/[^"]+)"[^>]*>/gi;
-      let m: RegExpExecArray | null;
-      while ((m = imgRe.exec(chHtml)) !== null) {
-        const u = m[1];
-        const lower = u.toLowerCase();
-        if (SCAN_IMG_EXCLUDE.some((ex) => lower.includes(ex))) continue;
-        if (!seen.has(u)) {
-          seen.add(u);
-          imgs.push(proxiedScanlationImage(u, site.baseUrl));
+  const chRe = new RegExp(`href="(https?:\\/\\/[^"]*?(?:chapter|ch)[-_]${escapeRegExp(chapterNum)}(?:[^0-9"][^"]*)?)"`, 'i');
+  const winner = await raceFirstNonEmpty(
+    SCANLATION_SITES.map((site) => async () => {
+      try {
+        const seriesUrl = `${site.baseUrl}${site.seriesPath}${slug}/`;
+        const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(seriesUrl)}`, {
+          headers,
+          signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(7000)),
+        });
+        if (!resp.ok) return null;
+        const html = await resp.text();
+        const chMatch = chRe.exec(html);
+        if (!chMatch) return null;
+        const chResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(chMatch[1])}`, {
+          headers,
+          signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(7000)),
+        });
+        if (!chResp.ok) return null;
+        const chHtml = await chResp.text();
+        const imgs: string[] = [];
+        const seen = new Set<string>();
+        const imgRe = /<img[^>]*src="(https?:\/\/[^"]+)"[^>]*>/gi;
+        let m: RegExpExecArray | null;
+        while ((m = imgRe.exec(chHtml)) !== null) {
+          const u = m[1];
+          const lower = u.toLowerCase();
+          if (SCAN_IMG_EXCLUDE.some((ex) => lower.includes(ex))) continue;
+          if (!seen.has(u)) {
+            seen.add(u);
+            imgs.push(proxiedScanlationImage(u, site.baseUrl));
+          }
         }
+        return imgs.length >= 3 ? imgs : null;
+      } catch {
+        return null;
       }
-      if (imgs.length >= 3) return imgs;
-    } catch {
-      // Try next scanlation site.
-    }
-  }
-  return [];
+    }),
+  );
+  return winner ?? [];
 }
 
 /**
@@ -291,17 +319,40 @@ export async function fetchFallbackChapterPages(slugOrTitle: string, chapterId: 
     fn: () => tryScanlation(title, chapterNum),
   };
 
-  const providers = directCkHid || directCkChapterHid
-    ? [ckProvider, mdProvider, btProvider, scanProvider]
+  const hasDirect = Boolean(directMdId || directCkHid || directCkChapterHid || directBtId);
+  const primaryProvider = directCkHid || directCkChapterHid
+    ? ckProvider
     : directBtId
-      ? [btProvider, mdProvider, ckProvider, scanProvider]
-      : [mdProvider, ckProvider, btProvider, scanProvider];
+      ? btProvider
+      : mdProvider;
 
-  for (const p of providers) {
-    const pages = await p.fn();
-    if (pages.length > 0) {
-      return { pages, source: p.name };
+  if (hasDirect) {
+    const primaryPages = await primaryProvider.fn();
+    if (primaryPages.length > 0) {
+      return { pages: primaryPages, source: primaryProvider.name };
     }
+    const secondary = [mdProvider, ckProvider, btProvider].filter((p) => p !== primaryProvider);
+    const raceHit = await raceFirstNonEmpty(
+      secondary.map((p) => async () => {
+        const pages = await p.fn();
+        return pages.length > 0 ? { pages, source: p.name } : null;
+      }),
+    );
+    if (raceHit) return raceHit;
+    const scanPages = await scanProvider.fn();
+    if (scanPages.length > 0) return { pages: scanPages, source: scanProvider.name };
+    return { pages: [], source: '' };
   }
+
+  // Generic fallback: race MangaDex, ComicK, and Bato in parallel instead of waiting 9s+ per provider sequentially.
+  const raceHit = await raceFirstNonEmpty(
+    [mdProvider, ckProvider, btProvider].map((p) => async () => {
+      const pages = await p.fn();
+      return pages.length > 0 ? { pages, source: p.name } : null;
+    }),
+  );
+  if (raceHit) return raceHit;
+  const scanPages = await scanProvider.fn();
+  if (scanPages.length > 0) return { pages: scanPages, source: scanProvider.name };
   return { pages: [], source: '' };
 }

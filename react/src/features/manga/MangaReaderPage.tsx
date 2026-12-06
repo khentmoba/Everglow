@@ -26,7 +26,7 @@ import {
 } from './katanaService';
 import { KatanaColors, KatanaType } from './katanaTokens';
 import { createDemoMangaReaderParams, getDemoChapterPages } from './readerDemo';
-import { normalizeAssetUrl, ReaderPageImage, resolveReaderImageUrl } from './ReaderPageImage';
+import { isCorsEnabledReaderUrl, normalizeAssetUrl, ReaderPageImage, resolveReaderImageUrl } from './ReaderPageImage';
 import {
   getFitModeBucket,
   hasSeenReaderHint,
@@ -1289,26 +1289,30 @@ export function MangaReaderView({
       if (!liteMode) indices.push(pageIdx - 1);
     }
     const cdnStep = workingCdnStepRef.current;
-    for (const idx of indices) {
-      if (idx < 0 || idx >= pages.length) continue;
-      const resolved = resolveReaderImageUrl(pages[idx], cdnStep);
-      if (!resolved || prefetchedImagesRef.current.has(resolved)) continue;
+    const prefetchImg = (resolved: string, eagerDecode: boolean) => {
+      if (!resolved || prefetchedImagesRef.current.has(resolved)) return;
       const img = new Image();
       img.decoding = 'async';
+      if (isCorsEnabledReaderUrl(resolved)) img.crossOrigin = 'anonymous';
       img.src = resolved;
+      if (eagerDecode && typeof img.decode === 'function') {
+        void img.decode().catch(() => {});
+      }
       setLruEntry(prefetchedImagesRef.current, resolved, img, MAX_PREFETCH_CACHE);
+    };
+    for (let k = 0; k < indices.length; k++) {
+      const idx = indices[k];
+      if (idx < 0 || idx >= pages.length) continue;
+      const resolved = resolveReaderImageUrl(pages[idx], cdnStep);
+      prefetchImg(resolved, k < 2);
     }
-    if (!liteMode && nextChapter && pageIdx >= Math.max(0, pages.length - Math.max(2, ahead))) {
+    if (!liteMode && nextChapter && pageIdx >= Math.max(0, pages.length - Math.max(4, ahead))) {
       const cacheKey = `${nextChapter.id}|${server}`;
       if (!prefetchedChapterRef.current.has(cacheKey)) {
         void loadChapterPages(nextChapter.id, server).then((nextUrls) => {
-          for (const rawUrl of nextUrls.slice(0, 2)) {
-            const resolved = resolveReaderImageUrl(rawUrl, workingCdnStepRef.current);
-            if (!resolved || prefetchedImagesRef.current.has(resolved)) continue;
-            const img = new Image();
-            img.decoding = 'async';
-            img.src = resolved;
-            setLruEntry(prefetchedImagesRef.current, resolved, img, MAX_PREFETCH_CACHE);
+          for (let j = 0; j < Math.min(4, nextUrls.length); j++) {
+            const resolved = resolveReaderImageUrl(nextUrls[j], workingCdnStepRef.current);
+            prefetchImg(resolved, j < 2);
           }
         });
       }

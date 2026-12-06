@@ -150,6 +150,19 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   animation: katana-shimmer 1.4s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) { .katana-cover-shimmer { animation: none; background-image: none; } }
+.katana-item-card { transition: background 140ms ease, border-color 140ms ease; }
+.katana-poster-card { transition: transform 140ms ease; }
+.katana-poster-card .katana-poster-frame { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); transition: box-shadow 140ms ease; }
+.katana-compact-card .katana-compact-frame { border: 1px solid transparent; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.27); transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .katana-item-card:hover { background: var(--katana-surface-glow, #25222D) !important; border-color: var(--katana-border-strong, #3A3544) !important; }
+  .katana-item-card:hover .katana-card-title { color: var(--katana-accent-soft, #F5B76E) !important; }
+  .katana-poster-card:hover { transform: translateY(-2px); }
+  .katana-poster-card:hover .katana-poster-frame { box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5); }
+  .katana-poster-card:hover .katana-card-title { color: var(--katana-accent-soft, #F5B76E) !important; }
+  .katana-compact-card:hover .katana-compact-frame { border-color: color-mix(in srgb, var(--katana-accent, #E8923A) 55%, transparent); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.47); transform: translateY(-2px); }
+  .katana-compact-card:hover .katana-card-title { color: var(--katana-accent-soft, #F5B76E) !important; }
+}
 .player-focusable:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
 .no-scrollbar { scrollbar-width: none; } .no-scrollbar::-webkit-scrollbar { display: none; }
 /* Manga downloads: one column on phones, two on wide screens instead of a stretched strip. */
