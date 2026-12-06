@@ -1190,117 +1190,19 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
   // more chips. They are settings, not steps, so they live behind one button.
   const showControlsSheet = () => {
     void showModalBottomSheet<void>((close) => (
-      <div style={{ padding: '4px 16px 24px' }}>
-        <SheetDragHandle />
-        <div style={dmSansStyle({ size: 15, color: T.textPrimary, weight: 800 })}>Playback</div>
-        <div style={{ height: 12 }} />
-        <div style={dmSansStyle({ size: 11.5, color: T.textSecondary, weight: 700, letterSpacing: 0.4 })}>SOURCE</div>
-        <div style={{ height: 8 }} />
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {st.servers.map((srv, i) => {
-            const on = i === st.serverIndex;
-            const failed = st.failedServerIndices.has(i);
-            return (
-              <button
-                key={`${srv.name}-${i}`}
-                type="button"
-                className="bare-button"
-                onClick={() => {
-                  close(null);
-                  selectServer(i);
-                }}
-                style={{
-                  minHeight: 44,
-                  padding: '0 14px',
-                  borderRadius: T.radiusPill,
-                  background: on ? withAlpha(T.accent, 0.9) : white(0.06),
-                  border: `1px solid ${on ? withAlpha(T.accent, 0.9) : T.border}`,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  opacity: failed && !on ? 0.55 : 1,
-                }}
-              >
-                <span style={dmSansStyle({ size: 12.5, color: on ? '#FFFFFF' : T.textPrimary, weight: 700 })}>
-                  {srv.name}
-                </span>
-                {srv.tag && (
-                  <span style={dmSansStyle({ size: 9.5, color: on ? 'rgba(255,255,255,0.8)' : T.textSecondary, weight: 700 })}>
-                    {srv.tag}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <div style={{ height: 14 }} />
-        <button
-          type="button"
-          className="bare-button"
-          onClick={() => {
-            AnimexStores.setAutoNext(!stores.autoNext);
-          }}
-          style={{
-            width: '100%',
-            minHeight: 52,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            borderTop: `1px solid ${T.border}`,
-          }}
-        >
-          <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>Auto next episode</span>
-          <Icon
-            name={stores.autoNext ? 'toggle_on' : 'toggle_off'}
-            size={26}
-            color={stores.autoNext ? T.accentText : T.textSecondary}
-          />
-        </button>
-        <button
-          type="button"
-          className="bare-button"
-          onClick={() => {
-            AnimexStores.setSkipIntro(!stores.skipIntro);
-          }}
-          style={{
-            width: '100%',
-            minHeight: 52,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-            borderTop: `1px solid ${T.border}`,
-          }}
-        >
-          <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>Skip intro</span>
-          <Icon
-            name={stores.skipIntro ? 'toggle_on' : 'toggle_off'}
-            size={26}
-            color={stores.skipIntro ? T.accentText : T.textSecondary}
-          />
-        </button>
-        <div style={{ height: 8 }} />
-        <button
-          type="button"
-          className="bare-button"
-          onClick={() => {
-            close(null);
-            void handleRetry();
-          }}
-          style={{
-            width: '100%',
-            minHeight: 52,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 12,
-            borderTop: `1px solid ${T.border}`,
-          }}
-        >
-          <Icon name="refresh" size={19} color={T.textSecondary} />
-          <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>Retry this server</span>
-        </button>
-      </div>
+      <PlaybackControlsSheet
+        servers={st.servers}
+        serverIndex={st.serverIndex}
+        failedServerIndices={st.failedServerIndices}
+        onSelectServer={(i) => {
+          close(null);
+          selectServer(i);
+        }}
+        onRetry={() => {
+          close(null);
+          void handleRetry();
+        }}
+      />
     ));
   };
 
@@ -1788,31 +1690,33 @@ function TopBar({
           aria-label="More actions"
           onClick={() =>
             void showModalBottomSheet<void>((close) => (
-              <div style={{ padding: '4px 12px 20px' }}>
+              <div style={sheetBox}>
                 <SheetDragHandle />
-                {overflowActions!.map((a) => (
-                  <button
-                    key={a.label}
-                    type="button"
-                    className="bare-button"
-                    onClick={() => {
-                      close(null);
-                      a.onTap();
-                    }}
-                    style={{
-                      width: '100%',
-                      minHeight: 52,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 14,
-                      padding: '0 8px',
-                      borderBottom: `1px solid ${T.border}`,
-                    }}
-                  >
-                    <Icon name={a.icon} size={19} color={T.textSecondary} />
-                    <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>{a.label}</span>
-                  </button>
-                ))}
+                <div style={{ alignSelf: 'stretch', minHeight: 0, overflowY: 'auto', padding: '0 12px 20px' }}>
+                  {overflowActions!.map((a) => (
+                    <button
+                      key={a.label}
+                      type="button"
+                      className="bare-button"
+                      onClick={() => {
+                        close(null);
+                        a.onTap();
+                      }}
+                      style={{
+                        width: '100%',
+                        minHeight: 52,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 14,
+                        padding: '0 8px',
+                        borderBottom: `1px solid ${T.border}`,
+                      }}
+                    >
+                      <Icon name={a.icon} size={19} color={T.textSecondary} />
+                      <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>{a.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             ))
           }
@@ -1998,6 +1902,8 @@ function EpisodeStepButton({
 
 const sheetBox: CSSProperties = {
   background: T.surfaceRaised,
+  border: `1px solid ${T.border}`,
+  borderBottom: 'none',
   borderRadius: '20px 20px 0 0',
   width: '100%',
   maxWidth: 640,
@@ -2009,6 +1915,135 @@ const sheetBox: CSSProperties = {
   alignItems: 'center',
   paddingBottom: 'env(safe-area-inset-bottom, 0px)',
 };
+
+function PlaybackControlsSheet({
+  servers,
+  serverIndex,
+  failedServerIndices,
+  onSelectServer,
+  onRetry,
+}: {
+  servers: AnimeServerOption[];
+  serverIndex: number;
+  failedServerIndices: Set<number>;
+  onSelectServer: (index: number) => void;
+  onRetry: () => void;
+}) {
+  const stores = useAnimexStores();
+  return (
+    <div style={sheetBox}>
+      <SheetDragHandle />
+      <div style={{ alignSelf: 'stretch', minHeight: 0, overflowY: 'auto', padding: '0 20px 20px' }}>
+        <div style={dmSansStyle({ size: 16, color: T.textPrimary, weight: 800 })}>Playback</div>
+        <div style={{ height: 12 }} />
+        <div style={dmSansStyle({ size: 11.5, color: T.textSecondary, weight: 700, letterSpacing: 0.4 })}>SOURCE</div>
+        <div style={{ height: 8 }} />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {servers.map((srv, i) => {
+            const on = i === serverIndex;
+            const failed = failedServerIndices.has(i);
+            return (
+              <button
+                key={`${srv.name}-${i}`}
+                type="button"
+                className="bare-button"
+                onClick={() => onSelectServer(i)}
+                style={{
+                  minHeight: 44,
+                  padding: '0 14px',
+                  borderRadius: T.radiusPill,
+                  background: on ? withAlpha(T.accent, 0.9) : white(0.06),
+                  border: `1px solid ${on ? withAlpha(T.accent, 0.9) : T.border}`,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  opacity: failed && !on ? 0.55 : 1,
+                }}
+              >
+                <span style={dmSansStyle({ size: 12.5, color: on ? '#FFFFFF' : T.textPrimary, weight: 700 })}>
+                  {srv.name}
+                </span>
+                {srv.tag && (
+                  <span style={dmSansStyle({ size: 9.5, color: on ? 'rgba(255,255,255,0.8)' : T.textSecondary, weight: 700 })}>
+                    {srv.tag}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ height: 14 }} />
+        <button
+          type="button"
+          className="bare-button"
+          role="switch"
+          aria-checked={stores.autoNext}
+          onClick={() => {
+            AnimexStores.setAutoNext(!stores.autoNext);
+          }}
+          style={{
+            width: '100%',
+            minHeight: 52,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            borderTop: `1px solid ${T.border}`,
+          }}
+        >
+          <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>Auto next episode</span>
+          <Icon
+            name={stores.autoNext ? 'toggle_on' : 'toggle_off'}
+            size={26}
+            color={stores.autoNext ? T.accentText : T.textSecondary}
+          />
+        </button>
+        <button
+          type="button"
+          className="bare-button"
+          role="switch"
+          aria-checked={stores.skipIntro}
+          onClick={() => {
+            AnimexStores.setSkipIntro(!stores.skipIntro);
+          }}
+          style={{
+            width: '100%',
+            minHeight: 52,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            borderTop: `1px solid ${T.border}`,
+          }}
+        >
+          <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>Skip intro</span>
+          <Icon
+            name={stores.skipIntro ? 'toggle_on' : 'toggle_off'}
+            size={26}
+            color={stores.skipIntro ? T.accentText : T.textSecondary}
+          />
+        </button>
+        <div style={{ height: 8 }} />
+        <button
+          type="button"
+          className="bare-button"
+          onClick={onRetry}
+          style={{
+            width: '100%',
+            minHeight: 52,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            borderTop: `1px solid ${T.border}`,
+          }}
+        >
+          <Icon name="refresh" size={19} color={T.textSecondary} />
+          <span style={dmSansStyle({ size: 14, color: T.textPrimary, weight: 600 })}>Retry this server</span>
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function SheetHandle() {
   return (
