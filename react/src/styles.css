@@ -26,14 +26,14 @@
   font-family: "Material Icons Round";
   font-style: normal;
   font-weight: 400;
-  font-display: block;
+  font-display: swap;
   src: url("material-icons/iconfont/material-icons-round.woff2") format("woff2");
 }
 @font-face {
   font-family: "Material Icons Outlined";
   font-style: normal;
   font-weight: 400;
-  font-display: block;
+  font-display: swap;
   src: url("material-icons/iconfont/material-icons-outlined.woff2") format("woff2");
 }
 .material-icons-round,
@@ -332,6 +332,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   cursor: pointer;
 }
 .manga-range:focus-visible { outline: 2px solid #F0A500; outline-offset: 2px; }
+.cv-auto { content-visibility: auto; contain-intrinsic-size: auto 320px; }
 .manga-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 99px;

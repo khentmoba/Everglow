@@ -180,7 +180,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
         return;
       }
       raf = requestAnimationFrame(draw);
-      if (now - lastDraw < 42) return;
+      if (now - lastDraw < 84) return;
       lastDraw = now;
       const canvas = canvasRef.current;
       if (!canvas) return;
