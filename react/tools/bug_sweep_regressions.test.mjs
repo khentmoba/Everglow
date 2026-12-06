@@ -203,3 +203,12 @@ test('HlsServerPlayer recovers from autoplay blocks without dragging partner bac
   assert.match(hls, /window\.setInterval\(\(\) => \{[\s\S]*?Math\.abs\(v\.currentTime - expected\) > 3\.0/);
   assert.match(page, /useState<'hub' \| 'couple'>\('couple'\)/);
 });
+
+test('AnimeXWatchPage Playback and More actions sheets use sheetBox and reactive store state', () => {
+  const src = read('src/features/anime/AnimeXWatchPage.tsx');
+  assert.match(src, /const sheetBox: CSSProperties = \{[\s\S]*?background: T\.surfaceRaised,[\s\S]*?maxWidth: 640,/);
+  assert.match(src, /function PlaybackControlsSheet\([\s\S]*?const stores = useAnimexStores\(\);[\s\S]*?<div style=\{sheetBox\}>/);
+  assert.match(src, /role="switch"\s+aria-checked=\{stores\.autoNext\}/);
+  assert.match(src, /role="switch"\s+aria-checked=\{stores\.skipIntro\}/);
+  assert.match(src, /aria-label="More actions"[\s\S]*?showModalBottomSheet<void>\(\(close\) => \(\s*<div style=\{sheetBox\}>/);
+});
