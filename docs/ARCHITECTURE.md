@@ -603,8 +603,8 @@ cd functions && npm run verify
 | Local app | `npm --prefix react run dev` |
 | Typecheck | `npm --prefix react run typecheck` |
 | Tests | `npm --prefix react test` (after a build) |
-| Functions lint | `cd functions && npm run lint` (CI adds `-- --max-warnings=25`) |
+| Functions lint | `cd functions && npm run lint` (CI adds `-- --max-warnings=0`) |
 | Functions tests | `cd functions && npm test` |
 | Health check | `curl https://everglow-1c6db.web.app/api/health` |
-| Deploy everything | `deploy.ps1` |
+| Deploy everything | Merge to `main` (CI deploys); manual fallback: `.\deploy.ps1` (runs full verification first) |
 | Deploy rules only | `firebase deploy --only firestore:rules,firestore:indexes` |

@@ -62,28 +62,11 @@ function LazyZone({
           observer.disconnect();
         }
       },
-      { root: scrollRoot?.current ?? null, rootMargin: '1800px 0px' },
+      { root: scrollRoot?.current ?? null, rootMargin: '400px 0px' },
     );
     observer.observe(node);
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    const mountIdle = () => {
-      setMounted(true);
-      observer.disconnect();
-    };
-    let idleId: number | undefined;
-    let timerId: number | undefined;
-    if (typeof w.requestIdleCallback === 'function') {
-      idleId = w.requestIdleCallback(mountIdle, { timeout: 320 });
-    } else {
-      timerId = window.setTimeout(mountIdle, 180);
-    }
     return () => {
       observer.disconnect();
-      if (idleId != null) w.cancelIdleCallback?.(idleId);
-      if (timerId != null) window.clearTimeout(timerId);
     };
   }, [mounted, scrollRoot]);
 

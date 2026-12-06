@@ -3,8 +3,6 @@ import { Icon } from '../../shared/widgets/Icon';
 import type { KatanaGenre } from './katanaService';
 import { KatanaColors, KatanaFonts as Fonts, KatanaType } from './katanaTokens';
 
-// ci:outline-none - text inputs sit inside .katana-input-shell, which draws the focus ring via :focus-within
-
 export { loadSavedFilterPresets, saveFilterPresets, type SavedFilterPreset } from './mangaPageHelpers';
 import type { SavedFilterPreset } from './mangaPageHelpers';
 
@@ -120,7 +118,7 @@ export function MangaCatalogFilterPanel({
                     fontFamily: Fonts.body,
                     fontSize: 12.5,
                     color: KatanaColors.text,
-                    outline: 'none',
+                    outline: 'none', // ci:outline-none - input sits in .katana-input-shell (:focus-within ring)
                   }}
                 />
                 <button
@@ -426,7 +424,7 @@ export function MangaCatalogFilterPanel({
               fontFamily: Fonts.body,
               fontSize: 13,
               color: KatanaColors.text,
-              outline: 'none',
+              outline: 'none', // ci:outline-none - input sits in .katana-input-shell (:focus-within ring)
             }}
           />
           {authorDraft && (

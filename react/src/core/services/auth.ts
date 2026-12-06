@@ -6,6 +6,7 @@ import type { DocumentData } from 'firebase/firestore';
 import { useSyncExternalStore } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
+import { setCachedMediaToken } from '../utils/mediaToken';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 
@@ -109,9 +110,16 @@ class AuthService {
     const task = loadFirebaseAuth();
     if (!this.authReadyPromise) {
       this.authReadyPromise = task
-        .then(async ({ auth, onAuthStateChanged, signOut }) => {
+        .then(async ({ auth, onAuthStateChanged, onIdTokenChanged, signOut }) => {
           if (!this.authListenerAttached) {
             this.authListenerAttached = true;
+            onIdTokenChanged(auth, (user) => {
+              if (user) {
+                void user.getIdToken().then((token) => setCachedMediaToken(token)).catch(() => setCachedMediaToken(null));
+              } else {
+                setCachedMediaToken(null);
+              }
+            });
             onAuthStateChanged(auth, (user) => {
               this.user = user;
               this.hasResolvedAuthState = true;

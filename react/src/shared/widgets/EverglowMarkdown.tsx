@@ -1,11 +1,11 @@
 // Port of lib/shared/widgets/everglow/everglow_markdown.dart.
-import type { CSSProperties, ReactNode } from 'react';
+import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { Icon } from './Icon';
-import { showSnackBar } from './SnackBar';
 
 const e2 = '0 6px 16px rgba(0,0,0,0.25)';
 type Block = { kind: 'heading' | 'subhead' | 'label' | 'list' | 'table' | 'other'; node: ReactNode };
@@ -16,7 +16,7 @@ const BULLET = /^([-*•])\s+(.*)$/;
 const NUMBERED = /^(\d+)[.)]\s+(.*)$/;
 const BOLD_LINE = /^\*\*(.+?)\*\*:?\s*$/;
 
-export function EverglowMarkdown({
+export const EverglowMarkdown = memo(function EverglowMarkdown({
   text,
   baseStyle,
   paragraphGap = 10,
@@ -34,7 +34,10 @@ export function EverglowMarkdown({
     fontSize: 14.5,
     fontWeight: 500,
   };
-  const blocks = parseBlocks(text.trim(), base, plain);
+  // Parsing is the expensive part (every chat bubble, every stream chunk);
+  // the parsed blocks only depend on the text and plain mode in practice.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const blocks = useMemo(() => parseBlocks(text.trim(), base, plain), [text, plain]);
   if (blocks.length === 0) return null;
   const out: ReactNode[] = [];
   blocks.forEach((b, i) => {
@@ -46,7 +49,7 @@ export function EverglowMarkdown({
     out.push(<div key={`g${i}`} style={{ height: hugs ? 7 : paragraphGap }} />);
   });
   return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', userSelect: 'text' }}>{out}</div>;
-}
+});
 
 function parseBlocks(input: string, base: CSSProperties, plain: boolean): Block[] {
   if (input === '') return [];
@@ -565,8 +568,7 @@ function CodeBlock({ code }: { code: string }) {
           className="bare-button"
           aria-label="Copy code"
           onClick={() => {
-            void navigator.clipboard?.writeText(code);
-            showSnackBar('Code copied', { duration: 1000 });
+            void copyTextToClipboard(code, { successMessage: 'Code copied' });
           }}
           style={{ padding: 5, borderRadius: 8, display: 'flex' }}
         >

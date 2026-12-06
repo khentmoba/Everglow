@@ -101,18 +101,26 @@ export function writeInstantSnapshot<T>(key: string, value: T): void {
 export function withInstantCache<T>(key: string, source: Source<T>): Source<T> {
   if (!key || AgentMode.demo) return source;
   return (l) => {
+    let live = true;
     const cached = readInstantSnapshot<T | undefined>(key, undefined);
     if (cached !== undefined) {
-      queueMicrotask(() => l.data(cached));
+      queueMicrotask(() => {
+        if (live) l.data(cached);
+      });
     }
-    return source({
+    const unsub = source({
       data: (v) => {
+        if (!live) return;
         writeInstantSnapshot(key, v);
         l.data(v);
       },
       error: l.error,
       done: l.done,
     });
+    return () => {
+      live = false;
+      unsub();
+    };
   };
 }
 
@@ -318,7 +326,11 @@ export function useSource<T>(make: () => Source<T> | null, key: unknown[], initi
       setValue(initial);
       return;
     }
-    return source({ data: setValue });
+    setValue(initial);
+    return source({
+      data: setValue,
+      error: (e) => Logger.e('useSource stream error', e),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, key);
   return value;
@@ -345,11 +357,13 @@ export function useInstantSource<T>(
       setValue(initial);
       return;
     }
+    setValue(initial);
     return source({
       data: (v) => {
         if (cacheKey) writeInstantSnapshot(cacheKey, v);
         setValue(v);
       },
+      error: (e) => Logger.e('useInstantSource stream error', e),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey, ...key]);

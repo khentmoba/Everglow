@@ -159,8 +159,6 @@ import {
 } from './katanaTokens';
 import { clearResumeAnchor } from './readerSettings';
 
-// ci:outline-none - text inputs sit inside .katana-input-shell, which draws the focus ring via :focus-within
-
 const WIFI_ONLY_DL_KEY = 'katana.downloadWifiOnly.v1';
 
 function loadWifiOnlyDownloads(): boolean {
@@ -4385,7 +4383,7 @@ export function MangaPage() {
                                 flex: 1,
                                 background: 'transparent',
                                 border: 'none',
-                                outline: 'none',
+                                outline: 'none', // ci:outline-none - input sits in .katana-input-shell (:focus-within ring)
                                 fontFamily: Fonts.body,
                                 fontSize: 13,
                                 color: KatanaColors.text,
@@ -7134,7 +7132,7 @@ export function MangaPage() {
                           flex: 1,
                           background: 'transparent',
                           border: 'none',
-                          outline: 'none',
+                          outline: 'none', // ci:outline-none - input sits in .katana-input-shell (:focus-within ring)
                           fontFamily: Fonts.body,
                           fontSize: 13.5,
                           color: KatanaColors.text,
@@ -7390,7 +7388,7 @@ export function MangaPage() {
                       onChange={(e) => setGenreFilterText(e.target.value)}
                       placeholder="Filter genres..."
                       aria-label="Filter genres"
-                      style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', fontFamily: Fonts.body, fontSize: 13.5, color: KatanaColors.text }}
+                      style={{ flex: 1, background: 'transparent', border: 'none', outline: 'none', fontFamily: Fonts.body, fontSize: 13.5, color: KatanaColors.text }} // ci:outline-none - input sits in .katana-input-shell (:focus-within ring)
                     />
                   </div>
                 </div>

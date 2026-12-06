@@ -196,6 +196,17 @@ test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline m
     await page.getByRole('button', { name: 'Dismiss mood picker' }).click();
 
     const jarButton = page.getByRole('button', { name: 'Glass jar containing gratitude notes' });
+    // Lower zones mount lazily on scroll (IntersectionObserver); scroll the
+    // dashboard scroller the way a user would until the jar exists.
+    for (let i = 0; i < 25 && (await jarButton.count()) === 0; i++) {
+      await page.evaluate(() => {
+        const els = [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 50);
+        const sc = els.sort((a, b) => b.scrollHeight - b.clientHeight - (a.scrollHeight - a.clientHeight))[0];
+        if (sc) sc.scrollTop += 600;
+        window.scrollBy(0, 600);
+      });
+      await page.waitForTimeout(200);
+    }
     await jarButton.scrollIntoViewIfNeeded();
     await page.waitForTimeout(150);
 
@@ -289,7 +300,15 @@ test('Welcome gift covers the app for Clair until Continue, and only for Clair',
     await readOn.waitFor({ state: 'visible', timeout: 10_000 });
     await page.waitForTimeout(300);
     await readOn.click();
-    await proceed.waitFor({ state: 'visible', timeout: 5_000 });
+    try {
+      await proceed.waitFor({ state: 'visible', timeout: 5_000 });
+    } catch {
+      // Synthetic coordinate clicks into the srcdoc iframe can be lost while
+      // dashboard zones mount and shift layout; a DOM click still exercises
+      // the full flow (iframe message -> finished -> Continue).
+      await page.frameLocator('iframe[title="A gift for you"]').locator('#next').evaluate((el) => el.click());
+      await proceed.waitFor({ state: 'visible', timeout: 5_000 });
+    }
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await proceed.click();
     await gift.waitFor({ state: 'detached', timeout: 5_000 });
@@ -827,6 +846,17 @@ test('Dashboard restores scroll position after returning from Cinema and shelf h
     page.on('pageerror', (e) => errors.push(e.message));
 
     await page.goto(`${baseUrl}/dashboard?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    // Lower zones mount lazily as they approach the viewport; scroll the
+    // dashboard the way a user would until the Cinema Vault shelf exists.
+    for (let i = 0; i < 30 && (await page.locator('[data-shelf="cinema-vault"]').count()) === 0; i++) {
+      await page.evaluate(() => {
+        const els = [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 50);
+        const sc = els.sort((a, b) => b.scrollHeight - b.clientHeight - (a.scrollHeight - a.clientHeight))[0];
+        if (sc) sc.scrollTop += 600;
+        window.scrollBy(0, 600);
+      });
+      await page.waitForTimeout(200);
+    }
     await page.waitForSelector('[data-shelf="cinema-vault"]', { timeout: 15_000 });
     await page.waitForTimeout(400);
 

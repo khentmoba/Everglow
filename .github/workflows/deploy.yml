@@ -2,7 +2,7 @@ name: Deploy to Firebase Hosting & Cloud Functions
 
 concurrency:
   group: firebase-deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 on:
   push:
@@ -10,7 +10,8 @@ on:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,10 +38,15 @@ jobs:
           VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
           VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
         working-directory: react
-        run: npm run build
+        run: |
+          if [ -z "$VITE_FCM_VAPID_KEY" ] || [ -z "$VITE_SPOTIFY_CLIENT_ID" ]; then
+            echo "FCM_VAPID_KEY and SPOTIFY_CLIENT_ID secrets are required for the production client build."
+            exit 1
+          fi
+          npm run build
 
       - name: Install firebase-tools
-        run: npm install -g firebase-tools
+        run: npm install -g firebase-tools@15
 
       - name: Install functions dependencies
         working-directory: functions
@@ -84,6 +90,11 @@ jobs:
             if [ -z "${!KEY}" ]; then
               echo "$KEY is required for server-verified profile login."
               exit 1
+            fi
+          done
+          for KEY in AGNES_API_KEY SPOTIFY_CLIENT_SECRET TINYFISH_API_KEY DISCORD_WEBHOOK_URL DISCORD_PUBLIC_KEY DISCORD_VOICE_URL DISCORD_KHENT_ID DISCORD_CLAIR_ID1 DISCORD_CLAIR_ID2; do
+            if [ -z "${!KEY}" ]; then
+              echo "::warning::$KEY secret is empty; the matching feature will be unavailable in production."
             fi
           done
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$HOME"/firebase-sa.json

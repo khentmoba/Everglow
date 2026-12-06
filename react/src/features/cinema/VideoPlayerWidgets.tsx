@@ -9,6 +9,7 @@ import { Curves, motionReduced } from '../../core/theme/motion';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
+import { copyTextToClipboard } from '../../shared/utils/clipboard';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -1023,12 +1024,9 @@ export function TorrentDownloadSheet({
   }, [tmdbId, mediaType, season, episode, attempt]);
 
   const copy = async (c: TorrentCopy) => {
-    try {
-      await navigator.clipboard.writeText(c.magnet);
-    } catch {
-      /* clipboard blocked */
+    if (await copyTextToClipboard(c.magnet, { successMessage: null })) {
+      setCopied((s) => new Set(s).add(c.infoHash));
     }
-    setCopied((s) => new Set(s).add(c.infoHash));
   };
   const open = (c: TorrentCopy) => {
     // A magnet link opens the torrent app when one is installed; copy it either way

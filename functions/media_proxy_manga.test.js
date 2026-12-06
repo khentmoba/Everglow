@@ -28,14 +28,25 @@ function makeRes() {
 function makeReq(url) {
   return {
     method: 'GET',
-    headers: {},
+    headers: { authorization: 'Bearer test-token' },
     get: () => '',
     ip: '8.8.8.8',
     query: { url },
   };
 }
 
+function mockAuth(t) {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-manga-test',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
+}
+
 test('proxyMangaKatana streams application/octet-stream JPEG pages with sniffed Content-Type', async (t) => {
+  mockAuth(t);
   const chunk1 = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43]);
   const chunk2 = Buffer.from([0x01, 0x02, 0x03, 0x04, 0xff, 0xd9]);
   t.mock.method(common, 'fetchPublicUrl', async () => ({
@@ -66,6 +77,7 @@ test('proxyMangaKatana streams application/octet-stream JPEG pages with sniffed 
 });
 
 test('proxyMangaKatana rejects application/octet-stream containing HTML or SVG with 415', async (t) => {
+  mockAuth(t);
   let cancelled = false;
   t.mock.method(common, 'fetchPublicUrl', async () => ({
     ok: true,
@@ -89,6 +101,7 @@ test('proxyMangaKatana rejects application/octet-stream containing HTML or SVG w
 });
 
 test('proxyMangaKatana rejects image/svg+xml and text/html immediately with 415', async (t) => {
+  mockAuth(t);
   for (const ct of ['image/svg+xml', 'text/html; charset=utf-8']) {
     let cancelled = false;
     t.mock.method(common, 'fetchPublicUrl', async () => ({
@@ -198,6 +211,7 @@ test('proxyMangaDex caches 200 responses in memory with private Cache-Control', 
 });
 
 test('proxyMangaImage uses app User-Agent for uploads.mangadex.org covers', async (t) => {
+  mockAuth(t);
   let seenHeaders = null;
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]);
   t.mock.method(common, 'fetchPublicUrl', async (_url, opts) => {

@@ -76,6 +76,7 @@ try {
       }
       assert.ok(state?.children > 0 && state?.textLen > 0, `${route}: React app did not mount`);
       assert.equal(state.hasError, false, `${route}: rendered fallback/error screen`);
+      await sleep(500);
       assert.equal(errors.length, 0, `${route}: unexpected runtime errors: ${errors.join('; ')}`);
     } finally {
       offEx();

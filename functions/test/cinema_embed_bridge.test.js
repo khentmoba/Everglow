@@ -85,14 +85,21 @@ test('command relay forwards permitted commands to upstream player', () => {
   w.handlers.message({
     data: { type: 'cinesrc:command', command: 'destroy' },
     source: w.window.parent,
-    origin: 'https://any.test',
+    origin: 'https://everglow-1c6db.web.app',
   });
   assert.equal(upstreamMessages.length, 0);
 
   w.handlers.message({
     data: { type: 'cinesrc:command', command: 'pause' },
     source: w.window.parent,
-    origin: 'https://any.test',
+    origin: 'https://foreign.test',
+  });
+  assert.equal(upstreamMessages.length, 0, 'unallowlisted parent origin must not relay commands');
+
+  w.handlers.message({
+    data: { type: 'cinesrc:command', command: 'pause' },
+    source: w.window.parent,
+    origin: 'https://everglow-1c6db.web.app',
   });
   assert.equal(upstreamMessages.length, 1);
   assert.equal(upstreamMessages[0].msg.command, 'pause');
@@ -101,7 +108,7 @@ test('command relay forwards permitted commands to upstream player', () => {
   w.handlers.message({
     data: { type: 'cinesrc:command', command: 'seek', args: [45.5] },
     source: w.window.parent,
-    origin: 'https://any.test',
+    origin: 'https://everglow-1c6db.web.app',
   });
   assert.equal(upstreamMessages.length, 2);
   assert.equal(upstreamMessages[1].msg.command, 'seek');

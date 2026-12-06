@@ -66,6 +66,96 @@ function checkWorkerRateLimit(request, bucket, limit, windowMs = 60_000) {
   return entry.count > limit;
 }
 
+const FIREBASE_PROJECT_ID = 'everglow-1c6db';
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+let _jwksKeys = null;
+let _jwksExpiresAt = 0;
+const _cryptoKeyCache = new Map();
+let _tokenVerifierOverride = null;
+
+/** Test seam only: production code never calls this. */
+export function __setTokenVerifierForTests(fn) {
+  _tokenVerifierOverride = fn;
+}
+
+function base64UrlJson(seg) {
+  const b64 = seg.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
+  return JSON.parse(atob(padded));
+}
+
+function base64UrlBytes(seg) {
+  const b64 = seg.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
+  const bin = atob(padded);
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+async function loadFirebaseJwks(force = false) {
+  if (!force && _jwksKeys && Date.now() < _jwksExpiresAt) return _jwksKeys;
+  const res = await fetch(FIREBASE_JWKS_URL, { cf: { cacheTtl: force ? 0 : 3600 } });
+  if (!res.ok) throw new Error(`jwks ${res.status}`);
+  const body = await res.json();
+  const keys = new Map();
+  for (const jwk of body.keys || []) keys.set(jwk.kid, jwk);
+  _jwksKeys = keys;
+  const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get('cache-control') || '')?.[1]);
+  _jwksExpiresAt = Date.now() + (Number.isFinite(maxAge) && maxAge > 0 ? maxAge * 1000 : 3600_000);
+  return keys;
+}
+
+async function verifyFirebaseIdToken(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3) return false;
+    const header = base64UrlJson(parts[0]);
+    const payload = base64UrlJson(parts[1]);
+    if (header.alg !== 'RS256' || !header.kid) return false;
+    const now = Math.floor(Date.now() / 1000);
+    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return false;
+    if (payload.aud !== FIREBASE_PROJECT_ID) return false;
+    if (!payload.sub || typeof payload.exp !== 'number' || payload.exp <= now) return false;
+    if (typeof payload.iat === 'number' && payload.iat > now + 300) return false;
+    if (payload.firebase?.sign_in_provider === 'anonymous') return false;
+    let keys = await loadFirebaseJwks();
+    let jwk = keys.get(header.kid);
+    if (!jwk) {
+      // Unknown kid: Google may have rotated keys since we cached the JWKS.
+      // Refetch once (bypassing memo and edge cache) before rejecting.
+      keys = await loadFirebaseJwks(true);
+      jwk = keys.get(header.kid);
+      if (!jwk) return false;
+    }
+    let cryptoKey = _cryptoKeyCache.get(header.kid);
+    if (!cryptoKey) {
+      cryptoKey = await crypto.subtle.importKey(
+        'jwk',
+        { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', use: 'sig' },
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['verify'],
+      );
+      _cryptoKeyCache.set(header.kid, cryptoKey);
+    }
+    return await crypto.subtle.verify(
+      'RSASSA-PKCS1-v1_5',
+      cryptoKey,
+      base64UrlBytes(parts[2]),
+      new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+    );
+  } catch (e) {
+    console.warn('[worker] Firebase token verification error:', e?.message || e);
+    return false;
+  }
+}
+
+async function verifyWorkerToken(token) {
+  if (_tokenVerifierOverride) return _tokenVerifierOverride(token);
+  return verifyFirebaseIdToken(token);
+}
+
 function corsHeaders(request) {
   const origin = request?.headers?.get('origin') || '';
   let selfOrigin = '';
@@ -201,6 +291,14 @@ async function handleProxyAnime(request, env, ctx) {
 
   const query = Object.fromEntries(new URL(request.url).searchParams);
   const wantsJson = String(query.format || '').toLowerCase() === 'json';
+  const authHeader = request.headers.get('authorization') || '';
+  const bearerToken = /^Bearer\s+(.+)$/i.exec(authHeader.trim())?.[1]?.trim() || '';
+  const workerToken = bearerToken || String(query.t || '').trim();
+  if (!workerToken || !(await verifyWorkerToken(workerToken))) {
+    return wantsJson
+      ? jsonResponse({ error: 'Authentication required' }, 401, request)
+      : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true }), 401, request);
+  }
   const params = validateAnimeParams(query);
   const notify = true;
   if (params.error) {
@@ -313,6 +411,19 @@ async function handleProxyAnime(request, env, ctx) {
         }
       }
     }
+    // The embedded player's server picker re-fetches these URLs without any
+    // Authorization header, so carry the just-verified token on each one.
+    // Applied at response time only: cached payloads stay token-free.
+    const authedServers = (Array.isArray(out.servers) ? out.servers : []).map((s) => {
+      if (!s || typeof s.url !== 'string') return s;
+      try {
+        const u = new URL(s.url, selfOrigin);
+        u.searchParams.set('t', workerToken);
+        return { ...s, url: u.toString() };
+      } catch {
+        return s;
+      }
+    });
     const isCinema = params.source === 'cinema';
     const named = String(query.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const title = isCinema && named
@@ -326,7 +437,7 @@ async function handleProxyAnime(request, env, ctx) {
           title,
           ep: out.ep,
           hasEpisodes: isCinema && params.mediaType === 'tv',
-          servers: Array.isArray(out.servers) ? out.servers : [],
+          servers: authedServers,
           current: out.server || '',
           ...(typeof out.hardsub === 'boolean' ? { hardsub: out.hardsub } : {}),
         }),
@@ -349,7 +460,7 @@ async function handleProxyAnime(request, env, ctx) {
       token: '',
       ep: out.ep,
       audio: params.audio,
-      servers: Array.isArray(out.servers) ? out.servers : [],
+      servers: authedServers,
       current: out.server || '',
     });
     return new Response(page, {
@@ -747,4 +858,4 @@ export default {
   },
 };
 
-export { handleProxyAnime, handleProxyHls };
+export { handleProxyAnime, handleProxyHls, verifyFirebaseIdToken };

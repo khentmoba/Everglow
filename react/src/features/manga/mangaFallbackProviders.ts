@@ -2,6 +2,7 @@ import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
+import { withMediaToken } from '../../core/utils/mediaToken';
 
 const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
 const PROXY_MANGADEX = `${FUNCTIONS_BASE}/proxyMangaDex`;
@@ -40,16 +41,16 @@ function slugToTitle(slug: string): string {
 
 function proxiedMangaImage(url: string): string {
   if (!url) return '';
-  if (url.includes('proxyMangaImage')) return url;
-  return `${PROXY_MANGA_IMAGE}?url=${encodeURIComponent(url)}`;
+  if (url.includes('proxyMangaImage')) return withMediaToken(url);
+  return withMediaToken(`${PROXY_MANGA_IMAGE}?url=${encodeURIComponent(url)}`);
 }
 
 function proxiedScanlationImage(url: string, referer?: string): string {
   if (!url) return '';
-  if (url.includes('proxyScanlation')) return url;
+  if (url.includes('proxyScanlation')) return withMediaToken(url);
   const qs = new URLSearchParams({ url });
   if (referer) qs.set('referer', referer);
-  return `${PROXY_SCANLATION}?${qs.toString()}`;
+  return withMediaToken(`${PROXY_SCANLATION}?${qs.toString()}`);
 }
 
 async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''): Promise<string[]> {

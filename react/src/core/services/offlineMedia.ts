@@ -3,6 +3,7 @@
 // Cache Storage buckets, so downloads made in the Flutter app still show here.
 import { useEffect } from 'react';
 import { AgentMode } from '../agent/agentMode';
+import { withMediaToken } from '../utils/mediaToken';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 import { useValue, ValueNotifier } from '../system/store';
@@ -293,14 +294,14 @@ export function defaultMangaPageProxy(raw: string): string {
       host.endsWith('.mkklcdnv6temp.com') ||
       host.endsWith('.catmanga.org')
     ) {
-      return `${FUNCTIONS_BASE}/proxyMangaKatana?url=${encodeURIComponent(u)}`;
+      return withMediaToken(`${FUNCTIONS_BASE}/proxyMangaKatana?url=${encodeURIComponent(u)}`);
     }
     if (
       host === 'uploads.mangadex.org' ||
       host.endsWith('.mangadex.org') ||
       host.endsWith('.mangadex.network')
     ) {
-      return `${FUNCTIONS_BASE}/proxyMangaImage?url=${encodeURIComponent(u)}`;
+      return withMediaToken(`${FUNCTIONS_BASE}/proxyMangaImage?url=${encodeURIComponent(u)}`);
     }
     if (
       host.endsWith('.comick.io') ||
@@ -311,7 +312,7 @@ export function defaultMangaPageProxy(raw: string): string {
       host.endsWith('.img.bato.to') ||
       host.endsWith('.mbimg.org')
     ) {
-      return `${FUNCTIONS_BASE}/proxyScanlation?url=${encodeURIComponent(u)}`;
+      return withMediaToken(`${FUNCTIONS_BASE}/proxyScanlation?url=${encodeURIComponent(u)}`);
     }
     return u;
   } catch {

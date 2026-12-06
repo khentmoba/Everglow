@@ -12,7 +12,7 @@ const WARN_LEVELS = {
 const SPIKE_RATIO = 5;
 const SPIKE_MINIMUM = 20;
 const ALERT_COOLDOWN_MS = 12 * 60 * 60 * 1000;
-const MAX_USERS_SCANNED = 20;
+const USERS_PAGE_SIZE = 100;
 
 function _dayKey(date) {
   return phtDayKey(date);
@@ -39,8 +39,9 @@ async function _coolToAlert(alertsRef, key) {
     if (!snap.exists) return true;
     const at = snap.data()?.lastAlertAt?.toMillis?.() || 0;
     return (Date.now() - at) >= ALERT_COOLDOWN_MS;
-  } catch (_) {
-    return true;
+  } catch (e) {
+    console.warn('[usageAlerts] cooldown read failed; suppressing alert this sweep:', e.message);
+    return false;
   }
 }
 
@@ -67,9 +68,14 @@ const sweepApiUsageAnomalies = onSchedule({
     const yesterdayKey = _dayKey(new Date(now.getTime() - 24 * 60 * 60 * 1000));
     const alertsRef = db.collection('api_usage').doc('_alerts').collection('keys');
 
-    const usersSnap = await db.collection('users').limit(MAX_USERS_SCANNED).get();
     const fresh = [];
-    for (const userDoc of usersSnap.docs) {
+    let lastUserDoc = null;
+    while (true) {
+      let usersQuery = db.collection('users').limit(USERS_PAGE_SIZE);
+      if (lastUserDoc) usersQuery = usersQuery.startAfter(lastUserDoc);
+      const usersSnap = await usersQuery.get();
+      if (usersSnap.empty) break;
+      for (const userDoc of usersSnap.docs) {
       const uid = userDoc.id;
       const username = (userDoc.data()?.username || uid).toString();
       let today = {};
@@ -94,6 +100,9 @@ const sweepApiUsageAnomalies = onSchedule({
           await _markAlerted(alertsRef, key, line);
         }
       }
+      }
+      lastUserDoc = usersSnap.docs[usersSnap.docs.length - 1];
+      if (usersSnap.size < USERS_PAGE_SIZE) break;
     }
 
     if (fresh.length > 0) {

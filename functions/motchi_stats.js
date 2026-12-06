@@ -55,8 +55,18 @@ const motchiStats = cappedHttps(5, async (req, res) => {
     let recentAlerts = [];
     const usageDay = phtDayKey();
     try {
-      const usersSnap = await db.collection('users').limit(20).get();
-      await Promise.all(usersSnap.docs.map(async (u) => {
+      const userDocs = [];
+      let lastUser = null;
+      while (true) {
+        let usersQuery = db.collection('users').limit(100);
+        if (lastUser) usersQuery = usersQuery.startAfter(lastUser);
+        const page = await usersQuery.get();
+        if (page.empty) break;
+        userDocs.push(...page.docs);
+        lastUser = page.docs[page.docs.length - 1];
+        if (page.size < 100) break;
+      }
+      await Promise.all(userDocs.map(async (u) => {
         const snap = await db.collection('api_usage').doc(u.id).collection('days').doc(usageDay).get().catch(() => null);
         if (snap && snap.exists) {
           const d = snap.data() || {};

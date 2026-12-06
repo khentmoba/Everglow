@@ -51,7 +51,10 @@ import {
   MEGAPLAY_HOSTS,
   VIDBOLT_ORIGIN,
 } from './anime.js';
-import { handleProxyHls, handleProxyAnime } from './worker.js';
+import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, __setTokenVerifierForTests } from './worker.js';
+
+__setTokenVerifierForTests(async (token) => token === 'test-token');
+const AUTH_HEADERS = { Authorization: 'Bearer test-token' };
 import { yumeSig } from './yumezone.js';
 
 const KEY = 'demo-cdn-key';
@@ -567,7 +570,7 @@ test('the Worker answers format=json with the resolved stream for the watch part
     u.searchParams.set('tmdbId', '603');
     u.searchParams.set('title', 'Demo Film');
     u.searchParams.set('format', 'json');
-    const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type'), /application\/json/);
     const body = await res.json();
@@ -588,11 +591,129 @@ test('the Worker answers format=json with the resolved stream for the watch part
   }
 });
 
+test('verifyFirebaseIdToken accepts a real RS256 token against the JWKS endpoint', async (t) => {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify'],
+  );
+  const jwk = await crypto.subtle.exportKey('jwk', publicKey);
+  jwk.kid = 'test-kid';
+  jwk.alg = 'RS256';
+  jwk.use = 'sig';
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [jwk] }), {
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const b64url = (input) => Buffer.from(input).toString('base64url');
+  const sign = async (payload) => {
+    const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'test-kid' }))}.${b64url(JSON.stringify(payload))}`;
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
+    return `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
+  };
+  const now = Math.floor(Date.now() / 1000);
+  const good = {
+    iss: 'https://securetoken.google.com/everglow-1c6db',
+    aud: 'everglow-1c6db',
+    sub: 'smoke-user',
+    iat: now - 10,
+    exp: now + 3600,
+    firebase: { sign_in_provider: 'custom' },
+  };
+  assert.equal(await verifyFirebaseIdToken(await sign(good)), true);
+  assert.equal(await verifyFirebaseIdToken(await sign({ ...good, exp: now - 10 })), false);
+  assert.equal(await verifyFirebaseIdToken(await sign({ ...good, aud: 'other-project' })), false);
+  const tampered = `${(await sign(good)).split('.').slice(0, 2).join('.')}.${b64url('forged')}`;
+  assert.equal(await verifyFirebaseIdToken(tampered), false);
+});
+
+test('verifyFirebaseIdToken refetches the JWKS on an unknown kid', async (t) => {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify'],
+  );
+  const jwk = await crypto.subtle.exportKey('jwk', publicKey);
+  jwk.kid = 'kid-2';
+  jwk.alg = 'RS256';
+  jwk.use = 'sig';
+  let jwksCalls = 0;
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+      jwksCalls++;
+      // First fetch omits kid-2 (pre-rotation keys); later fetches include it.
+      return new Response(JSON.stringify({ keys: jwksCalls === 1 ? [] : [jwk] }), {
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const b64url = (input) => Buffer.from(input).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'kid-2' }))}.${b64url(JSON.stringify({
+    iss: 'https://securetoken.google.com/everglow-1c6db',
+    aud: 'everglow-1c6db',
+    sub: 'smoke-user',
+    iat: now - 10,
+    exp: now + 3600,
+    firebase: { sign_in_provider: 'custom' },
+  }))}`;
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
+  const token = `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
+  const first = await verifyFirebaseIdToken(token);
+  const second = await verifyFirebaseIdToken(token);
+  assert.equal(second, true, 'unknown kid must refetch the JWKS and then verify');
+  assert.ok(jwksCalls >= 2, `expected at least two JWKS fetches, got ${jwksCalls} (first=${first})`);
+});
+
+test('handleProxyAnime rejects missing and invalid tokens with 401', async () => {
+  const url = `${HOST}/proxyAnime?source=cinema&type=movie&tmdbId=603&format=json`;
+  const noToken = await handleProxyAnime(new Request(url), { CDN_STAMP_KEY: KEY });
+  assert.equal(noToken.status, 401);
+  const badToken = await handleProxyAnime(
+    new Request(url, { headers: { Authorization: 'Bearer nope' } }),
+    { CDN_STAMP_KEY: KEY },
+  );
+  assert.equal(badToken.status, 401);
+});
+
+test('server picker URLs carry the verified token and resolve through the gate', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = mockMegavid('https://megavid.buzz/stream/master.m3u8?token=t');
+  try {
+    const u = `${HOST}/proxyAnime?source=megavid&anilistId=21&malId=21&ep=1&audio=sub&format=json`;
+    const res = await handleProxyAnime(new Request(u, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.ok(body.servers.length >= 1, 'expected server picker rows');
+    for (const s of body.servers) {
+      assert.equal(new URL(s.url).searchParams.get('t'), 'test-token', s.url);
+    }
+    const megavidServer = body.servers.find((s) => new URL(s.url).searchParams.get('source') === 'megavid');
+    assert.ok(megavidServer, `expected a megavid picker row: ${JSON.stringify(body.servers)}`);
+    const picked = await handleProxyAnime(
+      new Request(megavidServer.url, { headers: { Origin: 'https://everglow-1c6db.web.app' } }),
+      { CDN_STAMP_KEY: KEY },
+    );
+    assert.equal(picked.status, 200);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('the Worker answers format=json errors as JSON', async () => {
   const u = new URL(`${HOST}/proxyAnime`);
   u.searchParams.set('source', 'cinema');
   u.searchParams.set('format', 'json');
-  const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+  const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
   assert.equal(res.status, 400);
   assert.match(res.headers.get('content-type'), /application\/json/);
   const body = await res.json();
@@ -1050,7 +1171,7 @@ test('a keyless Worker answers with the failover marker, not a dead player page'
     u.searchParams.set('malId', '21');
     u.searchParams.set('ep', '1');
     u.searchParams.set('audio', 'sub');
-    const res = await handleProxyAnime(new Request(u.toString()), {});
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), {});
     assert.equal(res.status, 502, 'not a 200 page with var src=null');
     const body = await res.text();
     assert.ok(body.includes(NO_SOURCE_MARKER), 'the app probe can advance');
@@ -1225,7 +1346,7 @@ test('the Worker answers format=json for yumezone with the server list', async (
     u.searchParams.set('ep', '1');
     u.searchParams.set('audio', 'sub');
     u.searchParams.set('format', 'json');
-    const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.current, 'yume-1');
@@ -1388,7 +1509,7 @@ test('the Worker answers format=json for everglow with the whole shelf', async (
     u.searchParams.set('ep', '1');
     u.searchParams.set('audio', 'sub');
     u.searchParams.set('format', 'json');
-    const res = await handleProxyAnime(new Request(u.toString()), { CDN_STAMP_KEY: KEY });
+    const res = await handleProxyAnime(new Request(u.toString(), { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.current, 'megavid', 'the picker knows which one is playing');
@@ -3381,14 +3502,14 @@ test('edge cache serves warm /proxyAnime hits, pre-warms playlists, and bypasses
     };
 
     const u = `${HOST}/proxyAnime?source=cinema&type=movie&tmdbId=603&format=json`;
-    const r1 = await handleProxyAnime(new Request(u), { CDN_STAMP_KEY: KEY }, ctx);
+    const r1 = await handleProxyAnime(new Request(u, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY }, ctx);
     assert.equal(r1.status, 200);
     await Promise.all(pending.splice(0));
     const body1 = await r1.json();
     const afterFirst = upstreamCount;
 
     const r2 = await handleProxyAnime(
-      new Request(u, { headers: { Origin: 'http://localhost:5173' } }),
+      new Request(u, { headers: { Origin: 'http://localhost:5173', ...AUTH_HEADERS } }),
       { CDN_STAMP_KEY: KEY },
       ctx,
     );
@@ -3900,7 +4021,7 @@ test('handleProxyAnime notifies parent frame on anime 502 failure so failover tr
   globalThis.fetch = async () => new Response('down', { status: 503 });
   try {
     const res = await handleProxyAnime(
-      new Request('https://w.example/proxyAnime?source=megavid&anilistId=21&ep=2&audio=sub'),
+      new Request('https://w.example/proxyAnime?source=megavid&anilistId=21&ep=2&audio=sub', { headers: AUTH_HEADERS }),
       { CDN_STAMP_KEY: KEY },
     );
     assert.equal(res.status, 502);

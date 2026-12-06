@@ -5,13 +5,12 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, letterSpacing, lineHeight, linear, shadowLayer, type BoxShadow } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { EverglowMarkdown } from './EverglowMarkdown';
 import { Icon } from './Icon';
-import { showSnackBar } from './SnackBar';
 
 export function copyText(text: string) {
-  void navigator.clipboard?.writeText(text).catch(() => undefined);
-  showSnackBar('Copied', { duration: 1000 });
+  void copyTextToClipboard(text, { successMessage: 'Copied' });
 }
 
 /** A see-through box whose Flutter shadows still show underneath it. */

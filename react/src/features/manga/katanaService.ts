@@ -12,6 +12,7 @@ import { getDemoChapterPages } from './readerDemo';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+import { withMediaToken } from '../../core/utils/mediaToken';
 import { Changes, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { exportReaderBackupData, importReaderBackupData } from './readerSettings';
@@ -293,7 +294,7 @@ export function proxyKatanaImageUrl(url: string): string {
     u.includes('proxyMangaImage') ||
     u.includes('proxyScanlation')
   ) {
-    return u;
+    return withMediaToken(u);
   }
   try {
     const host = new URL(u).host.toLowerCase();
@@ -304,14 +305,14 @@ export function proxyKatanaImageUrl(url: string): string {
       host.endsWith('.mkklcdnv6temp.com') ||
       host.endsWith('.catmanga.org')
     ) {
-      return `${PROXY_IMAGE_URL}?url=${encodeURIComponent(u)}`;
+      return withMediaToken(`${PROXY_IMAGE_URL}?url=${encodeURIComponent(u)}`);
     }
     if (
       host === 'uploads.mangadex.org' ||
       host.endsWith('.mangadex.org') ||
       host.endsWith('.mangadex.network')
     ) {
-      return `${PROXY_MANGA_IMAGE_URL}?url=${encodeURIComponent(u)}`;
+      return withMediaToken(`${PROXY_MANGA_IMAGE_URL}?url=${encodeURIComponent(u)}`);
     }
     if (
       host.endsWith('.comick.io') ||
@@ -322,7 +323,7 @@ export function proxyKatanaImageUrl(url: string): string {
       host.endsWith('.img.bato.to') ||
       host.endsWith('.mbimg.org')
     ) {
-      return `${PROXY_SCANLATION_URL}?url=${encodeURIComponent(u)}`;
+      return withMediaToken(`${PROXY_SCANLATION_URL}?url=${encodeURIComponent(u)}`);
     }
     return u;
   } catch {
@@ -346,7 +347,7 @@ export function resolveCorsProxyImageUrl(url: string): string {
   ) {
     return proxied;
   }
-  return `${PROXY_SCANLATION_URL}?url=${encodeURIComponent(url)}`;
+  return withMediaToken(`${PROXY_SCANLATION_URL}?url=${encodeURIComponent(url)}`);
 }
 
 const CDN_HOSTS = ['i1', 'i6', 'i7', 'i5', 'i2'];
@@ -1894,7 +1895,7 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
     const summary = descObj.en ?? Object.values(descObj)[0] ?? '';
     const coverFile = mangaData.relationships?.find((r) => r.type === 'cover_art')?.attributes?.fileName;
     const coverUrl = coverFile
-      ? `${PROXY_MANGA_IMAGE_URL}?url=${encodeURIComponent(`https://uploads.mangadex.org/covers/${mangaId}/${coverFile}.512.jpg`)}`
+      ? withMediaToken(`${PROXY_MANGA_IMAGE_URL}?url=${encodeURIComponent(`https://uploads.mangadex.org/covers/${mangaId}/${coverFile}.512.jpg`)}`)
       : '';
     const authors = (mangaData.relationships ?? [])
       .filter((r) => r.type === 'author' && r.attributes?.name)
@@ -2052,7 +2053,7 @@ async function fetchComickDetailFallback(slug: string): Promise<KatanaManga | nu
     if (!comic) return null;
     const b2key = comic.md_covers?.[0]?.b2key;
     const coverUrl = b2key
-      ? `${PROXY_SCANLATION_URL}?url=${encodeURIComponent(`https://meo.comick.pictures/${b2key}`)}`
+      ? withMediaToken(`${PROXY_SCANLATION_URL}?url=${encodeURIComponent(`https://meo.comick.pictures/${b2key}`)}`)
       : '';
     const chResp = await fetch(
       `${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${comic.hid || hid}/chapters?lang=en&limit=100`)}`,
@@ -4913,7 +4914,7 @@ export async function searchMangaDexCatalog(
       const coverRel = entry.relationships?.find((r) => r.type === 'cover_art');
       const fileName = coverRel?.attributes?.fileName;
       const coverUrl = fileName
-        ? `${PROXY_MANGA_IMAGE_URL}?url=${encodeURIComponent(`https://uploads.mangadex.org/covers/${entry.id}/${fileName}.256.jpg`)}`
+        ? withMediaToken(`${PROXY_MANGA_IMAGE_URL}?url=${encodeURIComponent(`https://uploads.mangadex.org/covers/${entry.id}/${fileName}.256.jpg`)}`)
         : '';
       const authors = (entry.relationships ?? [])
         .filter((r) => r.type === 'author' && r.attributes?.name)
@@ -5085,7 +5086,7 @@ export async function searchComickCatalog(
       const covers = Array.isArray(entry.md_covers) ? (entry.md_covers as Array<{ b2key?: string }>) : [];
       const b2key = covers[0]?.b2key;
       const coverUrl = b2key
-        ? `${PROXY_SCANLATION_URL}?url=${encodeURIComponent(`https://meo.comick.pictures/${b2key}`)}`
+        ? withMediaToken(`${PROXY_SCANLATION_URL}?url=${encodeURIComponent(`https://meo.comick.pictures/${b2key}`)}`)
         : typeof entry.cover_url === 'string'
           ? proxyKatanaImageUrl(entry.cover_url)
           : '';

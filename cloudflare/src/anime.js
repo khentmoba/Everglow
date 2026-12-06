@@ -96,6 +96,43 @@ async function fetchT(url, init, ms, outer, consume) {
   }
 }
 
+async function readLimitedTextCf(res, maxBytes) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (text.length > maxBytes) throw new Error('Upstream response exceeded size limit');
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Upstream response exceeded size limit');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+  const all = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.byteLength; }
+  return dec.decode(all);
+}
+
+async function readLimitedJsonCf(res, maxBytes) {
+  if ((!res.body || typeof res.body.getReader !== 'function') && typeof res.json === 'function' && typeof res.text !== 'function') {
+    return res.json();
+  }
+  return JSON.parse(await readLimitedTextCf(res, maxBytes));
+}
+
 function bytesToBase64Url(buf) {
   const bytes = new Uint8Array(buf);
   let bin = '';
@@ -1151,7 +1188,7 @@ async function fetchPlaylist(url, timeoutMs, label, headers = megavidHeaders(), 
   const prefix = streamHostPrefix(url);
   return fetchT(url, { headers }, timeoutMs, signal, async (res) => {
     if (!res.ok) throw new Error(`${prefix} ${label} ${res.status}`);
-    const text = await res.text();
+    const text = await readLimitedTextCf(res, 1024 * 1024);
     if (!text || !text.includes('#EXTM3U')) {
       throw new Error(`${prefix} ${label} is not a playlist`);
     }
@@ -1382,7 +1419,7 @@ async function resolveMegavid(anilistId, malId, ep, audio, proxyBase, key, opts 
     opts.signal,
     async (res) => {
       if (!res.ok) throw new Error(`megavid ${res.status}`);
-      return res.json();
+      return readLimitedJsonCf(res, 1024 * 1024);
     },
   );
   if (data.status !== 'ok' || !data.source) throw new Error('megavid: no stream');
@@ -1426,7 +1463,7 @@ async function resolveMegaPlay(anilistId, malId, ep, audio, proxyBase, key, opts
     opts.signal,
     async (pageRes) => {
       if (!pageRes.ok) throw new Error(`megaplay page ${pageRes.status}`);
-      return pageRes.text();
+      return readLimitedTextCf(pageRes, 2 * 1024 * 1024);
     },
   );
   const idMatch = html.match(
@@ -1442,7 +1479,7 @@ async function resolveMegaPlay(anilistId, malId, ep, audio, proxyBase, key, opts
     opts.signal,
     async (sourcesRes) => {
       if (!sourcesRes.ok) throw new Error(`megaplay sources ${sourcesRes.status}`);
-      return sourcesRes.json();
+      return readLimitedJsonCf(sourcesRes, 1024 * 1024);
     },
   );
   if (!data || !data.enc) throw new Error('megaplay: no enc payload');
@@ -2001,7 +2038,7 @@ async function fetchFmovStream(apiPath, srcKey, signal) {
             error.status = res.status;
             throw error;
           }
-          return res.json();
+          return readLimitedJsonCf(res, 1024 * 1024);
         },
       );
       return { data, elapsedMs: Date.now() - started };
@@ -2059,7 +2096,7 @@ async function resolveVidBolt(mediaType, tmdbId, season, ep, signal) {
     signal,
     async (res) => {
       if (!res.ok) throw new Error(`vidbolt ${res.status}`);
-      return res.json();
+      return readLimitedJsonCf(res, 1024 * 1024);
     },
   );
   const stream = data && data.stream;

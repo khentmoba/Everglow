@@ -3,9 +3,9 @@
 const common = require('./common.js');
 const {
   applyCors,
+  authorizeMediaRequest,
   cappedHttps,
   enforceRateLimit,
-  getAdmin,
   requireAuth,
   _getExternalCache,
   _setExternalCache,
@@ -78,16 +78,8 @@ const proxyMangaImage = cappedHttps(30, async (req, res) => {
     return;
   }
   if (enforceRateLimit(req, res, { endpoint: 'proxyMangaImage', limit: 240, windowMs: 60000 })) return;
-  const header = req.get('Authorization') || req.headers.authorization || '';
-  const idToken = header ? String(header).replace(/^Bearer\s+/i, '') : '';
-  if (idToken) {
-    try {
-      await getAdmin().auth().verifyIdToken(idToken, true);
-    } catch (e) {
-      res.status(401).json({ error: 'Invalid or expired auth token' });
-      return;
-    }
-  }
+  const mediaAuth = await authorizeMediaRequest(req, res);
+  if (!mediaAuth) return;
 
 
 
@@ -171,16 +163,8 @@ const proxyMangaKakalotImage = cappedHttps(30, async (req, res) => {
     return;
   }
   if (enforceRateLimit(req, res, { endpoint: 'proxyMangaKakalotImage', limit: 240, windowMs: 60000 })) return;
-  const header = req.get('Authorization') || req.headers.authorization || '';
-  const idToken = header ? String(header).replace(/^Bearer\s+/i, '') : '';
-  if (idToken) {
-    try {
-      await getAdmin().auth().verifyIdToken(idToken, true);
-    } catch (e) {
-      res.status(401).json({ error: 'Invalid or expired auth token' });
-      return;
-    }
-  }
+  const mediaAuth = await authorizeMediaRequest(req, res);
+  if (!mediaAuth) return;
 
 
 
@@ -266,16 +250,8 @@ const proxyMangaKatana = cappedHttps(30, async (req, res) => {
     return;
   }
   if (enforceRateLimit(req, res, { endpoint: 'proxyMangaKatana', limit: 240, windowMs: 60000 })) return;
-  const header = req.get('Authorization') || req.headers.authorization || '';
-  const idToken = header ? String(header).replace(/^Bearer\s+/i, '') : '';
-  if (idToken) {
-    try {
-      await getAdmin().auth().verifyIdToken(idToken, true);
-    } catch (e) {
-      res.status(401).json({ error: 'Invalid or expired auth token' });
-      return;
-    }
-  }
+  const mediaAuth = await authorizeMediaRequest(req, res);
+  if (!mediaAuth) return;
 
 
 

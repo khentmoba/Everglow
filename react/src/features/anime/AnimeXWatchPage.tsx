@@ -1086,7 +1086,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
                   background: T.surfaceRaised,
                 }}
               >
-                <img src={nextEpisode.thumbnail} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <img src={nextEpisode.thumbnail} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               </div>
             )}
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -1227,7 +1227,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
         >
           {nextEpisode?.thumbnail && (
             <div style={{ width: 84, aspectRatio: '16 / 9', flexShrink: 0, borderRadius: 8, overflow: 'hidden' }}>
-              <img src={nextEpisode.thumbnail} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <img src={nextEpisode.thumbnail} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             </div>
           )}
           <div style={{ flex: 1, minWidth: 0 }}>

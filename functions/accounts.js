@@ -42,6 +42,30 @@ function _acctHit(ip, maxPerMinute = 10) {
   return recent.length > maxPerMinute;
 }
 
+const _REGISTER_WINDOW_MS = 60_000;
+const _REGISTER_MAX_ATTEMPTS = 8;
+const _REGISTER_LOCK_MS = 60_000;
+
+async function _registerLockoutCheck(db, ip) {
+  const ref = db.collection('auth_attempts').doc(`register_${_sha256Hex(ip)}`);
+  return db.runTransaction(async (transaction) => {
+    const snap = await transaction.get(ref);
+    const data = snap.exists ? (snap.data() || {}) : {};
+    const now = Date.now();
+    if (Number(data.lockedUntil || 0) > now) return true;
+    let fails = Number(data.fails || 0);
+    let firstFailAt = Number(data.firstFailAt || now);
+    if (now - firstFailAt >= _REGISTER_WINDOW_MS) { fails = 0; firstFailAt = now; }
+    fails++;
+    transaction.set(ref, {
+      fails,
+      firstFailAt,
+      lockedUntil: fails > _REGISTER_MAX_ATTEMPTS ? now + _REGISTER_LOCK_MS : 0,
+    }, { merge: true });
+    return fails > _REGISTER_MAX_ATTEMPTS;
+  });
+}
+
 function _sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
@@ -128,6 +152,17 @@ const registerAccount = cappedHttps(10, async (req, res) => {
   const ip = clientIp(req);
   if (_acctHit(ip, 8)) {
     res.status(429).json({ error: 'Too many attempts — try again in a minute' });
+    return;
+  }
+  try {
+    const lockDb = getAdmin().firestore();
+    if (await _registerLockoutCheck(lockDb, ip)) {
+      res.status(429).json({ error: 'Too many attempts — try again in a minute' });
+      return;
+    }
+  } catch (e) {
+    console.error('[registerAccount] lockout check failed:', e.code || e.message);
+    res.status(503).json({ error: 'Registration temporarily unavailable' });
     return;
   }
 
@@ -405,24 +440,48 @@ const manageAccounts = cappedHttps(10, async (req, res) => {
 
     if (action === 'reject' || action === 'revoke') {
       const nextStatus = action === 'reject' ? 'rejected' : 'pending';
+      const failures = [];
+      if (data.uid) {
+        try { await db.collection('users').doc(data.uid).delete(); }
+        catch (e) { failures.push('users doc'); console.error('[manageAccounts] users doc delete failed:', e.code || e.message); }
+        try { await getAdmin().auth().revokeRefreshTokens(data.uid); }
+        catch (e) {
+          if (e.code !== 'auth/user-not-found') {
+            failures.push('token revocation');
+            console.error('[manageAccounts] revokeRefreshTokens failed:', e.code || e.message);
+          }
+        }
+      }
+      if (failures.length > 0) {
+        res.status(500).json({ error: `Sign-in revocation failed (${failures.join(', ')}); retry to finish`, partial: true });
+        return;
+      }
       await ref.update({
         status: nextStatus,
         updatedAt: now,
       });
-      if (data.uid) {
-        await db.collection('users').doc(data.uid).delete().catch(() => {});
-        await getAdmin().auth().revokeRefreshTokens(data.uid).catch(() => {});
-      }
       res.json({ ok: true, username: data.username || username, status: nextStatus });
       return;
     }
 
     if (action === 'delete') {
-      await ref.delete();
+      const failures = [];
       if (data.uid) {
-        await db.collection('users').doc(data.uid).delete().catch(() => {});
-        await getAdmin().auth().deleteUser(data.uid).catch(() => {});
+        try { await db.collection('users').doc(data.uid).delete(); }
+        catch (e) { failures.push('users doc'); console.error('[manageAccounts] users doc delete failed:', e.code || e.message); }
+        try { await getAdmin().auth().deleteUser(data.uid); }
+        catch (e) {
+          if (e.code !== 'auth/user-not-found') {
+            failures.push('auth user');
+            console.error('[manageAccounts] deleteUser failed:', e.code || e.message);
+          }
+        }
       }
+      if (failures.length > 0) {
+        res.status(500).json({ error: `Account delete incomplete (${failures.join(', ')}); retry to finish`, partial: true });
+        return;
+      }
+      await ref.delete();
       res.json({ ok: true, username: data.username || username, status: 'deleted' });
       return;
     }

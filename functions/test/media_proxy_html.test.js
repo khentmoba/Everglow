@@ -10,10 +10,18 @@ const index = require('../index.js');
 const triggers = require('../triggers.js');
 
 test('scanlation images stream without buffering the whole response', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-scanlation',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   const chunks = [];
   const response = new Writable({ write(chunk, _encoding, done) { chunks.push(chunk); done(); } });
   response.set = () => response;
   response.status = () => response;
+  response.send = () => response;
   response.json = () => assert.fail('must not try JSON after streaming');
   t.mock.method(common, 'fetchPublicUrl', async () => ({
     ok: true,
@@ -26,7 +34,7 @@ test('scanlation images stream without buffering the whole response', async (t) 
     } }),
     arrayBuffer() { assert.fail('must not buffer image body'); },
   }));
-  await html.proxyScanlation({ method: 'GET', headers: {}, get: () => '',
+  await html.proxyScanlation({ method: 'GET', headers: { authorization: 'Bearer test-token' }, get: () => '',
     ip: '8.8.8.8', query: { url: 'https://demo.blogspot.com/synthetic.jpg' },
   }, response);
   assert.equal(Buffer.concat(chunks).toString(), 'firstsecond');
@@ -120,6 +128,13 @@ test('proxyFetchHtml returns text/plain with sandbox CSP and readLimitedText enf
 });
 
 test('proxyScanlation rejects non-raster HTML/SVG content types', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-scanlation',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   t.mock.method(common, 'fetchPublicUrl', async () => ({
     ok: true,
     status: 200,
@@ -134,7 +149,7 @@ test('proxyScanlation rejects non-raster HTML/SVG content types', async (t) => {
     json(b) { this.body = b; },
   };
   await html.proxyScanlation(
-    { method: 'GET', headers: {}, get: () => '', ip: '8.8.8.8', query: { url: 'https://demo.blogspot.com/xss.html' } },
+    { method: 'GET', headers: { authorization: 'Bearer test-token' }, get: () => '', ip: '8.8.8.8', query: { url: 'https://demo.blogspot.com/xss.html' } },
     res,
   );
   assert.equal(res.code, 415);

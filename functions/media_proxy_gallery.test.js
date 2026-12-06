@@ -34,13 +34,20 @@ test('gallery URL parser accepts only exact HTTPS project buckets', () => {
   }
 });
 test('gallery proxy rejects malicious URLs before fetch and forbids redirects', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-gallery',
+      username: 'khentsgdz',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   const requests = [];
   t.mock.method(global, 'fetch', async (url, opts) => {
     requests.push({ url, opts });
     return { ok: true, headers: new Headers({ 'Content-Type': 'image/jpeg' }),
       body: null, arrayBuffer: async () => Buffer.from('demo image') };
   });
-  const req = (url) => ({ method: 'GET', query: { url }, headers: {}, get: () => '', ip: '203.0.113.4' });
+  const req = (url) => ({ method: 'GET', query: { url }, headers: { authorization: 'Bearer test-token' }, get: () => '', ip: '203.0.113.4' });
   for (const url of bad) {
     const res = response();
     await proxyGalleryImage(req(url), res);
@@ -56,10 +63,17 @@ test('gallery proxy rejects malicious URLs before fetch and forbids redirects', 
 });
 
 test('gallery proxy logs only the object path, never the signed token', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-gallery',
+      username: 'khentsgdz',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   const warnings = [];
   t.mock.method(console, 'warn', (...args) => warnings.push(args.map(String).join(' ')));
   t.mock.method(global, 'fetch', async () => { throw new Error('upstream down'); });
-  const req = { method: 'GET', query: { url: good }, headers: {}, get: () => '', ip: '203.0.113.4' };
+  const req = { method: 'GET', query: { url: good }, headers: { authorization: 'Bearer test-token' }, get: () => '', ip: '203.0.113.4' };
   const res = response();
   await proxyGalleryImage(req, res);
   assert.equal(res.code, 502);
@@ -81,15 +95,15 @@ test('deleteGalleryDocs keeps going after one failed Firestore delete', async ()
   assert.deepEqual(result, { deleted: 2, failed: 1 });
 });
 
-test('deleteGalleryDocs removes the doc even when its Storage file is missing', async () => {
+test('deleteGalleryDocs keeps the doc when its Storage file delete fails', async () => {
   let docDeleted = false;
   const docs = [{
     data: () => ({ imageUrl: good }),
     ref: { delete: async () => { docDeleted = true; } },
   }];
-  const result = await deleteGalleryDocs(docs, async () => { throw new Error('404 not found'); });
-  assert.equal(docDeleted, true);
-  assert.deepEqual(result, { deleted: 1, failed: 0 });
+  const result = await deleteGalleryDocs(docs, async () => { throw new Error('storage unavailable'); });
+  assert.equal(docDeleted, false);
+  assert.deepEqual(result, { deleted: 0, failed: 1 });
 });
 
 test('cleanupGallery deletes Storage objects and sets private no-store headers', async (t) => {

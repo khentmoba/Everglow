@@ -212,7 +212,7 @@ test('Celestial manga reader works end-to-end in Chrome on phone and tablet', as
     return;
   }
   const { server, baseUrl } = await serveDist();
-  const browser = await chromium.launch({ executablePath, headless: true });
+  const browser = await chromium.launch({ executablePath, headless: true, args: ['--mute-audio', '--no-sandbox'] });
   try {
     const page = await browser.newPage({ viewport: { width: 430, height: 932 } });
     const errors = [];

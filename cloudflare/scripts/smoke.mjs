@@ -1,4 +1,5 @@
 import {spawn, execFileSync} from 'node:child_process';
+import {createSign} from 'node:crypto';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 
@@ -74,9 +75,59 @@ export function compare(before, after) {
   return {failures, outages};
 }
 
+const FIREBASE_API_KEY = 'AIzaSyBMk0z4e-k_SAYzaLypYKJn3euwfx0fW5c';
+let smokeTokenPromise = null;
+
+function b64url(input) {
+  return Buffer.from(input).toString('base64url');
+}
+
+async function mintSmokeIdToken() {
+  if (process.env.EVERGLOW_SMOKE_ID_TOKEN) return process.env.EVERGLOW_SMOKE_ID_TOKEN;
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB;
+  if (!raw) return null;
+  let sa;
+  try { sa = JSON.parse(raw); } catch { return null; }
+  if (!sa.client_email || !sa.private_key) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64url(JSON.stringify({alg: 'RS256', typ: 'JWT'}))}.${b64url(JSON.stringify({
+    iss: sa.client_email,
+    sub: sa.client_email,
+    aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit',
+    iat: now,
+    exp: now + 3600,
+    uid: 'everglow-smoke',
+    claims: {},
+  }))}`;
+  const signer = createSign('RSA-SHA256');
+  signer.update(unsigned);
+  const customToken = `${unsigned}.${signer.sign(sa.private_key).toString('base64url')}`;
+  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${FIREBASE_API_KEY}`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({token: customToken, returnSecureToken: true}),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`smoke token exchange ${res.status}`);
+  const body = await res.json();
+  return body.idToken || null;
+}
+
+async function smokeAuthHeaders() {
+  try {
+    smokeTokenPromise ??= mintSmokeIdToken();
+    const token = await smokeTokenPromise;
+    return token ? {Authorization: `Bearer ${token}`} : {};
+  } catch (e) {
+    console.warn(`[smoke] could not mint ID token (${e.message}); continuing unauthenticated`);
+    smokeTokenPromise = null;
+    return {};
+  }
+}
+
 async function fetchWithTimeout(url, deadlineAt) {
   const remaining = deadlineAt ? Math.max(1000, Math.min(TIMEOUT_MS, deadlineAt - Date.now())) : TIMEOUT_MS;
-  return fetch(url, {signal: AbortSignal.timeout(remaining), headers: {'User-Agent': 'everglow-smoke'}});
+  return fetch(url, {signal: AbortSignal.timeout(remaining), headers: {'User-Agent': 'everglow-smoke', ...(await smokeAuthHeaders())}});
 }
 
 async function plays(origin, query, bounds = {}, deadlineAt = 0) {

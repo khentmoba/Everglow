@@ -87,6 +87,7 @@ function MilestonePhoto({
     <img
       src={src}
       alt={alt}
+      loading="lazy"
       decoding="async"
       draggable={false}
       onError={() => {
@@ -117,11 +118,23 @@ export function TimelineView() {
   const [carouselHovered, setCarouselHovered] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const cardSlotRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const slotCentersRef = useRef<number[]>([]);
   const activeCardRef = useRef(0);
+  const [activeCardIdx, setActiveCardIdx] = useState(0);
   const glideRafRef = useRef<number | null>(null);
   const focusRafRef = useRef<number | null>(null);
   const isGlidingRef = useRef(false);
   const reduceAmbient = motionReduced();
+
+  const measureSlotCenters = useCallback(() => {
+    const centers: number[] = [];
+    for (let i = 0; i < cardSlotRefs.current.length; i++) {
+      const slot = cardSlotRefs.current[i];
+      centers.push(slot ? slot.offsetLeft + slot.offsetWidth / 2 : Number.NaN);
+    }
+    slotCentersRef.current = centers;
+    return centers;
+  }, []);
 
   const updateCardFocus = useCallback(() => {
     const el = scrollerRef.current;
@@ -129,11 +142,16 @@ export function TimelineView() {
     const viewportCenter = el.scrollLeft + el.clientWidth / 2;
     let nearestIdx = 0;
     let nearestDist = Number.POSITIVE_INFINITY;
+    const cached = slotCentersRef.current;
+    const centers = cached.length === cardSlotRefs.current.length && cached.every((c) => Number.isFinite(c))
+      ? cached
+      : measureSlotCenters();
 
     for (let i = 0; i < cardSlotRefs.current.length; i++) {
       const slot = cardSlotRefs.current[i];
       if (!slot) continue;
-      const center = slot.offsetLeft + slot.offsetWidth / 2;
+      const center = centers[i];
+      if (!Number.isFinite(center)) continue;
       const dist = Math.abs(viewportCenter - center);
       if (dist < nearestDist) {
         nearestDist = dist;
@@ -154,7 +172,8 @@ export function TimelineView() {
     if (!isGlidingRef.current) {
       activeCardRef.current = nearestIdx;
     }
-  }, [reduceAmbient]);
+    setActiveCardIdx((prev) => (prev === nearestIdx ? prev : nearestIdx));
+  }, [measureSlotCenters, reduceAmbient]);
 
   const cancelGlide = useCallback(() => {
     if (glideRafRef.current != null) {
@@ -177,7 +196,9 @@ export function TimelineView() {
       if (!slot) return;
 
       const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-      const target = Math.max(0, Math.min(maxScroll, slot.offsetLeft + slot.offsetWidth / 2 - el.clientWidth / 2));
+      const centers = slotCentersRef.current;
+      const center = Number.isFinite(centers[clamped]) ? centers[clamped] : slot.offsetLeft + slot.offsetWidth / 2;
+      const target = Math.max(0, Math.min(maxScroll, center - el.clientWidth / 2));
       activeCardRef.current = clamped;
       cancelGlide();
 
@@ -216,20 +237,27 @@ export function TimelineView() {
 
   useEffect(() => {
     cardSlotRefs.current.length = milestones?.length ?? 0;
+    slotCentersRef.current = [];
     activeCardRef.current = 0;
-    const id = requestAnimationFrame(() => updateCardFocus());
+    const id = requestAnimationFrame(() => {
+      measureSlotCenters();
+      updateCardFocus();
+    });
     return () => cancelAnimationFrame(id);
-  }, [milestones, updateCardFocus]);
+  }, [measureSlotCenters, milestones, updateCardFocus]);
 
   useEffect(() => {
-    const onResize = () => updateCardFocus();
+    const onResize = () => {
+      measureSlotCenters();
+      updateCardFocus();
+    };
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
       cancelGlide();
       if (focusRafRef.current != null) cancelAnimationFrame(focusRafRef.current);
     };
-  }, [cancelGlide, updateCardFocus]);
+  }, [cancelGlide, measureSlotCenters, updateCardFocus]);
 
   const carouselInViewRef = useRef(true);
   const [carouselInView, setCarouselInView] = useState(true);
@@ -356,6 +384,7 @@ export function TimelineView() {
                       milestone={m}
                       reduceAmbient={reduceAmbient}
                       inView={carouselInView}
+                      isActive={idx === activeCardIdx}
                       onTap={() => {
                         restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
                         setModalPhotoIdx(0);
@@ -631,11 +660,13 @@ function MilestoneCarouselCard({
   milestone,
   reduceAmbient,
   inView,
+  isActive,
   onTap,
 }: {
   milestone: Milestone;
   reduceAmbient: boolean;
   inView: boolean;
+  isActive: boolean;
   onTap: () => void;
 }) {
   const meta = MILESTONE_META[milestone.category];
@@ -648,7 +679,7 @@ function MilestoneCarouselCard({
   }, [milestone.id]);
 
   useEffect(() => {
-    if (reduceAmbient || hovered || !inView || count <= 1) return;
+    if (reduceAmbient || hovered || !inView || !isActive || count <= 1) return;
     let id = 0;
     const start = () => {
       if (id || document.hidden) return;
@@ -671,7 +702,7 @@ function MilestoneCarouselCard({
       stop();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [count, reduceAmbient, hovered, inView]);
+  }, [count, reduceAmbient, hovered, inView, isActive]);
 
   const activePhotoIdx = count > 0 ? imgIndex % count : 0;
 
@@ -731,11 +762,19 @@ function MilestoneCarouselCard({
                 transition: reduceAmbient ? 'none' : 'transform 850ms cubic-bezier(0.42, 0, 0.58, 1)',
               }}
             >
-              {milestone.imageUrls.map((url, idx) => (
-                <div key={`${milestone.id}-photo-${idx}`} style={{ flex: '0 0 100%', width: '100%', height: '100%' }}>
-                  <MilestonePhoto path={url} alt={milestone.title} />
-                </div>
-              ))}
+              {milestone.imageUrls.map((url, idx) => {
+                const slideDist = Math.min(Math.abs(idx - activePhotoIdx), count - Math.abs(idx - activePhotoIdx));
+                const nearActive = slideDist <= 1;
+                return (
+                  <div key={`${milestone.id}-photo-${idx}`} style={{ flex: '0 0 100%', width: '100%', height: '100%' }}>
+                    {nearActive ? (
+                      <MilestonePhoto path={url} alt={milestone.title} />
+                    ) : (
+                      <div style={{ width: '100%', height: '100%', background: withAlpha(AppColors.deepRose, 0.08) }} />
+                    )}
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <div style={{ width: '100%', height: '100%', background: withAlpha(AppColors.deepRose, 0.08), display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

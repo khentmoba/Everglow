@@ -190,3 +190,57 @@ test('mechanical guards flag banned rules, proxy, React, and Playwright patterns
     0,
   );
 });
+
+test('stream limit ignores comments and non-Firestore Limiter names', () => {
+  assert.equal(hasStreamLimit('// TODO use limit(50) later\nquery(col, orderBy("t"))'), false);
+  assert.equal(hasStreamLimit('query(col, myPaginationLimit(10))'), false);
+  assert.equal(hasStreamLimit("import { limit as fbLimit } from 'firebase/firestore';\nquery(col, fbLimit(50))"), true);
+});
+
+test('waivers cover nearby calls only, not the whole file', () => {
+  const far = Array(10).fill('// filler').join('\n');
+  assert.equal(
+    findMechanicalViolations({
+      mediaProxyFiles: [{ path: 'functions/media_proxy_x.js', content: `// ci:raw-fetch-allow\nfetch(a);\n${far}\nfetch(b);` }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [{ path: 'functions/a.js', content: `// ci:skip-revocation-check\nawait auth().verifyIdToken(a);\n${far}\nawait auth().verifyIdToken(b);` }],
+    }).length,
+    1,
+  );
+});
+
+test('cinema guard fails when a guarded file is missing instead of skipping', () => {
+  const errors = findMechanicalViolations({ cinemaAnimeJs: 'const CINEMA_BUDGET_MS = 999999;', cinemaPlayerTsx: '' });
+  assert.ok(errors.some((e) => e.includes('missing or empty')), errors.join('\n'));
+});
+
+test('guards catch split hosts, variable postMessage targets, and exported caches', () => {
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/cinema/tmdb.ts', content: "fetch('https://api.themoviedb' + '.org/3/x');" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/a.ts', content: "const TARGET = '*'; parent.postMessage('hi', TARGET);" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/a.ts', content: "const TARGET = '*'; parent.postMessage('hi', '*');" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/books/x.ts', content: 'export const detailCache = new Map<string, string>();' }],
+    }).length,
+    2,
+  );
+});

@@ -9,6 +9,7 @@ import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { useSource } from '../../core/utils/liveSource';
+import { withMediaToken } from '../../core/utils/mediaToken';
 import { Icon } from '../../shared/widgets/Icon';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -1396,7 +1397,7 @@ function WatchPartyRoomView({
   const everglowEmbed = BUILTIN_WATCH_PARTY_SERVERS.find((s) => s.type === 'embed');
   const embedSrc = hasMedia
     ? room.isAnime
-      ? `https://everglow-stream.khentplaysmoba.workers.dev/proxyAnime?source=everglow&malId=${room.malId ?? room.tmdbId}&ep=${room.mediaType === 'movie' ? 1 : (room.episode ?? 1)}&audio=sub&sync=1`
+      ? withMediaToken(`https://everglow-stream.khentplaysmoba.workers.dev/proxyAnime?source=everglow&malId=${room.malId ?? room.tmdbId}&ep=${room.mediaType === 'movie' ? 1 : (room.episode ?? 1)}&audio=sub&sync=1`)
       : `https://everglow-1c6db.web.app/embed.html?source=cinema&type=${room.mediaType}&tmdbId=${room.tmdbId}${room.mediaType === 'tv' ? `&s=${room.season ?? 1}&e=${room.episode ?? 1}` : ''}&title=${encodeURIComponent(room.title)}`
     : '';
 

@@ -324,7 +324,7 @@ function RootLayout() {
       const uid = activeUid;
       const username = activeUsername;
       void loadPresence().then((m) => {
-        if (!alive) return;
+        if (!alive || activeUid !== uid || authService.uid !== uid) return;
         if (document.hidden) void m.presenceService.setOffline(uid);
         else m.presenceService.startHeartbeat(uid, username);
       });

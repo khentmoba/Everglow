@@ -54,10 +54,11 @@ async function sendFCMToUser(uid, payload) {
 }
 
 async function sendFCMToBoth(payload) {
-  await Promise.all([
+  const results = await Promise.all([
     sendFCMToUser('khentsgdz', payload),
     sendFCMToUser('clairjassen', payload),
   ]);
+  return results.every(Boolean);
 }
 
 async function logToolCall(toolName, caller, result, elapsedMs) {

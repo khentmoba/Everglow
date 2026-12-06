@@ -88,18 +88,25 @@ export function TonightPage() {
     }
   };
 
+  const saveFailed = () =>
+    showSnackBar('Couldn’t save your pick. Please try again.', { background: AppColors.velvet, duration: 3000 });
+
   const handleVote = (optionId: string) => {
     if (!auth.currentUser) return;
-    void tonightService.castVote(auth.currentUser, optionId);
+    void tonightService.castVote(auth.currentUser, optionId).catch(saveFailed);
   };
 
-  const handleDecide = (optionId: string) => void tonightService.decideWinner(optionId);
+  const handleDecide = (optionId: string) => void tonightService.decideWinner(optionId).catch(saveFailed);
 
   const handleFlipCoin = async (d: TonightDecision) => {
     const k = d.votes.khentsgdz;
     const c = d.votes.clairjassen;
     if (!k || !c) return;
-    await tonightService.decideWinner(Math.random() < 0.5 ? k : c);
+    try {
+      await tonightService.decideWinner(Math.random() < 0.5 ? k : c);
+    } catch {
+      saveFailed();
+    }
   };
 
   const handleMakePlan = async (option: TonightOption) => {

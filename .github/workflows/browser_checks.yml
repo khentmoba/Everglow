@@ -25,7 +25,11 @@ jobs:
           cache: npm
           cache-dependency-path: react/package-lock.json
       - run: npm --prefix react ci
-      - run: npm --prefix react run build
+      - name: Build web (same client keys as production)
+        env:
+          VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
+          VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+        run: npm --prefix react run build
       - if: inputs.suite == 'all' || inputs.suite == 'shell'
         run: npm --prefix react test
       - if: inputs.suite == 'all' || inputs.suite == 'smoke'

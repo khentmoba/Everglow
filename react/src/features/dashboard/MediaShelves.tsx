@@ -1,6 +1,6 @@
 // The Dashboard's media shelves: Watching Now, Cinema Vault, Anime Realm, Our Books, and Mangacelestia.
 // Watching Now splits into per-owner rows with elapsed-time subtitles; the other shelves show one shared row with owner initials.
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -123,8 +123,9 @@ export function WatchListsProvider({ children }: { children: ReactNode }) {
   const { me, partner } = useCouple();
   const mine = useInstantSource(me ? `dash:wl:${me}` : null, () => watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT), [me], []);
   const theirs = useInstantSource(partner ? `dash:wl:${partner}` : null, () => watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT), [partner], []);
+  const value = useMemo<WatchListsValue>(() => ({ me, partner, mine, theirs }), [me, partner, mine, theirs]);
   return (
-    <WatchListsContext.Provider value={{ me, partner, mine, theirs }}>
+    <WatchListsContext.Provider value={value}>
       {children}
     </WatchListsContext.Provider>
   );

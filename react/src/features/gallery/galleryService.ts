@@ -5,6 +5,7 @@ import { AgentFixtures, type MemoryPhotoFixture } from '../../core/agent/fixture
 import { auth, loadFirestore, loadStorage } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, withInstantCache, type Source } from '../../core/utils/liveSource';
+import { withMediaToken } from '../../core/utils/mediaToken';
 
 export type MemoryPhoto = MemoryPhotoFixture & {
   latitude?: number;
@@ -17,7 +18,7 @@ const COLLECTION = 'gallery';
 export function displayGalleryUrl(url: string, _thumb = false): string {
   if (!url) return '';
   if (url.includes('firebasestorage.googleapis.com')) {
-    return `https://us-central1-everglow-1c6db.cloudfunctions.net/proxyGalleryImage?url=${encodeURIComponent(url)}`;
+    return withMediaToken(`https://us-central1-everglow-1c6db.cloudfunctions.net/proxyGalleryImage?url=${encodeURIComponent(url)}`);
   }
   if (url.startsWith('http') || url.startsWith('/')) return url;
   if (url.startsWith('assets/')) return `/${url.slice('assets/'.length)}`;
@@ -240,6 +241,10 @@ class GalleryService {
     this.searchIndex = null;
   }
 
+  // Fallback scan used only when the server-side prefix/tag search finds
+  // nothing (legacy docs without search fields, mid-caption substrings).
+  // Paginates the whole collection so older photos stay reachable; the
+  // server-side fast path above is the bounded common case.
   private async readAllPhotos(): Promise<MemoryPhoto[]> {
     const { db, fs } = await loadFirestore();
     const pageSize = 250;
@@ -256,17 +261,45 @@ class GalleryService {
     return photos;
   }
 
+  private async searchViaServer(q: string): Promise<MemoryPhoto[]> {
+    const { db, fs } = await loadFirestore();
+    const col = fs.collection(db, COLLECTION);
+    const [capSnap, tagSnap] = await Promise.all([
+      fs.getDocs(
+        fs.query(col, fs.where('captionLower', '>=', q), fs.where('captionLower', '<=', `${q}\uf8ff`), fs.orderBy('captionLower'), fs.limit(100)),
+      ),
+      fs.getDocs(fs.query(col, fs.where('tagsLower', 'array-contains', q), fs.limit(100))),
+    ]);
+    const byId = new Map<string, MemoryPhoto>();
+    for (const doc of [...capSnap.docs, ...tagSnap.docs]) {
+      const photo = mapDoc(doc);
+      byId.set(photo.id, photo);
+    }
+    return [...byId.values()];
+  }
+
   async searchPhotos(term: string, recent: MemoryPhoto[] = []): Promise<MemoryPhoto[]> {
     const q = term.toLowerCase().trim();
     const matches = (p: MemoryPhoto) => p.caption.toLowerCase().includes(q) || p.tags.some((t) => t.toLowerCase().includes(q));
     if (AgentMode.demo) return AgentFixtures.demoPhotos().filter(matches);
     if (!q) return [];
+    const recentFiltered = recent.filter(matches);
+    try {
+      const serverHits = await this.searchViaServer(q);
+      if (serverHits.length > 0) {
+        const recentIds = new Set(recent.map((p) => p.id));
+        return [...recentFiltered, ...serverHits.filter((p) => !recentIds.has(p.id))].filter(matches);
+      }
+    } catch (e) {
+      Logger.e('Gallery server search failed, falling back to scan', e);
+    }
     const index = (this.searchIndex ??= this.readAllPhotos());
     let all: MemoryPhoto[];
     try {
       all = await index;
     } catch (e) {
       if (this.searchIndex === index) this.searchIndex = null;
+      Logger.e('Gallery searchPhotos failed', e);
       throw e;
     }
     const recentIds = new Set(recent.map((p) => p.id));
@@ -277,15 +310,29 @@ class GalleryService {
     if (AgentMode.demo) {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
-    const { db, fs } = await loadFirestore();
-    const snap = await fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max)));
-    return snap.docs.map(mapDoc).filter((p) => p.latitude != null && p.longitude != null);
+    try {
+      const { db, fs } = await loadFirestore();
+      const snap = await fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max)));
+      return snap.docs.map(mapDoc).filter((p) => p.latitude != null && p.longitude != null);
+    } catch (e) {
+      Logger.e('Gallery getPhotosWithLocation failed', e);
+      throw e;
+    }
   }
 
   async getPhotosFromThisWeek(): Promise<MemoryPhoto[]> {
     if (AgentMode.demo) {
       return this.ensureDemo();
     }
+    try {
+      return await this.getPhotosFromThisWeekInner();
+    } catch (e) {
+      Logger.e('Gallery getPhotosFromThisWeek failed', e);
+      throw e;
+    }
+  }
+
+  private async getPhotosFromThisWeekInner(): Promise<MemoryPhoto[]> {
     const { db, fs } = await loadFirestore();
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -371,9 +418,11 @@ class GalleryService {
       imageUrl,
       ...(thumbUrl != null ? { thumbUrl } : {}),
       caption: opts.caption,
+      captionLower: opts.caption.toLowerCase(),
       uploadedBy: opts.uploadedBy,
       uploadedAt: fs.serverTimestamp(),
       tags,
+      tagsLower: tags.map((t) => t.toLowerCase()),
       monthDay: monthDay(new Date()),
       ...(opts.latitude != null ? { latitude: opts.latitude } : {}),
       ...(opts.longitude != null ? { longitude: opts.longitude } : {}),
@@ -430,7 +479,7 @@ class GalleryService {
       return;
     }
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, COLLECTION, id), { caption });
+    await fs.updateDoc(fs.doc(db, COLLECTION, id), { caption, captionLower: caption.toLowerCase() });
   }
 }
 

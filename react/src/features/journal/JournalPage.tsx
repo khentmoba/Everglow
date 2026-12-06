@@ -826,7 +826,7 @@ function SearchResults({
   return (
     <div ref={scrollRef} className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 16px 96px' }}>
       {entries.map((e, i) => (
-        <div key={e.id} style={{ paddingTop: i === 0 ? 0 : 14 }}>
+        <div key={e.id} className="cv-auto" style={{ paddingTop: i === 0 ? 0 : 14 }}>
           <JournalEntryCard entry={e} onTap={() => showEntryDetail(e)} />
         </div>
       ))}
@@ -881,7 +881,7 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
       {entries.map((e, i) => {
         const header = headerFor(i);
         return (
-          <div key={e.id} style={{ paddingTop: i === 0 ? 0 : 14, display: 'flex', flexDirection: 'column' }}>
+          <div key={e.id} className="cv-auto" style={{ paddingTop: i === 0 ? 0 : 14, display: 'flex', flexDirection: 'column' }}>
             {header != null && (
               <>
                 {header === 'pinned' ? <PinnedHeader /> : <MonthHeader date={e.createdAt} />}

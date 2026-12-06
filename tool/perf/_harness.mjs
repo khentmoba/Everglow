@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
@@ -166,7 +166,7 @@ async function launchOnce(binary, cdpPort, opts) {
   const userDataDir = mkdtempSync(join(tmpdir(), 'eg-perf-'));
   ownedProfiles.add(userDataDir);
   const proc = spawn(binary, [
-    '--headless=new', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userDataDir}`,
+    '--headless=new', '--mute-audio', `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userDataDir}`,
     '--no-sandbox', '--disable-dev-shm-usage', '--no-first-run', '--disable-extensions', '--disable-background-networking',
     '--enable-unsafe-swiftshader', '--hide-scrollbars',
     '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
@@ -314,13 +314,3 @@ export async function readLongTasks(cdp) {
   })()`);
 }
 
-export function buildWeb(bench = false) {
-  for (const args of [
-    ['tool/generate_sw.dart'],
-    ['tool/build_web.dart', '--', '--release', '--no-source-maps',
-      ...(bench ? ['--dart-define=EG_PERF_BENCH=true'] : [])],
-  ]) {
-    const r = spawnSync('dart', args, { stdio: 'inherit', shell: true });
-    if (r.status !== 0) throw new Error('production build wrapper failed; supply a stamped artifact with --web-root');
-  }
-}

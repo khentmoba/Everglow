@@ -330,7 +330,7 @@ test('proxyCatalog and proxyMangaDex do not cache non-200 upstream responses', a
 
   const catRes = makeRes();
   await proxyCatalog(
-    { method: 'GET', headers: {}, get: () => '', ip: '203.0.113.21', query: { base: 'openlibrary', path: 'search.json?q=test' } },
+    { method: 'GET', headers: { authorization: 'Bearer test-token' }, get: () => '', ip: '203.0.113.21', query: { base: 'openlibrary', path: 'search.json?q=test' } },
     catRes,
   );
   assert.equal(catRes.code, 503);
@@ -605,6 +605,13 @@ test('motchi memory and planning executors reject unsafe Firestore doc IDs witho
 });
 
 test('proxyLastfmImage still returns 415 when upstream body cancel rejects', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-lastfm',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   t.mock.method(common, 'fetchPublicUrl', async () => ({
     ok: true,
     status: 200,
@@ -626,7 +633,7 @@ test('proxyLastfmImage still returns 415 when upstream body cancel rejects', asy
   await proxyLastfmImage(
     {
       method: 'GET',
-      headers: {},
+      headers: { authorization: 'Bearer test-token' },
       get: () => '',
       ip: '203.0.113.43',
       query: { url: 'https://lastfm.freetls.fastly.net/i/u/300x300/demo.jpg' },
@@ -715,6 +722,13 @@ test('motchi_exec_tools bounds _idempotencyCache to IDEMPOTENCY_MAX_ENTRIES', as
 });
 
 test('proxyScanlation allows ComicK cover hosts and sanitizes upstream fetch errors', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-scanlation',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   let fetchedUrl = '';
   t.mock.method(common, 'fetchPublicUrl', async (url) => {
     fetchedUrl = url;
@@ -733,7 +747,7 @@ test('proxyScanlation allows ComicK cover hosts and sanitizes upstream fetch err
   await proxyScanlation(
     {
       method: 'GET',
-      headers: {},
+      headers: { authorization: 'Bearer test-token' },
       get: () => '',
       ip: '203.0.113.55',
       query: { url: 'https://meo.comick.pictures/cover-123.jpg' },
@@ -1623,12 +1637,22 @@ test('proxyAnimeImage rate-limits before verifyIdToken and rejects non-standard 
     send(b) { this.body = b; return this; },
     json(b) { this.body = b; return this; },
   });
+  let verifyCalls = 0;
+  let verifyThrows = false;
+  const admin = common.getAdmin();
+  t.mock.method(admin, 'auth', () => ({
+    verifyIdToken: async () => {
+      verifyCalls += 1;
+      if (verifyThrows) throw new Error('bad token');
+      return { uid: 'u-port', username: 'clairjassen', firebase: { sign_in_provider: 'custom' } };
+    },
+  }));
   const portRes = mkRes();
   await proxyAnimeImage(
     {
       method: 'GET',
-      headers: {},
-      get: () => '',
+      headers: { authorization: 'Bearer good-token' },
+      get: (h) => (h.toLowerCase() === 'authorization' ? 'Bearer good-token' : ''),
       ip: '198.51.100.41',
       query: { url: 'https://static.crunchyroll.com:8443/poster.jpg' },
     },
@@ -1636,14 +1660,8 @@ test('proxyAnimeImage rate-limits before verifyIdToken and rejects non-standard 
   );
   assert.equal(portRes.code, 400);
 
-  let verifyCalls = 0;
-  const admin = common.getAdmin();
-  t.mock.method(admin, 'auth', () => ({
-    verifyIdToken: async () => {
-      verifyCalls += 1;
-      throw new Error('bad token');
-    },
-  }));
+  verifyCalls = 0;
+  verifyThrows = true;
   let hit429 = false;
   for (let i = 0; i < 245; i++) {
     const res = mkRes();
@@ -1666,7 +1684,14 @@ test('proxyAnimeImage rate-limits before verifyIdToken and rejects non-standard 
   assert.equal(verifyCalls, 240);
 });
 
-test('image and HTML proxies reject non-standard ports on allowed hosts', async () => {
+test('image and HTML proxies reject non-standard ports on allowed hosts', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-port2',
+      username: 'clairjassen',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
   const mkRes = () => ({
     code: 200,
     headers: {},
@@ -1680,7 +1705,7 @@ test('image and HTML proxies reject non-standard ports on allowed hosts', async 
   await proxyMangaImage(
     {
       method: 'GET',
-      headers: {},
+      headers: { authorization: 'Bearer test-token' },
       get: () => '',
       ip: '198.51.100.43',
       query: { url: 'https://uploads.mangadex.org:8443/covers/a.jpg' },
@@ -1693,7 +1718,7 @@ test('image and HTML proxies reject non-standard ports on allowed hosts', async 
   await proxyScanlation(
     {
       method: 'GET',
-      headers: {},
+      headers: { authorization: 'Bearer test-token' },
       get: () => '',
       ip: '198.51.100.44',
       query: { url: 'https://img.bato.to:8443/page.jpg' },

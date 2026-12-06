@@ -24,13 +24,7 @@ function getDb() {
   return getAdmin().firestore();
 }
 
-async function requireAuth(req, res) {
-  const header = req.get('Authorization') || req.headers.authorization || '';
-  const idToken = String(header).replace(/^Bearer\s+/i, '').trim();
-  if (!idToken) {
-    res.status(401).json({ error: 'Authentication required' });
-    return null;
-  }
+async function verifyProfileToken(idToken, res) {
   try {
     const decoded = await getAdmin().auth().verifyIdToken(idToken, true);
     if (decoded.firebase?.sign_in_provider === 'anonymous') {
@@ -47,6 +41,32 @@ async function requireAuth(req, res) {
     res.status(401).json({ error: 'Invalid or expired auth token' });
     return null;
   }
+}
+
+async function requireAuth(req, res) {
+  const header = req.get('Authorization') || req.headers.authorization || '';
+  const idToken = String(header).replace(/^Bearer\s+/i, '').trim();
+  if (!idToken) {
+    res.status(401).json({ error: 'Authentication required' });
+    return null;
+  }
+  return verifyProfileToken(idToken, res);
+}
+
+/**
+ * Media proxies serve both fetch() callers (Authorization header) and <img>
+ * tag callers (cannot set headers). Accept the ID token from the header, or
+ * from the `?t=` query param the client appends to image URLs (tokens only
+ * live an hour; never log them). Both paths require a trusted profile.
+ */
+async function authorizeMediaRequest(req, res) {
+  const header = req.get('Authorization') || req.headers.authorization || '';
+  const headerToken = String(header).replace(/^Bearer\s+/i, '').trim();
+  if (headerToken) return verifyProfileToken(headerToken, res);
+  const queryToken = typeof req.query?.t === 'string' ? req.query.t.trim() : '';
+  if (queryToken) return verifyProfileToken(queryToken, res);
+  res.status(401).json({ error: 'Authentication required' });
+  return null;
 }
 
 const nonPublicIps = new net.BlockList();
@@ -302,12 +322,15 @@ function _todayDayKey(now = new Date()) {
   return phtDayKey(now);
 }
 
+let _dailyCapFailureStreak = 0;
+const DAILY_CAP_FAILURE_LIMIT = 5;
+
 async function checkDailyCap(uid, endpoint, dailyLimit) {
   const day = _todayDayKey();
   try {
     const database = getDb();
     const ref = database.collection('api_usage').doc(uid).collection('days').doc(day);
-    return await database.runTransaction(async (transaction) => {
+    const result = await database.runTransaction(async (transaction) => {
       const snap = await transaction.get(ref);
       const previousCount = Number(snap.data()?.[endpoint] || 0);
       const count = previousCount + 1;
@@ -317,7 +340,14 @@ async function checkDailyCap(uid, endpoint, dailyLimit) {
       }, { merge: true });
       return { allowed: count <= dailyLimit, count };
     });
+    _dailyCapFailureStreak = 0;
+    return result;
   } catch (e) {
+    _dailyCapFailureStreak++;
+    if (_dailyCapFailureStreak >= DAILY_CAP_FAILURE_LIMIT) {
+      console.error(`[usage] daily cap circuit breaker open after ${_dailyCapFailureStreak} consecutive failures; denying ${endpoint}:`, e.message);
+      return { allowed: false, count: 0 };
+    }
     console.warn('[usage] daily cap check failed (fail-open):', e.message);
     return { allowed: true, count: 0 };
   }
@@ -389,6 +419,7 @@ module.exports = {
   allowedCorsOrigin,
   applyCors,
   requireAuth,
+  authorizeMediaRequest,
   rateLimitHit,
   enforceRateLimit,
   clientIp,

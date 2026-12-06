@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
+import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
@@ -1026,10 +1027,15 @@ export function NetflixBillboard({
   useEffect(() => {
     if (!item) return;
     setImgErr(false);
+    setDetails(null);
     let alive = true;
-    void fetchMediaDetails(item.tmdbId, item.mediaType).then((d) => {
-      if (alive) setDetails(d);
-    });
+    void fetchMediaDetails(item.tmdbId, item.mediaType)
+      .then((d) => {
+        if (alive) setDetails(d);
+      })
+      .catch((e) => {
+        if (alive) Logger.e('Cinema hero details fetch failed', e);
+      });
     return () => {
       alive = false;
     };

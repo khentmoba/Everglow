@@ -9,6 +9,7 @@ import { useAuth } from '../../core/services/auth';
 import { auth as firebaseAuth } from '../../core/services/firebaseApp';
 import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
 import { useValue } from '../../core/system/store';
+import { withMediaToken } from '../../core/utils/mediaToken';
 import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppSpacing } from '../../core/theme/layout';
@@ -1839,6 +1840,8 @@ function PhotoOrInitial({ url, label, size, background }: { url: string; label: 
       <img
         src={url}
         alt=""
+        loading="lazy"
+        decoding="async"
         onError={() => setFailed(true)}
         style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
       />
@@ -2066,6 +2069,8 @@ function SimilarCard({ item, onTap }: { item: MediaItem; onTap: () => void }) {
           <img
             src={image}
             alt=""
+            loading="lazy"
+            decoding="async"
             onError={(e) => (e.currentTarget.style.visibility = 'hidden')}
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
@@ -2163,7 +2168,7 @@ function proxyIfBlocked(url: string): string {
   try {
     const host = new URL(url).host;
     if (host.endsWith('.crunchyroll.com') || host.endsWith('.funimation.com')) {
-      return `https://us-central1-everglow-1c6db.cloudfunctions.net/proxyAnimeImage?url=${encodeURIComponent(url)}`;
+      return withMediaToken(`https://us-central1-everglow-1c6db.cloudfunctions.net/proxyAnimeImage?url=${encodeURIComponent(url)}`);
     }
   } catch {
     /* keep the url */
@@ -2375,6 +2380,8 @@ function EpisodeRow({
           <img
             src={still}
             alt=""
+            loading="lazy"
+            decoding="async"
             onError={() => setFailed(true)}
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
