@@ -187,3 +187,39 @@ test('proxyFetchHtml caches cookie-less 200 responses in memory', async (t) => {
   assert.equal(res2.body, res1.body);
   assert.equal(fetches, 1);
 });
+
+test('proxyFetchHtml handles upstream rejection during in-flight coalescing without unhandledRejection', async (t) => {
+  t.mock.method(common, 'requireAuth', async () => ({
+    uid: 'u-reject',
+    username: 'clairjassen',
+    firebase: { sign_in_provider: 'custom' },
+  }));
+  let unhandled = null;
+  const onUnhandled = (err) => { unhandled = err; };
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+
+  t.mock.method(common, 'fetchPublicUrl', async () => {
+    throw new Error('upstream boom');
+  });
+  const url = `https://mangakatana.com/manga/reject-test-${Date.now()}`;
+  const req = {
+    method: 'GET',
+    headers: { authorization: 'Bearer ok' },
+    get: (k) => (k === 'Authorization' ? 'Bearer ok' : ''),
+    ip: '8.8.8.8',
+    query: { url },
+  };
+  const res = {
+    code: 200,
+    headers: {},
+    set(k, v) { this.headers[k] = v; return this; },
+    status(n) { this.code = n; return this; },
+    json(b) { this.body = b; },
+    send(b) { this.body = b; },
+  };
+  await html.proxyFetchHtml(req, res);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(res.code, 502);
+  assert.equal(unhandled, null);
+});

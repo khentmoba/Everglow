@@ -344,21 +344,42 @@ export function useCoverDominantAccent(
       return;
     }
     let alive = true;
+    const isLocal = coverUrl.startsWith('data:') || coverUrl.startsWith('blob:') || coverUrl.startsWith('/');
+
+    const scheduleIdle = (fn: () => void) => {
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (typeof ric === 'function') {
+        const id = ric(fn, { timeout: 600 });
+        return () => {
+          const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+          cic?.(id);
+        };
+      }
+      const id = window.setTimeout(fn, 60);
+      return () => window.clearTimeout(id);
+    };
+
+    let cancelIdle: (() => void) | null = null;
     const img = new Image();
-    if (!coverUrl.startsWith('data:') && !coverUrl.startsWith('blob:') && !coverUrl.startsWith('/')) {
+    img.decoding = 'async';
+    if (!isLocal) {
       img.crossOrigin = 'anonymous';
     }
     img.onload = () => {
       if (!alive) return;
-      const res = sampleDominantCoverPalette(img);
-      if (res) {
-        setBoundedCache(coverAccentCache, coverUrl, res, 120);
-        setSampled(res);
-      }
+      cancelIdle = scheduleIdle(() => {
+        if (!alive) return;
+        const res = sampleDominantCoverPalette(img);
+        if (res) {
+          setBoundedCache(coverAccentCache, coverUrl, res, 120);
+          setSampled(res);
+        }
+      });
     };
     img.src = coverUrl;
     return () => {
       alive = false;
+      cancelIdle?.();
     };
   }, [coverUrl]);
 

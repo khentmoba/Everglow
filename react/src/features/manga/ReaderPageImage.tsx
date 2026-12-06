@@ -1,9 +1,29 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Icon } from '../../shared/widgets/Icon';
 import { katanaCdnFallback, proxyKatanaImageUrl, resolveCorsProxyImageUrl } from './katanaService';
 import { KatanaColors, KatanaType } from './katanaTokens';
 import type { FitMode } from './readerSettings';
 import { WIDE_ASPECT_THRESHOLD, type GuidedPanelRect } from './readerSpread';
+
+const loadedReaderUrls = new Set<string>();
+function rememberLoadedReaderUrl(url: string): void {
+  if (!url || loadedReaderUrls.has(url)) return;
+  if (loadedReaderUrls.size >= 300) {
+    const oldest = loadedReaderUrls.values().next().value;
+    if (oldest) loadedReaderUrls.delete(oldest);
+  }
+  loadedReaderUrls.add(url);
+}
+
+export function isCorsEnabledReaderUrl(url: string): boolean {
+  if (!url) return false;
+  return (
+    url.includes('proxyMangaKatana') ||
+    url.includes('proxyMangaImage') ||
+    url.includes('proxyMangaKakalotImage') ||
+    url.includes('proxyScanlation')
+  );
+}
 
 export function normalizeAssetUrl(src: string): string {
   if (src.startsWith('assets/')) return `/${src.slice('assets/'.length)}`;
@@ -213,7 +233,7 @@ export interface ReaderPageImageProps {
   onLongPress?: (resolvedUrl: string, pageNumber: number) => void;
 }
 
-export function ReaderPageImage({
+const ReaderPageImageImpl = function ReaderPageImage({
   src,
   pageNumber,
   fitMode,
@@ -237,9 +257,32 @@ export function ReaderPageImage({
   onErrorChange,
   onLongPress,
 }: ReaderPageImageProps) {
+  const callbacksRef = useRef({
+    onDimensions,
+    onEdgeColor,
+    onPanelsDetected,
+    onCdnStepResolved,
+    onErrorChange,
+    onLongPress,
+  });
+  useEffect(() => {
+    callbacksRef.current = {
+      onDimensions,
+      onEdgeColor,
+      onPanelsDetected,
+      onCdnStepResolved,
+      onErrorChange,
+      onLongPress,
+    };
+  }, [onDimensions, onEdgeColor, onPanelsDetected, onCdnStepResolved, onErrorChange, onLongPress]);
+
   const [step, setStep] = useState(0);
   const [retryCount, setRetryCount] = useState(0);
-  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [loadTick, setLoadTick] = useState(0);
+  const initialResolved = resolveReaderImageUrl(src, 0);
+  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>(() =>
+    loadedReaderUrls.has(initialResolved) ? 'loaded' : 'loading',
+  );
   const [aspect, setAspect] = useState<number | undefined>(knownAspect);
   const [cropInsets, setCropInsets] = useState<CropInsets | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -251,16 +294,18 @@ export function ReaderPageImage({
     setCropInsets(null);
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
+      rememberLoadedReaderUrl(img.currentSrc || resolveReaderImageUrl(src, 0));
       setStatus('loaded');
-      onErrorChange?.(false);
-      onCdnStepResolved?.(0);
+      callbacksRef.current.onErrorChange?.(false);
+      callbacksRef.current.onCdnStepResolved?.(0);
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
-      onDimensions?.(img.naturalWidth, img.naturalHeight);
+      callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
+    } else if (loadedReaderUrls.has(resolveReaderImageUrl(src, 0)) && reloadToken === 0) {
+      setStatus('loaded');
     } else {
       setStatus('loading');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- callbacks arrive as inline arrows from the reader; listing them re-runs this on every render
   }, [src, reloadToken]);
 
   useEffect(() => {
@@ -277,18 +322,19 @@ export function ReaderPageImage({
   useEffect(() => {
     const img = imgRef.current;
     if (status === 'loading' && img && img.complete && img.naturalWidth > 0) {
+      rememberLoadedReaderUrl(resolved);
       setStatus('loaded');
-      onErrorChange?.(false);
-      onCdnStepResolved?.(step);
+      callbacksRef.current.onErrorChange?.(false);
+      callbacksRef.current.onCdnStepResolved?.(step);
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
-      onDimensions?.(img.naturalWidth, img.naturalHeight);
+      callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- same inline callbacks as above
   }, [resolved, reloadToken, status, step]);
 
   const shouldCrop = cropBorders;
   const needsCanvasSample = shouldCrop || sampleEdgeColor || detectPanels;
+  const useCorsAttr = isCorsEnabledReaderUrl(resolved);
 
   useEffect(() => {
     if (!needsCanvasSample || status !== 'loaded') {
@@ -297,23 +343,47 @@ export function ReaderPageImage({
     }
     const img = imgRef.current;
     if (!img) return;
+    let alive = true;
+    let cancelIdle: (() => void) | null = null;
+    const scheduleIdle = (fn: () => void) => {
+      const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (typeof ric === 'function') {
+        const id = ric(fn, { timeout: 400 });
+        return () => {
+          const cic = (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+          cic?.(id);
+        };
+      }
+      const id = window.setTimeout(fn, 40);
+      return () => window.clearTimeout(id);
+    };
     const applyAnalysis = (res: SampleAnalysis) => {
+      if (!alive) return;
       if (shouldCrop) setCropInsets(res.insets);
-      if (sampleEdgeColor && res.edgeColor) onEdgeColor?.(res.edgeColor);
-      if (detectPanels && res.panels.length >= 2) onPanelsDetected?.(res.panels);
+      if (sampleEdgeColor && res.edgeColor) callbacksRef.current.onEdgeColor?.(res.edgeColor);
+      if (detectPanels && res.panels.length >= 2) callbacksRef.current.onPanelsDetected?.(res.panels);
     };
     const isLocalUrl = resolved.startsWith('data:') || resolved.startsWith('blob:') || resolved.startsWith('/');
-    if (isLocalUrl) {
-      applyAnalysis(analyzePageCanvas(img));
-      return;
+    if (isLocalUrl || useCorsAttr) {
+      if (!img.complete || img.naturalWidth === 0) return;
+      cancelIdle = scheduleIdle(() => {
+        if (!alive || !img.complete || img.naturalWidth === 0) return;
+        applyAnalysis(analyzePageCanvas(img));
+      });
+      return () => {
+        alive = false;
+        cancelIdle?.();
+      };
     }
-    // Probe via detached CORS image routed through Everglow's CORS-enabled image proxy
-    // so gutter detection, border cropping, and edge-color sampling are always deterministic.
-    let alive = true;
+    // Non-proxy remote fallback: probe via detached CORS image routed through Everglow's CORS-enabled image proxy.
     const probe = new Image();
+    probe.decoding = 'async';
     probe.crossOrigin = 'anonymous';
     probe.onload = () => {
-      if (alive) applyAnalysis(analyzePageCanvas(probe));
+      if (!alive) return;
+      cancelIdle = scheduleIdle(() => {
+        if (alive) applyAnalysis(analyzePageCanvas(probe));
+      });
     };
     probe.onerror = () => {
       if (alive && shouldCrop) setCropInsets(null);
@@ -321,8 +391,9 @@ export function ReaderPageImage({
     probe.src = resolveCorsProxyImageUrl(resolved);
     return () => {
       alive = false;
+      cancelIdle?.();
     };
-  }, [needsCanvasSample, shouldCrop, sampleEdgeColor, detectPanels, status, resolved, onEdgeColor, onPanelsDetected]);
+  }, [needsCanvasSample, shouldCrop, sampleEdgeColor, detectPanels, status, resolved, useCorsAttr, loadTick]);
 
   useEffect(() => () => {
     if (longPressTimer.current != null) window.clearTimeout(longPressTimer.current);
@@ -340,19 +411,21 @@ export function ReaderPageImage({
       setStep((s) => s + 1);
     } else {
       setStatus('error');
-      onErrorChange?.(true);
+      callbacksRef.current.onErrorChange?.(true);
     }
   };
 
   const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
+    rememberLoadedReaderUrl(resolved);
     setStatus('loaded');
-    onErrorChange?.(false);
-    onCdnStepResolved?.(step);
+    setLoadTick((n) => n + 1);
+    callbacksRef.current.onErrorChange?.(false);
+    callbacksRef.current.onCdnStepResolved?.(step);
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
-      onDimensions?.(img.naturalWidth, img.naturalHeight);
+      callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
     }
   };
 
@@ -364,11 +437,11 @@ export function ReaderPageImage({
   };
 
   const startLongPress = () => {
-    if (!onLongPress) return;
+    if (!callbacksRef.current.onLongPress) return;
     touchMoved.current = false;
     clearLongPress();
     longPressTimer.current = window.setTimeout(() => {
-      if (!touchMoved.current) onLongPress(resolved, pageNumber);
+      if (!touchMoved.current) callbacksRef.current.onLongPress?.(resolved, pageNumber);
     }, 520);
   };
 
@@ -607,6 +680,7 @@ export function ReaderPageImage({
           key={`${resolved}#${reloadToken}`}
           ref={imgRef}
           src={resolved}
+          crossOrigin={useCorsAttr ? 'anonymous' : undefined}
           alt={cropHalf ? `Page ${pageNumber} (${cropHalf} half)` : `Page ${pageNumber}`}
           loading={eager ? 'eager' : 'lazy'}
           fetchPriority={lowPriority ? 'low' : eager ? 'high' : 'auto'}
@@ -619,4 +693,6 @@ export function ReaderPageImage({
       )}
     </div>
   );
-}
+};
+
+export const ReaderPageImage = memo(ReaderPageImageImpl);

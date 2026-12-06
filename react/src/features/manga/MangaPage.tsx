@@ -15,17 +15,14 @@ import { TvMediaNavHeader } from '../../shared/widgets/shelf/TvMediaNavHeader';
 import { MangaHome, type MangaType } from './MangaHome';
 import {
   isOnMeteredCellular,
-  KatanaDownloadsView,
-  loadUnknownNetworkWifiPolicy,
-  saveUnknownNetworkWifiPolicy,
-  supportsNetworkConnectionApi,
-} from './MangaDownloadsView';
-import {
   loadSavedFilterPresets,
-  MangaCatalogFilterPanel,
+  loadUnknownNetworkWifiPolicy,
   saveFilterPresets,
+  saveUnknownNetworkWifiPolicy,
+  STATUS_LABELS,
+  supportsNetworkConnectionApi,
   type SavedFilterPreset,
-} from './MangaCatalogFilterPanel';
+} from './mangaPageHelpers';
 import type { MangaReaderParams } from './MangaReaderPage';
 
 const MangaReaderView = lazy(() =>
@@ -33,6 +30,15 @@ const MangaReaderView = lazy(() =>
 );
 const MangaReadingHistoryView = lazy(() =>
   import('./MangaReadingHistoryView').then((m) => ({ default: m.MangaReadingHistoryView })),
+);
+const KatanaDownloadsView = lazy(() =>
+  import('./MangaDownloadsView').then((m) => ({ default: m.KatanaDownloadsView })),
+);
+const MangaCatalogFilterPanel = lazy(() =>
+  import('./MangaCatalogFilterPanel').then((m) => ({ default: m.MangaCatalogFilterPanel })),
+);
+const MangaLibraryCollectionView = lazy(() =>
+  import('./MangaLibraryView').then((m) => ({ default: m.MangaLibraryCollectionView })),
 );
 import {
   computeTruthfulReadingStats,
@@ -106,6 +112,7 @@ import {
   markKatanaChaptersRead,
   mergeDuplicateKatanaBookmarks,
   migrateKatanaSeriesSource,
+  prefetchKatanaChapterPages,
   proxyKatanaImageUrl,
   pushKatanaTrackerProgress,
   recordKatanaHistory,
@@ -151,7 +158,6 @@ import {
   type KatanaThemeMode,
 } from './katanaTokens';
 import { clearResumeAnchor } from './readerSettings';
-import { MangaLibraryCollectionView, STATUS_LABELS } from './MangaLibraryView';
 
 // ci:outline-none - text inputs sit inside .katana-input-shell, which draws the focus ring via :focus-within
 
@@ -1351,6 +1357,13 @@ export function MangaPage() {
     };
   }, [detailSlug, detailRetryTick, userName]);
 
+  useEffect(() => {
+    if (!detail?.slug || detail.chapters.length === 0) return;
+    const bm = bookmarks.find((b) => b.slug === detail.slug);
+    const targetCh = bm?.lastReadChapterId || detail.chapters[detail.chapters.length - 1]?.id || detail.chapters[0]?.id;
+    if (targetCh) prefetchKatanaChapterPages(detail.slug, targetCh);
+  }, [detail, bookmarks]);
+
   const desktop = width >= KATANA_BREAKPOINTS.desktop;
   const tablet = width >= KATANA_BREAKPOINTS.tablet;
   const compactCard = width < KATANA_BREAKPOINTS.tablet;
@@ -2323,7 +2336,8 @@ export function MangaPage() {
   );
 
   const filterPanelBody = (
-    <MangaCatalogFilterPanel
+    <Suspense fallback={<KatanaSkeletonList count={3} />}>
+      <MangaCatalogFilterPanel
       filterPresets={filterPresets}
       activeFilterCount={activeFilterCount}
       orderBy={orderBy}
@@ -2346,6 +2360,7 @@ export function MangaPage() {
       onToggleIncludeGenre={toggleIncludeGenre}
       onToggleExcludeGenre={toggleExcludeGenre}
     />
+    </Suspense>
   );
 
   return (
@@ -7223,7 +7238,8 @@ export function MangaPage() {
                 )}
 
                 <div style={{ height: 14 }} />
-                <MangaLibraryCollectionView
+                <Suspense fallback={<KatanaSkeletonGrid count={6} columns={tablet ? 4 : 3} />}>
+                  <MangaLibraryCollectionView
                   savedBookmarks={savedBookmarks}
                   filteredLibrary={filteredLibrary}
                   libraryViewMode={libraryViewMode}
@@ -7242,6 +7258,7 @@ export function MangaPage() {
                     setLibraryQuery('');
                   }}
                 />
+                </Suspense>
               </div>
             ) : tab === 'reading' || tab === 'history' ? (
               <Suspense fallback={null}>
@@ -7274,7 +7291,8 @@ export function MangaPage() {
                 />
               </Suspense>
             ) : tab === 'downloads' ? (
-              <KatanaDownloadsView
+              <Suspense fallback={<KatanaSkeletonList count={4} />}>
+                <KatanaDownloadsView
                 items={offline.mangaItems}
                 storage={offline.formattedMangaStorage}
                 readChapterIdsBySlug={readChapterIdsBySlug}
@@ -7349,6 +7367,7 @@ export function MangaPage() {
                 }
                 onBrowse={() => handleNav('home')}
               />
+              </Suspense>
             ) : tab === 'genres' && !genreSlug ? (
               <div>
                 <KatanaBreadcrumb items={['Genres']} onHome={() => handleNav('home')} />

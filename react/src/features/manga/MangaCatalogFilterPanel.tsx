@@ -5,45 +5,8 @@ import { KatanaColors, KatanaFonts as Fonts, KatanaType } from './katanaTokens';
 
 // ci:outline-none - text inputs sit inside .katana-input-shell, which draws the focus ring via :focus-within
 
-const FILTER_PRESETS_KEY = 'katana_filter_presets_v1';
-
-export interface SavedFilterPreset {
-  id: string;
-  name: string;
-  order: string;
-  status: string;
-  demo: string;
-  minCh: string;
-  gm: string;
-  lang: string;
-  author: string;
-  inc: string[];
-  exc: string[];
-}
-
-export function loadSavedFilterPresets(): SavedFilterPreset[] {
-  try {
-    const raw = localStorage.getItem(FILTER_PRESETS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (p): p is SavedFilterPreset =>
-        Boolean(p && typeof p.id === 'string' && typeof p.name === 'string' && Array.isArray(p.inc) && Array.isArray(p.exc)),
-    );
-  } catch {
-    return [];
-  }
-}
-
-export function saveFilterPresets(presets: SavedFilterPreset[]): void {
-  try {
-    if (presets.length === 0) localStorage.removeItem(FILTER_PRESETS_KEY);
-    else localStorage.setItem(FILTER_PRESETS_KEY, JSON.stringify(presets.slice(0, 12)));
-  } catch {
-    // ignore storage quota errors
-  }
-}
+export { loadSavedFilterPresets, saveFilterPresets, type SavedFilterPreset } from './mangaPageHelpers';
+import type { SavedFilterPreset } from './mangaPageHelpers';
 
 export const ORDER_OPTIONS = [
   { id: 'latest', label: 'Latest Updated' },

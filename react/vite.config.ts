@@ -66,8 +66,16 @@ const OFFLINE_PHOTOS = "everglow-offline-photos-v1";
 const OFFLINE_MEDIA = "everglow-offline-media-v1";
 const OFFLINE_MANGA = "everglow-offline-manga-v1";
 const MEDIA_IMG_CACHE = "everglow-media-img-v1";
+const MANGA_IMG_CACHE = "everglow-manga-img-v1";
 const PRIVATE_MEDIA_CACHE = "everglow-private-media-v1";
-const PRESERVED = new Set([SHELL, OFFLINE_PHOTOS, OFFLINE_MEDIA, OFFLINE_MANGA, MEDIA_IMG_CACHE, PRIVATE_MEDIA_CACHE]);
+const PRESERVED = new Set([SHELL, OFFLINE_PHOTOS, OFFLINE_MEDIA, OFFLINE_MANGA, MEDIA_IMG_CACHE, MANGA_IMG_CACHE, PRIVATE_MEDIA_CACHE]);
+const MANGA_PROXY_HOST = "us-central1-everglow-1c6db.cloudfunctions.net";
+const MANGA_PROXY_IMG_PATHS = new Set([
+  "/proxyMangaKatana",
+  "/proxyMangaImage",
+  "/proxyMangaKakalotImage",
+  "/proxyScanlation",
+]);
 const PUBLIC_IMG_HOSTS = new Set([
   "image.tmdb.org",
   "s4.anilist.co",
@@ -157,6 +165,16 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.origin !== self.location.origin) {
     const host = url.hostname.toLowerCase();
+    if (host === MANGA_PROXY_HOST && MANGA_PROXY_IMG_PATHS.has(url.pathname)) {
+      event.respondWith(
+        caches.open(OFFLINE_MANGA).then(async (offlineCache) => {
+          const offlineHit = await offlineCache.match(req);
+          if (offlineHit) return offlineHit;
+          return serveCachedImage(MANGA_IMG_CACHE, req, 450);
+        })
+      );
+      return;
+    }
     if (PUBLIC_IMG_HOSTS.has(host) && (req.destination === "image" || req.destination === "")) {
       event.respondWith(serveCachedImage(MEDIA_IMG_CACHE, req, 260));
       return;
