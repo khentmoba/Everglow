@@ -633,6 +633,47 @@ test('verifyFirebaseIdToken accepts a real RS256 token against the JWKS endpoint
   assert.equal(await verifyFirebaseIdToken(tampered), false);
 });
 
+test('verifyFirebaseIdToken refetches the JWKS on an unknown kid', async (t) => {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify'],
+  );
+  const jwk = await crypto.subtle.exportKey('jwk', publicKey);
+  jwk.kid = 'kid-2';
+  jwk.alg = 'RS256';
+  jwk.use = 'sig';
+  let jwksCalls = 0;
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+      jwksCalls++;
+      // First fetch omits kid-2 (pre-rotation keys); later fetches include it.
+      return new Response(JSON.stringify({ keys: jwksCalls === 1 ? [] : [jwk] }), {
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const b64url = (input) => Buffer.from(input).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'kid-2' }))}.${b64url(JSON.stringify({
+    iss: 'https://securetoken.google.com/everglow-1c6db',
+    aud: 'everglow-1c6db',
+    sub: 'smoke-user',
+    iat: now - 10,
+    exp: now + 3600,
+    firebase: { sign_in_provider: 'custom' },
+  }))}`;
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
+  const token = `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
+  const first = await verifyFirebaseIdToken(token);
+  const second = await verifyFirebaseIdToken(token);
+  assert.equal(second, true, 'unknown kid must refetch the JWKS and then verify');
+  assert.ok(jwksCalls >= 2, `expected at least two JWKS fetches, got ${jwksCalls} (first=${first})`);
+});
+
 test('handleProxyAnime rejects missing and invalid tokens with 401', async () => {
   const url = `${HOST}/proxyAnime?source=cinema&type=movie&tmdbId=603&format=json`;
   const noToken = await handleProxyAnime(new Request(url), { CDN_STAMP_KEY: KEY });
