@@ -130,7 +130,7 @@ body {
   box-sizing: border-box;
   cursor: pointer;
   display: block;
-  outline: none;
+  outline: none; /* ci:outline-none - :focus-visible ring below */
 }
 .bare-button:focus-visible { outline: 2px solid #F0A500; outline-offset: 2px; border-radius: 6px; }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #F0A500; outline-offset: 2px; }
@@ -328,9 +328,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   appearance: none;
   height: 44px;
   background: transparent;
-  outline: none;
+  outline: none; /* ci:outline-none - :focus-visible ring below */
   cursor: pointer;
 }
+.manga-range:focus-visible { outline: 2px solid #F0A500; outline-offset: 2px; }
 .manga-range::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 99px;
