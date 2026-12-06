@@ -18,7 +18,16 @@ test('PR and deployment use the same backend verification and locked install', (
     assert.match(source, /working-directory: functions\r?\n\s+run: npm ci/);
     assert.match(source, /run: npm run verify/);
     assert.doesNotMatch(source, /run: npm install\s*$/m);
+    assert.doesNotMatch(source, /npm install -g firebase-tools\s*$/m);
+    assert.match(source, /firebase-tools@15\b/);
   }
+  const deploy = read('.github/workflows/deploy.yml');
+  assert.match(deploy, /cancel-in-progress: false/);
+  assert.match(deploy, /runs-on: ubuntu-24\.04/);
+  assert.match(deploy, /timeout-minutes:/);
+  const quality = read('.github/workflows/quality.yml');
+  assert.match(quality, /working-directory: react\r?\n\s+run: npm audit --omit=dev --audit-level=moderate/);
+  assert.match(read('.github/workflows/dependency_audit.yml'), /working-directory: react[\s\S]*?run: npm audit --omit=dev --audit-level=moderate/);
   const {scripts} = JSON.parse(read('functions/package.json'));
   for (const command of ['npm run lint -- --max-warnings=0', 'npm test', 'node --check index.js', 'node eval_gate.js', 'npm audit --omit=dev --audit-level=moderate']) {
     assert.ok(scripts.verify.split(' && ').includes(command), command);

@@ -61,6 +61,8 @@ jobs:
       - working-directory: react
         run: npm ci
       - working-directory: react
+        run: npm audit --omit=dev --audit-level=moderate
+      - working-directory: react
         run: npm run typecheck
       - working-directory: react
         run: npm run lint
@@ -69,7 +71,11 @@ jobs:
           VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
           VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
         working-directory: react
-        run: npm run build
+        run: |
+          if [ -z "$VITE_FCM_VAPID_KEY" ] || [ -z "$VITE_SPOTIFY_CLIENT_ID" ]; then
+            echo "::warning::FCM_VAPID_KEY/SPOTIFY_CLIENT_ID secret is empty; the production deploy would fail its client-key guard."
+          fi
+          npm run build
       - name: Regression guards (including docs/release consistency)
         run: node tool/ci/run_checks.mjs
       - name: React shell & offline SW tests
