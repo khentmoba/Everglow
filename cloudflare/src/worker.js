@@ -125,7 +125,7 @@ async function verifyFirebaseIdToken(token) {
     let cryptoKey = _cryptoKeyCache.get(header.kid);
     if (!cryptoKey) {
       cryptoKey = await crypto.subtle.importKey(
-        'RSASSA-PKCS1-v1_5',
+        'jwk',
         { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', use: 'sig' },
         { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
         false,
@@ -139,7 +139,8 @@ async function verifyFirebaseIdToken(token) {
       base64UrlBytes(parts[2]),
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
     );
-  } catch {
+  } catch (e) {
+    console.warn('[worker] Firebase token verification error:', e?.message || e);
     return false;
   }
 }
@@ -838,4 +839,4 @@ export default {
   },
 };
 
-export { handleProxyAnime, handleProxyHls };
+export { handleProxyAnime, handleProxyHls, verifyFirebaseIdToken };
