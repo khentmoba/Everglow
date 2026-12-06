@@ -93,10 +93,45 @@ function isPrivateIp(ip) {
   return !publicIpv6.check(ip, 'ipv6') || nonPublicIps.check(ip, 'ipv6');
 }
 
+const _dnsCache = new Map();
+const DNS_CACHE_TTL_MS = 60_000;
+const DNS_CACHE_MAX = 256;
+const _origDnsLookup = dns.lookup;
+
+async function lookupPublicDnsRecords(hostname) {
+  const key = String(hostname || '').toLowerCase();
+  const useCache = dns.lookup === _origDnsLookup;
+  const now = Date.now();
+  if (useCache) {
+    const cached = _dnsCache.get(key);
+    if (cached && now < cached.expiresAt) {
+      return cached.records;
+    }
+  }
+  const records = await dns.lookup(key, { all: true });
+  if (!records.length || records.some(({ address }) => isPrivateIp(address))) {
+    if (useCache) _dnsCache.delete(key);
+    return null;
+  }
+  if (useCache) {
+    if (_dnsCache.size >= DNS_CACHE_MAX) {
+      for (const [k, v] of _dnsCache) {
+        if (now >= v.expiresAt) _dnsCache.delete(k);
+      }
+      if (_dnsCache.size >= DNS_CACHE_MAX) {
+        const oldest = _dnsCache.keys().next().value;
+        if (oldest !== undefined) _dnsCache.delete(oldest);
+      }
+    }
+    _dnsCache.set(key, { records, expiresAt: now + DNS_CACHE_TTL_MS });
+  }
+  return records;
+}
+
 async function isPublicDnsHost(hostname) {
   try {
-    const records = await dns.lookup(hostname, { all: true });
-    return records.length > 0 && records.every((r) => !isPrivateIp(r.address));
+    const records = await lookupPublicDnsRecords(hostname);
+    return Array.isArray(records) && records.length > 0;
   } catch (e) {
     console.warn('DNS lookup failed for', hostname, e.message);
     return false;
@@ -130,9 +165,9 @@ async function fetchPublicUrl(target, { method = 'GET', headers, signal, httpsOn
     }
     const hostname = url.hostname.replace(/^\[|\]$/g, '');
     const records = net.isIP(hostname)
-      ? [{ address: hostname, family: net.isIP(hostname) }]
-      : await dns.lookup(hostname, { all: true });
-    if (!records.length || records.some(({ address }) => isPrivateIp(address))) {
+      ? (isPrivateIp(hostname) ? null : [{ address: hostname, family: net.isIP(hostname) }])
+      : await lookupPublicDnsRecords(hostname);
+    if (!records || !records.length) {
       throw new Error('Host not allowed');
     }
     const transport = url.protocol === 'https:' ? https : http;

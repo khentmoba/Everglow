@@ -1,5 +1,5 @@
 // Everglow Dashboard — intimate night-sanctuary home for Khent & Clair.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { scheduleIdleMediaPrefetch } from '../../core/router/routeChunks';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { useAuth } from '../../core/services/auth';
@@ -19,8 +19,11 @@ import { XpProgressSection } from '../xp/XpProgressSection';
 import { AnniversaryMetrics } from './AnniversaryMetrics';
 import { DashboardJumpBar } from './DashboardJumpBar';
 import { DashboardLoadVeil, DashboardLoadVeilControl } from './DashboardLoadVeil';
-import { DashboardLowerZones } from './DashboardLowerZones';
 import { BreathingEmblem, DashboardAmbience, PulseHeart, ShimmerTitle } from './DashboardMotion';
+
+const LazyDashboardLowerZones = lazy(() =>
+  import('./DashboardLowerZones').then((m) => ({ default: m.DashboardLowerZones })),
+);
 import { DashboardOverlays, kTopActionsReserveCss } from './DashboardOverlays';
 import { DashboardPair, DashboardZoneHeader } from './DashboardZoneHeader';
 import { sharedDashboardSource, warmDashboardResources } from './dashboardWarmup';
@@ -66,14 +69,23 @@ export function DashboardPage() {
   const [requestedZone, setRequestedZone] = useState<string | null>(null);
   const [activeZone, setActiveZone] = useState<string>('zone-today');
   const zoneRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const zoneObserverRef = useRef<IntersectionObserver | null>(null);
   const pendingJumpRef = useRef<string | null>(null);
   useRememberedScroll('dashboard', scrollRef, auth.isReady, { persist: false });
 
   const registerZone = useCallback((id: string, el: HTMLDivElement | null) => {
+    const prev = zoneRefs.current[id];
+    if (prev && prev !== el) {
+      zoneObserverRef.current?.unobserve(prev);
+    }
     zoneRefs.current[id] = el;
-    if (el && pendingJumpRef.current === id) {
-      pendingJumpRef.current = null;
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (el) {
+      el.setAttribute('data-zone-id', id);
+      zoneObserverRef.current?.observe(el);
+      if (pendingJumpRef.current === id) {
+        pendingJumpRef.current = null;
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   }, []);
 
@@ -93,6 +105,7 @@ export function DashboardPage() {
       },
       { root: scroller, rootMargin: '-25% 0px -65% 0px' },
     );
+    zoneObserverRef.current = observer;
     for (const id of ids) {
       const node = zoneRefs.current[id];
       if (node) {
@@ -100,7 +113,10 @@ export function DashboardPage() {
         observer.observe(node);
       }
     }
-    return () => observer.disconnect();
+    return () => {
+      if (zoneObserverRef.current === observer) zoneObserverRef.current = null;
+      observer.disconnect();
+    };
   }, [auth.isReady]);
 
   const dismissLoadVeil = useCallback(() => setShowLoadVeil(false), []);
@@ -216,13 +232,15 @@ export function DashboardPage() {
           <div style={{ height: 14 }} />
           <DailyBloom />
 
-          <DashboardLowerZones
-            width={width}
-            registerZone={registerZone}
-            scrollRoot={scrollRef}
-            requestedZone={requestedZone}
-            eagerMount
-          />
+          <Suspense fallback={<div style={{ minHeight: 1840 }} />}>
+            <LazyDashboardLowerZones
+              width={width}
+              registerZone={registerZone}
+              scrollRoot={scrollRef}
+              requestedZone={requestedZone}
+              eagerMount
+            />
+          </Suspense>
 
           <div style={{ height: 'calc(116px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))' }} />
         </div>
