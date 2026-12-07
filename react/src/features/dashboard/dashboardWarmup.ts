@@ -5,12 +5,8 @@ import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { readInstantSnapshot } from '../../core/utils/liveSource';
 import { cachedMediaToken, subscribeMediaToken } from '../../core/utils/mediaToken';
 import { displayGalleryUrl, type MemoryPhoto } from '../gallery/galleryService';
-import {
-  fetchKatanaHome,
-  isKatanaHomeCacheFresh,
-  proxyKatanaImageUrl,
-  type KatanaBookmark,
-} from '../manga/katanaService';
+import { proxyKatanaImageUrl } from '../manga/katanaImageUrls';
+import type { KatanaBookmark } from '../manga/katanaService';
 import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
 import { getCachedMilestoneImageUrl, resolveMilestoneImageUrl, type Milestone } from './milestoneService';
 
@@ -127,12 +123,15 @@ export function warmDashboardResources(): void {
   }
 
   // Idle-warm Mangacelestia home catalog so opening Mangacelestia from the dashboard is instant.
-  if (!AgentMode.demo && !isKatanaHomeCacheFresh()) {
+  // The catalog service is a big module, so it is only fetched once the browser is idle.
+  if (!AgentMode.demo) {
     const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
     const kick = () => {
-      if (cachedMediaToken() && !isKatanaHomeCacheFresh()) {
-        void fetchKatanaHome().catch(() => undefined);
-      }
+      void import('../manga/katanaService').then((katana) => {
+        if (cachedMediaToken() && !katana.isKatanaHomeCacheFresh()) {
+          void katana.fetchKatanaHome().catch(() => undefined);
+        }
+      });
     };
     if (typeof ric === 'function') ric(kick, { timeout: 2500 });
     else window.setTimeout(kick, 1200);
