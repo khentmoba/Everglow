@@ -129,7 +129,7 @@ export const presenceService = {
   // ci:unbounded-stream — onSnapshot listens to a single doc(db, 'presence', uid); collection() is only used for addDoc.
   watchPresence(uid: string): Source<PresenceStatus> {
     if (AgentMode.demo) return just(emptyPresence(uid));
-    const src = lazySource(async () => {
+    const src: Source<PresenceStatus> = lazySource(async () => {
       const { db, fs } = await loadFirestore();
       return (l) =>
         fs.onSnapshot(

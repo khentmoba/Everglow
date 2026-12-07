@@ -468,7 +468,7 @@ class GalleryService {
     if (AgentMode.demo) return;
     try {
       const { db, fs } = await loadFirestore();
-      for (const url of new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])]).filter((u) => u !== '')) {
+      for (const url of [...new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])])].filter((u) => u !== '')) {
         try {
           await deleteStorageObject(url);
         } catch (err) {
