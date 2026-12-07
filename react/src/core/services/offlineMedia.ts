@@ -682,7 +682,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
                   return false;
                 }
               } else {
-                Logger.e(`Failed to fetch manga page ${i} (${src}) after retries: status ${lastStatus}`);
+                Logger.e(`Failed to fetch manga page ${i} (${pageKey}) after retries: status ${lastStatus}`);
               }
             }
           }
