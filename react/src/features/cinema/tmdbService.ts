@@ -472,8 +472,11 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
       });
   }
   return lazySource(async () => {
+    // Backfill addedAt on legacy docs first: the ordered query below would
+    // otherwise exclude docs that lack the field entirely.
+    await migrateWatchListOwnership().catch(() => 0);
     const { db, fs } = await loadFirestore();
-    const q = fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500));
+    const q = fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(500));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, MediaItem[]>(
         (next, error) => fs.onSnapshot(q, next, error),
@@ -1029,11 +1032,24 @@ export async function migrateWatchListOwnership(): Promise<number> {
     let migrated = 0;
     for (const d of snap.docs) {
       const data = d.data();
-      if (typeof data.userName === 'string' && data.userName !== '') continue;
-      const status = typeof data.status === 'string' ? data.status : 'to-watch';
-      const owner = resolveStatusOwner(status) ?? 'khentsgdz';
-      await fs.updateDoc(d.ref, { userName: owner });
-      migrated++;
+      const needsUserName = !(typeof data.userName === 'string' && data.userName !== '');
+      // The watchlist streams order by addedAt; docs lacking it would be
+      // excluded from ordered results entirely, so backfill epoch (sorts last).
+      const needsAddedAt = data.addedAt == null;
+      if (!needsUserName && !needsAddedAt) continue;
+      const patch: Record<string, unknown> = {};
+      if (needsUserName) {
+        const status = typeof data.status === 'string' ? data.status : 'to-watch';
+        patch.userName = resolveStatusOwner(status) ?? 'khentsgdz';
+      }
+      if (needsAddedAt) patch.addedAt = fs.Timestamp.fromDate(new Date(0));
+      try {
+        await fs.updateDoc(d.ref, patch);
+        migrated++;
+      } catch (e) {
+        // e.g. backfilling another profile's doc: skip it, keep migrating the rest.
+        Logger.w(`[WatchlistMigration] skipped doc ${d.id}: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
     return migrated;
