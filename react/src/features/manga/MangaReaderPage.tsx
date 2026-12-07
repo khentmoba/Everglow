@@ -1015,7 +1015,9 @@ export function MangaReaderView({
           pendingResumeRef.current = null;
         }
         activeKeyRef.current = `${chapterId}:${targetIdx}`;
-        setSegments([existing]);
+        if (segmentsRef.current.length !== 1 || segmentsRef.current[0]?.chapter.id !== existing.chapter.id) {
+          setSegments([existing]);
+        }
         setPageIdx(targetIdx);
         if (targetIdx === 0 && scrollRef.current) {
           programmaticScrollRef.current = true;
@@ -1145,7 +1147,6 @@ export function MangaReaderView({
           programmaticScrollRef.current = false;
         });
       }
-      pendingResumeRef.current = null;
       return;
     }
     const clamped = Math.min(pages.length - 1, Math.max(0, resume.pageIdx));
@@ -1216,6 +1217,20 @@ export function MangaReaderView({
     const root = scrollRef.current;
     const observer = new IntersectionObserver(
       (entries) => {
+        if (pendingResetTopRef.current) return;
+        const atStartOfFirstSegment =
+          segments.length > 0 &&
+          segments[0].chapter.id === chapterId &&
+          (isHorizontalStrip ? Math.abs(root.scrollLeft) <= 2 : root.scrollTop <= 2);
+        if (atStartOfFirstSegment) {
+          const topKey = `${chapterId}:0`;
+          if (activeKeyRef.current !== topKey) {
+            activeKeyRef.current = topKey;
+            setPageIdx(0);
+            persistProgress(chapterId, 1, segments[0].pages.length, 0);
+          }
+          return;
+        }
         const rootRect = root.getBoundingClientRect();
         const probePos = isHorizontalStrip
           ? rootRect.left + rootRect.width * 0.5
@@ -1858,6 +1873,7 @@ export function MangaReaderView({
         const el = scrollRef.current;
         if (!el) return;
         userScrolledRef.current = true;
+        pendingResumeRef.current = null;
         el.scrollBy({ top: delta * Math.round(el.clientHeight * 0.82), behavior });
         return;
       }
@@ -2006,6 +2022,7 @@ export function MangaReaderView({
           if (isWebtoon) {
             e.preventDefault();
             userScrolledRef.current = true;
+            pendingResumeRef.current = null;
             scrollRef.current?.scrollBy({ top: 320, behavior: motionReduced() ? 'auto' : 'smooth' });
           }
           break;
@@ -2015,6 +2032,7 @@ export function MangaReaderView({
           if (isWebtoon) {
             e.preventDefault();
             userScrolledRef.current = true;
+            pendingResumeRef.current = null;
             scrollRef.current?.scrollBy({ top: -320, behavior: motionReduced() ? 'auto' : 'smooth' });
           }
           break;
@@ -2489,8 +2507,20 @@ export function MangaReaderView({
         const resume = pendingResumeRef.current;
         if (isWebtoon && resume && !userScrolledRef.current && resume.chapterId === chapterId && idx <= resume.pageIdx) {
           window.requestAnimationFrame(() => {
-            if (!userScrolledRef.current && pendingResumeRef.current) {
-              scrollToWebtoonPage(chapterId, resume.pageIdx, resume.offsetRatio, 'auto');
+            const activeResume = pendingResumeRef.current;
+            if (userScrolledRef.current || !activeResume || activeResume.chapterId !== chapterId) return;
+            if (activeResume.pageIdx <= 0 && activeResume.offsetRatio <= 0) {
+              if (scrollRef.current && scrollRef.current.scrollTop > 0) {
+                programmaticScrollRef.current = true;
+                scrollRef.current.scrollTop = 0;
+                scrollRef.current.scrollLeft = 0;
+                lastScrollTopRef.current = 0;
+                window.requestAnimationFrame(() => {
+                  programmaticScrollRef.current = false;
+                });
+              }
+            } else {
+              scrollToWebtoonPage(chapterId, activeResume.pageIdx, activeResume.offsetRatio, 'auto');
             }
           });
         }
@@ -2830,8 +2860,18 @@ export function MangaReaderView({
                 )}
                 {seg.pages.map((url, idx) => {
                   const key = `${seg.chapter.id}:${idx}`;
+                  const isActiveSeg = seg.chapter.id === chapterId;
+                  const activeSegIndex = segments.findIndex((s) => s.chapter.id === chapterId);
                   const pendingIdx = pendingResumeRef.current?.chapterId === seg.chapter.id ? pendingResumeRef.current.pageIdx : -1;
                   const eagerForResume = pendingIdx >= 0 && idx <= pendingIdx;
+                  const eagerForSegment = isActiveSeg
+                    ? settings.dataSaver
+                      ? idx === pageIdx
+                      : eagerForResume || Math.abs(idx - pageIdx) <= 2
+                    : !settings.dataSaver &&
+                      (activeSegIndex >= 0 && segIdx < activeSegIndex
+                        ? idx >= seg.pages.length - 2
+                        : idx <= 2);
                   return (
                     <div
                       key={key}
@@ -2851,14 +2891,14 @@ export function MangaReaderView({
                         pageNumber={idx + 1}
                         fitMode={settings.fitMode}
                         isWebtoon
-                        eager={settings.dataSaver ? idx === pageIdx : eagerForResume || Math.abs(idx - pageIdx) <= 2}
-                        lowPriority={settings.dataSaver && idx !== pageIdx}
+                        eager={eagerForSegment}
+                        lowPriority={settings.dataSaver && (!isActiveSeg || idx !== pageIdx)}
                         cropBorders={settings.cropBorders}
                         knownAspect={aspectMapRef.current.get(key)}
                         defaultAspect={seriesDefaultAspect}
                         containerWidth={stripWidth}
                         reloadToken={pageReloadTokens[key] ?? 0}
-                        sampleEdgeColor={settings.background === 'auto' && idx === pageIdx}
+                        sampleEdgeColor={settings.background === 'auto' && isActiveSeg && idx === pageIdx}
                         onEdgeColor={setAdaptiveBgColor}
                         onDimensions={(w, h) => handlePageDimensions(seg.chapter.id, idx, w, h)}
                         onCdnStepResolved={(s) => { workingCdnStepRef.current = s; }}
@@ -2969,6 +3009,16 @@ export function MangaReaderView({
                 )}
                 {seg.pages.map((url, idx) => {
                   const key = `${seg.chapter.id}:${idx}`;
+                  const isActiveSeg = seg.chapter.id === chapterId;
+                  const activeSegIndex = segments.findIndex((s) => s.chapter.id === chapterId);
+                  const eagerForSegment = isActiveSeg
+                    ? settings.dataSaver
+                      ? idx === pageIdx
+                      : Math.abs(idx - pageIdx) <= 2
+                    : !settings.dataSaver &&
+                      (activeSegIndex >= 0 && segIdx < activeSegIndex
+                        ? idx >= seg.pages.length - 2
+                        : idx <= 2);
                   return (
                     <div
                       key={key}
@@ -2991,14 +3041,14 @@ export function MangaReaderView({
                         pageNumber={idx + 1}
                         fitMode="fit-height"
                         isWebtoon={false}
-                        eager={settings.dataSaver ? idx === pageIdx : Math.abs(idx - pageIdx) <= 2}
-                        lowPriority={settings.dataSaver && idx !== pageIdx}
+                        eager={eagerForSegment}
+                        lowPriority={settings.dataSaver && (!isActiveSeg || idx !== pageIdx)}
                         cropBorders={settings.cropBorders}
                         knownAspect={aspectMapRef.current.get(key)}
                         defaultAspect={seriesDefaultAspect}
                         containerWidth={stripWidth}
                         reloadToken={pageReloadTokens[key] ?? 0}
-                        sampleEdgeColor={settings.background === 'auto' && idx === pageIdx}
+                        sampleEdgeColor={settings.background === 'auto' && isActiveSeg && idx === pageIdx}
                         onEdgeColor={setAdaptiveBgColor}
                         onDimensions={(w, h) => handlePageDimensions(seg.chapter.id, idx, w, h)}
                         onCdnStepResolved={(s) => { workingCdnStepRef.current = s; }}

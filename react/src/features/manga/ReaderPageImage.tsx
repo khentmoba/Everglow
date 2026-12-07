@@ -283,6 +283,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
   const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>(() =>
     loadedReaderUrls.has(initialResolved) ? 'loaded' : 'loading',
   );
+  const [hasNaturalDims, setHasNaturalDims] = useState(false);
   const [aspect, setAspect] = useState<number | undefined>(knownAspect);
   const [cropInsets, setCropInsets] = useState<CropInsets | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -296,6 +297,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
     if (img && img.complete && img.naturalWidth > 0) {
       rememberLoadedReaderUrl(img.currentSrc || resolveReaderImageUrl(src, 0));
       setStatus('loaded');
+      setHasNaturalDims(true);
       callbacksRef.current.onErrorChange?.(false);
       callbacksRef.current.onCdnStepResolved?.(0);
       const ratio = img.naturalWidth / img.naturalHeight;
@@ -303,8 +305,10 @@ const ReaderPageImageImpl = function ReaderPageImage({
       callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
     } else if (loadedReaderUrls.has(resolveReaderImageUrl(src, 0)) && reloadToken === 0) {
       setStatus('loaded');
+      setHasNaturalDims(false);
     } else {
       setStatus('loading');
+      setHasNaturalDims(false);
     }
   }, [src, reloadToken]);
 
@@ -321,16 +325,17 @@ const ReaderPageImageImpl = function ReaderPageImage({
   // Catch cached/data-URL images that finish decoding before React attaches or flushes the reset effect.
   useEffect(() => {
     const img = imgRef.current;
-    if (status === 'loading' && img && img.complete && img.naturalWidth > 0) {
+    if ((status === 'loading' || !hasNaturalDims) && img && img.complete && img.naturalWidth > 0) {
       rememberLoadedReaderUrl(resolved);
       setStatus('loaded');
+      setHasNaturalDims(true);
       callbacksRef.current.onErrorChange?.(false);
       callbacksRef.current.onCdnStepResolved?.(step);
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
       callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
     }
-  }, [resolved, reloadToken, status, step]);
+  }, [resolved, reloadToken, status, hasNaturalDims, step]);
 
   const shouldCrop = cropBorders;
   const needsCanvasSample = shouldCrop || sampleEdgeColor || detectPanels;
@@ -423,6 +428,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
     callbacksRef.current.onErrorChange?.(false);
     callbacksRef.current.onCdnStepResolved?.(step);
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      setHasNaturalDims(true);
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
       callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
@@ -547,13 +553,13 @@ const ReaderPageImageImpl = function ReaderPageImage({
   })();
 
   const safeWidth = Math.max(240, Math.round(containerWidth));
-  const fallbackAspect = Math.max(0.2, aspect ?? defaultAspect);
+  const fallbackAspect = Math.max(0.05, aspect ?? defaultAspect);
   const wrapperStyle: CSSProperties = isWebtoon
     ? {
         position: 'relative',
         width: '100%',
         overflow: 'hidden',
-        aspectRatio: status !== 'loaded' ? String(fallbackAspect) : undefined,
+        aspectRatio: !hasNaturalDims ? String(fallbackAspect) : undefined,
         contentVisibility: 'auto',
         containIntrinsicSize: `auto ${Math.round(safeWidth / fallbackAspect)}px`,
         background: status !== 'loaded' ? 'rgba(255, 255, 255, 0.03)' : undefined,
