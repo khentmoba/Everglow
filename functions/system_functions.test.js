@@ -16,6 +16,36 @@ test('index re-exports the system group without renaming', () => {
   assert.equal(indexExports.sweepStalePresence, systemFunctions.sweepStalePresence);
 });
 
+test('old-session prune bounds endedAt on both sides so nulls cannot starve the limit', () => {
+  const wheres = [];
+  const query = {
+    where(field, op, value) {
+      wheres.push([field, op, value]);
+      return query;
+    },
+    limit(n) {
+      wheres.push(['limit', n]);
+      return query;
+    },
+  };
+  const db = {
+    collection(name) {
+      wheres.push(['collection', name]);
+      return query;
+    },
+  };
+  const epoch = { kind: 'epoch' };
+  const cutoff = { kind: 'cutoff' };
+  const built = systemFunctions.oldClosedSessionPruneQuery(db, epoch, cutoff);
+  assert.equal(built, query);
+  assert.deepEqual(wheres, [
+    ['collection', 'presence_sessions'],
+    ['endedAt', '>', epoch],
+    ['endedAt', '<', cutoff],
+    ['limit', 250],
+  ]);
+});
+
 test('deploy surface still includes core + system functions', () => {
   const names = Object.keys(indexExports);
   for (const expected of [
