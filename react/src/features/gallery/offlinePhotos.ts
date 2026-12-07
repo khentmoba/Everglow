@@ -1,6 +1,7 @@
 // Port of lib/features/gallery/data/services/offline_photos_web.dart: small grid
 // photos kept in a Cache Storage bucket the service worker serves offline.
 import { Logger } from '../../core/system/logger';
+import { stripMediaToken } from '../../core/utils/mediaToken';
 
 const cacheName = 'everglow-offline-photos-v1';
 
@@ -39,7 +40,9 @@ export const OfflinePhotos = {
         continue;
       }
       try {
-        await cache.add(url);
+        const res = await fetch(url);
+        if (!res || !res.ok) throw new Error(`Offline photo fetch failed (${res?.status ?? 'no response'})`);
+        await cache.put(stripMediaToken(url), res);
         saved++;
       } catch (e) {
         Logger.e(`Offline photos: could not keep ${safeUrlPath(url)}`, e);
