@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -211,6 +211,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const syncedOnceRef = useRef('');
   const remoteSettledRef = useRef(false);
   const remoteSaveRef = useRef<number | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   if (syncedState.loading || syncedOnceRef.current !== syncedKey) {
     remoteSettledRef.current = false;
   }
@@ -465,6 +466,44 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     });
   }, [syncedState.loading, synced, syncedKey, book, chapters, readerHeight, settings.fontSize, settings.lineHeight]);
 
+  const currentChapter = chapters[chapterIdx] ?? null;
+  const paragraphs = useMemo(() => (currentChapter ? toParagraphs(currentChapter.body) : []), [currentChapter]);
+  const speechText = useMemo(() => paragraphs.join('\n'), [paragraphs]);
+  const paragraphOffsets = useMemo(() => {
+    const offsets: number[] = [];
+    let running = 0;
+    for (const text of paragraphs) {
+      offsets.push(running);
+      running += text.length + 1;
+    }
+    return offsets;
+  }, [paragraphs]);
+  const wordPrefixSums = useMemo(() => {
+    const sums = [0];
+    for (const p of paragraphs) sums.push(sums[sums.length - 1] + p.split(/\s+/).length);
+    return sums;
+  }, [paragraphs]);
+  const chapterHighlights = useMemo(() => highlights.filter((h) => h.chapter === chapterIdx), [highlights, chapterIdx]);
+  const bookMatches = useMemo(() => {
+    const needle = bookSearch.trim().toLowerCase();
+    if (!needle) return [];
+    return chapters.flatMap((ch, i) => {
+      const found: { chapter: number; title: string; snippet: string; at: number }[] = [];
+      let from = 0;
+      while (found.length < 3) {
+        const at = ch.body.toLowerCase().indexOf(needle, from);
+        if (at < 0) break;
+        found.push({ chapter: i, title: ch.title, snippet: ch.body.slice(Math.max(0, at - 50), at + 120), at });
+        from = at + needle.length;
+      }
+      return found;
+    });
+  }, [bookSearch, chapters]);
+
+  useEffect(() => () => {
+    if (scrollRafRef.current != null) window.cancelAnimationFrame(scrollRafRef.current);
+  }, []);
+
   if (!book) {
     return (
       <div style={{ height: '100%', background: BookColors.black, color: BookColors.white, display: 'grid', placeItems: 'center', padding: 24 }}>
@@ -492,16 +531,14 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     );
   }
 
-  const currentChapter = chapters[chapterIdx] ?? null;
-  const paragraphs = currentChapter ? toParagraphs(currentChapter.body) : [];
-  const speechText = paragraphs.join('\n');
   const perPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
   const pageCount = Math.max(1, Math.ceil(paragraphs.length / perPage));
   const safePageIdx = Math.min(pageIdx, pageCount - 1);
   const visibleParagraphs = settings.pageTurn ? paragraphs.slice(safePageIdx * perPage, (safePageIdx + 1) * perPage) : paragraphs;
   const chapterProgress = settings.pageTurn ? (safePageIdx + 1) / pageCount : scrollPct;
   const overallPct = chapters.length > 0 ? Math.round(((chapterIdx + chapterProgress) / chapters.length) * 100) : 0;
-  const wordsLeft = paragraphs.slice(settings.pageTurn ? safePageIdx * perPage : Math.floor(scrollPct * paragraphs.length)).reduce((n, p) => n + p.split(/\s+/).length, 0);
+  const wordsFromIdx = Math.min(paragraphs.length, settings.pageTurn ? safePageIdx * perPage : Math.floor(scrollPct * paragraphs.length));
+  const wordsLeft = (wordPrefixSums[wordPrefixSums.length - 1] ?? 0) - (wordPrefixSums[wordsFromIdx] ?? 0);
   const minutesLeft = Math.max(1, Math.round(wordsLeft / 200));
   const theme = THEME_TOKENS[settings.theme];
   const measure = '66ch';
@@ -555,7 +592,13 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     if (!el) return;
     const max = el.scrollHeight - el.clientHeight;
     scrollFracRef.current = max > 0 ? Math.min(1, el.scrollTop / max) : 0;
-    setScrollPct(scrollFracRef.current);
+    if (scrollRafRef.current == null) {
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        const frac = scrollFracRef.current;
+        setScrollPct((prev) => (Math.round(prev * 100) === Math.round(frac * 100) ? prev : frac));
+      });
+    }
     const now = Date.now();
     if (now - lastScrollSaveRef.current > 700) {
       lastScrollSaveRef.current = now;
@@ -609,28 +652,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     syncState();
   };
 
-  const bookMatches = bookSearch.trim()
-    ? chapters.flatMap((ch, i) => {
-        const needle = bookSearch.trim().toLowerCase();
-        const found: { chapter: number; title: string; snippet: string; at: number }[] = [];
-        let from = 0;
-        while (found.length < 3) {
-          const at = ch.body.toLowerCase().indexOf(needle, from);
-          if (at < 0) break;
-          found.push({ chapter: i, title: ch.title, snippet: ch.body.slice(Math.max(0, at - 50), at + 120), at });
-          from = at + needle.length;
-        }
-        return found;
-      })
-    : [];
-
   const focusIndex = currentParagraphIndex();
-  let runningOffset = 0;
-  const paragraphOffsets = paragraphs.map((text) => {
-    const start = runningOffset;
-    runningOffset += text.length + 1;
-    return start;
-  });
   const fontFamily = FONT_FAMILIES[settings.font];
 
   function segmented<T extends string | number>(
@@ -792,7 +814,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
                       transition: 'opacity 240ms ease, background 180ms ease',
                     }}
                   >
-                    {renderHighlighted(text, highlights.filter((h) => h.chapter === chapterIdx), AppColors.warmAmber, (h) => { setNoteFor(h.id); setNoteDraft(h.note); })}
+                    {renderHighlighted(text, chapterHighlights, AppColors.warmAmber, (h) => { setNoteFor(h.id); setNoteDraft(h.note); })}
                   </p>
                 );
               })}
