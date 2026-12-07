@@ -11,11 +11,15 @@ export function useDialogFocus(
   restoreRef?: RefObject<HTMLElement | null>,
 ): void {
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
 
   useEffect(() => {
     if (!active) return;
     const panel = panelRef.current;
+    // Capture the restore target now: it may unmount before cleanup runs.
+    const restoreTarget = restoreRef?.current ?? null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         // A dialog opened from inside the panel owns Escape first: without this,
@@ -26,7 +30,8 @@ export function useDialogFocus(
         return;
       }
       if (e.key !== 'Tab' || !panel) return;
-      const nodes = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((n) => n.offsetParent !== null);
+      // getClientRects (not offsetParent) so position:fixed controls stay trappable.
+      const nodes = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((n) => n.getClientRects().length > 0);
       if (nodes.length === 0) return;
       const first = nodes[0];
       const last = nodes[nodes.length - 1];
@@ -47,7 +52,7 @@ export function useDialogFocus(
     return () => {
       window.removeEventListener('keydown', onKey);
       window.cancelAnimationFrame(id);
-      restoreRef?.current?.focus();
+      restoreTarget?.focus();
     };
   }, [active, panelRef, restoreRef]);
 }
