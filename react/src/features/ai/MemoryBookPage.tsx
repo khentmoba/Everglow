@@ -7,8 +7,9 @@ import { AppTypography } from '../../core/theme/typography';
 import { AlertDialog, showDialog, TextButton } from '../../shared/widgets/Dialogs';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
-import { EverglowSkeleton } from '../../shared/widgets/EverglowStates';
+import { EverglowErrorState, EverglowSkeleton } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
+import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { DropdownField, MaterialIconButton } from '../../shared/widgets/MaterialFields';
 import { AIMemoryRepository } from './aiMemoryRepo';
 import { isOnThisDay, memoryFactFromJson, parseFactStructure, type MemoryFact } from './memory';
@@ -20,13 +21,19 @@ export function MemoryBookPage() {
   const repo = useRef(new AIMemoryRepository()).current;
   const [facts, setFacts] = useState<MemoryFact[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [queryText, setQueryText] = useState('');
   const [category, setCategory] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
-    await repo.load();
-    setFacts(repo.facts);
+    setLoadError(false);
+    try {
+      await repo.load();
+      setFacts(repo.facts);
+    } catch {
+      setLoadError(true);
+    }
     setLoading(false);
   };
   useEffect(() => {
@@ -48,7 +55,12 @@ export function MemoryBookPage() {
   const addFact = async () => {
     const result = await showDialog<MemoryFact>((close) => <AddMemoryDialog close={close} />);
     if (result == null) return;
-    await repo.saveStructured(result);
+    try {
+      await repo.saveStructured(result);
+    } catch {
+      showSnackBar('Could not remember that. Try again.');
+      return;
+    }
     await load();
   };
 
@@ -70,7 +82,12 @@ export function MemoryBookPage() {
       />
     ));
     if (confirmed !== true) return;
-    await repo.delete(fact.id);
+    try {
+      await repo.delete(fact.id);
+    } catch {
+      showSnackBar('Could not forget that memory. Try again.');
+      return;
+    }
     await load();
   };
 
@@ -123,6 +140,8 @@ export function MemoryBookPage() {
             <div style={{ padding: 16 }}>
               <EverglowSkeleton height={120} radius={16} />
             </div>
+          ) : loadError ? (
+            <EverglowErrorState message="Could not load memories. Check your connection and try again." onRetry={() => void load()} />
           ) : visible.length === 0 ? (
             <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <div style={{ ...medium, padding: 24, textAlign: 'center' }}>
@@ -137,7 +156,12 @@ export function MemoryBookPage() {
                     key={fact.id || fact.fact}
                     fact={fact}
                     onPin={async () => {
-                      await repo.setPinned(fact.id, !fact.pinned);
+                      try {
+                        await repo.setPinned(fact.id, !fact.pinned);
+                      } catch {
+                        showSnackBar('Could not update that memory. Try again.');
+                        return;
+                      }
                       await load();
                     }}
                     onDelete={() => void deleteFact(fact)}
