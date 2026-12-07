@@ -749,3 +749,93 @@ test('Webtoon explicit chapter switch from page 46 remounts scroll container at 
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
+
+test('Appended next chapter eager-loads page 1 first and stays pinned to page 1 with short top pages', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { server, baseUrl } = await serveDist();
+  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(250);
+
+    // Scroll to the end of Chapter 42 so Chapter 43 is seamlessly appended below it
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 200;
+    });
+    await page.waitForFunction(() => document.querySelectorAll('[data-chapter-id="c43"]').length > 0, null, { timeout: 5000 });
+    await page.waitForTimeout(200);
+
+    const loadingAttrs = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-chapter-id="c43"]')).map((el) => ({
+        pageIdx: Number(el.dataset.pageIdx),
+        loading: el.querySelector('img')?.getAttribute('loading'),
+      })),
+    );
+    assert.equal(loadingAttrs[0]?.loading, 'eager', 'Appended next chapter page 1 must be eager-loaded');
+    assert.equal(loadingAttrs[1]?.loading, 'eager', 'Appended next chapter page 2 must be eager-loaded');
+    assert.equal(loadingAttrs[2]?.loading, 'eager', 'Appended next chapter page 3 must be eager-loaded');
+    assert.equal(loadingAttrs[5]?.loading, 'lazy', 'Appended next chapter tail page must stay lazy');
+
+    // Reveal HUD if hidden, advance to Chapter 43, and verify short top pages at scrollTop=0 stay pinned to page 1
+    const hudHidden = await page.evaluate(() => {
+      const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+      return !closeBtn?.parentElement || getComputedStyle(closeBtn.parentElement).pointerEvents === 'none';
+    });
+    if (hudHidden) {
+      await page.mouse.click(206, 446);
+      await page.waitForFunction(
+        () => {
+          const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+          return Boolean(closeBtn?.parentElement && getComputedStyle(closeBtn.parentElement).pointerEvents === 'auto');
+        },
+        null,
+        { timeout: 3000 },
+      );
+    }
+
+    await page.locator('button[aria-label="Next chapter"]').click();
+    await page.waitForFunction(
+      () => /Chapter 43.*1 \/ 6/.test(document.querySelector('div[aria-live="polite"]')?.textContent ?? ''),
+      null,
+      { timeout: 5000 },
+    );
+    await page.evaluate(() => {
+      for (const idx of [0, 1]) {
+        const el = document.querySelector(`[data-chapter-id="c43"][data-page-idx="${idx}"]`);
+        if (el) {
+          el.style.height = '120px';
+          el.style.overflow = 'hidden';
+        }
+      }
+    });
+    await page.waitForTimeout(350);
+
+    const state = await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      return {
+        scrollTop: Math.round(scroller?.scrollTop ?? -1),
+        live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+      };
+    });
+    assert.equal(state.scrollTop, 0, `Expected Chapter 43 to stay at scrollTop 0, got ${state.scrollTop}`);
+    assert.match(state.live, /Chapter 43.*1 \/ 6/, `Expected Chapter 43 page 1 / 6 with short top pages, got: ${state.live}`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
