@@ -276,3 +276,76 @@ test('proxyMangaDex caches ~350KB catalog responses above the old 256KB limit', 
   assert.equal(res2.headers['X-Cache'], 'HIT');
   assert.equal(fetches, 1);
 });
+
+test('proxyMangaKatana caches small covers in RAM and coalesces concurrent requests', async (t) => {
+  mockAuth(t);
+  let fetches = 0;
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+  t.mock.method(common, 'fetchPublicUrl', async () => {
+    fetches += 1;
+    await new Promise((r) => setTimeout(r, 15));
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'image/jpeg' }),
+      body: new ReadableStream({
+        start(c) { c.enqueue(jpeg); c.close(); },
+      }),
+    };
+  });
+  const url = `https://i1.mangakatana.com/token/cache-test-${Date.now()}/cover.jpg`;
+  const r1 = makeRes();
+  const r2 = makeRes();
+  await Promise.all([
+    manga.proxyMangaKatana(makeReq(url), r1),
+    manga.proxyMangaKatana(makeReq(url), r2),
+  ]);
+  assert.equal(fetches, 1);
+  assert.deepEqual(Buffer.concat(r1.chunks), jpeg);
+  assert.deepEqual(Buffer.concat(r2.chunks), jpeg);
+
+  const r3 = makeRes();
+  await manga.proxyMangaKatana(makeReq(url), r3);
+  assert.equal(fetches, 1);
+  assert.equal(r3.headers['X-Cache'], 'HIT');
+  assert.deepEqual(Buffer.concat(r3.chunks), jpeg);
+});
+
+test('verifyProfileToken caches valid JWTs with future exp across burst image requests', async (t) => {
+  let verifyCalls = 0;
+  const futureExp = Math.floor(Date.now() / 1000) + 3600;
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => {
+      verifyCalls += 1;
+      return {
+        uid: 'u-burst',
+        username: 'clairjassen',
+        exp: futureExp,
+        firebase: { sign_in_provider: 'custom' },
+      };
+    },
+  }));
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+  t.mock.method(common, 'fetchPublicUrl', async () => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-type': 'image/jpeg' }),
+    body: new ReadableStream({
+      start(c) { c.enqueue(jpeg); c.close(); },
+    }),
+  }));
+  const token = `burst-jwt-${Date.now()}`;
+  const reqWithToken = (u) => ({
+    method: 'GET',
+    headers: {},
+    get: () => '',
+    ip: '8.8.8.8',
+    query: { url: u, t: token },
+  });
+  for (let i = 0; i < 5; i++) {
+    const res = makeRes();
+    await manga.proxyMangaKatana(reqWithToken(`https://i1.mangakatana.com/token/burst-${Date.now()}-${i}/p.jpg`), res);
+    assert.deepEqual(Buffer.concat(res.chunks), jpeg);
+  }
+  assert.equal(verifyCalls, 1);
+});

@@ -1112,7 +1112,7 @@ export function ReaderSettingsSheet({
                       Pages to Preload Ahead ({settings.preloadCount >= 99 ? 'Whole chapter' : settings.preloadCount})
                     </SectionLabel>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {([1, 2, 3, 4, 6, 99] as const).map((cnt) => {
+                      {([1, 2, 3, 4, 6, 8, 99] as const).map((cnt) => {
                         const active = settings.preloadCount === cnt;
                         return (
                           <button

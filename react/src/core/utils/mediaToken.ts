@@ -38,3 +38,17 @@ export function withMediaToken(url: string): string {
     return url;
   }
 }
+
+/** Canonical cache/identity key with ephemeral auth/retry query params stripped. */
+export function stripMediaToken(url: string): string {
+  if (!url) return '';
+  if (!url.includes('t=') && !url.includes('_r=')) return url;
+  try {
+    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.href : 'https://everglow-1c6db.web.app');
+    parsed.searchParams.delete('t');
+    parsed.searchParams.delete('_r');
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}

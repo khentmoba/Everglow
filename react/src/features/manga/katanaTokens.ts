@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { lineHeight } from '../../core/theme/paint';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+import { stripMediaToken } from '../../core/utils/mediaToken';
 
 /** Dedicated typography for Manga Celestia (distinct from Everglow's Cormorant Garamond + Outfit couple theme). */
 export const KatanaFonts = {
@@ -329,16 +330,17 @@ export function useCoverDominantAccent(
   genres?: readonly string[],
 ): SeriesVisualAccent {
   const fallback = getSeriesVisualAccent(title, genres);
+  const cacheKey = coverUrl ? stripMediaToken(coverUrl) : '';
   const [sampled, setSampled] = useState<SeriesVisualAccent | null>(() =>
-    coverUrl ? coverAccentCache.get(coverUrl) ?? null : null,
+    cacheKey ? coverAccentCache.get(cacheKey) ?? null : null,
   );
 
   useEffect(() => {
-    if (!coverUrl) {
+    if (!coverUrl || !cacheKey) {
       setSampled(null);
       return;
     }
-    const cached = coverAccentCache.get(coverUrl);
+    const cached = coverAccentCache.get(cacheKey);
     if (cached) {
       setSampled(cached);
       return;
@@ -371,7 +373,7 @@ export function useCoverDominantAccent(
         if (!alive) return;
         const res = sampleDominantCoverPalette(img);
         if (res) {
-          setBoundedCache(coverAccentCache, coverUrl, res, 120);
+          setBoundedCache(coverAccentCache, cacheKey, res, 120);
           setSampled(res);
         }
       });
@@ -381,7 +383,7 @@ export function useCoverDominantAccent(
       alive = false;
       cancelIdle?.();
     };
-  }, [coverUrl]);
+  }, [coverUrl, cacheKey]);
 
   return sampled ?? fallback;
 }

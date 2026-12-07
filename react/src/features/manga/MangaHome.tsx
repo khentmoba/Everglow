@@ -168,6 +168,15 @@ function FeaturedHero({
           src={backdropUrl}
           alt=""
           aria-hidden="true"
+          crossOrigin={
+            backdropUrl.includes('proxyMangaKatana') ||
+            backdropUrl.includes('proxyMangaImage') ||
+            backdropUrl.includes('proxyScanlation')
+              ? 'anonymous'
+              : undefined
+          }
+          fetchPriority="high"
+          decoding="async"
           style={{
             position: 'absolute',
             inset: 0,
@@ -1425,12 +1434,13 @@ export const MangaHome = memo(function MangaHome({
     if (effectiveView === 'grid') {
       return (
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${homeGridCols}, minmax(0, 1fr))`, gap: 12 }}>
-          {items.map((m) => (
+          {items.map((m, idx) => (
             <KatanaPosterCard
               key={m.slug}
               manga={m}
               unreadCount={unreadBySlug[m.slug]}
               downloadedCount={downloadedCounts[m.slug]}
+              priority={idx < 6}
               onSelect={() => onSelectManga(m.slug)}
             />
           ))}
@@ -1439,13 +1449,14 @@ export const MangaHome = memo(function MangaHome({
     }
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {items.map((m) => (
+        {items.map((m, idx) => (
           <KatanaItemCard
             key={m.slug}
             manga={m}
             compact={compact}
             unreadCount={unreadBySlug[m.slug]}
             downloadedCount={downloadedCounts[m.slug]}
+            priority={idx < 4}
             onSelectManga={onSelectManga}
             onSelectGenre={onSelectGenre}
             onOpenChapter={onOpenChapter}

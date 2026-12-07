@@ -159,7 +159,7 @@ export const DEFAULT_READER_SETTINGS: ReaderSettings = {
   keepZoomAcrossPages: false,
   guidedPanelZoom: false,
   autoScrollSpeed: 1,
-  preloadCount: 3,
+  preloadCount: 8,
   preloadWifiOnly: false,
   webtoonTapScroll: false,
   verticalSeekbar: 'off',
@@ -414,7 +414,7 @@ export function loadGlobalReaderSettings(): ReaderSettings {
         typeof parsed.preloadCount === 'number' && Number.isFinite(parsed.preloadCount)
           ? parsed.preloadCount >= 99
             ? 99
-            : clamp(Math.round(parsed.preloadCount), 1, 6)
+            : clamp(Math.round(parsed.preloadCount), 1, 12)
           : DEFAULT_READER_SETTINGS.preloadCount,
       preloadWifiOnly:
         typeof parsed.preloadWifiOnly === 'boolean' ? parsed.preloadWifiOnly : DEFAULT_READER_SETTINGS.preloadWifiOnly,

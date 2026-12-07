@@ -171,6 +171,8 @@ export function ShelfCard({
   topBadge,
   owners,
   progress,
+  priority = false,
+  deferFallback = false,
   onTap,
 }: {
   accent: ShelfAccentKey;
@@ -184,6 +186,10 @@ export function ShelfCard({
   owners?: ShelfOwner[];
   /** 0 to 1; draws a thin progress line along the bottom. */
   progress?: number;
+  /** Eagerly fetch above-the-fold cards instead of deferring behind lazy loading. */
+  priority?: boolean;
+  /** Hold fallback retries while auth token is still hydrating so SW cache hits paint immediately without burning 401 retries. */
+  deferFallback?: boolean;
   onTap?: () => void;
 }) {
   const a = SHELF_ACCENTS[accent];
@@ -221,9 +227,19 @@ export function ShelfCard({
         <img
           src={src}
           alt={title}
-          loading="lazy"
+          crossOrigin={
+            src.includes('proxyMangaKatana') ||
+            src.includes('proxyMangaImage') ||
+            src.includes('proxyMangaKakalotImage') ||
+            src.includes('proxyScanlation')
+              ? 'anonymous'
+              : undefined
+          }
+          loading={priority ? 'eager' : 'lazy'}
           decoding="async"
+          fetchPriority={priority ? 'high' : 'auto'}
           onError={() => {
+            if (deferFallback) return;
             const nextStep = active.step + 1;
             const nextUrl = fallbackSrc && active.step < 5 ? resolveTmdbCardUrl(fallbackSrc(nextStep)) : '';
             if (nextUrl && nextUrl !== src) {

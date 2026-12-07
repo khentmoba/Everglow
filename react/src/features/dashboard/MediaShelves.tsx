@@ -297,7 +297,7 @@ const shortDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', d
 export function MangaPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
-  useMediaToken();
+  const mediaToken = useMediaToken();
   const mine = useInstantSource<KatanaBookmark[]>(me ? `dash:manga:${me}` : null, () => watchKatanaBookmarks(me), [me], []);
   const theirs = useInstantSource<KatanaBookmark[]>(partner ? `dash:manga:${partner}` : null, () => watchKatanaBookmarks(partner), [partner], []);
   const reading = (b: KatanaBookmark) => b.finishedAt == null && b.lastReadChapterId !== '';
@@ -328,12 +328,14 @@ export function MangaPreview() {
         onViewAll={open}
       />
       <ShelfRow accent="manga" label="reading now" emptyMessage="Nothing on the reading shelf yet.">
-        {readingShelf.map((s) => (
+        {readingShelf.map((s, idx) => (
           <ShelfCard
             key={s.key}
             accent="manga"
             imageUrl={proxyKatanaImageUrl(s.item.coverUrl)}
             fallbackSrc={(step) => proxyKatanaImageUrl(katanaCdnFallback(s.item.coverUrl, step))}
+            priority={idx < 6}
+            deferFallback={!mediaToken}
             title={s.item.title}
             subtitle={
               s.owners.length === 1
@@ -346,12 +348,14 @@ export function MangaPreview() {
         ))}
       </ShelfRow>
       <ShelfRow accent="manga" label="finished reading" emptyMessage="Read a finished series to the last page and it lands here.">
-        {finishedShelf.map((s) => (
+        {finishedShelf.map((s, idx) => (
           <ShelfCard
             key={s.key}
             accent="manga"
             imageUrl={proxyKatanaImageUrl(s.item.coverUrl)}
             fallbackSrc={(step) => proxyKatanaImageUrl(katanaCdnFallback(s.item.coverUrl, step))}
+            priority={idx < 6}
+            deferFallback={!mediaToken}
             title={s.item.title}
             subtitle={`finished ${shortDate(s.owners[0].item.finishedAt ?? new Date())}`}
             topBadge="Completed"

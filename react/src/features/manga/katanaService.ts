@@ -399,20 +399,47 @@ export function katanaCdnFallback(url: string, step: number): string {
   }
 }
 
+const htmlMemoryCache = new Map<string, { savedAt: number; html: string }>();
+const htmlInFlight = new Map<string, Promise<string | null>>();
+const HTML_CLIENT_CACHE_TTL_MS = 60_000;
+clearOnLogout(htmlMemoryCache);
+clearOnLogout(htmlInFlight);
+
 async function fetchHtml(url: string, cookie = ''): Promise<string | null> {
   if (AgentMode.demo) return null;
-  const user = auth.currentUser;
-  let proxyUrl = `${PROXY_HTML_URL}?url=${encodeURIComponent(url)}`;
-  if (cookie) proxyUrl += `&cookie=${encodeURIComponent(cookie)}`;
+  const cacheKey = cookie ? `${cookie}|${url}` : url;
+  const cached = htmlMemoryCache.get(cacheKey);
+  if (cached && Date.now() - cached.savedAt <= HTML_CLIENT_CACHE_TTL_MS) {
+    return cached.html;
+  }
+  const pending = htmlInFlight.get(cacheKey);
+  if (pending) return pending;
+
+  const work = (async (): Promise<string | null> => {
+    const user = auth.currentUser;
+    let proxyUrl = `${PROXY_HTML_URL}?url=${encodeURIComponent(url)}`;
+    if (cookie) proxyUrl += `&cookie=${encodeURIComponent(cookie)}`;
+    try {
+      const token = user ? await user.getIdToken().catch(() => null) : null;
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(proxyUrl, { headers, signal: AbortSignal.timeout(9000) });
+      if (!res.ok) return null;
+      const text = (await res.text()) || null;
+      if (text) {
+        setBoundedCache(htmlMemoryCache, cacheKey, { savedAt: Date.now(), html: text }, 48);
+      }
+      return text;
+    } catch (e) {
+      Logger.w(`KatanaService fetch failed: ${url} (${String(e)})`);
+      return null;
+    }
+  })();
+
+  htmlInFlight.set(cacheKey, work);
   try {
-    const token = user ? await user.getIdToken().catch(() => null) : null;
-    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-    const res = await fetch(proxyUrl, { headers, signal: AbortSignal.timeout(9000) });
-    if (!res.ok) return null;
-    return (await res.text()) || null;
-  } catch (e) {
-    Logger.w(`KatanaService fetch failed: ${url} (${String(e)})`);
-    return null;
+    return await work;
+  } finally {
+    if (htmlInFlight.get(cacheKey) === work) htmlInFlight.delete(cacheKey);
   }
 }
 
@@ -792,27 +819,40 @@ function saveHomeCache(data: KatanaHomeData): void {
   }
 }
 
+function reviveKatanaChapter(c: KatanaChapter): KatanaChapter {
+  return {
+    ...c,
+    updateAt: c.updateAt ? new Date(c.updateAt) : undefined,
+  };
+}
+
+function reviveKatanaManga(m: KatanaManga): KatanaManga {
+  return {
+    ...m,
+    updateAt: m.updateAt ? new Date(m.updateAt) : undefined,
+    latestChapter: m.latestChapter ? reviveKatanaChapter(m.latestChapter) : undefined,
+    recentChapters: (m.recentChapters ?? []).map(reviveKatanaChapter),
+    chapters: (m.chapters ?? []).map(reviveKatanaChapter),
+  };
+}
+
+function reviveKatanaPageResult(res: KatanaPageResult): KatanaPageResult {
+  return {
+    ...res,
+    items: (res.items ?? []).map(reviveKatanaManga),
+  };
+}
+
 function loadHomeCache(): KatanaHomeData | null {
   try {
     const raw = localStorage.getItem(HOME_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { savedAt?: number; data?: KatanaHomeData };
     if (!parsed?.data) return null;
-    const reviveChapter = (c: KatanaChapter): KatanaChapter => ({
-      ...c,
-      updateAt: c.updateAt ? new Date(c.updateAt) : undefined,
-    });
-    const reviveManga = (m: KatanaManga): KatanaManga => ({
-      ...m,
-      updateAt: m.updateAt ? new Date(m.updateAt) : undefined,
-      latestChapter: m.latestChapter ? reviveChapter(m.latestChapter) : undefined,
-      recentChapters: (m.recentChapters ?? []).map(reviveChapter),
-      chapters: (m.chapters ?? []).map(reviveChapter),
-    });
     return {
-      hotUpdates: (parsed.data.hotUpdates ?? []).map(reviveManga),
-      latest: (parsed.data.latest ?? []).map(reviveManga),
-      hot: (parsed.data.hot ?? []).map(reviveManga),
+      hotUpdates: (parsed.data.hotUpdates ?? []).map(reviveKatanaManga),
+      latest: (parsed.data.latest ?? []).map(reviveKatanaManga),
+      hot: (parsed.data.hot ?? []).map(reviveKatanaManga),
       genres: parsed.data.genres ?? [],
       fromCache: true,
       fetchedAt: parsed.savedAt ?? parsed.data.fetchedAt,
@@ -1211,45 +1251,80 @@ function buildDemoCatalog(): KatanaManga[] {
 }
 
 const HOME_MEMORY_CACHE_TTL_MS = 5 * 60 * 1000;
-const CATALOG_CACHE_TTL_MS = 10 * 60 * 1000;
-const DETAIL_CACHE_TTL_MS = 10 * 60 * 1000;
-const CHAPTER_PAGES_CACHE_TTL_MS = 20 * 60 * 1000;
+const CATALOG_CACHE_TTL_MS = 20 * 60 * 1000;
+const DETAIL_CACHE_TTL_MS = 20 * 60 * 1000;
+const CHAPTER_PAGES_CACHE_TTL_MS = 60 * 60 * 1000;
+const SESSION_CATALOG_PREFIX = 'eg_kcat_v1:';
 const SESSION_DETAIL_PREFIX = 'eg_kdetail_v1:';
 const SESSION_CHAPTER_PREFIX = 'eg_kchap_v1:';
 
-function readSessionCache<T>(prefix: string, key: string, ttlMs: number): { savedAt: number; value: T } | null {
+function getPersistentStorage(): Storage | null {
   try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(prefix + key);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { savedAt?: number; value?: T };
-    if (!parsed || typeof parsed.savedAt !== 'number' || parsed.value === undefined || Date.now() - parsed.savedAt > ttlMs) {
-      sessionStorage.removeItem(prefix + key);
-      return null;
-    }
-    return { savedAt: parsed.savedAt, value: parsed.value };
+    if (typeof localStorage !== 'undefined') return localStorage;
   } catch {
-    return null;
+    // fallback
   }
+  try {
+    if (typeof sessionStorage !== 'undefined') return sessionStorage;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function readSessionCache<T>(prefix: string, key: string, ttlMs: number): { savedAt: number; value: T } | null {
+  const stores: Array<Storage | null> = [
+    (() => {
+      try {
+        return typeof localStorage !== 'undefined' ? localStorage : null;
+      } catch {
+        return null;
+      }
+    })(),
+    (() => {
+      try {
+        return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+      } catch {
+        return null;
+      }
+    })(),
+  ];
+  for (const store of stores) {
+    if (!store) continue;
+    try {
+      const raw = store.getItem(prefix + key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as { savedAt?: number; value?: T };
+      if (!parsed || typeof parsed.savedAt !== 'number' || parsed.value === undefined || Date.now() - parsed.savedAt > ttlMs) {
+        store.removeItem(prefix + key);
+        continue;
+      }
+      return { savedAt: parsed.savedAt, value: parsed.value };
+    } catch {
+      // ignore storage errors and try fallback store
+    }
+  }
+  return null;
 }
 
 function writeSessionCache<T>(prefix: string, key: string, value: T, maxEntries = 24): void {
   try {
-    if (typeof sessionStorage === 'undefined') return;
+    const store = getPersistentStorage();
+    if (!store) return;
     const fullKey = prefix + key;
     const payload = JSON.stringify({ savedAt: Date.now(), value });
     if (payload.length > 220_000) return;
     const keys: string[] = [];
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const k = sessionStorage.key(i);
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
       if (k && k.startsWith(prefix)) keys.push(k);
     }
     if (keys.length >= maxEntries && !keys.includes(fullKey)) {
-      sessionStorage.removeItem(keys[0]);
+      store.removeItem(keys[0]);
     }
-    sessionStorage.setItem(fullKey, payload);
+    store.setItem(fullKey, payload);
   } catch {
-    // Ignore sessionStorage quota or privacy errors.
+    // Ignore storage quota or privacy errors.
   }
 }
 
@@ -1271,17 +1346,26 @@ if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
     homeMemoryCache = null;
     homeInFlight = null;
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        for (let i = sessionStorage.length - 1; i >= 0; i--) {
-          const k = sessionStorage.key(i);
-          if (k && (k.startsWith(SESSION_DETAIL_PREFIX) || k.startsWith(SESSION_CHAPTER_PREFIX))) {
-            sessionStorage.removeItem(k);
+    for (const store of [
+      typeof localStorage !== 'undefined' ? localStorage : null,
+      typeof sessionStorage !== 'undefined' ? sessionStorage : null,
+    ]) {
+      try {
+        if (!store) continue;
+        for (let i = store.length - 1; i >= 0; i--) {
+          const k = store.key(i);
+          if (
+            k &&
+            (k.startsWith(SESSION_CATALOG_PREFIX) ||
+              k.startsWith(SESSION_DETAIL_PREFIX) ||
+              k.startsWith(SESSION_CHAPTER_PREFIX))
+          ) {
+            store.removeItem(k);
           }
         }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
   });
 }
@@ -1317,17 +1401,23 @@ function buildCatalogCacheKey(source: string, opts: Record<string, unknown>): st
 
 function readCatalogCache(key: string): KatanaPageResult | null {
   const hit = catalogCache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.savedAt > CATALOG_CACHE_TTL_MS) {
+  if (hit) {
+    if (Date.now() - hit.savedAt <= CATALOG_CACHE_TTL_MS) return hit.result;
     catalogCache.delete(key);
-    return null;
   }
-  return hit.result;
+  const persisted = readSessionCache<KatanaPageResult>(SESSION_CATALOG_PREFIX, key, CATALOG_CACHE_TTL_MS);
+  if (persisted) {
+    const revived = reviveKatanaPageResult(persisted.value);
+    setBoundedCache(catalogCache, key, { savedAt: persisted.savedAt, result: revived }, 60);
+    return revived;
+  }
+  return null;
 }
 
 function writeCatalogCache(key: string, result: KatanaPageResult): void {
   if (!result.error && result.items.length > 0) {
     setBoundedCache(catalogCache, key, { savedAt: Date.now(), result }, 60);
+    writeSessionCache(SESSION_CATALOG_PREFIX, key, result, 24);
   }
 }
 
@@ -1373,8 +1463,9 @@ export function getCachedKatanaDetail(slug: string): KatanaManga | null {
   }
   const sessionHit = readSessionCache<KatanaManga>(SESSION_DETAIL_PREFIX, slug, DETAIL_CACHE_TTL_MS);
   if (sessionHit) {
-    setBoundedCache(detailCache, slug, { savedAt: sessionHit.savedAt, detail: sessionHit.value }, 50);
-    return sessionHit.value;
+    const revived = reviveKatanaManga(sessionHit.value);
+    setBoundedCache(detailCache, slug, { savedAt: sessionHit.savedAt, detail: revived }, 50);
+    return revived;
   }
   return null;
 }
@@ -1385,13 +1476,75 @@ export function prefetchKatanaDetail(slug: string): void {
   void fetchKatanaDetail(slug).catch(() => null);
 }
 
+const warmedPrefetchUrls = new Set<string>();
+clearOnLogout(warmedPrefetchUrls);
+
+function warmChapterLeadImages(pages: string[], count = 3): void {
+  if (typeof window === 'undefined' || pages.length === 0) return;
+  for (let i = 0; i < Math.min(count, pages.length); i++) {
+    const raw = pages[i];
+    if (!raw || raw.startsWith('data:') || raw.startsWith('blob:')) continue;
+    const resolved = proxyKatanaImageUrl(raw);
+    if (!resolved || warmedPrefetchUrls.has(raw)) continue;
+    if (warmedPrefetchUrls.size >= 120) {
+      const oldest = warmedPrefetchUrls.values().next().value;
+      if (oldest) warmedPrefetchUrls.delete(oldest);
+    }
+    warmedPrefetchUrls.add(raw);
+    const img = new Image();
+    img.decoding = 'async';
+    img.crossOrigin = 'anonymous';
+    img.src = resolved;
+  }
+}
+
 export function prefetchKatanaChapterPages(slug: string, chapterId: string, preferredServer = ''): void {
   if (!slug || !chapterId || AgentMode.demo || !ConnectivityService.isOnline) return;
   const cacheKey = `${slug}|${chapterId}|${preferredServer}`;
   const hit = chapterPagesCache.get(cacheKey);
-  if (hit && Date.now() - hit.savedAt <= CHAPTER_PAGES_CACHE_TTL_MS) return;
+  if (hit && Date.now() - hit.savedAt <= CHAPTER_PAGES_CACHE_TTL_MS) {
+    warmChapterLeadImages(hit.pages, 3);
+    return;
+  }
   if (chapterPagesInFlight.has(cacheKey)) return;
-  void fetchKatanaChapterPages(slug, chapterId, preferredServer).catch(() => []);
+  void fetchKatanaChapterPages(slug, chapterId, preferredServer)
+    .then((pages) => warmChapterLeadImages(pages, 3))
+    .catch(() => []);
+}
+
+/**
+ * Zero-latency local search over cached Home, Catalog, and Detail entries so the
+ * search dropdown populates in <1ms while the live network query is in flight.
+ */
+export function searchLocalMangaCache(queryText: string, limit = 8): KatanaManga[] {
+  const q = queryText.trim().toLowerCase();
+  if (q.length < 2) return [];
+  const seen = new Set<string>();
+  const scored: Array<{ manga: KatanaManga; score: number }> = [];
+  const consider = (m: KatanaManga) => {
+    if (!m || !m.slug || seen.has(m.slug)) return;
+    seen.add(m.slug);
+    const title = m.title.toLowerCase();
+    let score = 0;
+    if (title === q) score = 100;
+    else if (title.startsWith(q)) score = 80;
+    else if (title.includes(q)) score = 60;
+    else if (m.altNames?.some((a) => a.toLowerCase().includes(q))) score = 45;
+    else if (m.authors?.some((a) => a.toLowerCase().includes(q))) score = 35;
+    if (score > 0) scored.push({ manga: m, score });
+  };
+  const home = homeMemoryCache?.data ?? loadHomeCache();
+  if (home) {
+    for (const m of home.hotUpdates) consider(m);
+    for (const m of home.hot) consider(m);
+    for (const m of home.latest) consider(m);
+  }
+  for (const entry of detailCache.values()) consider(entry.detail);
+  for (const entry of catalogCache.values()) {
+    for (const m of entry.result.items) consider(m);
+  }
+  scored.sort((a, b) => b.score - a.score || a.manga.title.localeCompare(b.manga.title));
+  return scored.slice(0, limit).map((s) => s.manga);
 }
 
 export async function fetchKatanaHome(options?: { force?: boolean }): Promise<KatanaHomeData> {
@@ -2368,7 +2521,7 @@ export async function fetchKatanaChapterPages(slug: string, chapterId: string, p
               });
           }
         };
-        const hedgeTimer = setTimeout(startBackups, 2000);
+        const hedgeTimer = setTimeout(startBackups, 800);
         void primaryPromise
           .then((pages) => {
             clearTimeout(hedgeTimer);
