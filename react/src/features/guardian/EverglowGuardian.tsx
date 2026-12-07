@@ -204,7 +204,7 @@ export function EverglowGuardian() {
       >
         {reduceAmbient ? (
           <img
-            src="/images/guardian_cat.png"
+            src="/images/guardian_cat.webp"
             alt="Everglow Guardian Cat"
             width={80}
             height={80}

@@ -84,7 +84,7 @@ export function DashboardOverlays() {
             }}
           >
             <img
-              src="/images/logo.jpg"
+              src="/images/logo.webp"
               alt=""
               aria-hidden
               width={26}
