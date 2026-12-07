@@ -70,6 +70,49 @@ function _sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
+// Durable (Firestore) lockout for watch-room unlocks, keyed by room+user.
+// The in-memory per-uid rate limit alone multiplied by instance count, so
+// brute force against a password room was effectively unbounded.
+const _ROOM_UNLOCK_WINDOW_MS = 10 * 60 * 1000;
+const _ROOM_UNLOCK_MAX_FAILS = 10;
+const _ROOM_UNLOCK_LOCK_MS = 15 * 60 * 1000;
+
+function _roomUnlockRef(db, roomId, uid) {
+  return db.collection('auth_attempts').doc(`roomunlock_${_sha256Hex(`${roomId}:${uid}`)}`);
+}
+
+async function _roomUnlockIsLocked(db, roomId, uid) {
+  try {
+    const snap = await _roomUnlockRef(db, roomId, uid).get();
+    return Boolean(snap?.exists && Number((snap.data() || {}).lockedUntil || 0) > Date.now());
+  } catch (e) {
+    console.warn('[unlockRoom] lockout check failed (failing open):', e.message);
+    return false;
+  }
+}
+
+async function _roomUnlockRecord(db, roomId, uid, accepted) {
+  const ref = _roomUnlockRef(db, roomId, uid);
+  await db.runTransaction(async (transaction) => {
+    const snap = await transaction.get(ref);
+    if (accepted) {
+      if (snap.exists) transaction.delete(ref);
+      return;
+    }
+    const data = snap.exists ? (snap.data() || {}) : {};
+    const now = Date.now();
+    let fails = Number(data.fails || 0);
+    let firstFailAt = Number(data.firstFailAt || now);
+    if (now - firstFailAt >= _ROOM_UNLOCK_WINDOW_MS) { fails = 0; firstFailAt = now; }
+    fails++;
+    transaction.set(ref, {
+      fails,
+      firstFailAt,
+      lockedUntil: fails >= _ROOM_UNLOCK_MAX_FAILS ? now + _ROOM_UNLOCK_LOCK_MS : 0,
+    }, { merge: true });
+  });
+}
+
 function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
   const raw = String(password);
   if (raw.length > MAX_PASSWORD_LEN) throw new Error('Password exceeds maximum length');
@@ -524,6 +567,10 @@ const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
       res.status(400).json({ error: 'Room password is too long' });
       return;
     }
+    if (cleanPassword.length > 0 && cleanPassword.length < 4) {
+      res.status(400).json({ error: 'Room password must be at least 4 characters' });
+      return;
+    }
     const hasPassword = cleanPassword.length > 0;
     const m = body.media && typeof body.media === 'object' ? body.media : null;
     const mediaType = m && m.mediaType === 'tv' ? 'tv' : 'movie';
@@ -614,12 +661,20 @@ const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
         caller === 'khentsgdz' ||
         caller === 'clairjassen';
       if (!isBypass) {
+        if (await _roomUnlockIsLocked(db, roomId, decoded.uid)) {
+          res.status(429).json({ error: 'Too many incorrect attempts — try again later.' });
+          return;
+        }
         const secretSnap = await db.collection('community_watch_room_secrets').doc(roomId).get();
         const secret = secretSnap.exists ? secretSnap.data() || {} : null;
         if (!secret || !(await verifyPasswordAsync(password, secret.passwordSalt, secret.passwordHash))) {
+          await _roomUnlockRecord(db, roomId, decoded.uid, false).catch((e) => {
+            console.warn('[unlockRoom] lockout record failed:', e.message);
+          });
           res.status(403).json({ error: 'Incorrect room password.' });
           return;
         }
+        await _roomUnlockRecord(db, roomId, decoded.uid, true).catch(() => {});
       }
       await roomRef.collection('members').doc(decoded.uid).set(
         {
@@ -649,4 +704,6 @@ module.exports = {
   verifyPassword,
   verifyPasswordAsync,
   serializeAccount,
+  _roomUnlockIsLocked,
+  _roomUnlockRecord,
 };

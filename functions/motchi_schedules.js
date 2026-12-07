@@ -513,6 +513,21 @@ const motchiMemorySweep = onSchedule({
 }, async () => {
   const db = getDb();
   try {
+    // Append-only tool-call stats grew forever; reads only need the last
+    // week, so prune anything older than 90 days (one bounded batch a day).
+    try {
+      const cutoff = getAdmin().firestore.Timestamp.fromMillis(Date.now() - 90 * 86_400_000);
+      const oldCalls = await db.collection('motchi_stats').doc('tool_calls').collection('calls')
+        .where('createdAt', '<', cutoff).limit(250).get();
+      if (!oldCalls.empty) {
+        const batch = db.batch();
+        oldCalls.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+        console.log(`[motchiMemorySweep] pruned ${oldCalls.size} old tool-call stats`);
+      }
+    } catch (e) {
+      console.warn('[motchiMemorySweep] tool-call stats prune failed:', e.message);
+    }
     const snap = await db.collection('ai_memories').doc('shared').collection('facts').limit(300).get();
     if (snap.empty) return;
     const now = Date.now();

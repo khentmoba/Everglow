@@ -435,3 +435,15 @@ test('verifyPassword and verifyPasswordAsync reject passwords over 128 chars bef
   assert.equal(scryptSpy.mock.callCount(), 0);
   assert.throws(() => hashPassword(huge), /maximum length/);
 });
+
+test('watch-room unlock lockout engages after repeated failures and clears on success', async () => {
+  const { _roomUnlockIsLocked, _roomUnlockRecord } = require('./accounts');
+  const db = makeFakeFirestore();
+  assert.equal(await _roomUnlockIsLocked(db, 'room1', 'uid-guest'), false);
+  for (let i = 0; i < 10; i++) await _roomUnlockRecord(db, 'room1', 'uid-guest', false);
+  assert.equal(await _roomUnlockIsLocked(db, 'room1', 'uid-guest'), true);
+  // A different user on the same room is not locked out.
+  assert.equal(await _roomUnlockIsLocked(db, 'room1', 'uid-other'), false);
+  await _roomUnlockRecord(db, 'room1', 'uid-guest', true);
+  assert.equal(await _roomUnlockIsLocked(db, 'room1', 'uid-guest'), false);
+});

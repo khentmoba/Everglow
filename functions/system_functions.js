@@ -2,13 +2,11 @@
 
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
-const { APP_VERSION, getAdmin, getDb, enforceRateLimit, cappedHttps } = require('./common.js');
+const { APP_VERSION, getAdmin, getDb, enforceRateLimit, cappedHttps, applyCors } = require('./common.js');
 const { STALE_PRESENCE_MS, isStalePresence } = require('./system_core.js');
 
 const health = cappedHttps(10, async (req, res) => {
-  res.set('Access-Control-Allow-Origin', '*');
-  res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  applyCors(req, res, 'GET, OPTIONS');
   res.set('Cache-Control', 'no-store');
 
   if (req.method === 'OPTIONS') {
@@ -86,6 +84,26 @@ const sweepStalePresence = onSchedule({
     }
     updated += 1;
   }));
+
+  // Closed presence sessions were never deleted; prune ones closed >30d ago.
+  // Single-field range only (endedAt < cutoff uses the built-in index):
+  // equality+range across two fields would need a composite index, and a
+  // missing index fails failed-precondition after the index deploy lands.
+  // Filter isActive client-side instead.
+  try {
+    const sessionCutoff = getAdmin().firestore.Timestamp.fromMillis(Date.now() - 30 * 86_400_000);
+    const oldSessions = await db.collection('presence_sessions')
+      .where('endedAt', '<', sessionCutoff)
+      .limit(250)
+      .get();
+    const closed = oldSessions.docs.filter((d) => (d.data() || {}).isActive === false);
+    if (closed.length) {
+      await Promise.allSettled(closed.map((d) => d.ref.delete()));
+      console.log(`[sweepStalePresence] pruned ${closed.length} old closed sessions`);
+    }
+  } catch (e) {
+    console.warn('[sweepStalePresence] old session prune failed:', e.message);
+  }
 
   const failures = results.filter((r) => r.status === 'rejected').length;
   console.log(
