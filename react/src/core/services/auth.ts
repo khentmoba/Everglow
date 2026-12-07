@@ -673,6 +673,8 @@ class AuthService {
     AgentMode.clearPersistedState();
     const { OfflinePhotos } = await import('../../features/gallery/offlinePhotos');
     await OfflinePhotos.clear();
+    const { offlineMedia } = await import('./offlineMedia');
+    await offlineMedia.clearAll().catch((e) => Logger.e('Logout: could not clear offline downloads', e));
     if (typeof caches !== 'undefined') {
       await caches.delete('everglow-private-media-v1').catch(() => undefined);
     }
