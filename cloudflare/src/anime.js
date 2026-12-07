@@ -112,7 +112,7 @@ async function fetchT(url, init, ms, outer, consume) {
 async function readLimitedTextCf(res, maxBytes) {
   if (!res.body || typeof res.body.getReader !== 'function') {
     const text = await res.text();
-    if (text.length > maxBytes) throw new Error('Upstream response exceeded size limit');
+    if (enc.encode(text).byteLength > maxBytes) throw new Error('Upstream response exceeded size limit');
     return text;
   }
   const reader = res.body.getReader();

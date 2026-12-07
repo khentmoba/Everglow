@@ -376,11 +376,17 @@ export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    fetchAiringSchedule(weekday).then((res) => {
-      if (!alive) return;
-      setEntries(res);
-      setLoading(false);
-    });
+    fetchAiringSchedule(weekday)
+      .then((res) => {
+        if (!alive) return;
+        setEntries(res);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setEntries([]);
+        setLoading(false);
+      });
     return () => {
       alive = false;
     };

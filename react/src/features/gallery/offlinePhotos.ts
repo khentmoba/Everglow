@@ -40,7 +40,7 @@ export const OfflinePhotos = {
         continue;
       }
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
         if (!res || !res.ok) throw new Error(`Offline photo fetch failed (${res?.status ?? 'no response'})`);
         await cache.put(stripMediaToken(url), res);
         saved++;

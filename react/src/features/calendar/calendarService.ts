@@ -6,7 +6,7 @@ import { AgentFixtures, type CalendarEventFixture, type CalendarEventType } from
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
-import { Changes, just, lazySource, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, just, lazySource, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, type Listener, type Source } from '../../core/utils/liveSource';
 
 export type { CalendarEventType };
 
@@ -156,27 +156,68 @@ function eventPayload(ev: Omit<CalendarEvent, 'id'>, fromDate: (d: Date) => unkn
   return out;
 }
 
-function expand(snap: QuerySnapshot<DocumentData>, start: Date, end: Date): CalendarEvent[] {
+function expandDocs(docs: DocumentSnapshot<DocumentData>[], start: Date, end: Date): CalendarEvent[] {
   const out: CalendarEvent[] = [];
-  for (const d of snap.docs) out.push(...occurrencesBetween(mapEvent(d), start, end));
+  for (const d of docs) out.push(...occurrencesBetween(mapEvent(d), start, end));
   return out.sort((a, b) => a.date.getTime() - b.date.getTime());
 }
 
-function eventsQuery(
+/**
+ * Two bounded streams merged (mirrors functions/calendar_core.js): a single
+ * OR query ordered by date with limit(100) returned the earliest 100 docs,
+ * so every old recurring event silently crowded out the target month's
+ * events once the collection grew past ~100 docs.
+ */
+function mergedEventsSource(
   db: import('firebase/firestore').Firestore,
   fs: typeof import('firebase/firestore'),
   start: Date,
   end: Date,
-) {
-  return fs.query(
+  transform: (events: CalendarEvent[]) => CalendarEvent[],
+): Source<CalendarEvent[]> {
+  const datedQuery = fs.query(
     fs.collection(db, 'calendar_events'),
-    fs.or(
-      fs.and(fs.where('date', '>=', fs.Timestamp.fromDate(start)), fs.where('date', '<', fs.Timestamp.fromDate(end))),
-      fs.where('recurring', 'in', ['monthly', 'yearly']),
-    ),
+    fs.where('date', '>=', fs.Timestamp.fromDate(start)),
+    fs.where('date', '<', fs.Timestamp.fromDate(end)),
     fs.orderBy('date'),
     fs.limit(100),
   );
+  const recurringQuery = fs.query(
+    fs.collection(db, 'calendar_events'),
+    fs.where('recurring', 'in', ['monthly', 'yearly']),
+    fs.limit(100),
+  );
+  return (listener: Listener<CalendarEvent[]>) => {
+    let live = true;
+    let datedDocs: DocumentSnapshot<DocumentData>[] = [];
+    let recurringDocs: DocumentSnapshot<DocumentData>[] = [];
+    let datedReady = false;
+    let recurringReady = false;
+    const emit = () => {
+      if (!live || !datedReady || !recurringReady) return;
+      const byId = new Map<string, DocumentSnapshot<DocumentData>>();
+      for (const d of [...datedDocs, ...recurringDocs]) byId.set(d.id, d);
+      listener.data(transform(expandDocs([...byId.values()], start, end)));
+    };
+    const onError = (e: unknown) => {
+      if (live) listener.error?.(e);
+    };
+    const unsubDated = fs.onSnapshot(datedQuery, (snap) => {
+      datedDocs = snap.docs;
+      datedReady = true;
+      emit();
+    }, onError);
+    const unsubRecurring = fs.onSnapshot(recurringQuery, (snap) => {
+      recurringDocs = snap.docs;
+      recurringReady = true;
+      emit();
+    }, onError);
+    return () => {
+      live = false;
+      unsubDated();
+      unsubRecurring();
+    };
+  };
 }
 
 class CalendarService {
@@ -208,10 +249,7 @@ class CalendarService {
     return lazySource(async () => {
       const { db, fs } = await loadFirestore();
       return withFirestoreTimeout(
-        snapshots<QuerySnapshot<DocumentData>, CalendarEvent[]>(
-          (next, error) => fs.onSnapshot(eventsQuery(db, fs, start, end), next, error),
-          (s) => expand(s, start, end),
-        ),
+        mergedEventsSource(db, fs, start, end, (events) => events),
         { label: 'calendar-month' },
       );
     });
@@ -225,16 +263,13 @@ class CalendarService {
     return lazySource(async () => {
       const { db, fs } = await loadFirestore();
       return withFirestoreTimeout(
-        snapshots<QuerySnapshot<DocumentData>, CalendarEvent[]>(
-          (next, error) => fs.onSnapshot(eventsQuery(db, fs, start, end), next, error),
-          (s) => {
-            const list = expand(s, start, end)
-              .filter((e) => e.isAllDay || e.date >= now)
-              .slice(0, 20);
-            this.cachedUpcoming = list;
-            return list;
-          },
-        ),
+        mergedEventsSource(db, fs, start, end, (events) => {
+          const list = events
+            .filter((e) => e.isAllDay || e.date >= now)
+            .slice(0, 20);
+          this.cachedUpcoming = list;
+          return list;
+        }),
         { label: 'calendar-upcoming', maxAttempts: 3 },
       );
     });

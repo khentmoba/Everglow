@@ -1,5 +1,6 @@
 // Eager dashboard preloader for Firestore, Storage, and cached lead photos.
 import { AgentMode } from '../../core/agent/agentMode';
+import { NetworkQualityService } from '../../core/network/networkQuality';
 import { loadFirestore, loadStorage } from '../../core/services/firebaseApp';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { readInstantSnapshot } from '../../core/utils/liveSource';
@@ -85,6 +86,11 @@ export function warmDashboardResources(): void {
     void loadFirestore().catch(() => undefined);
     void loadStorage().catch(() => undefined);
   }
+
+  // On save-data / slow connections, skip the speculative image preloads
+  // below (the images still load when their widgets actually render).
+  NetworkQualityService.init();
+  if (NetworkQualityService.shouldSkipPrefetch()) return;
 
   const cachedPhotos = readInstantSnapshot<MemoryPhoto[] | null>(DASHBOARD_SNAPSHOT_KEYS.gallery, null);
   if (cachedPhotos) {

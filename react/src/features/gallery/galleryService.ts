@@ -243,21 +243,26 @@ class GalleryService {
 
   // Fallback scan used only when the server-side prefix/tag search finds
   // nothing (legacy docs without search fields, mid-caption substrings).
-  // Paginates the whole collection so older photos stay reachable; the
-  // server-side fast path above is the bounded common case.
+  // Paginates recent photos (capped below) so older photos stay reachable;
+  // the server-side fast path above is the bounded common case.
   private async readAllPhotos(): Promise<MemoryPhoto[]> {
     const { db, fs } = await loadFirestore();
     const pageSize = 250;
+    // Fallback only: cap the scan so a huge gallery can't turn one search
+    // into unbounded reads. The server prefix/tag search above is the
+    // bounded common path and still reaches older photos by caption/tag.
+    const maxPages = 8;
     const photos: MemoryPhoto[] = [];
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-    do {
+    for (let page = 0; page < maxPages; page++) {
       const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
       const snap: QuerySnapshot<DocumentData> = await fs.getDocs(
         cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize)),
       );
       photos.push(...snap.docs.map(mapDoc));
       cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
-    } while (cursor);
+      if (!cursor) break;
+    }
     return photos;
   }
 
@@ -442,6 +447,8 @@ class GalleryService {
       }
       throw e;
     }
+    // A cached fallback search index would miss this new photo until logout.
+    this.searchIndex = null;
     return {
       id: refDoc.id,
       imageUrl,
@@ -490,6 +497,8 @@ class GalleryService {
     }
     const { db, fs } = await loadFirestore();
     await fs.updateDoc(fs.doc(db, COLLECTION, id), { caption, captionLower: caption.toLowerCase() });
+    // Caption changes change search results; drop the cached fallback index.
+    this.searchIndex = null;
   }
 }
 

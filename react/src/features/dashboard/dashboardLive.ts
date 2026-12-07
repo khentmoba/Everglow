@@ -58,6 +58,16 @@ export function sharedDashboardSource<T>(key: string, make: () => Source<T>): So
     let entry = sharedStreamCache.get(key) as SharedEntry<T> | undefined;
     if (!entry) {
       entry = { listeners: new Set(), hasValue: false, lastValue: undefined, unsub: null };
+      // Bounded like setBoundedCache, but an evicted entry's underlying
+      // subscription must be torn down or it leaks for the whole session.
+      while (sharedStreamCache.size >= 24) {
+        const oldest = sharedStreamCache.keys().next().value;
+        if (oldest === undefined) break;
+        const evicted = sharedStreamCache.get(oldest);
+        sharedStreamCache.delete(oldest);
+        evicted?.unsub?.();
+        if (evicted) evicted.unsub = null;
+      }
       setBoundedCache(sharedStreamCache, key, entry as SharedEntry<unknown>, 24);
     }
     entry.listeners.add(listener);
@@ -81,7 +91,9 @@ export function sharedDashboardSource<T>(key: string, make: () => Source<T>): So
           for (const l of [...currentEntry.listeners]) l.data(v);
         },
         error: (e) => {
-          if (!currentEntry.hasValue) detachUnderlying();
+          // Always detach: a post-value error leaves unsub non-null otherwise,
+          // so the section could never re-attach and froze on stale data.
+          detachUnderlying();
           for (const l of [...currentEntry.listeners]) l.error?.(e);
         },
         done: () => {

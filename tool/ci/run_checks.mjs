@@ -274,6 +274,9 @@ export function findMechanicalViolations({
     }
   }
   for (const { path, content } of functionsFiles) {
+    if (/Access-Control-Allow-Origin['"\s:,]+\*/i.test(content)) {
+      errors.push(`${path}: banned wildcard Access-Control-Allow-Origin (*) (use applyCors).`);
+    }
     for (const m of content.matchAll(/\.verifyIdToken\s*\(([^)]*)\)/g)) {
       if (!/,\s*true\s*$/.test(m[1]) && !waivedNearLine(content, lineOfIndex(content, m.index), 'ci:skip-revocation-check', 3)) {
         errors.push(`${path}: verifyIdToken() without checkRevoked=true (pass literal true as 2nd arg or // ci:skip-revocation-check near the call).`);

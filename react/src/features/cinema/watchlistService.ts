@@ -149,7 +149,7 @@ function mapWatchSnap(s: QuerySnapshot<DocumentData>): WatchMediaItem[] {
     .map((d) => {
       const data = d.data();
       const source = String(data.source ?? 'tmdb');
-      const addedAt = (data.addedAt as Timestamp | undefined)?.toDate() ?? new Date();
+      const addedAt = (data.addedAt as Timestamp | undefined)?.toDate() ?? new Date(0);
       const progressUpdatedAt = (data.progressUpdatedAt as Timestamp | undefined)?.toDate();
       return {
         id: d.id,
@@ -177,7 +177,11 @@ export function watchUserWatchList(userName: string, max = 500): Source<WatchMed
   if (AgentMode.demo) {
     return just([...DEMO_CINEMA, ...DEMO_ANIME].map((item) => ({ ...item, userName })));
   }
-  const q = query(collection(db, 'watch_list'), where('userName', '==', userName), limit(max));
+  // Order before the limit (index: userName + addedAt desc exists) so a
+  // list past `max` drops the oldest items, not an arbitrary doc-ID slice.
+  // Docs lacking addedAt are backfilled to epoch by migrateWatchListOwnership
+  // (tmdbService) and reappear here on the next snapshot.
+  const q = query(collection(db, 'watch_list'), where('userName', '==', userName), orderBy('addedAt', 'desc'), limit(max));
   return withFirestoreTimeout(
     snapshots<QuerySnapshot<DocumentData>, WatchMediaItem[]>((next, error) => onSnapshot(q, next, error), mapWatchSnap),
     { label: `watch-list-${userName}` },
@@ -199,7 +203,7 @@ export function watchOurBooks(max = 24): Source<OurBooksItem[]> {
             title: String(data.title ?? ''),
             coverUrl: String(data.coverUrl ?? ''),
             addedBy: String(data.addedBy ?? ''),
-            addedAt: (data.addedAt as Timestamp | undefined)?.toDate() ?? new Date(),
+            addedAt: (data.addedAt as Timestamp | undefined)?.toDate() ?? new Date(0),
           };
         }),
     ),

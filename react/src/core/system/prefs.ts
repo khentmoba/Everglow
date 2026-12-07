@@ -21,10 +21,28 @@ export const Prefs = {
     }
   },
   set(key: string, value: unknown): void {
+    const storageKey = PREFIX + key;
+    let raw: string | undefined;
     try {
-      localStorage.setItem(PREFIX + key, JSON.stringify(value));
+      // Stringify inside the try: a circular/BigInt value throws here and is
+      // swallowed like a storage failure, as before.
+      raw = JSON.stringify(value);
+      localStorage.setItem(storageKey, raw);
     } catch {
-      // Storage blocked (private mode); nothing to keep.
+      // Origin quota full (snapshots + prefs): evict the oldest persisted
+      // snapshots and retry once, so session prefs don't silently vanish.
+      try {
+        const victims: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k?.startsWith('everglow:snap:v2:')) victims.push(k);
+          if (victims.length >= 8) break;
+        }
+        for (const k of victims) localStorage.removeItem(k);
+        if (victims.length > 0 && raw != null) localStorage.setItem(storageKey, raw);
+      } catch {
+        // Storage blocked (private mode); nothing to keep.
+      }
     }
   },
   remove(key: string): void {

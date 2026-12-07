@@ -72,6 +72,27 @@ const pendingSnapshotWrites = new Map<string, unknown>();
 let flushHandle: number | null = null;
 let flushScheduledAsIdle = false;
 
+/** Evicts the oldest persisted snapshots (localStorage keeps insertion order) so a quota-full origin can still save the newest one. */
+function evictOldestSnapshots(exceptStorageKey: string, count: number): boolean {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SNAPSHOT_PREFIX) && k !== exceptStorageKey) keys.push(k);
+    }
+    const victims = keys.slice(0, count);
+    for (const k of victims) {
+      localStorage.removeItem(k);
+      const suffix = k.slice(SNAPSHOT_PREFIX.length);
+      memorySnapshots.delete(suffix);
+      lastWrittenRaw.delete(suffix);
+    }
+    return victims.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 function flushPendingSnapshots(): void {
   if (flushHandle != null) {
     const w = window as Window & { cancelIdleCallback?: (id: number) => void };
@@ -89,7 +110,16 @@ function flushPendingSnapshots(): void {
       localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
       lastWrittenRaw.set(key, raw);
     } catch {
-      // storage full or unavailable
+      // Origin quota full: drop the oldest snapshots and retry this one once,
+      // instead of silently losing every snapshot from now on.
+      if (evictOldestSnapshots(SNAPSHOT_PREFIX + key, 8)) {
+        try {
+          localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
+          lastWrittenRaw.set(key, raw);
+        } catch {
+          Logger.w(`[Snapshot] could not persist ${key} even after evicting old snapshots`);
+        }
+      }
     }
   }
 }
@@ -265,9 +295,14 @@ function shortError(e: unknown): string {
 export class TimeoutError extends Error {}
 
 /**
- * withFirestoreTimeout: on the web the first event gets 25s (and up to 3
- * attempts when `resubscribe` is given). Without `resubscribe`, a silent
- * stream just ends; with it, the last failure is reported as an error.
+ * withFirestoreTimeout: on the web the first event gets 25s, with up to 3
+ * attempts before the last failure is reported as an error. Every caller
+ * passes a re-subscribable source (a `snapshots(...)` factory result), so
+ * `resubscribe` defaults to re-attaching `first` itself — a first event that
+ * is slow on flaky mobile data, or a mid-session network error, now recovers
+ * instead of leaving the screen empty/frozen until remount. A browser
+ * `online` event also re-attaches immediately. Permanent errors
+ * (permission-denied, invalid query, …) still fail at once.
  */
 export function withFirestoreTimeout<T>(
   first: Source<T>,
@@ -277,6 +312,7 @@ export function withFirestoreTimeout<T>(
   const maxAttempts = Math.max(3, opts.maxAttempts ?? 2);
   const retryDelay = opts.retryDelay ?? 2000;
   const name = opts.label ?? 'stream';
+  const resubscribe = opts.resubscribe ?? (() => first);
   return (l) => {
     let attempt = 0;
     let receivedFirst = false;
@@ -311,8 +347,8 @@ export function withFirestoreTimeout<T>(
     const reattach = () => {
       clearTimeout(backoffTimer);
       backoffTimer = window.setTimeout(() => {
-        if (receivedFirst || settled || !opts.resubscribe) return;
-        attach(opts.resubscribe());
+        if (settled) return;
+        attach(resubscribe());
       }, retryDelay);
     };
     const attach = (source: Source<T>) => {
@@ -321,32 +357,29 @@ export function withFirestoreTimeout<T>(
       budgetTimer = window.setTimeout(() => {
         if (receivedFirst || settled) return;
         cancelSub();
-        if (opts.resubscribe && attempt < maxAttempts) {
+        if (attempt < maxAttempts) {
           Logger.w(`[Firestore] ${name} no first event after ${budget / 1000}s (attempt ${attempt}/${maxAttempts}) — re-attaching…`);
           reattach();
-        } else if (opts.resubscribe) {
-          finishError(new TimeoutError(`No data from ${name} after ${maxAttempts} attempts`));
         } else {
-          close();
+          finishError(new TimeoutError(`No data from ${name} after ${maxAttempts} attempts`));
         }
       }, budget);
       unsub = source({
         data: (v) => {
           if (!receivedFirst) {
             receivedFirst = true;
+            // A delivered value proves the stream works; later failures get a fresh attempt budget each time.
+            attempt = 0;
             clearTimeout(budgetTimer);
           }
           if (!settled) l.data(v);
         },
         error: (e) => {
-          if (receivedFirst) {
-            if (!settled) l.error?.(e);
-            return;
-          }
-          cancelSub();
           if (isPermanent(e)) return finishError(e);
-          if (opts.resubscribe && attempt < maxAttempts) {
-            Logger.w(`[Firestore] ${name} attempt ${attempt}/${maxAttempts} failed before first event (${shortError(e)}) — re-attaching…`);
+          cancelSub();
+          receivedFirst = false;
+          if (attempt < maxAttempts) {
+            Logger.w(`[Firestore] ${name} attempt ${attempt}/${maxAttempts} failed (${shortError(e)}) — re-attaching…`);
             reattach();
           } else {
             finishError(e);
@@ -355,14 +388,26 @@ export function withFirestoreTimeout<T>(
         done: () => {
           if (receivedFirst) return close();
           cancelSub();
-          if (opts.resubscribe && attempt < maxAttempts && !settled) reattach();
+          if (attempt < maxAttempts && !settled) reattach();
           else close();
         },
       });
     };
+    const onOnline = () => {
+      if (settled) return;
+      // The network just came back: drop any hanging/dead attempt and attach
+      // fresh now instead of waiting out the 25s budget or the backoff.
+      cancelSub();
+      cancelTimers();
+      receivedFirst = false;
+      attempt = 0;
+      attach(resubscribe());
+    };
+    if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
     attach(first);
     return () => {
       settled = true;
+      if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
       cancelTimers();
       cancelSub();
     };

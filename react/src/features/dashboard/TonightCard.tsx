@@ -7,7 +7,6 @@ import { useInstantSource } from '../../core/utils/liveSource';
 import { EverglowButton } from '../../shared/widgets/EverglowButton';
 import { Icon } from '../../shared/widgets/Icon';
 import {
-  activeTonightDocId,
   isMatch,
   isTied,
   tonightService,
@@ -19,7 +18,8 @@ import { FeatureSection, SectionPillLink } from './FeatureSection';
 
 export function TonightCard() {
   const navigate = useNavigate();
-  const decision = useInstantSource(`dash:tonight:${activeTonightDocId()}`, () => tonightService.watchActiveDecision(), [], null);
+  // Fixed snapshot key: keying by doc id orphaned one localStorage + memory entry per decision.
+  const decision = useInstantSource('dash:tonight:current', () => tonightService.watchActiveDecision(), [], null);
 
   return (
     <FeatureSection

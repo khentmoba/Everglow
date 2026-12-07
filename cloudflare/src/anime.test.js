@@ -623,9 +623,34 @@ test('verifyFirebaseIdToken accepts a real RS256 token against the JWKS endpoint
     sub: 'smoke-user',
     iat: now - 10,
     exp: now + 3600,
+    username: 'khentsgdz',
     firebase: { sign_in_provider: 'custom' },
   };
   assert.equal(await verifyFirebaseIdToken(await sign(good)), true);
+  // Trusted-profile gate (mirrors functions/auth_core.js): a valid signature
+  // alone is not enough — the token must carry an Everglow profile claim.
+  const { username: _drop, ...noProfile } = good;
+  assert.equal(await verifyFirebaseIdToken(await sign(noProfile)), false, 'custom token without username claim must be rejected');
+  assert.equal(
+    await verifyFirebaseIdToken(await sign({ ...good, firebase: { sign_in_provider: 'password' } })),
+    false,
+    'non-custom provider must be rejected',
+  );
+  assert.equal(
+    await verifyFirebaseIdToken(await sign({ ...good, firebase: { sign_in_provider: 'anonymous' } })),
+    false,
+    'anonymous provider must be rejected',
+  );
+  assert.equal(
+    await verifyFirebaseIdToken(await sign({ ...good, username: 'someone-new', accountType: 'member' })),
+    true,
+    'member profile must be accepted',
+  );
+  assert.equal(
+    await verifyFirebaseIdToken(await sign({ ...good, username: 'admin', accountType: 'member' })),
+    false,
+    'reserved member username must be rejected',
+  );
   assert.equal(await verifyFirebaseIdToken(await sign({ ...good, exp: now - 10 })), false);
   assert.equal(await verifyFirebaseIdToken(await sign({ ...good, aud: 'other-project' })), false);
   const tampered = `${(await sign(good)).split('.').slice(0, 2).join('.')}.${b64url('forged')}`;
@@ -663,6 +688,7 @@ test('verifyFirebaseIdToken refetches the JWKS on an unknown kid', async (t) => 
     sub: 'smoke-user',
     iat: now - 10,
     exp: now + 3600,
+    username: 'clairjassen',
     firebase: { sign_in_provider: 'custom' },
   }))}`;
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
