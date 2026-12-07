@@ -6,6 +6,7 @@ import { useAuth } from '../../core/services/auth';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
+import { useMediaToken } from '../../core/utils/mediaToken';
 import { EverglowMarquee } from '../../shared/widgets/EverglowMarquee';
 import { formatWatchElapsed, watchActivityDate } from '../cinema/watchElapsed';
 import {
@@ -14,7 +15,13 @@ import {
   type OurBooksItem,
   type WatchMediaItem,
 } from '../cinema/watchlistService';
-import { katanaChapterNumFromId, watchKatanaBookmarks, type KatanaBookmark } from '../manga/katanaService';
+import {
+  katanaCdnFallback,
+  katanaChapterNumFromId,
+  proxyKatanaImageUrl,
+  watchKatanaBookmarks,
+  type KatanaBookmark,
+} from '../manga/katanaService';
 import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
 import { SHELF_ACCENTS, ShelfCard, ShelfHeader, type ShelfAccentKey, type ShelfOwner } from './ShelfWidgets';
 
@@ -290,6 +297,7 @@ const shortDate = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', d
 export function MangaPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
+  useMediaToken();
   const mine = useInstantSource<KatanaBookmark[]>(me ? `dash:manga:${me}` : null, () => watchKatanaBookmarks(me), [me], []);
   const theirs = useInstantSource<KatanaBookmark[]>(partner ? `dash:manga:${partner}` : null, () => watchKatanaBookmarks(partner), [partner], []);
   const reading = (b: KatanaBookmark) => b.finishedAt == null && b.lastReadChapterId !== '';
@@ -311,7 +319,7 @@ export function MangaPreview() {
   );
   const open = () => navigate('/manga');
   return (
-    <div style={{ padding: '0 24px' }}>
+    <div data-shelf="mangacelestia" style={{ padding: '0 24px' }}>
       <ShelfHeader
         accent="manga"
         title="Mangacelestia"
@@ -324,7 +332,8 @@ export function MangaPreview() {
           <ShelfCard
             key={s.key}
             accent="manga"
-            imageUrl={s.item.coverUrl}
+            imageUrl={proxyKatanaImageUrl(s.item.coverUrl)}
+            fallbackSrc={(step) => proxyKatanaImageUrl(katanaCdnFallback(s.item.coverUrl, step))}
             title={s.item.title}
             subtitle={
               s.owners.length === 1
@@ -341,7 +350,8 @@ export function MangaPreview() {
           <ShelfCard
             key={s.key}
             accent="manga"
-            imageUrl={s.item.coverUrl}
+            imageUrl={proxyKatanaImageUrl(s.item.coverUrl)}
+            fallbackSrc={(step) => proxyKatanaImageUrl(katanaCdnFallback(s.item.coverUrl, step))}
             title={s.item.title}
             subtitle={`finished ${shortDate(s.owners[0].item.finishedAt ?? new Date())}`}
             topBadge="Completed"

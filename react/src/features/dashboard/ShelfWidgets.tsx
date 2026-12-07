@@ -26,7 +26,7 @@ export type ShelfOwner = { name: string; color: string };
 
 export function resolveTmdbCardUrl(url: string): string {
   if (!url) return '';
-  if (url.startsWith('http') || url.startsWith('/')) return url;
+  if (url.startsWith('http') || url.startsWith('/') || url.startsWith('data:') || url.startsWith('blob:')) return url;
   if (url.startsWith('assets/')) return `/${url.slice('assets/'.length)}`;
   return `https://image.tmdb.org/t/p/w342${url.startsWith('/') ? '' : '/'}${url}`;
 }
@@ -165,6 +165,7 @@ export function ShelfHeader({
 export function ShelfCard({
   accent,
   imageUrl,
+  fallbackSrc,
   title,
   subtitle,
   topBadge,
@@ -174,6 +175,8 @@ export function ShelfCard({
 }: {
   accent: ShelfAccentKey;
   imageUrl: string;
+  /** Optional fallback URL resolver (step 1..5) invoked when the primary image fails to load. */
+  fallbackSrc?: (step: number) => string;
   title: string;
   subtitle?: string;
   topBadge?: string;
@@ -185,7 +188,14 @@ export function ShelfCard({
 }) {
   const a = SHELF_ACCENTS[accent];
   const [hovered, setHovered] = useState(false);
-  const src = resolveTmdbCardUrl(imageUrl);
+  const baseSrc = resolveTmdbCardUrl(imageUrl);
+  const [imgState, setImgState] = useState<{ base: string; step: number; failed: boolean }>({
+    base: baseSrc,
+    step: 0,
+    failed: false,
+  });
+  const active = imgState.base === baseSrc ? imgState : { base: baseSrc, step: 0, failed: false };
+  const src = active.step > 0 && fallbackSrc ? resolveTmdbCardUrl(fallbackSrc(active.step)) : baseSrc;
 
   return (
     <button
@@ -207,8 +217,23 @@ export function ShelfCard({
         flexShrink: 0,
       }}
     >
-      {src ? (
-        <img src={src} alt={title} loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+      {src && !active.failed ? (
+        <img
+          src={src}
+          alt={title}
+          loading="lazy"
+          decoding="async"
+          onError={() => {
+            const nextStep = active.step + 1;
+            const nextUrl = fallbackSrc && active.step < 5 ? resolveTmdbCardUrl(fallbackSrc(nextStep)) : '';
+            if (nextUrl && nextUrl !== src) {
+              setImgState({ base: baseSrc, step: nextStep, failed: false });
+            } else {
+              setImgState({ base: baseSrc, step: active.step, failed: true });
+            }
+          }}
+          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
       ) : (
         <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name={a.icon} size={28} color={withAlpha(a.color, 0.45)} />

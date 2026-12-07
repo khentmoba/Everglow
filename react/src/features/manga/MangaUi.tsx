@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
+import { useMediaToken } from '../../core/utils/mediaToken';
 import { KatanaFonts as Fonts } from './katanaTokens';
 import { Icon } from '../../shared/widgets/Icon';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
@@ -1379,6 +1380,7 @@ export const KatanaCoverImage = memo(function KatanaCoverImage({
   fill?: string;
   priority?: boolean;
 }) {
+  const mediaToken = useMediaToken();
   const [step, setStep] = useState(0);
   const [failed, setFailed] = useState(false);
   const resolved = url ? proxyKatanaImageUrl(katanaCdnFallback(url, step)) : '';
@@ -1390,7 +1392,7 @@ export const KatanaCoverImage = memo(function KatanaCoverImage({
   useEffect(() => {
     setStep(0);
     setFailed(false);
-  }, [url]);
+  }, [url, mediaToken]);
 
   useEffect(() => {
     if (alreadyLoaded) {
