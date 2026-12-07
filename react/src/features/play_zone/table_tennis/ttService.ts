@@ -243,6 +243,7 @@ export class TTBridge {
   }
 
   private sendState() {
+    if (typeof document !== 'undefined' && document.hidden) return;
     const roomId = this.roomId;
     const paddle = ttLocalState.localPaddleY;
     if (!this.running || roomId == null || paddle < 0) return;
@@ -299,7 +300,7 @@ export class TTBridge {
     clearInterval(this.timer);
     ++this.generation;
     this.pending = null;
-    if (this.roomId != null && this.isHost) {
+    if (this.roomId != null) {
       ttService.endMatch(this.roomId).catch((e) => Logger.e('Table tennis endMatch failed', e));
     }
     this.roomId = null;

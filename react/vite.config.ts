@@ -108,6 +108,7 @@ function canonicalImageKey(reqUrl) {
     return reqUrl;
   }
 }
+let imagePutCounter = 0;
 async function serveCachedImage(cacheName, req, maxEntries, cacheKey, allowOpaque = true) {
   const cache = await caches.open(cacheName);
   const key = cacheKey || req;
@@ -119,7 +120,8 @@ async function serveCachedImage(cacheName, req, maxEntries, cacheKey, allowOpaqu
     const cacheable = res && ((allowOpaque && res.type === "opaque") || (res.ok && res.type !== "opaque" && !ct.includes("text/html")));
     if (cacheable) {
       await cache.put(key, res.clone()).catch(() => undefined);
-      void trimCache(cache, maxEntries);
+      imagePutCounter++;
+      if (imagePutCounter % 50 === 1) void trimCache(cache, maxEntries);
     }
     return res;
   } catch {

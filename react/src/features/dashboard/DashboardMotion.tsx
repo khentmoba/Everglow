@@ -180,14 +180,14 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
         return;
       }
       raf = requestAnimationFrame(draw);
-      if (now - lastDraw < 84) return;
+      if (now - lastDraw < (window.innerWidth < 600 ? 120 : 84)) return;
       lastDraw = now;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (w <= 0 || h <= 0) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, w < 600 ? 1 : 1.5);
       const pw = Math.round(w * dpr);
       const ph = Math.round(h * dpr);
       if (canvas.width !== pw || canvas.height !== ph) {
