@@ -56,6 +56,26 @@ function removeSnapshotsWithPrefix(prefix: string): void {
   }
 }
 
+/** Drops every snapshot under `prefix` except today's own key (daily keys otherwise accumulate forever). */
+function removeStaleDailySnapshots(prefix: string, keepSuffix: string): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(prefix) && k.slice(prefix.length) !== keepSuffix) keys.push(k);
+    }
+    for (const k of keys) {
+      localStorage.removeItem(k);
+      const suffix = k.slice(SNAPSHOT_PREFIX.length);
+      memorySnapshots.delete(suffix);
+      lastWrittenRaw.delete(suffix);
+      pendingSnapshotWrites.delete(suffix);
+    }
+  } catch {
+    // storage unavailable
+  }
+}
+
 export function clearInstantSnapshots(): void {
   memorySnapshots.clear();
   lastWrittenRaw.clear();
@@ -148,6 +168,15 @@ function scheduleSnapshotFlush(): void {
 
 if (typeof window !== 'undefined') {
   removeSnapshotsWithPrefix(LEGACY_SNAPSHOT_PREFIX);
+  const now = new Date();
+  removeStaleDailySnapshots(
+    `${SNAPSHOT_PREFIX}dash:on-this-day:`,
+    `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`,
+  );
+  removeStaleDailySnapshots(
+    `${SNAPSHOT_PREFIX}dash:starlight:otd:`,
+    now.toISOString().slice(0, 10),
+  );
   window.addEventListener('everglow:logout', clearInstantSnapshots);
   window.addEventListener('pagehide', flushInstantSnapshots);
 }
