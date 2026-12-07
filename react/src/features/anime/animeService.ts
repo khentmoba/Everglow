@@ -312,7 +312,8 @@ function mapAniListMedia(m: Record<string, unknown>, japaneseTitle = false): { i
   const episodes = typeof m.episodes === 'number' ? m.episodes : undefined;
   const duration = typeof m.duration === 'number' ? m.duration : undefined;
   const isMovie = format === 'MOVIE' || (episodes === 1 && (duration ?? 0) >= 40);
-  const studioNodes = ((m.studios as Record<string, unknown> | undefined)?.nodes as Record<string, unknown>[] | undefined) ?? [];
+  const rawStudioNodes = (m.studios as Record<string, unknown> | undefined)?.nodes;
+  const studioNodes = (Array.isArray(rawStudioNodes) ? rawStudioNodes : []) as Record<string, unknown>[];
   const studio = studioNodes.map((n) => String(n.name ?? '')).find(Boolean) ?? '';
   const avg = typeof m.averageScore === 'number' ? m.averageScore / 10 : undefined;
   const tr = m.trailer as Record<string, unknown> | undefined;
@@ -540,7 +541,8 @@ export async function fetchAniListDetails(opts: { anilistId?: number; malId?: nu
   const title = (m.title as Record<string, unknown> | undefined) ?? {};
   const cover = (m.coverImage as Record<string, unknown> | undefined) ?? {};
   const trailer = m.trailer as Record<string, unknown> | undefined;
-  const studioNodes = ((m.studios as Record<string, unknown> | undefined)?.nodes as Record<string, unknown>[] | undefined) ?? [];
+  const rawStudioNodes = (m.studios as Record<string, unknown> | undefined)?.nodes;
+  const studioNodes = (Array.isArray(rawStudioNodes) ? rawStudioNodes : []) as Record<string, unknown>[];
 
   const charEdges = ((m.characters as Record<string, unknown> | undefined)?.edges as Record<string, unknown>[] | undefined) ?? [];
   const characters: AniListCharacter[] = charEdges.map((e) => {
