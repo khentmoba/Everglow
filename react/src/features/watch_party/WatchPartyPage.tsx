@@ -1127,6 +1127,7 @@ function WatchPartyRoomView({
   const clock = useMemo(() => new WatchPartyClock(), []);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const suppressEmbedEventsUntil = useRef(0);
+  const lastEmbedTimeRef = useRef<number | null>(null);
   const roomRef = useRef(room);
   roomRef.current = room;
   const [chatOpen, setChatOpen] = useState(false);
@@ -1179,10 +1180,28 @@ function WatchPartyRoomView({
     }
   }, [room, clock]);
 
+  useEffect(() => {
+    if (!room || room.hostUid !== myUid || room.state !== 'playing') return;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      const currentRoom = roomRef.current;
+      if (!currentRoom || currentRoom.state !== 'playing') return;
+      if (clock.isAnchorStale(currentRoom)) return;
+      void patchRoom({
+        currentTime: clock.expectedPosition(currentRoom),
+        updatedBy: myUid,
+      }).catch(() => {});
+    }, 10_000);
+    return () => window.clearInterval(id);
+  }, [room?.id, room?.hostUid, room?.state, myUid, isHub, clock]);
+
   // Tab-close cleanup: pause room if host leaves the browser tab.
   useEffect(() => {
     if (!room || room.hostUid !== myUid) return;
+    let fired = false;
     const onUnload = () => {
+      if (fired) return;
+      fired = true;
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.state !== 'playing') return;
       void patchRoom({
@@ -1218,8 +1237,10 @@ function WatchPartyRoomView({
       const ev = parseCinesrcEvent(e.data);
       if (!ev) return;
       if (ev.name === 'ready') {
-        const expected = clock.expectedPosition(currentRoom);
-        postEmbedCommand('seek', [expected]);
+        if (!clock.isAnchorStale(currentRoom)) {
+          const expected = clock.expectedPosition(currentRoom);
+          postEmbedCommand('seek', [expected]);
+        }
         postEmbedCommand(currentRoom.state === 'playing' ? 'play' : 'pause');
         return;
       }
@@ -1237,6 +1258,8 @@ function WatchPartyRoomView({
           updatedBy: myUid,
         });
       } else if ((ev.name === 'seeked' || ev.name === 'timeupdate') && ev.currentTime != null) {
+        lastEmbedTimeRef.current = ev.currentTime;
+        if (clock.isAnchorStale(currentRoom)) return;
         if (isUserSeek(clock.expectedPosition(currentRoom), ev.currentTime, 2.5)) {
           void patchRoom({
             currentTime: ev.currentTime,
@@ -1262,10 +1285,13 @@ function WatchPartyRoomView({
     } catch {
       return;
     }
+    if (clock.isAnchorStale(room)) return;
     const expected = clock.expectedPosition(room);
+    const guestTime = lastEmbedTimeRef.current;
+    const driftOk = guestTime != null && Math.abs(guestTime - expected) <= 2.5;
     suppressEmbedEventsUntil.current = Date.now() + 900;
     try {
-      win.postMessage(cinesrcCommand('seek', [expected]), targetOrigin);
+      if (!driftOk) win.postMessage(cinesrcCommand('seek', [expected]), targetOrigin);
       win.postMessage(cinesrcCommand(room.state === 'playing' ? 'play' : 'pause'), targetOrigin);
     } catch {
       // Cross-origin frame not ready yet.
@@ -1866,9 +1892,10 @@ function PartyPositionLine({
     return () => window.clearInterval(id);
   }, [room, clock]);
   const updatedBy = room.updatedBy === myUid ? 'you' : isHub ? 'room member' : 'partner';
+  const stale = clock.isAnchorStale(room);
   return (
     <div style={{ ...AppTypography.outfitWhite, fontSize: 11, color: Derived.textMuted }}>
-      {`${formatPartyTime(seconds)} • Everglow Server • Updated by ${updatedBy}`}
+      {`${formatPartyTime(seconds)} • Everglow Server • Updated by ${updatedBy}${stale ? ' • sync lost — host may have left' : ''}`}
     </div>
   );
 }

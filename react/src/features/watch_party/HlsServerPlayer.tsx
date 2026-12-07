@@ -184,7 +184,7 @@ export function HlsServerPlayer({
     const v = videoRef.current;
     if (!v || !stream) return;
     const expected = clock.expectedPosition(room);
-    if (Math.abs(v.currentTime - expected) > 2.2) {
+    if (!clock.isAnchorStale(room) && Math.abs(v.currentTime - expected) > 2.2) {
       syncSeek(v, expected);
     }
     if (room.state === 'playing' && v.paused) {
@@ -205,6 +205,7 @@ export function HlsServerPlayer({
       const v = videoRef.current;
       const cur = roomRef.current;
       if (!v || cur.state !== 'playing' || v.paused || v.seeking || v.readyState < 2) return;
+      if (clock.isAnchorStale(cur)) return;
       if (Date.now() < suppressEventsUntil.current) return;
       const expected = clock.expectedPosition(cur);
       if (Number.isFinite(v.duration) && v.duration > 0 && expected >= v.duration - 1) return;
@@ -287,7 +288,7 @@ export function HlsServerPlayer({
         onLoadedMetadata={(e) => {
           const cur = roomRef.current;
           const expected = clock.expectedPosition(cur);
-          if (expected > 1) {
+          if (expected > 1 && !clock.isAnchorStale(cur)) {
             syncSeek(e.currentTarget, expected);
           }
           if (cur.state === 'playing') {
@@ -299,7 +300,7 @@ export function HlsServerPlayer({
             needsTapToSyncRef.current = false;
             setNeedsTapToSync(false);
             const expected = clock.expectedPosition(roomRef.current);
-            if (Math.abs(e.currentTarget.currentTime - expected) > 2.2) {
+            if (!clock.isAnchorStale(roomRef.current) && Math.abs(e.currentTarget.currentTime - expected) > 2.2) {
               syncSeek(e.currentTarget, expected);
             }
             return;
