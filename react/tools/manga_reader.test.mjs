@@ -620,3 +620,112 @@ test('Webtoon Next chapter button advances even after seamless next-chapter appe
     server.close();
   }
 });
+
+test('Webtoon explicit chapter switch from page 46 remounts scroll container at page 1 without carrying over prior scroll or resume state', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { server, baseUrl } = await serveDist();
+  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[aria-label^="Manga reader:"]', { timeout: 10000 });
+
+    await page.evaluate(() => {
+      localStorage.clear();
+      sessionStorage.clear();
+      const makePage = (ch, idx) =>
+        `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1600"><rect width="800" height="1600" fill="#141422"/><text x="400" y="800" text-anchor="middle" fill="#fff" font-size="40">${ch} P${idx + 1}</text></svg>`,
+        )}`;
+      for (const ch of ['c2', 'c3']) {
+        const pages = Array.from({ length: 46 }, (_, i) => makePage(ch, i));
+        sessionStorage.setItem(`eg_kchap_v1:test-46p-carryover|${ch}|`, JSON.stringify({ savedAt: Date.now(), value: pages }));
+      }
+      const params = {
+        slug: 'test-46p-carryover',
+        chapterId: 'c2',
+        mangaTitle: 'Carryover Test Webtoon',
+        coverUrl: '',
+        chapters: [
+          { id: 'c3', num: '3', title: 'Chapter 3' },
+          { id: 'c2', num: '2', title: 'Chapter 2' },
+        ],
+        initialPage: 1,
+        mangaStatus: 'ongoing',
+        finalChapterId: 'c3',
+        seriesFormat: 'webtoon',
+      };
+      window.history.replaceState({ usr: params, key: 'carryover-46', idx: 0 }, '', '/manga/reader?agent=1&hud=0');
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('[data-chapter-id="c2"][data-page-idx="45"]', { timeout: 10000 });
+
+    // Scroll to the end of Chapter 2 (page 46) and tag the scroll container DOM node
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 500 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) {
+        scroller.dataset.prevChapterScroller = '1';
+        scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 150;
+      }
+    });
+    await page.waitForFunction(
+      () => /Chapter 2, page 46 \/ 46/.test(document.querySelector('div[aria-live="polite"]')?.textContent ?? ''),
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForFunction(() => document.querySelectorAll('[data-chapter-id="c3"]').length === 46, null, { timeout: 5000 });
+
+    const hudHidden = await page.evaluate(() => {
+      const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+      return !closeBtn?.parentElement || getComputedStyle(closeBtn.parentElement).pointerEvents === 'none';
+    });
+    if (hudHidden) {
+      await page.mouse.click(206, 446);
+      await page.waitForFunction(
+        () => {
+          const closeBtn = document.querySelector('button[aria-label="Close reader"]');
+          return Boolean(closeBtn?.parentElement && getComputedStyle(closeBtn.parentElement).pointerEvents === 'auto');
+        },
+        null,
+        { timeout: 3000 },
+      );
+    }
+
+    await page.locator('button[aria-label="Next chapter"]').click();
+    await page.waitForFunction(
+      () => /Chapter 3, page 1 \/ 46/.test(document.querySelector('div[aria-live="polite"]')?.textContent ?? ''),
+      null,
+      { timeout: 5000 },
+    );
+    await page.waitForTimeout(500);
+
+    const after = await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 500 && getComputedStyle(d).overflowY === 'auto',
+      );
+      const live = document.querySelector('div[aria-live="polite"]')?.textContent ?? '';
+      return {
+        reusedOldScroller: scroller?.dataset.prevChapterScroller === '1',
+        scrollTop: Math.round(scroller?.scrollTop ?? -1),
+        live,
+      };
+    });
+
+    assert.equal(after.reusedOldScroller, false, 'Expected explicit chapter switch to mount a fresh scroll container');
+    assert.equal(after.scrollTop, 0, `Expected Chapter 3 to start at scrollTop 0, got ${after.scrollTop}`);
+    assert.match(after.live, /Chapter 3, page 1 \/ 46/);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
