@@ -53,7 +53,6 @@ export class AIMemoryRepository {
       this.loaded = true;
     } catch (e) {
       Logger.e(`Failed to load memories: ${e}`, e);
-      throw e;
     }
   }
 

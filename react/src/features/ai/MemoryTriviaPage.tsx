@@ -34,7 +34,12 @@ export function MemoryTriviaPage() {
     setRevealed(false);
     try {
       await repo.load();
-      setQuestions(generateMemoryTrivia(repo.facts, 6));
+      if (!repo.isLoaded) {
+        setQuestions([]);
+        setLoadFailed(true);
+      } else {
+        setQuestions(generateMemoryTrivia(repo.facts, 6));
+      }
     } catch {
       setQuestions([]);
       setLoadFailed(true);

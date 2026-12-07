@@ -31,6 +31,7 @@ export function MemoryBookPage() {
     try {
       await repo.load();
       setFacts(repo.facts);
+      if (!repo.isLoaded) setLoadError(true);
     } catch {
       setLoadError(true);
     }
