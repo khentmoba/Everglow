@@ -4,6 +4,22 @@ import { Logger } from './logger';
 
 export type LiveBuild = { build: string; core?: string | null };
 
+declare global {
+  interface Window {
+    __EVERGLOW_BUILD__?: unknown;
+  }
+}
+
+/** The build stamp baked into the served index.html — the bundle actually running, unlike the first version.json poll. */
+function embeddedBuild(): string | null {
+  try {
+    const v = typeof window !== 'undefined' ? window.__EVERGLOW_BUILD__ : null;
+    return typeof v === 'string' && v ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 const POLL_INTERVAL_MS = 15 * 60_000;
 const FETCH_TIMEOUT_MS = 10_000;
 const WARM_TIMEOUT_MS = 150_000;
@@ -98,7 +114,7 @@ class AppUpdateService {
 
   async noteLiveBuild(build: string | null, core?: string | null): Promise<void> {
     if (!build || this.applied) return;
-    this.bootBuild ??= build;
+    this.bootBuild ??= embeddedBuild() ?? build;
     if (build === this.latestBuild) return;
     this.latestBuild = build;
     if (build === this.bootBuild) {
@@ -119,6 +135,8 @@ class AppUpdateService {
       if (core) {
         const res = await fetch(core, { signal: AbortSignal.timeout(WARM_TIMEOUT_MS) });
         warmed = res.ok;
+        // The SW already cached its clone; don't leave this body dangling.
+        await res.body?.cancel().catch(() => {});
       }
     } catch {
       warmed = false;
