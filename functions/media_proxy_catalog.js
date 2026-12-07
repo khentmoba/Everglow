@@ -4,6 +4,7 @@ const common = require('./common.js');
 const {
   httpRoute, _getExternalCache, _setExternalCache,
 } = common;
+const { safeUrlPath } = require('./media_proxy_core.js');
 
 const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const CATALOG_MAX_BYTES = 2 * 1024 * 1024;
@@ -130,7 +131,7 @@ const proxyCatalog = httpRoute(
     res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {
-    console.warn(`proxyCatalog failed (${targetUrl}):`, e.message);
+    console.warn(`proxyCatalog failed (${safeUrlPath(targetUrl)}):`, e.message);
     res.status(502).json({ error: 'Upstream fetch failed' });
   }
 });

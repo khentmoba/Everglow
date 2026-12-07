@@ -2,6 +2,7 @@
 
 const common = require('./common.js');
 const { applyCors, cappedHttps, enforceRateLimit, isAllowedBookTextUrl, requireAuth } = common;
+const { safeUrlPath } = require('./media_proxy_core.js');
 
 const MAX_URLS = 10;
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
@@ -60,7 +61,7 @@ const proxyBookText = cappedHttps(10, async (req, res) => {
     if (remaining <= 1000) break;
     const url = candidates[i];
     if (typeof url !== 'string' || !isAllowedBookTextUrl(url)) {
-      console.warn(`proxyBookText rejected URL ${url}`);
+      console.warn(`proxyBookText rejected URL ${safeUrlPath(url)}`);
       continue;
     }
     const controller = new AbortController();
@@ -90,7 +91,7 @@ const proxyBookText = cappedHttps(10, async (req, res) => {
         await response.body?.cancel().catch(() => {});
       }
     } catch (e) {
-      console.warn(`proxyBookText attempt ${i} failed (${url}):`, e.message);
+      console.warn(`proxyBookText attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
     } finally {
       clearTimeout(timer);
     }
@@ -138,7 +139,7 @@ const proxyBookFile = cappedHttps(10, async (req, res) => {
     if (remaining <= 1000) break;
     const url = candidates[i];
     if (typeof url !== 'string' || !isAllowedBookTextUrl(url)) {
-      console.warn(`proxyBookFile rejected URL ${url}`);
+      console.warn(`proxyBookFile rejected URL ${safeUrlPath(url)}`);
       continue;
     }
     const controller = new AbortController();
@@ -166,7 +167,7 @@ const proxyBookFile = cappedHttps(10, async (req, res) => {
       }
       const declared = Number(response.headers.get('content-length') || 0);
       if (declared > MAX_EPUB_BYTES) {
-        console.warn(`proxyBookFile skipped oversize file ${url} (${declared} bytes)`);
+        console.warn(`proxyBookFile skipped oversize file ${safeUrlPath(url)} (${declared} bytes)`);
         await response.body?.cancel().catch(() => {});
         continue;
       }
@@ -184,7 +185,7 @@ const proxyBookFile = cappedHttps(10, async (req, res) => {
       }
       return;
     } catch (e) {
-      console.warn(`proxyBookFile attempt ${i} failed (${url}):`, e.message);
+      console.warn(`proxyBookFile attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
     } finally {
       clearTimeout(timer);
     }

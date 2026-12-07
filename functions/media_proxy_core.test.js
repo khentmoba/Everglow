@@ -7,6 +7,7 @@ const {
   buildTmdbUpstream,
   resolveGalleryDeletePath,
   resolveKatanaServerCookie,
+  safeUrlPath,
 } = require('./media_proxy_core');
 
 test('TMDB proxy strips client credentials and appends server key', () => {
@@ -73,6 +74,15 @@ test('Last.fm proxy allows only read-only lookup methods', () => {
   assert.equal(artistTop.searchParams.get('method'), 'artist.getTopTracks');
   assert.equal(artistTop.searchParams.get('artist'), 'Ethel Cain');
   assert.throws(() => buildLastfmUpstream({ method: 'artist.addtags' }, 'server-key'));
+});
+
+test('safeUrlPath drops signed query strings for log lines', () => {
+  assert.equal(
+    safeUrlPath('https://firebasestorage.googleapis.com/v0/b/x/o/gallery%2Fa.jpg?alt=media&token=secret'),
+    'https://firebasestorage.googleapis.com/v0/b/x/o/gallery%2Fa.jpg',
+  );
+  assert.equal(safeUrlPath('not a url'), '<invalid-url>');
+  assert.equal(safeUrlPath(null), '<invalid-url>');
 });
 
 test('Gallery delete resolves the bucket path from a download URL', () => {

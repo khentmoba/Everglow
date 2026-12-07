@@ -9,7 +9,7 @@ const {
   _getExternalCache,
   _setExternalCache,
 } = common;
-const { resolveKatanaServerCookie } = require('./media_proxy_core.js');
+const { resolveKatanaServerCookie, safeUrlPath } = require('./media_proxy_core.js');
 const { serveCachedMangaRasterImage } = require('./media_proxy_manga.js');
 
 const HTML_PROXY_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -109,7 +109,7 @@ const proxyScanlation = cappedHttps(30, async (req, res) => {
       res,
     );
   } catch (e) {
-    console.warn(`proxyScanlation failed (${targetUrl}):`, e.message);
+    console.warn(`proxyScanlation failed (${safeUrlPath(targetUrl)}):`, e.message);
     if (res.headersSent || res.destroyed) {
       if (!res.destroyed) res.destroy(e);
       return;
@@ -259,7 +259,7 @@ const proxyFetchHtml = cappedHttps(20, async (req, res) => {
     res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {
-    console.warn(`proxyFetchHtml failed (${targetUrl}):`, e.message);
+    console.warn(`proxyFetchHtml failed (${safeUrlPath(targetUrl)}):`, e.message);
     res.status(502).json({ error: 'Upstream fetch failed' });
   }
 });

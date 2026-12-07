@@ -3,6 +3,7 @@
 const common = require('./common.js');
 const { httpRoute } = common;
 const { streamMediaBody } = require('./stream_media_body');
+const { safeUrlPath } = require('./media_proxy_core.js');
 
 const RASTER_IMAGE_RE = /^image\/(jpeg|jpg|png|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;|$)/i;
 
@@ -75,7 +76,7 @@ const proxyAnimeImage = httpRoute(
     res.set('Cache-Control', 'public, max-age=600');
     await streamMediaBody(upstream.body, res);
   } catch (e) {
-    console.warn(`proxyAnimeImage failed (${targetUrl}):`, e.message);
+    console.warn(`proxyAnimeImage failed (${safeUrlPath(targetUrl)}):`, e.message);
     if (res.headersSent || res.destroyed) {
       if (!res.destroyed) res.destroy(e);
       return;
