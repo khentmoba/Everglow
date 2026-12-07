@@ -8,6 +8,7 @@ import { just, lazySource, parseTimestamp, snapshots, withFirestoreTimeout, with
 import { monthDay } from '../../shared/utils/text';
 
 export type ChatMessage = ChatMessageFixture & {
+  clientId?: string;
   isOptimistic?: boolean;
   isFailed?: boolean;
 };
@@ -15,6 +16,7 @@ export type ChatMessage = ChatMessageFixture & {
 function fromDoc(id: string, data: DocumentData): ChatMessage {
   return {
     id,
+    ...(typeof data.clientId === 'string' && data.clientId ? { clientId: data.clientId } : {}),
     sender: String(data.sender ?? ''),
     senderUid: String(data.senderUid ?? ''),
     text: String(data.text ?? ''),
@@ -49,7 +51,7 @@ class ChatService {
     });
   }
 
-  async sendMessage(text: string, sender: string, senderUid: string): Promise<void> {
+  async sendMessage(text: string, sender: string, senderUid: string, clientId?: string): Promise<void> {
     if (text.trim() === '') return;
     if (AgentMode.demo) {
       Logger.i(`Agent session simulated chat send: ${text}`);
@@ -57,6 +59,7 @@ class ChatService {
     }
     const { db, fs } = await loadFirestore();
     await fs.addDoc(fs.collection(db, 'sanctuary_messages'), {
+      ...(clientId ? { clientId } : {}),
       sender,
       senderUid,
       text: text.trim(),
