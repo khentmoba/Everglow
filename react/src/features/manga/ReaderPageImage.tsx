@@ -246,7 +246,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
   cropBorders = false,
   knownAspect,
   defaultAspect = 0.68,
-  containerWidth = 430,
+  containerWidth: _containerWidth = 430,
   reloadToken = 0,
   sampleEdgeColor = false,
   detectPanels = false,
@@ -552,7 +552,6 @@ const ReaderPageImageImpl = function ReaderPageImage({
     }
   })();
 
-  const safeWidth = Math.max(240, Math.round(containerWidth));
   const fallbackAspect = Math.max(0.05, aspect ?? defaultAspect);
   const wrapperStyle: CSSProperties = isWebtoon
     ? {
@@ -560,8 +559,6 @@ const ReaderPageImageImpl = function ReaderPageImage({
         width: '100%',
         overflow: 'hidden',
         aspectRatio: !hasNaturalDims ? String(fallbackAspect) : undefined,
-        contentVisibility: 'auto',
-        containIntrinsicSize: `auto ${Math.round(safeWidth / fallbackAspect)}px`,
         background: status !== 'loaded' ? 'rgba(255, 255, 255, 0.03)' : undefined,
       }
     : cropHalf
