@@ -28,9 +28,10 @@ const LazyDashboardLowerZones = lazy(() =>
 
 /**
  * The lower zones pull in Firestore, the jukebox, the manga shelf and the
- * starlight canvas. None of it is visible on first paint, so it mounts once the
- * placeholder nears the viewport (or when the browser goes idle), and right
- * away if a jump-bar pill asks for a zone that lives down there.
+ * starlight canvas. None of it is visible on first paint, so it mounts only
+ * once the placeholder nears the viewport, and right away if a jump-bar pill
+ * asks for a zone that lives down there. No idle-timer mount: staying in the
+ * Today zone must not pay for lower-zone polls and listeners.
  */
 function DeferredLowerZones({
   width,
@@ -68,16 +69,8 @@ function DeferredLowerZones({
       { rootMargin: '900px 0px' },
     );
     observer.observe(host);
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-    const idleId = typeof w.requestIdleCallback === 'function' ? w.requestIdleCallback(mount, { timeout: 4000 }) : 0;
-    const timer = idleId ? 0 : window.setTimeout(mount, 2500);
     return () => {
       observer.disconnect();
-      if (idleId) w.cancelIdleCallback?.(idleId);
-      if (timer) window.clearTimeout(timer);
     };
   }, [mounted, forceMount]);
 
