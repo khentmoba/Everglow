@@ -11,7 +11,7 @@ import type { KatanaBookmark } from '../manga/katanaService';
 import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
 import { getCachedMilestoneImageUrl, resolveMilestoneImageUrl, type Milestone } from './milestoneService';
 
-const PRELOAD_MAX = 48;
+const PRELOAD_MAX = 16;
 const preloadedImageCache = new Map<string, HTMLImageElement>();
 clearOnLogout(preloadedImageCache);
 
@@ -29,6 +29,16 @@ export function preloadImage(url: string | null | undefined): void {
   const img = new Image();
   img.decoding = 'async';
   if (isCorsMangaProxyUrl(url)) img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    img.onload = null;
+    img.onerror = null;
+    img.src = '';
+  };
+  img.onerror = () => {
+    img.onload = null;
+    img.onerror = null;
+    img.src = '';
+  };
   img.src = url;
   setBoundedCache(preloadedImageCache, url, img, PRELOAD_MAX);
 }

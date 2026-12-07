@@ -47,6 +47,12 @@ function oldClosedSessionPruneQuery(db, epoch, cutoff) {
     .limit(250);
 }
 
+function orphanActiveSessionQuery(db, cutoff) {
+  return db.collection('presence_sessions')
+    .where('lastSeenAt', '<', cutoff)
+    .limit(250);
+}
+
 const sweepStalePresence = onSchedule({
   schedule: 'every 10 minutes',
   timeZone: 'UTC',
@@ -115,6 +121,21 @@ const sweepStalePresence = onSchedule({
     console.warn('[sweepStalePresence] old session prune failed:', e.message);
   }
 
+  try {
+    const Ts = getAdmin().firestore.Timestamp;
+    const orphans = await orphanActiveSessionQuery(
+      db,
+      Ts.fromMillis(Date.now() - 30 * 86_400_000),
+    ).get();
+    const staleActive = orphans.docs.filter((d) => (d.data() || {}).isActive === true);
+    if (staleActive.length) {
+      await Promise.allSettled(staleActive.map((d) => d.ref.delete()));
+      console.log(`[sweepStalePresence] deleted ${staleActive.length} orphan active sessions`);
+    }
+  } catch (e) {
+    console.warn('[sweepStalePresence] orphan session cleanup failed:', e.message);
+  }
+
   const failures = results.filter((r) => r.status === 'rejected').length;
   console.log(
     `[sweepStalePresence] scanned=${snapshot.size} updated=${updated} failures=${failures}`,
@@ -128,4 +149,5 @@ module.exports = {
   health,
   sweepStalePresence,
   oldClosedSessionPruneQuery,
+  orphanActiveSessionQuery,
 };

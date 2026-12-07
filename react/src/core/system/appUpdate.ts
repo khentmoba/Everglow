@@ -124,7 +124,7 @@ class AppUpdateService {
 
   async noteLiveBuild(build: string | null, core?: string | null): Promise<void> {
     if (!build || this.applied) return;
-    this.bootBuild ??= embeddedBuild() ?? build;
+    this.bootBuild ??= embeddedBuild();
     if (build === this.latestBuild) {
       if (build === this.bootBuild || this.warming) return;
       if (this.warmedBuild === build) {

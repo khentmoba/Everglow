@@ -19,6 +19,7 @@ test('WatchPartyClock clears stale negative offset when an accurate live sample 
     .replace(/:\s*number/g, '')
     .replace(/:\s*Date\s*\|\s*undefined/g, '')
     .replace(/:\s*WatchPartyRoom/g, '')
+    .replace(/:\s*boolean/g, '')
     .replace(/:\s*void/g, '');
   const WatchPartyClock = new Function(`${js}; return WatchPartyClock;`)();
 

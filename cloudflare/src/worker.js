@@ -891,7 +891,7 @@ async function handleProxyHls(request, env, ctx) {
   let body = consumed !== null ? consumed : upstream.body;
   const rawCl = Number.parseInt(upstream.headers.get('content-length') || '', 10);
   const isMp4Ct = baseCt === 'video/mp4' || baseCt === 'audio/mp4';
-  const maxTsFilterBytes = 16 * 1024 * 1024;
+  const maxTsFilterBytes = 8 * 1024 * 1024;
   const sizeAllowsTsFilter = !Number.isFinite(rawCl) || (rawCl >= 376 && rawCl <= maxTsFilterBytes);
   if (audioLang && consumed === null && !isMp4Ct && sizeAllowsTsFilter && (mediaStatus === 200 || mediaStatus === 206)) {
     try {

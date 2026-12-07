@@ -70,7 +70,7 @@ function makeDb(initial = {}) {
 const attempt = (db, ip, accepted = false) =>
   _pcLockoutAttempt(db, db.ref(ip), db.ref('global'), accepted);
 
-test('concurrent invalid passcodes atomically exhaust the shared global budget across IPs', async () => {
+test('global failures never lock out a correct passcode from a new IP', async () => {
   const db = makeDb();
   const attempts = await Promise.all(
     Array.from({ length: 100 }, (_, i) => attempt(db, `ip-${i}`, false)),
@@ -78,13 +78,15 @@ test('concurrent invalid passcodes atomically exhaust the shared global budget a
 
   assert.equal(attempts.filter((result) => result.locked).length, 0);
   assert.equal(db.data.get('global').fails, 100);
-  assert.ok(db.data.get('global').lockedUntil > Date.now());
-  assert.deepEqual(await attempt(db, 'new-rotated-ip', true), { locked: true });
+  assert.equal(db.data.get('global').lockedUntil, 0);
+  const accepted = await attempt(db, 'new-rotated-ip', true);
+  assert.equal(accepted.locked, false);
+  assert.equal(accepted.delayMs, 0);
 });
 
 test('valid passcode still works and clears IP failures when no lockout is active', async () => {
   const db = makeDb({ ip: { fails: 3, firstFailAt: Date.now(), lockedUntil: 0 } });
-  assert.deepEqual(await attempt(db, 'ip', true), { locked: false });
+  assert.deepEqual(await attempt(db, 'ip', true), { locked: false, delayMs: 0 });
   assert.equal(db.data.has('ip'), false);
 });
 
@@ -92,14 +94,33 @@ test('correct passcode is rejected during an IP lockout', async () => {
   const db = makeDb({
     ip: { fails: 20, firstFailAt: Date.now(), lockedUntil: Date.now() + 60_000 },
   });
-  assert.deepEqual(await attempt(db, 'ip', true), { locked: true });
+  assert.deepEqual(await attempt(db, 'ip', true), { locked: true, delayMs: 0 });
 });
 
-test('correct passcode is rejected during global lockout regardless of IP', async () => {
+test('a stale global lockedUntil from the old scheme is ignored', async () => {
   const db = makeDb({
     global: { fails: 100, firstFailAt: Date.now() - 1_000, lockedUntil: Date.now() + 60_000 },
   });
-  assert.deepEqual(await attempt(db, 'different-ip', true), { locked: true });
+  const accepted = await attempt(db, 'different-ip', true);
+  assert.equal(accepted.locked, false);
+});
+
+test('failures past the free allowance return a growing delay, never a global lock', async () => {
+  const db = makeDb();
+  let last;
+  for (let i = 0; i < 10; i++) last = await attempt(db, 'same-ip', false);
+  assert.equal(last.locked, false);
+  assert.ok(last.delayMs > 0);
+  assert.ok(last.delayMs <= 250);
+  assert.equal(db.data.get('global').lockedUntil, 0);
+});
+
+test('a successful attempt does not reset the global failure counter', async () => {
+  const db = makeDb({
+    global: { fails: 42, firstFailAt: Date.now(), lockedUntil: 0 },
+  });
+  await attempt(db, 'fresh-ip', true);
+  assert.equal(db.data.get('global').fails, 42);
 });
 
 test('invalid passcode attempts fail closed if durable lockout storage is down', async () => {
@@ -109,18 +130,18 @@ test('invalid passcode attempts fail closed if durable lockout storage is down',
   await assert.rejects(attempt(db, 'ip', false), /Firestore unavailable/);
 });
 
-test('global lockout uses a 30-minute cooldown and resets counter once cooldown expires', async () => {
+test('global counter resets after its 24h window and never sets lockedUntil', async () => {
   const before = Date.now();
   const db = makeDb({
     global: { fails: 99, firstFailAt: before - 1000, lockedUntil: 0 },
   });
   await attempt(db, 'ip-a', false);
-  const lockMs = db.data.get('global').lockedUntil - before;
-  assert.ok(lockMs > 25 * 60 * 1000 && lockMs <= 35 * 60 * 1000);
+  assert.equal(db.data.get('global').fails, 100);
+  assert.equal(db.data.get('global').lockedUntil, 0);
 
   db.data.set('global', { fails: 100, firstFailAt: before - 60 * 60 * 1000, lockedUntil: before - 1000 });
   const after = await attempt(db, 'ip-b', false);
-  assert.deepEqual(after, { locked: false });
+  assert.equal(after.locked, false);
   assert.equal(db.data.get('global').fails, 1);
   assert.equal(db.data.get('global').lockedUntil, 0);
 });

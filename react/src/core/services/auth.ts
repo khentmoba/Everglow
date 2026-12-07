@@ -561,21 +561,27 @@ class AuthService {
   }
 
   private async repairStaleUserDoc(myUid: string, username: string, partnerUsername: string | null): Promise<boolean> {
-    const [{ deleteDoc, doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
+    const [{ deleteDoc, deleteField, doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
       import('firebase/firestore'),
       import('./firebase'),
     ]);
     const ref = doc(db, 'users', myUid);
-    const snap = await getDocFast(ref, 'auth stale user-doc check');
+    const snap = await getDocServerFirst(ref, 'auth stale user-doc check');
     if (!snap.exists()) return false;
-    if (!needsUserDocRepair(snap.data() ?? {}, username)) return false;
+    const data: DocumentData = snap.data() ?? {};
+    if (!needsUserDocRepair(data, username)) return false;
     Logger.i(`[AuthService] repairing stale users doc for ${username} (${myUid})`);
-    await deleteDoc(ref);
-    await setDoc(
-      ref,
-      { username, partnerUsername, updatedAt: serverTimestamp() },
-      { merge: true },
-    );
+    if (data['username'] === username) {
+      const allowed = new Set(['username', 'partnerUsername', 'updatedAt', 'createdAt']);
+      const patch: Record<string, unknown> = { username, partnerUsername, updatedAt: serverTimestamp() };
+      for (const key of Object.keys(data)) {
+        if (!allowed.has(key)) patch[key] = deleteField();
+      }
+      await setDoc(ref, patch, { merge: true });
+    } else {
+      await deleteDoc(ref);
+      await setDoc(ref, { username, partnerUsername, updatedAt: serverTimestamp() }, { merge: true });
+    }
     Logger.i(`[AuthService] users doc repaired for ${username} (${myUid})`);
     return true;
   }
@@ -601,7 +607,7 @@ class AuthService {
       if (isStale()) return;
       let partnerUser = this.partnerUsername;
       try {
-        const own = await getDocFast(doc(db, 'users', me.uid), 'auth own user-doc read');
+        const own = await getDocServerFirst(doc(db, 'users', me.uid), 'auth own user-doc read');
         const stored = (own.data() as DocumentData | undefined)?.['partnerUsername'];
         if (typeof stored === 'string' && stored !== '') partnerUser = stored;
       } catch (e) {
@@ -615,7 +621,7 @@ class AuthService {
       }
       try {
         const q = query(collection(db, 'users'), where('username', '==', partnerUser), limit(10));
-        const snap = await getQueryFast(q, 'auth partner lookup');
+        const snap = await getQueryServerFirst(q, 'auth partner lookup');
         if (isStale()) return;
         const uid = pickPartnerUid(
           snap.docs.map((d) => ({ id: d.id, data: d.data() as DocumentData })),
@@ -685,6 +691,8 @@ class AuthService {
     await offlineMedia.clearAll().catch((e) => Logger.e('Logout: could not clear offline downloads', e));
     if (typeof caches !== 'undefined') {
       await caches.delete('everglow-private-media-v1').catch(() => undefined);
+      await caches.delete('everglow-media-img-v1').catch(() => undefined);
+      await caches.delete('everglow-manga-img-v1').catch(() => undefined);
     }
     if (!wasAgent) {
       const { clearFirestoreCache } = await import('./firebase');
@@ -697,32 +705,38 @@ class AuthService {
   }
 }
 
-async function getDocFast(ref: Parameters<typeof import('firebase/firestore').getDoc>[0], label: string) {
-  const [{ getDoc, getDocFromCache }, { withGetTimeout }] = await Promise.all([
+async function getDocServerFirst(ref: Parameters<typeof import('firebase/firestore').getDoc>[0], label: string) {
+  const [{ getDoc, getDocFromCache, getDocFromServer }, { withGetTimeout }] = await Promise.all([
     import('firebase/firestore'),
     import('../utils/liveSource'),
   ]);
   try {
-    const cached = await getDocFromCache(ref);
-    if (cached.exists()) return cached;
+    return await withGetTimeout(getDocFromServer(ref), label);
   } catch (e) {
-    Logger.d(`getDocFast cache miss for ${label}: ${String(e)}`);
+    Logger.d(`getDocServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
   }
-  return withGetTimeout(getDoc(ref), label);
+  try {
+    return await getDocFromCache(ref);
+  } catch {
+    return withGetTimeout(getDoc(ref), label);
+  }
 }
 
-async function getQueryFast(q: Parameters<typeof import('firebase/firestore').getDocs>[0], label: string) {
-  const [{ getDocs, getDocsFromCache }, { withGetTimeout }] = await Promise.all([
+async function getQueryServerFirst(q: Parameters<typeof import('firebase/firestore').getDocs>[0], label: string) {
+  const [{ getDocs, getDocsFromCache, getDocsFromServer }, { withGetTimeout }] = await Promise.all([
     import('firebase/firestore'),
     import('../utils/liveSource'),
   ]);
   try {
-    const cached = await getDocsFromCache(q);
-    if (!cached.empty) return cached;
+    return await withGetTimeout(getDocsFromServer(q), label);
   } catch (e) {
-    Logger.d(`getQueryFast cache miss for ${label}: ${String(e)}`);
+    Logger.d(`getQueryServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
   }
-  return withGetTimeout(getDocs(q), label);
+  try {
+    return await getDocsFromCache(q);
+  } catch {
+    return withGetTimeout(getDocs(q), label);
+  }
 }
 
 export function needsUserDocRepair(data: DocumentData, currentUser: string | null): boolean {

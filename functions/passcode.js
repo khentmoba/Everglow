@@ -30,8 +30,12 @@ const _PC_WINDOW_MS = 10 * 60 * 1000;
 const _PC_MAX_FAILS = 20;
 const _PC_LOCK_MS = 15 * 60 * 1000;
 const _PC_GLOBAL_WINDOW_MS = 24 * 60 * 60 * 1000;
-const _PC_GLOBAL_LOCK_MS = 30 * 60 * 1000;
-const _PC_GLOBAL_MAX_FAILS = 100;
+const _PC_DELAY_PER_IP_FAIL_MS = 250;
+const _PC_DELAY_FREE_IP_FAILS = 3;
+const _PC_MAX_IP_DELAY_MS = 250;
+const _PC_DELAY_FREE_GLOBAL_FAILS = 20;
+const _PC_DELAY_PER_GLOBAL_FAIL_MS = 50;
+const _PC_MAX_GLOBAL_DELAY_MS = 250;
 
 function _sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -44,6 +48,17 @@ function _passcodeMatches(code, expected) {
   return crypto.timingSafeEqual(a, b);
 }
 
+const _sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Only the per-IP counter can lock anyone out. The old global counter let
+// rotating IPs lock out every correct passcode for 30 minutes (repeatable
+// unauthenticated login DoS); the global counter now only grows a modest
+// progressive delay on failures, which slows distributed guessing without
+// ever blocking a correct passcode. The delay is capped at 250ms because
+// cappedHttps is one-request-per-instance: a longer sleep would let a few
+// requests per second hold every instance. globalRef is kept for signature
+// compatibility with existing callers and stored counters. Success never
+// resets the global counter (a pending account must not be able to).
 async function _pcLockoutAttempt(db, ipRef, globalRef, accepted) {
   return await db.runTransaction(async (transaction) => {
     const now = Date.now();
@@ -54,13 +69,13 @@ async function _pcLockoutAttempt(db, ipRef, globalRef, accepted) {
 
     const ipData = ipSnap.exists ? (ipSnap.data() || {}) : {};
     const globalData = globalSnap.exists ? (globalSnap.data() || {}) : {};
-    if ([ipData, globalData].some((data) => Number(data.lockedUntil || 0) > now)) {
-      return { locked: true };
+    if (Number(ipData.lockedUntil || 0) > now) {
+      return { locked: true, delayMs: 0 };
     }
 
     if (accepted) {
       if (ipSnap.exists) transaction.delete(ipRef);
-      return { locked: false };
+      return { locked: false, delayMs: 0 };
     }
 
     let ipFails = Number(ipData.fails || 0);
@@ -90,11 +105,19 @@ async function _pcLockoutAttempt(db, ipRef, globalRef, accepted) {
     transaction.set(globalRef, {
       fails: globalFails,
       firstFailAt: globalFirstFailAt,
-      lockedUntil: globalFails >= _PC_GLOBAL_MAX_FAILS
-        ? now + _PC_GLOBAL_LOCK_MS
-        : 0,
+      lockedUntil: 0,
     }, { merge: true });
-    return { locked: false };
+
+    const ipDelay = ipFails > _PC_DELAY_FREE_IP_FAILS
+      ? Math.min(_PC_MAX_IP_DELAY_MS, (ipFails - _PC_DELAY_FREE_IP_FAILS) * _PC_DELAY_PER_IP_FAIL_MS)
+      : 0;
+    const globalDelay = globalFails > _PC_DELAY_FREE_GLOBAL_FAILS
+      ? Math.min(
+        _PC_MAX_GLOBAL_DELAY_MS,
+        (globalFails - _PC_DELAY_FREE_GLOBAL_FAILS) * _PC_DELAY_PER_GLOBAL_FAIL_MS,
+      )
+      : 0;
+    return { locked: false, delayMs: Math.max(ipDelay, globalDelay) };
   });
 }
 
@@ -130,7 +153,10 @@ const verifyPasscode = cappedHttps(10, async(req,res)=>{
     res.status(503).json({error:'Login temporarily unavailable'});return;
   }
   if(lock.locked){res.status(429).json({error:'Too many attempts — try again later'});return;}
-  if(!username){res.status(401).json({error:'Invalid passcode'});return;}
+  if(!username){
+    if(lock.delayMs>0) await _sleep(lock.delayMs);
+    res.status(401).json({error:'Invalid passcode'});return;
+  }
   const emails = {
     clairjassen: process.env.CLAIR_EMAIL, khentsgdz: process.env.KHENT_EMAIL,
     breyan: process.env.BREYAN_EMAIL, octagram: process.env.OCTAGRAM_EMAIL,
@@ -153,4 +179,4 @@ const verifyPasscode = cappedHttps(10, async(req,res)=>{
 });
 
 
-module.exports = { verifyPasscode, _pcLockoutAttempt, profileForPasscode };
+module.exports = { verifyPasscode, _pcLockoutAttempt, profileForPasscode, _sleep };

@@ -4,7 +4,7 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import {
   buildReadCandidates,
   isKhent,
@@ -735,7 +735,10 @@ export async function saveToReadList(item: BookItem, status: string, userName: s
   }
   const { db, fs } = await loadFirestore();
   const col = fs.collection(db, 'read_list');
-  const existing = await fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1)));
+  const existing = await withGetTimeout(
+    fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1))),
+    'readlist lookup',
+  );
   if (existing.docs.length > 0) {
     await fs.updateDoc(existing.docs[0].ref, { status, addedAt: fs.serverTimestamp() });
   } else {
@@ -768,7 +771,10 @@ export async function removeFromReadList(workKey: string, userName: string): Pro
     return;
   }
   const { db, fs } = await loadFirestore();
-  const existing = await fs.getDocs(fs.query(fs.collection(db, 'read_list'), fs.where('workKey', '==', workKey), fs.where('userName', '==', userName), fs.limit(10)));
+  const existing = await withGetTimeout(
+    fs.getDocs(fs.query(fs.collection(db, 'read_list'), fs.where('workKey', '==', workKey), fs.where('userName', '==', userName), fs.limit(10))),
+    'readlist removal lookup',
+  );
   for (const d of existing.docs) await fs.deleteDoc(d.ref);
 }
 
@@ -787,7 +793,10 @@ export async function toggleBookFavorite(item: BookItem, userName: string, add: 
   }
   const { db, fs } = await loadFirestore();
   const col = fs.collection(db, 'book_favorites');
-  const existing = await fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1)));
+  const existing = await withGetTimeout(
+    fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1))),
+    'book favorite lookup',
+  );
   if (add && existing.docs.length === 0) {
     await fs.addDoc(col, {
       workKey: item.workKey,
@@ -817,8 +826,11 @@ export async function recordBookDownload(item: BookItem, format: string, userNam
   try {
     const { db, fs } = await loadFirestore();
     const col = fs.collection(db, 'book_download_history');
-    const existing = await fs.getDocs(
-      fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.where('format', '==', format), fs.limit(1)),
+    const existing = await withGetTimeout(
+      fs.getDocs(
+        fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.where('format', '==', format), fs.limit(1)),
+      ),
+      'book download history lookup',
     );
     if (existing.docs.length > 0) {
       await fs.updateDoc(existing.docs[0].ref, { addedAt: fs.serverTimestamp() });
@@ -955,7 +967,10 @@ export async function setOurBookReadFlag(workKey: string, userName: string, read
     return;
   }
   const { db, fs } = await loadFirestore();
-  const snap = await fs.getDocs(fs.query(fs.collection(db, 'our_books'), fs.where('workKey', '==', workKey), fs.limit(1)));
+  const snap = await withGetTimeout(
+    fs.getDocs(fs.query(fs.collection(db, 'our_books'), fs.where('workKey', '==', workKey), fs.limit(1))),
+    'our books lookup',
+  );
   if (!snap.docs.length) return;
   const field = isKhent(userName) ? 'khentReadAt' : 'clairReadAt';
   await fs.updateDoc(snap.docs[0].ref, { [field]: read ? fs.serverTimestamp() : null });
@@ -968,6 +983,9 @@ export async function removeFromOurBooks(workKey: string): Promise<void> {
     return;
   }
   const { db, fs } = await loadFirestore();
-  const snap = await fs.getDocs(fs.query(fs.collection(db, 'our_books'), fs.where('workKey', '==', workKey), fs.limit(1)));
+  const snap = await withGetTimeout(
+    fs.getDocs(fs.query(fs.collection(db, 'our_books'), fs.where('workKey', '==', workKey), fs.limit(1))),
+    'our books lookup',
+  );
   for (const d of snap.docs) await fs.deleteDoc(d.ref);
 }

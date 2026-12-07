@@ -2,8 +2,11 @@
 import { useSyncExternalStore } from 'react';
 
 let size = { width: window.innerWidth, height: window.innerHeight };
+let notifiedHeight = size.height;
+const HEIGHT_NOTIFY_THRESHOLD_PX = 120;
 const listeners = new Set<() => void>();
 let resizeRaf = 0;
+let resizeForced = false;
 
 function isIosStandalone(): boolean {
   const standalone =
@@ -23,22 +26,30 @@ function syncIosStandaloneHeight(): void {
   }
 }
 
-function scheduleResize(): void {
+function scheduleResize(force = false): void {
+  resizeForced = resizeForced || force;
   if (resizeRaf) return;
   resizeRaf = window.requestAnimationFrame(() => {
     resizeRaf = 0;
+    const forced = resizeForced;
+    resizeForced = false;
     syncIosStandaloneHeight();
     const width = window.innerWidth;
     const height = window.innerHeight;
     if (width === size.width && height === size.height) return;
-    size = { width, height };
-    for (const l of listeners) l();
+    if (width !== size.width || forced || Math.abs(height - notifiedHeight) >= HEIGHT_NOTIFY_THRESHOLD_PX) {
+      size = { width, height };
+      notifiedHeight = height;
+      for (const l of listeners) l();
+      return;
+    }
+    size.height = height;
   });
 }
 
-window.addEventListener('resize', scheduleResize);
-window.addEventListener('orientationchange', scheduleResize);
-window.visualViewport?.addEventListener('resize', scheduleResize);
+window.addEventListener('resize', () => scheduleResize());
+window.addEventListener('orientationchange', () => scheduleResize(true));
+window.visualViewport?.addEventListener('resize', () => scheduleResize());
 syncIosStandaloneHeight();
 
 function subscribeViewport(l: () => void): () => void {

@@ -48,6 +48,7 @@ export interface WatchPartyStream {
 export class WatchPartyClock {
   private static readonly MAX_OFFSET_MS = 5 * 60 * 1000;
   private static readonly MAX_SAMPLE_AGE_MS = 10 * 60 * 1000;
+  private static readonly MAX_ANCHOR_AGE_MS = 60 * 1000;
   private static readonly PENDING_EPSILON_MS = 100;
 
   private offsetMs = 0;
@@ -87,8 +88,19 @@ export class WatchPartyClock {
     if (room.state !== 'playing') return base;
     const anchor = room.positionAt ?? room.updatedAt;
     if (!anchor) return base;
-    const elapsedSec = Math.max(0, (this.serverNowMs - anchor.getTime()) / 1000);
+    const elapsedMs = this.serverNowMs - anchor.getTime();
+    const elapsedSec = Math.min(
+      Math.max(0, elapsedMs / 1000),
+      WatchPartyClock.MAX_ANCHOR_AGE_MS / 1000,
+    );
     return base + elapsedSec;
+  }
+
+  isAnchorStale(room: WatchPartyRoom): boolean {
+    if (room.state !== 'playing') return false;
+    const anchor = room.positionAt ?? room.updatedAt;
+    if (!anchor) return true;
+    return this.serverNowMs - anchor.getTime() > WatchPartyClock.MAX_ANCHOR_AGE_MS;
   }
 }
 
