@@ -269,6 +269,12 @@ test('exportMangaChapterCbz opens Cache Storage once across all pages', async ()
     const exported = await offlineMedia.exportMangaChapterCbz(id);
     assert.ok(exported);
     assert.equal(openCalls, 1);
+    const roundTripped = await parseZipEntries(await exported.blob.arrayBuffer());
+    assert.deepEqual(
+      roundTripped.map((e) => e.name),
+      ['001.jpg', '002.jpg', '003.jpg', 'ComicInfo.xml', 'comicinfo.json'],
+    );
+    assert.deepEqual([...roundTripped.find((e) => e.name === '001.jpg').data], [1, 2, 3]);
   } finally {
     globalThis.caches = origCaches;
   }
