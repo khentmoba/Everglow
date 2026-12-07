@@ -469,7 +469,7 @@ function webShellPlugin(): Plugin {
       // (excluding dynamic import(...) of unrelated lazy route chunks) so
       // offline reload of /dashboard works without downloading the whole app.
       const primaryFont = assetFiles.find((n) => /^Outfit-Medium-.*\.woff2$/.test(n));
-      const dashboardImages = ['/images/logo.jpg', '/images/motchi_avatar.webp', '/images/guardian_cat.png'].filter((p) =>
+      const dashboardImages = ['/images/logo.webp', '/images/motchi_avatar.webp', '/images/guardian_cat.webp'].filter((p) =>
         existsSync(join(distRoot, p.slice(1))),
       );
       const precacheSet = new Set<string>([
@@ -508,7 +508,10 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        experimentalMinChunkSize: 12_000,
+        // Keep the number of tiny helper requests down without letting Rollup
+        // absorb whole shared widget chunks into a route entry. At 12 KB the
+        // dashboard's chunk graph swallowed katanaService and four page chunks.
+        experimentalMinChunkSize: 3_000,
         manualChunks(id) {
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/') || id.includes('node_modules/scheduler') || id.includes('node_modules/react-router')) {
             return 'react-vendor';

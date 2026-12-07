@@ -18,13 +18,82 @@ import { moodController } from '../heartbeat/moodService';
 import { XpProgressSection } from '../xp/XpProgressSection';
 import { AnniversaryMetrics } from './AnniversaryMetrics';
 import { DashboardJumpBar } from './DashboardJumpBar';
-import { DASHBOARD_ZONE_BY_ID, useDashboardZones } from './dashboardZones';
+import { DASHBOARD_ZONE_BY_ID, useDashboardZones, type DashboardZoneId } from './dashboardZones';
 import { DashboardLoadVeil, DashboardLoadVeilControl } from './DashboardLoadVeil';
 import { BreathingEmblem, DashboardAmbience, PulseHeart, ShimmerTitle } from './DashboardMotion';
 
 const LazyDashboardLowerZones = lazy(() =>
   import('./DashboardLowerZones').then((m) => ({ default: m.DashboardLowerZones })),
 );
+
+/**
+ * The lower zones pull in Firestore, the jukebox, the manga shelf and the
+ * starlight canvas. None of it is visible on first paint, so it mounts once the
+ * placeholder nears the viewport (or when the browser goes idle), and right
+ * away if a jump-bar pill asks for a zone that lives down there.
+ */
+function DeferredLowerZones({
+  width,
+  registerZone,
+  forceMount,
+}: {
+  width: number;
+  registerZone: (id: DashboardZoneId, el: HTMLDivElement | null) => void;
+  forceMount: boolean;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (mounted) return;
+    if (forceMount) {
+      setMounted(true);
+      return;
+    }
+    const host = hostRef.current;
+    if (!host || typeof IntersectionObserver === 'undefined') {
+      setMounted(true);
+      return;
+    }
+    let done = false;
+    const mount = () => {
+      if (done) return;
+      done = true;
+      setMounted(true);
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) mount();
+      },
+      { rootMargin: '900px 0px' },
+    );
+    observer.observe(host);
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const idleId = typeof w.requestIdleCallback === 'function' ? w.requestIdleCallback(mount, { timeout: 4000 }) : 0;
+    const timer = idleId ? 0 : window.setTimeout(mount, 2500);
+    return () => {
+      observer.disconnect();
+      if (idleId) w.cancelIdleCallback?.(idleId);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [mounted, forceMount]);
+
+  return (
+    <div ref={hostRef}>
+      {mounted ? (
+        <Suspense fallback={<div style={{ minHeight: 1840 }} />}>
+          <LazyDashboardLowerZones width={width} registerZone={registerZone} />
+        </Suspense>
+      ) : (
+        <div style={{ minHeight: 1840 }} aria-hidden />
+      )}
+    </div>
+  );
+}
+
 import { DashboardOverlays, kTopActionsReserveCss } from './DashboardOverlays';
 import { DashboardPair, DashboardZoneHeader } from './DashboardZoneHeader';
 import { DASHBOARD_SNAPSHOT_KEYS, sharedDashboardSource } from './dashboardLive';
@@ -70,6 +139,14 @@ export function DashboardPage() {
   const [showLoadVeil, setShowLoadVeil] = useState(() => DashboardLoadVeilControl.consumePasscodeLoaderRequest());
   useRememberedScroll('dashboard', scrollRef, auth.isReady, { persist: false });
   const { activeZone, registerZone, jumpTo } = useDashboardZones(scrollRef, auth.isReady);
+  const [lowerZonesRequested, setLowerZonesRequested] = useState(false);
+  const jump = useCallback(
+    (id: DashboardZoneId) => {
+      if (id !== 'zone-today') setLowerZonesRequested(true);
+      jumpTo(id);
+    },
+    [jumpTo],
+  );
 
   const dismissLoadVeil = useCallback(() => setShowLoadVeil(false), []);
 
@@ -153,7 +230,7 @@ export function DashboardPage() {
 
           {/* Zone Navigation Rail */}
           <div style={{ padding: `16px ${hPad}px 0` }}>
-            <DashboardJumpBar onJump={jumpTo} activeZone={activeZone} />
+            <DashboardJumpBar onJump={jump} activeZone={activeZone} />
           </div>
 
           {/* Zone 1: Alive today */}
@@ -173,9 +250,7 @@ export function DashboardPage() {
           <div style={{ height: 14 }} />
           <DailyBloom />
 
-          <Suspense fallback={<div style={{ minHeight: 1840 }} />}>
-            <LazyDashboardLowerZones width={width} registerZone={registerZone} />
-          </Suspense>
+          <DeferredLowerZones width={width} registerZone={registerZone} forceMount={lowerZonesRequested} />
 
           <div style={{ height: 'calc(116px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))' }} />
         </div>
@@ -233,7 +308,7 @@ function DashboardHeader({ width, isWide }: { width: number; isWide: boolean }) 
             }}
           >
             <img
-              src="/images/logo.jpg"
+              src="/images/logo.webp"
               alt="Everglow"
               fetchPriority="high"
               decoding="sync"

@@ -59,13 +59,67 @@ function removeSnapshotsWithPrefix(prefix: string): void {
 export function clearInstantSnapshots(): void {
   memorySnapshots.clear();
   lastWrittenRaw.clear();
+  pendingSnapshotWrites.clear();
   removeSnapshotsWithPrefix(SNAPSHOT_PREFIX);
   removeSnapshotsWithPrefix(LEGACY_SNAPSHOT_PREFIX);
+}
+
+// Firestore emissions can arrive many times a second; stringifying up to 120 KB
+// and hitting localStorage inside the listener stalls the frame that renders the
+// new data. Keep the in-memory copy current, then persist once the browser is
+// idle (or right before the page goes away).
+const pendingSnapshotWrites = new Map<string, unknown>();
+let flushHandle: number | null = null;
+let flushScheduledAsIdle = false;
+
+function flushPendingSnapshots(): void {
+  if (flushHandle != null) {
+    const w = window as Window & { cancelIdleCallback?: (id: number) => void };
+    if (flushScheduledAsIdle) w.cancelIdleCallback?.(flushHandle);
+    else clearTimeout(flushHandle);
+    flushHandle = null;
+  }
+  if (pendingSnapshotWrites.size === 0) return;
+  const batch = [...pendingSnapshotWrites];
+  pendingSnapshotWrites.clear();
+  for (const [key, value] of batch) {
+    const raw = serializeSnapshot(value);
+    if (!raw || raw === lastWrittenRaw.get(key)) continue;
+    try {
+      localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
+      lastWrittenRaw.set(key, raw);
+    } catch {
+      // storage full or unavailable
+    }
+  }
+}
+
+/** Persists every queued snapshot right now (used on unload and by tests). */
+export function flushInstantSnapshots(): void {
+  flushPendingSnapshots();
+}
+
+function scheduleSnapshotFlush(): void {
+  if (flushHandle != null) return;
+  const w = typeof window !== 'undefined'
+    ? (window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      })
+    : null;
+  if (w && typeof w.requestIdleCallback === 'function') {
+    flushScheduledAsIdle = true;
+    flushHandle = w.requestIdleCallback(flushPendingSnapshots, { timeout: 1200 });
+    return;
+  }
+  flushScheduledAsIdle = false;
+  flushHandle = setTimeout(flushPendingSnapshots, 0);
 }
 
 if (typeof window !== 'undefined') {
   removeSnapshotsWithPrefix(LEGACY_SNAPSHOT_PREFIX);
   window.addEventListener('everglow:logout', clearInstantSnapshots);
+  window.addEventListener('pagehide', flushInstantSnapshots);
 }
 
 /** Reads the last-known snapshot synchronously so frame 0 renders real data with zero spinner. */
@@ -88,14 +142,8 @@ export function readInstantSnapshot<T>(key: string, fallback: T): T {
 export function writeInstantSnapshot<T>(key: string, value: T): void {
   if (!key || AgentMode.demo) return;
   memorySnapshots.set(key, value);
-  const raw = serializeSnapshot(value);
-  if (!raw || raw === lastWrittenRaw.get(key)) return;
-  try {
-    localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
-    lastWrittenRaw.set(key, raw);
-  } catch {
-    // storage full or unavailable
-  }
+  pendingSnapshotWrites.set(key, value);
+  scheduleSnapshotFlush();
 }
 
 /**
@@ -358,10 +406,12 @@ export function useInstantSource<T>(
     const initial = cacheKey ? readInstantSnapshot<T>(cacheKey, fallback) : fallback;
     const source = make();
     if (!source) {
-      setValue(initial);
+      // Identity comparison keeps the mount render from firing a second time
+      // when the cached snapshot is already the rendered value.
+      setValue((prev) => (Object.is(prev, initial) ? prev : initial));
       return;
     }
-    setValue(initial);
+    setValue((prev) => (Object.is(prev, initial) ? prev : initial));
     return source({
       data: (v) => {
         if (cacheKey) writeInstantSnapshot(cacheKey, v);
