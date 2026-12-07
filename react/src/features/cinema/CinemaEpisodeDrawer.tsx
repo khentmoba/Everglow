@@ -420,7 +420,7 @@ export function CinemaEpisodeDrawer({
     const previous = statusRef.current;
     if (!couple && previous !== next && PARTNER_STATUSES.has(next)) {
       Logger.w(`[Status] Blocked partner-specific status '${next}' for non-couple user ${userName}`);
-      snack('This status is only available to Khent & Clair');
+      snack("That status isn't available for your profile.");
       return;
     }
     const isBoth = (s: string) => s === 'watched-both' || s === 'watching-both';
