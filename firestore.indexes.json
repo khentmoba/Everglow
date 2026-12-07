@@ -51,6 +51,20 @@
           "order": "ASCENDING"
         },
         {
+          "fieldPath": "progressUpdatedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "watch_list",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "userName",
+          "order": "ASCENDING"
+        },
+        {
           "fieldPath": "isAnime",
           "order": "ASCENDING"
         },
