@@ -55,6 +55,8 @@ test('instant snapshots round-trip nested Date instances across reloads and purg
     ]);
     liveSource.writeInstantSnapshot('dash:root-date', unlockDate);
     liveSource.writeInstantSnapshot('dash:invalid-date', { when: new Date(NaN) });
+    // Snapshots persist off the render path, so ask for the write explicitly here.
+    liveSource.flushInstantSnapshots();
 
     const persistedEntries = [...env.store.entries()];
     const rawLetters = env.store.get('everglow:snap:v2:dash:letterbox:10');
@@ -81,6 +83,30 @@ test('instant snapshots round-trip nested Date instances across reloads and purg
     liveSource.clearInstantSnapshots();
     assert.equal(env.store.has('everglow:snap:v2:dash:letterbox:10'), false);
     assert.equal(env.store.get('unrelated_key'), 'keep-me');
+  } finally {
+    env.restore();
+  }
+});
+
+test('snapshots stay readable from memory immediately but persist off the write path', async () => {
+  const env = installMockStorage();
+  try {
+    const liveSource = await import('../src/core/utils/liveSource.ts');
+
+    liveSource.writeInstantSnapshot('dash:gallery:6', [{ id: 'a' }, { id: 'b' }]);
+
+    // Frame 0 and every later reader get the value without touching localStorage.
+    assert.deepEqual(liveSource.readInstantSnapshot('dash:gallery:6', []), [{ id: 'a' }, { id: 'b' }]);
+    assert.equal(env.store.has('everglow:snap:v2:dash:gallery:6'), false, 'write must not block the emitting frame');
+
+    liveSource.flushInstantSnapshots();
+    assert.ok(env.store.get('everglow:snap:v2:dash:gallery:6')?.includes('"a"'), 'flush must persist the queued value');
+
+    // Coalescing: repeated emissions collapse into one queued write.
+    liveSource.writeInstantSnapshot('dash:gallery:6', [{ id: 'c' }]);
+    liveSource.writeInstantSnapshot('dash:gallery:6', [{ id: 'd' }]);
+    liveSource.flushInstantSnapshots();
+    assert.equal(env.store.get('everglow:snap:v2:dash:gallery:6'), '[{"id":"d"}]');
   } finally {
     env.restore();
   }
