@@ -44,6 +44,7 @@ function workerFromViteConfig() {
       }
     },
   };
+  let fetchCount = 0;
   const context = vm.createContext({
     URL,
     Response,
@@ -56,14 +57,16 @@ function workerFromViteConfig() {
       addEventListener: (event, handler) => { handlers[event] = handler; },
     },
     async fetch() {
+      fetchCount += 1;
       if (offline) throw new Error("offline");
-      return new Response("fresh-asset", { status: 200 });
+      return new Response("fresh-asset", { status: 200, headers: { "content-type": "image/webp" } });
     },
   });
   vm.runInContext(source, context);
   return {
     stores,
     caches,
+    getFetchCount() { return fetchCount; },
     offline() { offline = true; },
     async seed(name, url, body) {
       await (await caches.open(name)).put(origin + url, new Response(body));
@@ -74,9 +77,15 @@ function workerFromViteConfig() {
       await done;
     },
     async request(url) {
+      const fullUrl = /^https?:\/\//.test(url) ? url : origin + url;
       let response;
       handlers.fetch({
-        request: { method: "GET", url: origin + url, mode: url === "/" ? "navigate" : "cors" },
+        request: {
+          method: "GET",
+          url: fullUrl,
+          mode: url === "/" ? "navigate" : "cors",
+          headers: new Headers(),
+        },
         respondWith(promise) { response = promise; },
       });
       return response;
@@ -117,4 +126,51 @@ test("hosting marks Vite assets immutable and revalidates shell metadata", () =>
     assert.ok(hasCache(src, (v) => v.includes("no-cache")), `missing no-cache on ${src}`);
   }
   assert.ok(existsSync(path.join(root, "react/vite.config.ts")));
+});
+
+test("manga image SW cache survives rotated ?t= tokens and skips network on unauthenticated cache miss", async () => {
+  const w = workerFromViteConfig();
+  const base = "https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaKatana?url=https%3A%2F%2Fi1.mangakatana.com%2Fcover.webp";
+
+  // Unauthenticated cold miss must not hit the network (prevents 401 storms before auth hydrates)
+  const coldNoToken = await w.request(base);
+  assert.equal(coldNoToken.status, 401);
+  assert.equal(w.getFetchCount(), 0);
+
+  // First authenticated fetch caches under the token-stripped key
+  const first = await w.request(`${base}&t=token-hour-1`);
+  assert.equal(first.status, 200);
+  assert.equal(await first.text(), "fresh-asset");
+  assert.equal(w.getFetchCount(), 1);
+
+  // Rotated token 1 hour later AND tokenless cold-boot paint both hit cache with 0 network fetches
+  w.offline();
+  const rotated = await w.request(`${base}&t=token-hour-2`);
+  assert.equal(rotated.status, 200);
+  assert.equal(await rotated.text(), "fresh-asset");
+
+  const warmNoToken = await w.request(base);
+  assert.equal(warmNoToken.status, 200);
+  assert.equal(await warmNoToken.text(), "fresh-asset");
+  assert.equal(w.getFetchCount(), 1);
+});
+
+test("manga image SW cache never serves an opaque response to a CORS-mode request", async () => {
+  const w = workerFromViteConfig();
+  const base = "https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaKatana?url=https%3A%2F%2Fi1.mangakatana.com%2Fcors-cover.webp";
+  // Simulate a pre-existing opaque entry in MANGA_IMG_CACHE
+  const fakeOpaque = {
+    type: "opaque",
+    ok: false,
+    status: 0,
+    headers: new Headers(),
+    clone() { return fakeOpaque; },
+  };
+  await (await w.caches.open("everglow-manga-img-v1")).put(base, fakeOpaque);
+
+  // CORS-mode request must bypass the opaque entry and fetch a real CORS response
+  const res = await w.request(`${base}&t=token-cors`);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "fresh-asset");
+  assert.equal(w.getFetchCount(), 1);
 });

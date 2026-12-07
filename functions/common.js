@@ -6,8 +6,12 @@ const https = require('node:https');
 const dns = require('dns').promises;
 const { trustedProfileUsername } = require('./auth_core.js');
 
-const _httpAgent = new http.Agent({ keepAlive: true, maxSockets: 32 });
-const _httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 32 });
+const _httpAgent = new http.Agent({ keepAlive: true, maxSockets: 64 });
+const _httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
+
+const _verifiedTokenCache = new Map();
+const VERIFIED_TOKEN_CACHE_MAX = 256;
+const VERIFIED_TOKEN_CACHE_TTL_MS = 45_000;
 
 const APP_VERSION = '6.4.0+1';
 
@@ -26,6 +30,13 @@ function getDb() {
 
 async function verifyProfileToken(idToken, res) {
   try {
+    const now = Date.now();
+    const cached = _verifiedTokenCache.get(idToken);
+    if (cached && now < cached.expiresAt) {
+      return cached.decoded;
+    }
+    if (cached) _verifiedTokenCache.delete(idToken);
+
     const decoded = await getAdmin().auth().verifyIdToken(idToken, true);
     if (decoded.firebase?.sign_in_provider === 'anonymous') {
       res.status(401).json({ error: 'A signed-in profile is required' });
@@ -34,6 +45,19 @@ async function verifyProfileToken(idToken, res) {
     if (!trustedProfileUsername(decoded)) {
       res.status(403).json({ error: 'An approved profile is required — please log in with your passcode' });
       return null;
+    }
+    if (typeof decoded.exp === 'number' && decoded.exp * 1000 > now) {
+      const expiresAt = Math.min(now + VERIFIED_TOKEN_CACHE_TTL_MS, decoded.exp * 1000);
+      if (_verifiedTokenCache.size >= VERIFIED_TOKEN_CACHE_MAX) {
+        for (const [k, v] of _verifiedTokenCache) {
+          if (now >= v.expiresAt) _verifiedTokenCache.delete(k);
+        }
+        if (_verifiedTokenCache.size >= VERIFIED_TOKEN_CACHE_MAX) {
+          const oldest = _verifiedTokenCache.keys().next().value;
+          if (oldest !== undefined) _verifiedTokenCache.delete(oldest);
+        }
+      }
+      _verifiedTokenCache.set(idToken, { decoded, expiresAt });
     }
     return decoded;
   } catch (e) {

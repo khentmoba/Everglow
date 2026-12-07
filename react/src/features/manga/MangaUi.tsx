@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
-import { useMediaToken } from '../../core/utils/mediaToken';
+import { stripMediaToken, useMediaToken } from '../../core/utils/mediaToken';
 import { KatanaFonts as Fonts } from './katanaTokens';
 import { Icon } from '../../shared/widgets/Icon';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
@@ -19,6 +19,7 @@ import {
   proxyKatanaImageUrl,
   pushRecentMangaSearch,
   removeRecentMangaSearch,
+  searchLocalMangaCache,
   type KatanaGenre,
   type KatanaManga,
 } from './katanaService';
@@ -572,15 +573,30 @@ export function KatanaHeader({
       setSearched(false);
       return;
     }
+    let alive = true;
+    const instant = searchBy === 'm_name' ? searchLocalMangaCache(q, 8) : [];
+    if (instant.length > 0) {
+      setSuggestions(instant);
+    }
     setSearching(true);
     setSearched(false);
     const t = window.setTimeout(async () => {
       const res = await fetchKatanaSuggestions(q, searchBy);
-      setSuggestions(res);
+      if (!alive) return;
+      if (res.length > 0) {
+        const seen = new Set(res.map((m) => m.slug));
+        const merged = [...res, ...instant.filter((m) => !seen.has(m.slug))].slice(0, 8);
+        setSuggestions(merged);
+      } else {
+        setSuggestions(instant);
+      }
       setSearching(false);
       setSearched(true);
-    }, 320);
-    return () => window.clearTimeout(t);
+    }, 160);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
   }, [queryText, searchBy]);
 
   const submit = (override?: string) => {
@@ -1340,12 +1356,22 @@ export function KatanaBottomBar({
 
 const loadedCoverUrls = new Set<string>();
 function rememberLoadedCoverUrl(url: string): void {
-  if (!url || loadedCoverUrls.has(url)) return;
-  if (loadedCoverUrls.size >= 500) {
+  const key = stripMediaToken(url);
+  if (!key || loadedCoverUrls.has(key)) return;
+  if (loadedCoverUrls.size >= 800) {
     const oldest = loadedCoverUrls.values().next().value;
     if (oldest) loadedCoverUrls.delete(oldest);
   }
-  loadedCoverUrls.add(url);
+  loadedCoverUrls.add(key);
+}
+
+function isCorsProxyCoverUrl(url: string): boolean {
+  return (
+    url.includes('proxyMangaKatana') ||
+    url.includes('proxyMangaImage') ||
+    url.includes('proxyMangaKakalotImage') ||
+    url.includes('proxyScanlation')
+  );
 }
 
 let prefetchTimer: number | null = null;
@@ -1384,10 +1410,12 @@ export const KatanaCoverImage = memo(function KatanaCoverImage({
   const [step, setStep] = useState(0);
   const [failed, setFailed] = useState(false);
   const resolved = url ? proxyKatanaImageUrl(katanaCdnFallback(url, step)) : '';
+  const canonicalResolved = stripMediaToken(resolved);
   const isInlineSrc = resolved.startsWith('data:') || resolved.startsWith('blob:');
-  const alreadyLoaded = isInlineSrc || loadedCoverUrls.has(resolved);
+  const alreadyLoaded = isInlineSrc || (canonicalResolved !== '' && loadedCoverUrls.has(canonicalResolved));
   const [loaded, setLoaded] = useState(alreadyLoaded);
   const imgRef = useRef<HTMLImageElement>(null);
+  const useCors = isCorsProxyCoverUrl(resolved);
 
   useEffect(() => {
     setStep(0);
@@ -1457,6 +1485,7 @@ export const KatanaCoverImage = memo(function KatanaCoverImage({
         ref={imgRef}
         src={resolved}
         alt={title ? `${title} cover` : ''}
+        crossOrigin={useCors ? 'anonymous' : undefined}
         loading={priority ? 'eager' : 'lazy'}
         decoding="async"
         fetchPriority={priority ? 'high' : 'auto'}
@@ -1465,6 +1494,7 @@ export const KatanaCoverImage = memo(function KatanaCoverImage({
           setLoaded(true);
         }}
         onError={() => {
+          if (!mediaToken && useCors) return;
           const currentUrl = katanaCdnFallback(url, step);
           const nextUrl = step < 5 ? katanaCdnFallback(url, step + 1) : currentUrl;
           if (step < 5 && nextUrl !== currentUrl) {
@@ -1629,6 +1659,7 @@ function ItemCover({
   source,
   unreadCount,
   downloadedCount,
+  priority = false,
 }: {
   url: string;
   title?: string;
@@ -1638,6 +1669,7 @@ function ItemCover({
   source?: 'mangakatana' | 'mangadex' | 'comick' | 'bato';
   unreadCount?: number;
   downloadedCount?: number;
+  priority?: boolean;
 }) {
   const completed = status === 'completed';
   const srcCode =
@@ -1661,7 +1693,7 @@ function ItemCover({
   return (
     <div style={{ border: `1px solid ${KatanaColors.borderStrong}`, borderRadius: 9, flexShrink: 0, overflow: 'hidden' }}>
       <div style={{ position: 'relative', width, height, background: KatanaColors.surfaceAlt }}>
-        <KatanaCoverImage url={url} title={title} emptyIcon="menu_book" iconSize={26} fill={KatanaColors.surfaceAlt} />
+        <KatanaCoverImage url={url} title={title} emptyIcon="menu_book" iconSize={26} fill={KatanaColors.surfaceAlt} priority={priority} />
         <div
           style={{
             position: 'absolute',
@@ -1720,6 +1752,7 @@ export const KatanaItemCard = memo(function KatanaItemCard({
   dense = false,
   unreadCount,
   downloadedCount,
+  priority = false,
   onSelectManga,
   onSelectGenre,
   onOpenChapter,
@@ -1729,6 +1762,7 @@ export const KatanaItemCard = memo(function KatanaItemCard({
   dense?: boolean;
   unreadCount?: number;
   downloadedCount?: number;
+  priority?: boolean;
   onSelectManga: (slug: string) => void;
   onSelectGenre?: (genre: KatanaGenre) => void;
   onOpenChapter?: (manga: KatanaManga, chapterId: string) => void;
@@ -1744,6 +1778,7 @@ export const KatanaItemCard = memo(function KatanaItemCard({
       className="katana-item-card"
       onPointerEnter={() => schedulePrefetchDetail(manga.slug)}
       onPointerLeave={cancelScheduledPrefetch}
+      onPointerDown={() => prefetchKatanaDetail(manga.slug)}
       onFocus={() => schedulePrefetchDetail(manga.slug)}
       style={{
         display: 'flex',
@@ -1773,6 +1808,7 @@ export const KatanaItemCard = memo(function KatanaItemCard({
           source={manga.source}
           unreadCount={unreadCount}
           downloadedCount={downloadedCount}
+          priority={priority}
         />
       </button>
 
@@ -1909,11 +1945,13 @@ export const KatanaPosterCard = memo(function KatanaPosterCard({
   manga,
   unreadCount,
   downloadedCount,
+  priority = false,
   onSelect,
 }: {
   manga: KatanaManga;
   unreadCount?: number;
   downloadedCount?: number;
+  priority?: boolean;
   onSelect: () => void;
 }) {
   const completed = manga.status === 'completed';
@@ -1923,6 +1961,7 @@ export const KatanaPosterCard = memo(function KatanaPosterCard({
       className="katana-poster-card"
       onPointerEnter={() => schedulePrefetchDetail(manga.slug)}
       onPointerLeave={cancelScheduledPrefetch}
+      onPointerDown={() => prefetchKatanaDetail(manga.slug)}
       onFocus={() => schedulePrefetchDetail(manga.slug)}
       style={{
         display: 'flex',
@@ -1949,7 +1988,7 @@ export const KatanaPosterCard = memo(function KatanaPosterCard({
           overflow: 'hidden',
         }}
       >
-        <KatanaCoverImage url={manga.coverUrl} title={manga.title} iconSize={28} />
+        <KatanaCoverImage url={manga.coverUrl} title={manga.title} iconSize={28} priority={priority} />
         {(manga.rating != null || completed) && (
           <div style={{ position: 'absolute', bottom: 7, left: 7, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             {manga.rating != null && (
@@ -2021,12 +2060,14 @@ export const KatanaCompactCard = memo(function KatanaCompactCard({
   manga,
   width,
   reason,
+  priority = false,
   onSelect,
   onOpenChapter,
 }: {
   manga: KatanaManga;
   width: number;
   reason?: string;
+  priority?: boolean;
   onSelect: () => void;
   onOpenChapter?: (manga: KatanaManga, chapterId: string) => void;
 }) {
@@ -2037,6 +2078,7 @@ export const KatanaCompactCard = memo(function KatanaCompactCard({
       className="katana-compact-card"
       onPointerEnter={() => schedulePrefetchDetail(manga.slug)}
       onPointerLeave={cancelScheduledPrefetch}
+      onPointerDown={() => prefetchKatanaDetail(manga.slug)}
       onFocus={() => schedulePrefetchDetail(manga.slug)}
       style={{ width, flexShrink: 0, display: 'flex', flexDirection: 'column' }}
     >
@@ -2056,7 +2098,7 @@ export const KatanaCompactCard = memo(function KatanaCompactCard({
           background: KatanaColors.surfaceAlt,
         }}
       >
-        <KatanaCoverImage url={manga.coverUrl} title={manga.title} emptyIcon="menu_book" iconSize={24} fill={KatanaColors.surfaceAlt} />
+        <KatanaCoverImage url={manga.coverUrl} title={manga.title} emptyIcon="menu_book" iconSize={24} fill={KatanaColors.surfaceAlt} priority={priority} />
         {manga.rating != null && (
           <span
             style={{

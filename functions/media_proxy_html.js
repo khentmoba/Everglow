@@ -10,12 +10,11 @@ const {
   _setExternalCache,
 } = common;
 const { resolveKatanaServerCookie } = require('./media_proxy_core.js');
-const { resolveRasterImageStream, streamMediaBody } = require('./stream_media_body');
+const { serveCachedMangaRasterImage } = require('./media_proxy_manga.js');
 
-const HTML_PROXY_CACHE_TTL_MS = 3 * 60 * 1000;
-const HTML_CHAPTER_CACHE_TTL_MS = 5 * 60 * 1000;
-const HTML_PROXY_MAX_CACHE_BYTES = 512 * 1024;
-const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=2592000';
+const HTML_PROXY_CACHE_TTL_MS = 5 * 60 * 1000;
+const HTML_CHAPTER_CACHE_TTL_MS = 30 * 60 * 1000;
+const HTML_PROXY_MAX_CACHE_BYTES = 1536 * 1024;
 const htmlInFlight = new Map();
 const IMAGE_PROXY_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -32,7 +31,7 @@ const proxyScanlation = cappedHttps(30, async (req, res) => {
     res.status(405).json({ error: 'Only GET is accepted' });
     return;
   }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyScanlation', limit: 240, windowMs: 60000 })) return;
+  if (enforceRateLimit(req, res, { endpoint: 'proxyScanlation', limit: 480, windowMs: 60000 })) return;
   const mediaAuth = await authorizeMediaRequest(req, res);
   if (!mediaAuth) return;
 
@@ -94,33 +93,21 @@ const proxyScanlation = cappedHttps(30, async (req, res) => {
   }
 
   try {
-    const upstream = await common.fetchPublicUrl(targetUrl, {
-      headers: {
-        'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-        'Referer': parsed.origin + '/',
-        'User-Agent': IMAGE_PROXY_USER_AGENT,
-      },
-      signal: AbortSignal.timeout(12000),
-      httpsOnly: true,
-      isAllowedUrl: isAllowedScanlationUrl,
-    });
-    if (!upstream.ok) {
-      await upstream.body?.cancel().catch(() => {});
-      res
-        .status(upstream.status)
-        .json({ error: `Upstream returned ${upstream.status}` });
-      return;
-    }
-    const resolved = await resolveRasterImageStream(upstream);
-    if (!resolved) {
-      res.status(415).json({ error: 'Upstream did not return a supported image' });
-      return;
-    }
-    res.set('Content-Type', resolved.contentType);
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.set('Cache-Control', IMAGE_PROXY_CACHE_CONTROL);
-    await streamMediaBody(resolved.body, res);
+    await serveCachedMangaRasterImage(
+      `scanlation:img:${targetUrl}`,
+      () =>
+        common.fetchPublicUrl(targetUrl, {
+          headers: {
+            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+            'Referer': parsed.origin + '/',
+            'User-Agent': IMAGE_PROXY_USER_AGENT,
+          },
+          signal: AbortSignal.timeout(12000),
+          httpsOnly: true,
+          isAllowedUrl: isAllowedScanlationUrl,
+        }),
+      res,
+    );
   } catch (e) {
     console.warn(`proxyScanlation failed (${targetUrl}):`, e.message);
     if (res.headersSent || res.destroyed) {
@@ -147,7 +134,7 @@ const proxyFetchHtml = cappedHttps(20, async (req, res) => {
   }
   const decoded = await common.requireAuth(req, res);
   if (!decoded) return;
-  if (enforceRateLimit(req, res, { endpoint: 'proxyFetchHtml', limit: 60, windowMs: 60000, uid: decoded.uid })) return;
+  if (enforceRateLimit(req, res, { endpoint: 'proxyFetchHtml', limit: 120, windowMs: 60000, uid: decoded.uid })) return;
 
 
 
@@ -222,7 +209,7 @@ const proxyFetchHtml = cappedHttps(20, async (req, res) => {
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.set('Cache-Control', isChapterUrl ? 'private, max-age=300' : 'private, max-age=180');
+    res.set('Cache-Control', isChapterUrl ? 'private, max-age=1800' : 'private, max-age=180');
     res.set('X-Cache', 'HIT');
     res.send(cached.body);
     return;
@@ -268,7 +255,7 @@ const proxyFetchHtml = cappedHttps(20, async (req, res) => {
     res.set('Content-Type', 'text/plain; charset=utf-8');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.set('Cache-Control', body.length > 0 ? (isChapterUrl ? 'private, max-age=300' : 'private, max-age=180') : 'private, no-store');
+    res.set('Cache-Control', body.length > 0 ? (isChapterUrl ? 'private, max-age=1800' : 'private, max-age=180') : 'private, no-store');
     res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {

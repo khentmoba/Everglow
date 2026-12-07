@@ -8,8 +8,10 @@ const { fetchFallbackChapterPages } = await import('../src/features/manga/mangaF
 const {
   katanaCdnFallback,
   filterHomeCatalogByType,
+  formatKatanaTime,
   searchMangaDexCatalog,
   getCachedMangaDexCatalog,
+  getCachedKatanaDetail,
 } = await import('../src/features/manga/katanaService.ts');
 
 test('katanaCdnFallback unwraps proxied MangaKatana cover URLs, rotates shards, and falls back from webp to jpg', () => {
@@ -242,4 +244,51 @@ test('fetchFallbackChapterPages resolves Bato bt- series ID directly without tit
   assert.equal(res.source, 'Bato');
   assert.equal(res.pages.length, 2);
   assert.ok(!urls.some((u) => u.includes('bato.to%2Fsearch')), 'must not search Bato by numeric ID');
+});
+
+test('persisted catalog and detail caches revive ISO date strings back into Date instances', () => {
+  const store = new Map();
+  const prevLocal = globalThis.localStorage;
+  globalThis.localStorage = {
+    get length() { return store.size; },
+    key(i) { return [...store.keys()][i] ?? null; },
+    getItem(k) { return store.has(k) ? store.get(k) : null; },
+    setItem(k, v) { store.set(k, String(v)); },
+    removeItem(k) { store.delete(k); },
+    clear() { store.clear(); },
+  };
+  try {
+    const iso = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+    store.set(
+      'eg_kdetail_v1:date-revive-test',
+      JSON.stringify({
+        savedAt: Date.now(),
+        value: {
+          slug: 'date-revive-test',
+          id: '1',
+          title: 'Date Revive Test',
+          coverUrl: '',
+          status: 'ongoing',
+          updateText: '',
+          summary: '',
+          genres: [],
+          updateAt: iso,
+          latestChapter: { id: 'c10', num: '10', title: 'Ch 10', updateAt: iso },
+          recentChapters: [{ id: 'c10', num: '10', title: 'Ch 10', updateAt: iso }],
+          altNames: [],
+          authors: [],
+          artists: [],
+          chapters: [{ id: 'c10', num: '10', title: 'Ch 10', updateAt: iso }],
+        },
+      }),
+    );
+    const detail = getCachedKatanaDetail('date-revive-test');
+    assert.ok(detail);
+    assert.ok(detail.updateAt instanceof Date);
+    assert.ok(detail.latestChapter?.updateAt instanceof Date);
+    assert.ok(detail.chapters[0]?.updateAt instanceof Date);
+    assert.match(formatKatanaTime(detail.latestChapter?.updateAt), /\d+ hours? ago|Just now|Today/);
+  } finally {
+    globalThis.localStorage = prevLocal;
+  }
 });

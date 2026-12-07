@@ -8079,25 +8079,27 @@ export function MangaPage() {
                               gap: compactCard ? 10 : 14,
                             }}
                           >
-                            {group.items.map((m) => (
+                            {group.items.map((m, idx) => (
                               <KatanaPosterCard
                                 key={`${group.key}-${m.slug}`}
                                 manga={m}
                                 unreadCount={unreadBySlug[m.slug]}
                                 downloadedCount={downloadedCounts[m.slug]}
+                                priority={idx < 4}
                                 onSelect={() => openDetail(m.slug)}
                               />
                             ))}
                           </div>
                         ) : (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                            {group.items.map((m) => (
+                            {group.items.map((m, idx) => (
                               <KatanaItemCard
                                 key={`${group.key}-${m.slug}`}
                                 manga={m}
                                 compact={compactCard}
                                 unreadCount={unreadBySlug[m.slug]}
                                 downloadedCount={downloadedCounts[m.slug]}
+                                priority={idx < 4}
                                 onSelectManga={openDetail}
                                 onSelectGenre={handleSelectGenre}
                                 onOpenChapter={openChapter}
@@ -8129,25 +8131,27 @@ export function MangaPage() {
                           gap: compactCard ? 10 : 14,
                         }}
                       >
-                        {catItems.map((m) => (
+                        {catItems.map((m, idx) => (
                           <KatanaPosterCard
                             key={m.slug}
                             manga={m}
                             unreadCount={unreadBySlug[m.slug]}
                             downloadedCount={downloadedCounts[m.slug]}
+                            priority={idx < 6}
                             onSelect={() => openDetail(m.slug)}
                           />
                         ))}
                       </div>
                     ) : (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                        {catItems.map((m) => (
+                        {catItems.map((m, idx) => (
                           <KatanaItemCard
                             key={m.slug}
                             manga={m}
                             compact={compactCard}
                             unreadCount={unreadBySlug[m.slug]}
                             downloadedCount={downloadedCounts[m.slug]}
+                            priority={idx < 4}
                             onSelectManga={openDetail}
                             onSelectGenre={handleSelectGenre}
                             onOpenChapter={openChapter}

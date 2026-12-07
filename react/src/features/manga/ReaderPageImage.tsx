@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { stripMediaToken } from '../../core/utils/mediaToken';
 import { Icon } from '../../shared/widgets/Icon';
 import { katanaCdnFallback, proxyKatanaImageUrl, resolveCorsProxyImageUrl } from './katanaService';
 import { KatanaColors, KatanaType } from './katanaTokens';
@@ -7,12 +8,13 @@ import { WIDE_ASPECT_THRESHOLD, type GuidedPanelRect } from './readerSpread';
 
 const loadedReaderUrls = new Set<string>();
 function rememberLoadedReaderUrl(url: string): void {
-  if (!url || loadedReaderUrls.has(url)) return;
-  if (loadedReaderUrls.size >= 300) {
+  const key = stripMediaToken(url);
+  if (!key || loadedReaderUrls.has(key)) return;
+  if (loadedReaderUrls.size >= 500) {
     const oldest = loadedReaderUrls.values().next().value;
     if (oldest) loadedReaderUrls.delete(oldest);
   }
-  loadedReaderUrls.add(url);
+  loadedReaderUrls.add(key);
 }
 
 export function isCorsEnabledReaderUrl(url: string): boolean {
@@ -303,7 +305,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
       callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
-    } else if (loadedReaderUrls.has(resolveReaderImageUrl(src, 0)) && reloadToken === 0) {
+    } else if (loadedReaderUrls.has(stripMediaToken(resolveReaderImageUrl(src, 0))) && reloadToken === 0) {
       setStatus('loaded');
       setHasNaturalDims(false);
     } else {

@@ -98,20 +98,32 @@ async function trimCache(cache, maxEntries) {
     // ignore cache trim errors
   }
 }
-async function serveCachedImage(cacheName, req, maxEntries) {
+function canonicalMangaImageKey(reqUrl) {
+  try {
+    const u = new URL(reqUrl);
+    u.searchParams.delete("t");
+    u.searchParams.delete("_r");
+    return u.toString();
+  } catch {
+    return reqUrl;
+  }
+}
+async function serveCachedImage(cacheName, req, maxEntries, cacheKey, allowOpaque = true) {
   const cache = await caches.open(cacheName);
-  const hit = await cache.match(req);
-  if (hit) return hit;
+  const key = cacheKey || req;
+  const hit = await cache.match(key);
+  if (hit && !(req.mode === "cors" && hit.type === "opaque")) return hit;
   try {
     const res = await fetch(req);
     const ct = (res.headers.get("content-type") || "").toLowerCase();
-    if (res && (res.type === "opaque" || (res.ok && !ct.includes("text/html")))) {
-      await cache.put(req, res.clone()).catch(() => undefined);
+    const cacheable = res && ((allowOpaque && res.type === "opaque") || (res.ok && res.type !== "opaque" && !ct.includes("text/html")));
+    if (cacheable) {
+      await cache.put(key, res.clone()).catch(() => undefined);
       void trimCache(cache, maxEntries);
     }
     return res;
   } catch {
-    return hit || Response.error();
+    return (hit && !(req.mode === "cors" && hit.type === "opaque") ? hit : null) || Response.error();
   }
 }
 const PRECACHE = ${precacheList};
@@ -166,11 +178,18 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) {
     const host = url.hostname.toLowerCase();
     if (host === MANGA_PROXY_HOST && MANGA_PROXY_IMG_PATHS.has(url.pathname)) {
+      const normalizedKey = canonicalMangaImageKey(req.url);
       event.respondWith(
         caches.open(OFFLINE_MANGA).then(async (offlineCache) => {
-          const offlineHit = await offlineCache.match(req);
+          const offlineHit = (await offlineCache.match(normalizedKey)) || (await offlineCache.match(req));
           if (offlineHit) return offlineHit;
-          return serveCachedImage(MANGA_IMG_CACHE, req, 450);
+          const imgCache = await caches.open(MANGA_IMG_CACHE);
+          const cached = await imgCache.match(normalizedKey);
+          if (cached && !(req.mode === "cors" && cached.type === "opaque")) return cached;
+          if (!url.searchParams.has("t") && !req.headers.get("authorization")) {
+            return new Response(null, { status: 401, statusText: "Token pending" });
+          }
+          return serveCachedImage(MANGA_IMG_CACHE, req, 1200, normalizedKey, false);
         })
       );
       return;

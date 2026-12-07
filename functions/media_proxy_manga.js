@@ -13,10 +13,193 @@ const {
 const { resolveRasterImageStream, streamMediaBody } = require('./stream_media_body');
 
 const SANDBOX_CSP = "default-src 'none'; sandbox";
-const MANGA_API_CACHE_TTL_MS = 5 * 60 * 1000;
-const MANGA_API_MAX_CACHE_BYTES = 512 * 1024;
+const MANGA_API_CACHE_TTL_MS = 10 * 60 * 1000;
+const MANGA_API_MAX_CACHE_BYTES = 1024 * 1024;
 const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=2592000';
+const IMAGE_MEM_CACHE_TTL_MS = 30 * 60 * 1000;
+const IMAGE_MEM_CACHE_MAX_ITEM_BYTES = 256 * 1024;
+const IMAGE_MEM_CACHE_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
+const IMAGE_MEM_CACHE_MAX_ENTRIES = 250;
 const mangaApiInFlight = new Map();
+const _mangaImageCache = new Map();
+let _mangaImageCacheBytes = 0;
+const _mangaImageInFlight = new Map();
+
+function getCachedMangaImage(key) {
+  const entry = _mangaImageCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    _mangaImageCache.delete(key);
+    _mangaImageCacheBytes = Math.max(0, _mangaImageCacheBytes - entry.buffer.length);
+    return null;
+  }
+  _mangaImageCache.delete(key);
+  _mangaImageCache.set(key, entry);
+  return entry;
+}
+
+function setCachedMangaImage(key, contentType, buffer) {
+  if (!buffer || buffer.length === 0 || buffer.length > IMAGE_MEM_CACHE_MAX_ITEM_BYTES) return;
+  const prev = _mangaImageCache.get(key);
+  if (prev) {
+    _mangaImageCache.delete(key);
+    _mangaImageCacheBytes = Math.max(0, _mangaImageCacheBytes - prev.buffer.length);
+  }
+  while (
+    _mangaImageCache.size >= IMAGE_MEM_CACHE_MAX_ENTRIES ||
+    _mangaImageCacheBytes + buffer.length > IMAGE_MEM_CACHE_MAX_TOTAL_BYTES
+  ) {
+    const oldestKey = _mangaImageCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = _mangaImageCache.get(oldestKey);
+    _mangaImageCache.delete(oldestKey);
+    if (oldest) _mangaImageCacheBytes = Math.max(0, _mangaImageCacheBytes - oldest.buffer.length);
+  }
+  _mangaImageCache.set(key, {
+    contentType,
+    buffer,
+    expiresAt: Date.now() + IMAGE_MEM_CACHE_TTL_MS,
+  });
+  _mangaImageCacheBytes += buffer.length;
+}
+
+function endWritable(res) {
+  if (typeof res.once === 'function' && !res.writableFinished) {
+    return new Promise((resolve) => {
+      res.once('finish', resolve);
+      res.once('close', resolve);
+      res.end();
+    });
+  }
+  res.end();
+  return Promise.resolve();
+}
+
+/**
+ * Serves a raster image from bounded RAM cache (for <= 256 KB covers/pages) with
+ * in-flight coalescing. On cache miss, streams chunks immediately to `res` without
+ * buffering delay while teeing <= 256 KB images into the RAM cache on completion.
+ */
+async function serveCachedMangaRasterImage(cacheKey, fetchUpstream, res) {
+  const hit = getCachedMangaImage(cacheKey);
+  if (hit) {
+    res.set('Content-Type', hit.contentType);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Security-Policy', SANDBOX_CSP);
+    res.set('Cache-Control', IMAGE_PROXY_CACHE_CONTROL);
+    res.set('X-Cache', 'HIT');
+    res.write(hit.buffer);
+    await endWritable(res);
+    return;
+  }
+
+  const inflight = _mangaImageInFlight.get(cacheKey);
+  if (inflight) {
+    const shared = await inflight;
+    if (shared && shared.kind === 'buffered') {
+      res.set('Content-Type', shared.contentType);
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Content-Security-Policy', SANDBOX_CSP);
+      res.set('Cache-Control', IMAGE_PROXY_CACHE_CONTROL);
+      res.set('X-Cache', 'HIT');
+      res.write(shared.buffer);
+      await endWritable(res);
+      return;
+    }
+    if (shared && shared.kind === 'error') {
+      res.status(shared.status).json({ error: shared.error });
+      return;
+    }
+  }
+
+  let resolveInflight;
+  const pending = new Promise((resolve) => {
+    resolveInflight = resolve;
+  });
+  _mangaImageInFlight.set(cacheKey, pending);
+  let settled = false;
+  const finishInflight = (outcome) => {
+    if (settled) return;
+    settled = true;
+    if (_mangaImageInFlight.get(cacheKey) === pending) {
+      _mangaImageInFlight.delete(cacheKey);
+    }
+    resolveInflight(outcome);
+  };
+
+  try {
+    const upstream = await fetchUpstream();
+    if (!upstream.ok) {
+      await upstream.body?.cancel().catch(() => {});
+      const errMsg = `Upstream returned ${upstream.status}`;
+      finishInflight({ kind: 'error', status: upstream.status, error: errMsg });
+      res.status(upstream.status).json({ error: errMsg });
+      return;
+    }
+    const resolved = await resolveRasterImageStream(upstream);
+    if (!resolved) {
+      const errMsg = 'Upstream did not return a raster image';
+      finishInflight({ kind: 'error', status: 415, error: errMsg });
+      res.status(415).json({ error: errMsg });
+      return;
+    }
+    const contentLength = Number(upstream.headers?.get?.('content-length')) || 0;
+    const canCache = contentLength === 0 || contentLength <= IMAGE_MEM_CACHE_MAX_ITEM_BYTES;
+    res.set('Content-Type', resolved.contentType);
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Security-Policy', SANDBOX_CSP);
+    res.set('Cache-Control', IMAGE_PROXY_CACHE_CONTROL);
+    res.set('X-Cache', canCache ? 'MISS' : 'BYPASS');
+
+    if (!canCache) {
+      finishInflight({ kind: 'streamed' });
+      await streamMediaBody(resolved.body, res);
+      return;
+    }
+
+    const reader = resolved.body.getReader();
+    const chunks = [];
+    let total = 0;
+    let cacheable = true;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
+        if (cacheable) {
+          if (total + buf.length <= IMAGE_MEM_CACHE_MAX_ITEM_BYTES) {
+            chunks.push(buf);
+            total += buf.length;
+          } else {
+            cacheable = false;
+            chunks.length = 0;
+            finishInflight({ kind: 'streamed' });
+          }
+        }
+        res.write(buf);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch (_) {
+        // ignore
+      }
+    }
+
+    await endWritable(res);
+    if (cacheable && total > 0) {
+      const fullBuffer = Buffer.concat(chunks, total);
+      setCachedMangaImage(cacheKey, resolved.contentType, fullBuffer);
+      finishInflight({ kind: 'buffered', contentType: resolved.contentType, buffer: fullBuffer });
+    } else {
+      finishInflight({ kind: 'streamed' });
+    }
+  } catch (e) {
+    finishInflight(null);
+    throw e;
+  }
+}
 const IMAGE_PROXY_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const MANGADEX_USER_AGENT = 'Everglow/1.0 (https://github.com/everglow)';
@@ -77,7 +260,7 @@ const proxyMangaImage = cappedHttps(30, async (req, res) => {
     res.status(405).json({ error: 'Only GET is accepted' });
     return;
   }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyMangaImage', limit: 240, windowMs: 60000 })) return;
+  if (enforceRateLimit(req, res, { endpoint: 'proxyMangaImage', limit: 480, windowMs: 60000 })) return;
   const mediaAuth = await authorizeMediaRequest(req, res);
   if (!mediaAuth) return;
 
@@ -114,32 +297,20 @@ const proxyMangaImage = cappedHttps(30, async (req, res) => {
   }
 
   try {
-    const upstream = await common.fetchPublicUrl(targetUrl, {
-      headers: {
-        'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-        'User-Agent': MANGADEX_USER_AGENT,
-      },
-      signal: AbortSignal.timeout(12000),
-      httpsOnly: true,
-      isAllowedUrl: isAllowedMangaDex,
-    });
-    if (!upstream.ok) {
-      await upstream.body?.cancel().catch(() => {});
-      res
-        .status(upstream.status)
-        .json({ error: `Upstream returned ${upstream.status}` });
-      return;
-    }
-    const resolved = await resolveRasterImageStream(upstream);
-    if (!resolved) {
-      res.status(415).json({ error: 'Upstream did not return a raster image' });
-      return;
-    }
-    res.set('Content-Type', resolved.contentType);
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Content-Security-Policy', SANDBOX_CSP);
-    res.set('Cache-Control', IMAGE_PROXY_CACHE_CONTROL);
-    await streamMediaBody(resolved.body, res);
+    await serveCachedMangaRasterImage(
+      `mangadex:img:${targetUrl}`,
+      () =>
+        common.fetchPublicUrl(targetUrl, {
+          headers: {
+            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+            'User-Agent': MANGADEX_USER_AGENT,
+          },
+          signal: AbortSignal.timeout(12000),
+          httpsOnly: true,
+          isAllowedUrl: isAllowedMangaDex,
+        }),
+      res,
+    );
   } catch (e) {
     console.warn(`proxyMangaImage failed (${targetUrl}):`, e.message);
     if (res.headersSent || res.destroyed) {
@@ -162,7 +333,7 @@ const proxyMangaKakalotImage = cappedHttps(30, async (req, res) => {
     res.status(405).json({ error: 'Only GET is accepted' });
     return;
   }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyMangaKakalotImage', limit: 240, windowMs: 60000 })) return;
+  if (enforceRateLimit(req, res, { endpoint: 'proxyMangaKakalotImage', limit: 480, windowMs: 60000 })) return;
   const mediaAuth = await authorizeMediaRequest(req, res);
   if (!mediaAuth) return;
 
@@ -200,33 +371,21 @@ const proxyMangaKakalotImage = cappedHttps(30, async (req, res) => {
   }
 
   try {
-    const upstream = await common.fetchPublicUrl(targetUrl, {
-      headers: {
-        'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-        'Referer': 'https://mangakakalot.com/',
-        'User-Agent': IMAGE_PROXY_USER_AGENT,
-      },
-      signal: AbortSignal.timeout(12000),
-      httpsOnly: true,
-      isAllowedUrl: isAllowedKakalot,
-    });
-    if (!upstream.ok) {
-      await upstream.body?.cancel().catch(() => {});
-      res
-        .status(upstream.status)
-        .json({ error: `Upstream returned ${upstream.status}` });
-      return;
-    }
-    const resolved = await resolveRasterImageStream(upstream);
-    if (!resolved) {
-      res.status(415).json({ error: 'Upstream did not return a raster image' });
-      return;
-    }
-    res.set('Content-Type', resolved.contentType);
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Content-Security-Policy', SANDBOX_CSP);
-    res.set('Cache-Control', IMAGE_PROXY_CACHE_CONTROL);
-    await streamMediaBody(resolved.body, res);
+    await serveCachedMangaRasterImage(
+      `kakalot:img:${targetUrl}`,
+      () =>
+        common.fetchPublicUrl(targetUrl, {
+          headers: {
+            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+            'Referer': 'https://mangakakalot.com/',
+            'User-Agent': IMAGE_PROXY_USER_AGENT,
+          },
+          signal: AbortSignal.timeout(12000),
+          httpsOnly: true,
+          isAllowedUrl: isAllowedKakalot,
+        }),
+      res,
+    );
   } catch (e) {
     console.warn(`proxyMangaKakalotImage failed (${targetUrl}):`, e.message);
     if (res.headersSent || res.destroyed) {
@@ -249,7 +408,7 @@ const proxyMangaKatana = cappedHttps(30, async (req, res) => {
     res.status(405).json({ error: 'Only GET is accepted' });
     return;
   }
-  if (enforceRateLimit(req, res, { endpoint: 'proxyMangaKatana', limit: 240, windowMs: 60000 })) return;
+  if (enforceRateLimit(req, res, { endpoint: 'proxyMangaKatana', limit: 480, windowMs: 60000 })) return;
   const mediaAuth = await authorizeMediaRequest(req, res);
   if (!mediaAuth) return;
 
@@ -289,33 +448,21 @@ const proxyMangaKatana = cappedHttps(30, async (req, res) => {
   }
 
   try {
-    const upstream = await common.fetchPublicUrl(targetUrl, {
-      headers: {
-        'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-        'Referer': 'https://mangakatana.com/',
-        'User-Agent': IMAGE_PROXY_USER_AGENT,
-      },
-      signal: AbortSignal.timeout(12000),
-      httpsOnly: true,
-      isAllowedUrl: isAllowedKatana,
-    });
-    if (!upstream.ok) {
-      await upstream.body?.cancel().catch(() => {});
-      res
-        .status(upstream.status)
-        .json({ error: `Upstream returned ${upstream.status}` });
-      return;
-    }
-    const resolved = await resolveRasterImageStream(upstream);
-    if (!resolved) {
-      res.status(415).json({ error: 'Upstream did not return a raster image' });
-      return;
-    }
-    res.set('Content-Type', resolved.contentType);
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Content-Security-Policy', SANDBOX_CSP);
-    res.set('Cache-Control', IMAGE_PROXY_CACHE_CONTROL);
-    await streamMediaBody(resolved.body, res);
+    await serveCachedMangaRasterImage(
+      `katana:img:${targetUrl}`,
+      () =>
+        common.fetchPublicUrl(targetUrl, {
+          headers: {
+            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+            'Referer': 'https://mangakatana.com/',
+            'User-Agent': IMAGE_PROXY_USER_AGENT,
+          },
+          signal: AbortSignal.timeout(12000),
+          httpsOnly: true,
+          isAllowedUrl: isAllowedKatana,
+        }),
+      res,
+    );
   } catch (e) {
     console.warn(`proxyMangaKatana failed (${targetUrl}):`, e.message);
     if (res.headersSent || res.destroyed) {
@@ -503,4 +650,5 @@ module.exports = {
   proxyComick,
   proxyMangaDex,
   resolveMangaApiUrl,
+  serveCachedMangaRasterImage,
 };

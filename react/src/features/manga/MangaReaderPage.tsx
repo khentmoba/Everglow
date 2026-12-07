@@ -101,7 +101,7 @@ interface ChapterSegment {
   pages: string[];
 }
 
-const MAX_PREFETCH_CACHE = 16;
+const MAX_PREFETCH_CACHE = 36;
 const MAX_ASPECT_CACHE = 240;
 
 export function MangaReaderView({
@@ -1351,15 +1351,19 @@ export function MangaReaderView({
       const idx = indices[k];
       if (idx < 0 || idx >= pages.length) continue;
       const resolved = resolveReaderImageUrl(pages[idx], cdnStep);
-      prefetchImg(resolved, k < 2);
+      prefetchImg(resolved, k < 3);
     }
-    if (!liteMode && nextChapter && pageIdx >= Math.max(0, pages.length - Math.max(4, ahead))) {
+    const nextChapterTriggerIdx = Math.min(
+      Math.max(0, pages.length - Math.max(5, ahead)),
+      Math.floor(pages.length * 0.5),
+    );
+    if (!liteMode && nextChapter && pageIdx >= nextChapterTriggerIdx) {
       const cacheKey = `${nextChapter.id}|${server}`;
       if (!prefetchedChapterRef.current.has(cacheKey)) {
         void loadChapterPages(nextChapter.id, server).then((nextUrls) => {
-          for (let j = 0; j < Math.min(4, nextUrls.length); j++) {
+          for (let j = 0; j < Math.min(6, nextUrls.length); j++) {
             const resolved = resolveReaderImageUrl(nextUrls[j], workingCdnStepRef.current);
-            prefetchImg(resolved, j < 2);
+            prefetchImg(resolved, j < 3);
           }
         });
       }
