@@ -5,7 +5,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { isEditableTarget, resolveEverglowPlayerKey } from '../src/shared/widgets/everglowPlayerKeys.ts';
@@ -65,6 +65,36 @@ async function startDistServer() {
   return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
 }
 
+let sharedHarnessPromise = null;
+function getSharedHarness() {
+  if (!sharedHarnessPromise) {
+    sharedHarnessPromise = (async () => {
+      const { server, baseUrl } = await startDistServer();
+      try {
+        const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+        return { server, baseUrl, browser };
+      } catch (err) {
+        server.closeAllConnections?.();
+        server.close();
+        sharedHarnessPromise = null;
+        throw err;
+      }
+    })();
+  }
+  return sharedHarnessPromise;
+}
+
+after(async () => {
+  const pending = sharedHarnessPromise;
+  sharedHarnessPromise = null;
+  if (!pending) return;
+  const harness = await pending.catch(() => null);
+  if (!harness) return;
+  await harness.browser.close().catch(() => {});
+  harness.server.closeAllConnections?.();
+  harness.server.close();
+});
+
 /** Tap one row in an already-open Switch Provider sheet (rows read "Name desc"). */
 async function pickFromSheet(page, name) {
   await page.getByRole('button', { name: new RegExp(`^${name} `) }).first().click();
@@ -94,8 +124,7 @@ test('resolveEverglowPlayerKey maps media keys, accepts expanded shortcuts, and 
 });
 
 test('Cinema player page renders accessible EpisodeNavigator, Provider sheet, and relays player bridge messages', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
@@ -197,14 +226,12 @@ test('Cinema player page renders accessible EpisodeNavigator, Provider sheet, an
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Cinema stays on a loaded Everglow embed instead of auto-switching when playback has not started', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
@@ -235,14 +262,12 @@ test('Cinema stays on a loaded Everglow embed instead of auto-switching when pla
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Cinema shows the error card instead of auto-switching when Everglow embed posts animex-content-error', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
@@ -269,14 +294,12 @@ test('Cinema shows the error card instead of auto-switching when Everglow embed 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('OfflineVideoHud mounts over cached offline video and drives playback, settings, shortcuts, stats, and lock controls', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 960, height: 720 } });
     const page = await context.newPage();
@@ -402,14 +425,12 @@ test('OfflineVideoHud mounts over cached offline video and drives playback, sett
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Cinema movie player keeps server switcher reachable on phone portrait, landscape, and theater mode', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
@@ -483,8 +504,7 @@ test('Cinema movie player keeps server switcher reachable on phone portrait, lan
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
@@ -502,8 +522,7 @@ test('checkMovieStreamDuration detects decoy clips and wrong-movie runtime misma
 });
 
 test('Cinema movie player warns on runtime mismatch and short decoy clips with 1-tap switch instead of auto-switching', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
@@ -562,7 +581,6 @@ test('Cinema movie player warns on runtime mismatch and short decoy clips with 1
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });

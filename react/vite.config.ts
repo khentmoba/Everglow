@@ -12,6 +12,7 @@ import { execSync } from 'node:child_process';
 import { extname, join, resolve, sep } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { computeSourceFingerprint } from './tools/check_dist.mjs';
 
 // Self-contained web games that live in the `web/` folder and are
 // shown in an iframe, plus PWA metadata/icons and service worker.
@@ -388,6 +389,11 @@ function webShellPlugin(): Plugin {
       writeFileSync(
         join(distRoot, 'version.json'),
         `${JSON.stringify({ build, core, parts })}\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(distRoot, '.source-fingerprint'),
+        `${computeSourceFingerprint(__dirname)}\n`,
         'utf8',
       );
       const indexHtmlPath = join(distRoot, 'index.html');

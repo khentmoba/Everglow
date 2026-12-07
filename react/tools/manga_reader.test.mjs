@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import {
@@ -77,6 +77,36 @@ async function serveDist() {
   const addr = server.address();
   return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
+
+let sharedHarnessPromise = null;
+function getSharedHarness(executablePath) {
+  if (!sharedHarnessPromise) {
+    sharedHarnessPromise = (async () => {
+      const { server, baseUrl } = await serveDist();
+      try {
+        const browser = await chromium.launch({ executablePath, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+        return { server, baseUrl, browser };
+      } catch (err) {
+        server.closeAllConnections?.();
+        server.close();
+        sharedHarnessPromise = null;
+        throw err;
+      }
+    })();
+  }
+  return sharedHarnessPromise;
+}
+
+after(async () => {
+  const pending = sharedHarnessPromise;
+  sharedHarnessPromise = null;
+  if (!pending) return;
+  const harness = await pending.catch(() => null);
+  if (!harness) return;
+  await harness.browser.close().catch(() => {});
+  harness.server.closeAllConnections?.();
+  harness.server.close();
+});
 
 test('buildSpreads pairs double-page spreads with cover offset and keeps wide spreads solo', () => {
   const wide = new Set([3]);
@@ -211,8 +241,7 @@ test('Celestial manga reader works end-to-end in Chrome on phone and tablet', as
     t.skip('Chrome or react/dist not available');
     return;
   }
-  const { server, baseUrl } = await serveDist();
-  const browser = await chromium.launch({ executablePath, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  const { baseUrl, browser } = await getSharedHarness(executablePath);
   try {
     const page = await browser.newPage({ viewport: { width: 430, height: 932 } });
     const errors = [];
@@ -319,8 +348,7 @@ test('Celestial manga reader works end-to-end in Chrome on phone and tablet', as
 
     assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
@@ -330,8 +358,7 @@ test('Webtoon 3-chapter seamless scroll eviction keeps next chapter anchored at 
     t.skip('No Chromium/Chrome executable found');
     return;
   }
-  const { server, baseUrl } = await serveDist();
-  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  const { baseUrl, browser } = await getSharedHarness(chrome);
   try {
     const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
     const errors = [];
@@ -418,8 +445,7 @@ test('Webtoon 3-chapter seamless scroll eviction keeps next chapter anchored at 
     assert.ok(Math.abs(state.p0Top) <= 80, `Expected Chapter 43 page 1 anchored near top, got p0Top=${state.p0Top}`);
     assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
@@ -429,8 +455,7 @@ test('Webtoon scroll-up keeps HUD hidden without resizing viewport, tap toggles 
     t.skip('No Chromium/Chrome executable found');
     return;
   }
-  const { server, baseUrl } = await serveDist();
-  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  const { baseUrl, browser } = await getSharedHarness(chrome);
   try {
     const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
     const errors = [];
@@ -518,8 +543,7 @@ test('Webtoon scroll-up keeps HUD hidden without resizing viewport, tap toggles 
 
     assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
@@ -529,8 +553,7 @@ test('Webtoon Next chapter button advances even after seamless next-chapter appe
     t.skip('No Chromium/Chrome executable found');
     return;
   }
-  const { server, baseUrl } = await serveDist();
-  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  const { baseUrl, browser } = await getSharedHarness(chrome);
   try {
     const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
     const errors = [];
@@ -616,8 +639,7 @@ test('Webtoon Next chapter button advances even after seamless next-chapter appe
 
     assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
@@ -627,8 +649,7 @@ test('Webtoon explicit chapter switch from page 46 remounts scroll container at 
     t.skip('No Chromium/Chrome executable or react/dist found');
     return;
   }
-  const { server, baseUrl } = await serveDist();
-  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  const { baseUrl, browser } = await getSharedHarness(chrome);
   try {
     const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
     const errors = [];
@@ -725,7 +746,6 @@ test('Webtoon explicit chapter switch from page 46 remounts scroll container at 
     assert.match(after.live, /Chapter 3, page 1 \/ 46/);
     assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });

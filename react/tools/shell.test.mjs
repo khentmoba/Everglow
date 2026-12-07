@@ -56,8 +56,7 @@ test('dist shell outputs include version.json, sw.js, manifests, and FCM sw', ()
     assert.ok(existsSync(join(DIST, name)), `missing ${name} in react/dist`);
   }
   const ver = JSON.parse(readFileSync(join(DIST, 'version.json'), 'utf8'));
-  const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
-  assert.ok(ver.build.includes(sha), `version.json build "${ver.build}" should contain git sha "${sha}"`);
+  assert.match(ver.build, /^\d+\.\d+\.\d+-[0-9a-f]{7,}$/, `version.json build "${ver.build}" should be "<semver>-<git-sha>"`);
   assert.ok(typeof ver.core === 'string' && ver.core.startsWith('/assets/index-'), 'version.json core points to main entry chunk');
 
   const sw = readFileSync(join(DIST, 'sw.js'), 'utf8');

@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -71,6 +71,36 @@ async function startDistServer() {
   return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
 }
 
+let sharedHarnessPromise = null;
+function getSharedHarness() {
+  if (!sharedHarnessPromise) {
+    sharedHarnessPromise = (async () => {
+      const { server, baseUrl } = await startDistServer();
+      try {
+        const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+        return { server, baseUrl, browser };
+      } catch (err) {
+        server.closeAllConnections?.();
+        server.close();
+        sharedHarnessPromise = null;
+        throw err;
+      }
+    })();
+  }
+  return sharedHarnessPromise;
+}
+
+after(async () => {
+  const pending = sharedHarnessPromise;
+  sharedHarnessPromise = null;
+  if (!pending) return;
+  const harness = await pending.catch(() => null);
+  if (!harness) return;
+  await harness.browser.close().catch(() => {});
+  harness.server.closeAllConnections?.();
+  harness.server.close();
+});
+
 async function collapseHud(page) {
   const btn = page.locator('button[aria-label="Collapse HUD (clean screenshot mode)"]');
   if (await btn.isVisible().catch(() => false)) {
@@ -79,8 +109,7 @@ async function collapseHud(page) {
 }
 
 test('Dashboard RandomizerCard toggles AI mode, spins roulette, and renders CelebrationDialog', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -105,14 +134,12 @@ test('Dashboard RandomizerCard toggles AI mode, spins roulette, and renders Cele
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline modal stays bounded, and Starlight Jar animates on phone', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
@@ -246,14 +273,12 @@ test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline m
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Desktop App page uses the bridge Everglow-Desktop injects', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     // Same shape as Everglow-Desktop's src-tauri/src/website_bridge.rs script.
@@ -277,14 +302,12 @@ test('Desktop App page uses the bridge Everglow-Desktop injects', async () => {
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Welcome gift covers the app for Clair until Continue, and only for Clair', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -325,14 +348,12 @@ test('Welcome gift covers the app for Clair until Continue, and only for Clair',
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Anime Downloads tab and Manga Genres portal, Genres grid, Reading toggle, Downloads, and Reader work', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -405,14 +426,12 @@ test('Anime Downloads tab and Manga Genres portal, Genres grid, Reading toggle, 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back buttons stay in app', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -548,14 +567,12 @@ test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back b
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Dashboard Mangacelestia shelf shows each reader’s chapter and a Finished reading row', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -589,14 +606,12 @@ test('Dashboard Mangacelestia shelf shows each reader’s chapter and a Finished
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Restored Flutter features: Creator Studio, Jukebox insights, TV nav, Slow-network banner, Watch Party controls', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -637,14 +652,12 @@ test('Restored Flutter features: Creator Studio, Jukebox insights, TV nav, Slow-
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Stale Flutter session stays on Gateway instead of broken Cinema, and Cinema exit button respects safe-area inset', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     await context.addInitScript(() => {
@@ -677,14 +690,12 @@ test('Stale Flutter session stays on Gateway instead of broken Cinema, and Cinem
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Mobile polish: Dashboard Quick Access 8+More, Cinema tab URL/Back sync, and zoomable viewport', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -715,14 +726,12 @@ test('Mobile polish: Dashboard Quick Access 8+More, Cinema tab URL/Back sync, an
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('AI conversation memory is erased on logout, including the visible assistant transcript', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -757,14 +766,12 @@ test('AI conversation memory is erased on logout, including the visible assistan
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Journal search waits for typing to settle before it scans', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -794,8 +801,7 @@ test('Journal search waits for typing to settle before it scans', async () => {
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
@@ -807,8 +813,7 @@ test('Startup skips route restoration and always opens Dashboard at the top', as
   assert.equal(startupLandingRedirect('/', true, false, false), null);
   assert.equal(startupLandingRedirect('/cinema', true, true, false), null);
 
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     await context.addInitScript(() => {
@@ -848,14 +853,12 @@ test('Startup skips route restoration and always opens Dashboard at the top', as
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
 
 test('Dashboard restores scroll position after returning from Cinema and shelf hover does not clip', async () => {
-  const { server, baseUrl } = await startDistServer();
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio'] });
+  const { baseUrl, browser } = await getSharedHarness();
   try {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -925,7 +928,6 @@ test('Dashboard restores scroll position after returning from Cinema and shelf h
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
-    await browser.close();
-    server.close();
+    for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
