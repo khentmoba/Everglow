@@ -353,7 +353,7 @@ export function MangaReaderView({
   const navEpochRef = useRef(0);
   const pendingScrollAnchorRef = useRef<{ key: string; beforeTop: number; navEpoch: number } | null>(null);
   const pendingResetTopRef = useRef<{ chapterId: string; navEpoch: number } | null>(null);
-  const [navResetNonce, setNavResetNonce] = useState(0);
+  const [stageScrollKey, setStageScrollKey] = useState(0);
   const lastLoadKeyRef = useRef('');
   const offlineBlobUrlsRef = useRef<Set<string>>(new Set());
   const appendingNextRef = useRef(false);
@@ -471,7 +471,11 @@ export function MangaReaderView({
           remote.resumeChapters,
           remote.updatedAt,
         );
-        if (updatedChapterIds.has(chapterId) && !userScrolledRef.current) {
+        if (
+          chapterIdRef.current === chapterId &&
+          updatedChapterIds.has(chapterId) &&
+          !userScrolledRef.current
+        ) {
           const synced = mergedChapters[chapterId];
           if (synced) {
             pendingResumeRef.current = {
@@ -713,6 +717,7 @@ export function MangaReaderView({
       allowMarkFinished = true,
       immediateCloudSync = false,
     ) => {
+      window.clearTimeout(saveTimerRef.current);
       const safePage = Math.max(1, page);
       const chapterCompleted = allowMarkFinished && totalPages > 0 && safePage >= totalPages;
       if (!incognitoSession) {
@@ -891,6 +896,19 @@ export function MangaReaderView({
       }
       navEpochRef.current += 1;
       explicitNavRef.current = true;
+      const pendingProgress = latestProgressRef.current;
+      if (targetId !== chapterId && pendingProgress.total > 0 && pendingProgress.chapterId === chapterId) {
+        writeProgressNow(
+          pendingProgress.chapterId,
+          pendingProgress.page,
+          pendingProgress.total,
+          pendingProgress.offsetRatio,
+          false,
+        );
+      } else {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      window.clearTimeout(programmaticScrollTimerRef.current);
       pendingScrollAnchorRef.current = null;
       if (scrollRafRef.current != null) {
         window.cancelAnimationFrame(scrollRafRef.current);
@@ -921,20 +939,12 @@ export function MangaReaderView({
       setPageIdx(resolvedStart);
       setSpreadCursor(0);
       activeKeyRef.current = `${targetId}:${resolvedStart}`;
+      lastScrollTopRef.current = 0;
+      scrollDownAccumRef.current = 0;
+      // Remount the scroll container on explicit chapter switches so prior scrollTop, touch momentum, and scroll anchors cannot carry over.
+      setStageScrollKey((k) => k + 1);
       if (startPage === 0) {
         pendingResetTopRef.current = { chapterId: targetId, navEpoch: navEpochRef.current };
-        setNavResetNonce((n) => n + 1);
-        if (scrollRef.current) {
-          window.clearTimeout(programmaticScrollTimerRef.current);
-          programmaticScrollRef.current = true;
-          scrollDownAccumRef.current = 0;
-          scrollRef.current.scrollTop = 0;
-          scrollRef.current.scrollLeft = 0;
-          lastScrollTopRef.current = 0;
-          window.requestAnimationFrame(() => {
-            programmaticScrollRef.current = false;
-          });
-        }
       } else {
         pendingResetTopRef.current = null;
       }
@@ -953,7 +963,7 @@ export function MangaReaderView({
         setChapterId(targetId);
       }
     },
-    [chapterId, markChapterFinished, params.chapters, flashToast],
+    [chapterId, markChapterFinished, params.chapters, flashToast, writeProgressNow],
   );
 
   // Load active chapter & seed persisted aspect ratios before first paint
@@ -992,7 +1002,7 @@ export function MangaReaderView({
       setLoading(false);
       setLoadFailed(false);
       if (isExplicitNav) {
-        const resume = pendingResumeRef.current;
+        const resume = pendingResumeRef.current?.chapterId === chapterId ? pendingResumeRef.current : null;
         const targetIdx =
           resume?.pageIdx === -1
             ? Math.max(0, existing.pages.length - 1)
@@ -1001,6 +1011,8 @@ export function MangaReaderView({
               : 0;
         if (resume) {
           pendingResumeRef.current = { chapterId, pageIdx: targetIdx, offsetRatio: resume.offsetRatio };
+        } else {
+          pendingResumeRef.current = null;
         }
         activeKeyRef.current = `${chapterId}:${targetIdx}`;
         setSegments([existing]);
@@ -1046,7 +1058,7 @@ export function MangaReaderView({
       }
       setSegments([{ chapter: ch, pages: urls }]);
       setLoading(false);
-      const resume = pendingResumeRef.current;
+      const resume = pendingResumeRef.current?.chapterId === chapterId ? pendingResumeRef.current : null;
       const targetIdx =
         resume?.pageIdx === -1
           ? Math.max(0, urls.length - 1)
@@ -1055,6 +1067,8 @@ export function MangaReaderView({
             : 0;
       if (resume) {
         pendingResumeRef.current = { chapterId, pageIdx: targetIdx, offsetRatio: resume.offsetRatio };
+      } else {
+        pendingResumeRef.current = null;
       }
       activeKeyRef.current = `${chapterId}:${targetIdx}`;
       setPageIdx(targetIdx);
@@ -1145,7 +1159,7 @@ export function MangaReaderView({
       window.cancelAnimationFrame(raf);
       window.clearTimeout(t1);
     };
-  }, [isWebtoon, loading, pages.length, chapterId, scrollToWebtoonPage]);
+  }, [isWebtoon, loading, pages.length, chapterId, scrollToWebtoonPage, stageScrollKey]);
 
   // Synchronously anchor or reset scrollTop after segment DOM mutations before paint
   useLayoutEffect(() => {
@@ -1192,7 +1206,7 @@ export function MangaReaderView({
     } else {
       lastScrollTopRef.current = container.scrollTop;
     }
-  }, [segments, loading, chapterId, navResetNonce]);
+  }, [segments, loading, chapterId, stageScrollKey]);
 
   // O(1) IntersectionObserver to track the active page in webtoon & continuous horizontal strip modes
   useEffect(() => {
@@ -1202,54 +1216,70 @@ export function MangaReaderView({
     const root = scrollRef.current;
     const observer = new IntersectionObserver(
       (entries) => {
+        const rootRect = root.getBoundingClientRect();
+        const probePos = isHorizontalStrip
+          ? rootRect.left + rootRect.width * 0.5
+          : rootRect.top + rootRect.height * 0.35;
+        let bestEntry: IntersectionObserverEntry | null = null;
+        let bestDist = Infinity;
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
           const el = entry.target as HTMLElement;
-          const chId = el.dataset.chapterId;
-          const pIdx = Number(el.dataset.pageIdx);
-          if (!chId || !Number.isInteger(pIdx)) continue;
-          const nextKey = `${chId}:${pIdx}`;
-          if (activeKeyRef.current === nextKey) continue;
-          activeKeyRef.current = nextKey;
-
-          const seg = segments.find((s) => s.chapter.id === chId);
-          const total = seg?.pages.length ?? pages.length;
-
-          if (chId !== chapterId) {
-            // Only mark previous chapter finished when moving FORWARD (smaller index in newest-first list)
-            const oldPos = params.chapters.findIndex((c) => c.id === chapterId);
-            const newPos = params.chapters.findIndex((c) => c.id === chId);
-            if (oldPos >= 0 && newPos >= 0 && newPos < oldPos) {
-              markChapterFinished(chapterId);
-            }
-            setChapterId(chId);
-            flashToast(chapterDisplayTitle(chapterById(chId)));
-
-            const activeSegIdx = segments.findIndex((s) => s.chapter.id === chId);
-            if (isWebtoon && activeSegIdx >= 2) {
-              const anchorEl = pageElMapRef.current.get(nextKey);
-              if (anchorEl) {
-                pendingScrollAnchorRef.current = {
-                  key: nextKey,
-                  beforeTop: anchorEl.getBoundingClientRect().top,
-                  navEpoch: navEpochRef.current,
-                };
-              }
-              setSegments((prev) => {
-                const currentIdx = prev.findIndex((s) => s.chapter.id === chId);
-                return currentIdx >= 2 ? prev.slice(currentIdx - 1) : prev;
-              });
-            }
+          if (!el.dataset.chapterId || !Number.isInteger(Number(el.dataset.pageIdx))) continue;
+          const rect = entry.boundingClientRect;
+          const center = isHorizontalStrip ? rect.left + rect.width * 0.5 : rect.top + rect.height * 0.5;
+          const dist = Math.abs(center - probePos);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestEntry = entry;
           }
-
-          setPageIdx(pIdx);
-          const node = pageElMapRef.current.get(`${chId}:${pIdx}`);
-          const ratio =
-            isWebtoon && node && node.offsetHeight > 0
-              ? Math.max(0, Math.min(0.95, (root.scrollTop - node.offsetTop) / node.offsetHeight))
-              : 0;
-          persistProgress(chId, pIdx + 1, total, ratio);
         }
+        if (!bestEntry) return;
+
+        const el = bestEntry.target as HTMLElement;
+        const chId = el.dataset.chapterId!;
+        const pIdx = Number(el.dataset.pageIdx);
+        const nextKey = `${chId}:${pIdx}`;
+        if (activeKeyRef.current === nextKey) return;
+        activeKeyRef.current = nextKey;
+
+        const seg = segments.find((s) => s.chapter.id === chId);
+        const total = seg?.pages.length ?? pages.length;
+
+        if (chId !== chapterId) {
+          // Only mark previous chapter finished when moving FORWARD (smaller index in newest-first list)
+          const oldPos = params.chapters.findIndex((c) => c.id === chapterId);
+          const newPos = params.chapters.findIndex((c) => c.id === chId);
+          if (oldPos >= 0 && newPos >= 0 && newPos < oldPos) {
+            markChapterFinished(chapterId);
+          }
+          setChapterId(chId);
+          flashToast(chapterDisplayTitle(chapterById(chId)));
+
+          const activeSegIdx = segments.findIndex((s) => s.chapter.id === chId);
+          if (isWebtoon && activeSegIdx >= 2) {
+            const anchorEl = pageElMapRef.current.get(nextKey);
+            if (anchorEl) {
+              pendingScrollAnchorRef.current = {
+                key: nextKey,
+                beforeTop: anchorEl.getBoundingClientRect().top,
+                navEpoch: navEpochRef.current,
+              };
+            }
+            setSegments((prev) => {
+              const currentIdx = prev.findIndex((s) => s.chapter.id === chId);
+              return currentIdx >= 2 ? prev.slice(currentIdx - 1) : prev;
+            });
+          }
+        }
+
+        setPageIdx(pIdx);
+        const node = pageElMapRef.current.get(`${chId}:${pIdx}`);
+        const ratio =
+          isWebtoon && node && node.offsetHeight > 0
+            ? Math.max(0, Math.min(0.95, (root.scrollTop - node.offsetTop) / node.offsetHeight))
+            : 0;
+        persistProgress(chId, pIdx + 1, total, ratio);
       },
       {
         root,
@@ -1265,7 +1295,7 @@ export function MangaReaderView({
       }
     }
     return () => observer.disconnect();
-  }, [isWebtoon, isHorizontalStrip, loading, segments, chapterId, pages.length, markChapterFinished, flashToast, chapterById, persistProgress, params.chapters]);
+  }, [isWebtoon, isHorizontalStrip, loading, segments, chapterId, pages.length, markChapterFinished, flashToast, chapterById, persistProgress, params.chapters, stageScrollKey]);
 
   // Persist progress in paged/spread modes
   useEffect(() => {
@@ -2563,6 +2593,7 @@ export function MangaReaderView({
 
       {/* Reading canvas */}
       <div
+        key={stageScrollKey}
         ref={scrollRef}
         onScroll={handleWebtoonScroll}
         onWheel={(e) => {
@@ -4228,5 +4259,11 @@ export function MangaReaderPage() {
       </div>
     );
   }
-  return <MangaReaderView params={params} onClose={() => (canPop() ? navigate(-1) : navigate('/manga'))} />;
+  return (
+    <MangaReaderView
+      key={`${params.slug}:${params.chapterId}`}
+      params={params}
+      onClose={() => (canPop() ? navigate(-1) : navigate('/manga'))}
+    />
+  );
 }

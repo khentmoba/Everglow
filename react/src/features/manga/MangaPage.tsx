@@ -2750,7 +2750,8 @@ export function MangaPage() {
                                   icon="play_arrow"
                                   onClick={() => {
                                     const target = detailBm?.lastReadChapterId || detail.chapters[detail.chapters.length - 1].id;
-                                    openChapter(detail, target, detailBm?.lastReadPage || 1);
+                                    const startPage = detailBm?.lastReadChapterId ? detailBm.lastReadPage || 1 : 1;
+                                    openChapter(detail, target, startPage);
                                   }}
                                 />
                               )}
@@ -8186,7 +8187,11 @@ export function MangaPage() {
 
       {readerParams && (
         <Suspense fallback={null}>
-          <MangaReaderView params={readerParams} onClose={closeReader} />
+          <MangaReaderView
+            key={`${readerParams.slug}:${readerParams.chapterId}`}
+            params={readerParams}
+            onClose={closeReader}
+          />
         </Suspense>
       )}
     </div>
