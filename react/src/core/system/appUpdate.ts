@@ -27,11 +27,14 @@ const WARM_TIMEOUT_MS = 150_000;
 class AppUpdateService {
   private started = false;
   private checking = false;
+  private checkQueued = false;
   private warming = false;
   private ready = false;
   private applied = false;
   private bootBuild: string | null = null;
   private latestBuild: string | null = null;
+  private latestCore: string | null = null;
+  private warmedBuild: string | null = null;
   private dismissedBuild: string | null = null;
   private pollTimer: number | null = null;
   private cleanupListeners: (() => void) | null = null;
@@ -84,14 +87,21 @@ class AppUpdateService {
   }
 
   async checkNow(): Promise<void> {
-    if (this.checking || this.applied || !navigator.onLine) return;
-    this.checking = true;
-    try {
-      const live = await this.fetchLiveBuild();
-      await this.noteLiveBuild(live?.build ?? null, live?.core ?? null);
-    } finally {
-      this.checking = false;
+    if (this.applied || !navigator.onLine) return;
+    if (this.checking) {
+      this.checkQueued = true;
+      return;
     }
+    do {
+      this.checkQueued = false;
+      this.checking = true;
+      try {
+        const live = await this.fetchLiveBuild();
+        await this.noteLiveBuild(live?.build ?? null, live?.core ?? null);
+      } finally {
+        this.checking = false;
+      }
+    } while (this.checkQueued && !this.applied && navigator.onLine);
   }
 
   async fetchLiveBuild(): Promise<LiveBuild | null> {
@@ -115,8 +125,23 @@ class AppUpdateService {
   async noteLiveBuild(build: string | null, core?: string | null): Promise<void> {
     if (!build || this.applied) return;
     this.bootBuild ??= embeddedBuild() ?? build;
-    if (build === this.latestBuild) return;
+    if (build === this.latestBuild) {
+      if (build === this.bootBuild || this.warming) return;
+      if (this.warmedBuild === build) {
+        if (!this.ready && !this.checkQueued) {
+          this.ready = true;
+          this.notify();
+        }
+        return;
+      }
+      if (!this.ready) {
+        this.latestCore = core ?? null;
+        await this.warmAndReady(core);
+      }
+      return;
+    }
     this.latestBuild = build;
+    this.latestCore = core ?? null;
     if (build === this.bootBuild) {
       this.ready = false;
       this.notify();
@@ -130,21 +155,41 @@ class AppUpdateService {
     this.ready = false;
     this.warming = true;
     this.notify();
+    let readyBuild: string | null = null;
     let warmed = false;
     try {
-      if (core) {
-        const res = await fetch(core, { signal: AbortSignal.timeout(WARM_TIMEOUT_MS) });
-        warmed = res.ok;
-        // The SW already cached its clone; don't leave this body dangling.
-        await res.body?.cancel().catch(() => {});
+      let targetBuild = this.latestBuild;
+      let targetCore = core ?? null;
+      while (!this.applied && targetBuild != null && targetBuild !== this.bootBuild) {
+        warmed = false;
+        if (targetCore) {
+          try {
+            const res = await fetch(targetCore, { signal: AbortSignal.timeout(WARM_TIMEOUT_MS) });
+            warmed = res.ok;
+            // The SW already cached its clone; don't leave this body dangling.
+            await res.body?.cancel().catch(() => {});
+          } catch {
+            warmed = false;
+          }
+        } else {
+          warmed = true;
+        }
+        readyBuild = warmed ? targetBuild : null;
+        if (warmed) this.warmedBuild = targetBuild;
+        if (this.latestBuild === targetBuild) break;
+        targetBuild = this.latestBuild;
+        targetCore = this.latestCore;
       }
-    } catch {
-      warmed = false;
     } finally {
       this.warming = false;
     }
     if (this.applied) return;
-    if (this.latestBuild != null && this.latestBuild !== this.bootBuild) {
+    if (
+      readyBuild != null &&
+      readyBuild === this.latestBuild &&
+      this.latestBuild !== this.bootBuild &&
+      !this.checkQueued
+    ) {
       this.ready = true;
       Logger.i(`Everglow update ready (${this.latestBuild}, pre-warmed: ${warmed})`);
     }

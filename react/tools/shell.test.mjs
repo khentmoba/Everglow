@@ -157,6 +157,76 @@ test('browser registers service worker, shows update prompt on new version.json,
   }
 });
 
+test('update prompt waits for the newest build core when a build lands mid-warm', async () => {
+  const parsed = JSON.parse(readFileSync(join(DIST, 'version.json'), 'utf8'));
+  let servedVersion = readFileSync(join(DIST, 'version.json'), 'utf8');
+  let versionDelayMs = 0;
+  const warmRequests = [];
+
+  const server = await new Promise((done) => {
+    const s = createServer((req, res) => {
+      const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+      if (path === '/version.json') {
+        const body = servedVersion;
+        const send = () => {
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          res.end(body);
+        };
+        if (versionDelayMs > 0) setTimeout(send, versionDelayMs);
+        else send();
+        return;
+      }
+      if (path === '/__warm_build2.js' || path === '/__warm_build3.js') {
+        warmRequests.push(path);
+        const delay = path.endsWith('build2.js') ? 2500 : 2000;
+        setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'text/javascript' });
+          res.end('/* warm core */');
+        }, delay);
+        return;
+      }
+      let file = join(DIST, path);
+      if (!existsSync(file) || !statSync(file).isFile()) file = join(DIST, 'index.html');
+      res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+      createReadStream(file).pipe(res);
+    });
+    s.listen(0, '127.0.0.1', () => done(s));
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio', '--no-sandbox'] });
+  try {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await context.newPage();
+    await page.goto(`${baseUrl}/dashboard?agent=1`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller), null, { timeout: 10_000 });
+
+    servedVersion = JSON.stringify({ build: `${parsed.build}-next2`, core: '/__warm_build2.js' });
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(400);
+    servedVersion = JSON.stringify({ build: `${parsed.build}-next3`, core: '/__warm_build3.js' });
+    versionDelayMs = 2000;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+
+    await page.waitForTimeout(1200);
+    assert.equal(await page.locator('text=A fresh Everglow update is ready').count(), 0, 'prompt showed while build2 core was still warming');
+    await page.waitForTimeout(1700);
+    assert.equal(await page.locator('text=A fresh Everglow update is ready').count(), 0, 'prompt showed for the superseded build before the queued recheck discovered the newest build');
+
+    await page.waitForSelector('text=A fresh Everglow update is ready', { timeout: 15_000 });
+    assert.ok(warmRequests.includes('/__warm_build2.js'), 'build2 core was never warmed');
+    assert.ok(warmRequests.includes('/__warm_build3.js'), 'build3 core was never warmed before the prompt showed');
+    assert.ok(
+      warmRequests.indexOf('/__warm_build3.js') > warmRequests.indexOf('/__warm_build2.js'),
+      `warm order wrong: ${warmRequests.join(', ')}`,
+    );
+    await context.close();
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test('notification routing covers all Flutter notification types', () => {
   const src = readFileSync(new URL('../src/core/services/notifications.ts', import.meta.url), 'utf8');
   const expected = {
