@@ -462,7 +462,13 @@ class GalleryService {
     try {
       const { db, fs } = await loadFirestore();
       await fs.deleteDoc(fs.doc(db, COLLECTION, photo.id));
-      this.searchIndex = this.searchIndex?.then((photos) => photos.filter((p) => p.id !== photo.id)) ?? null;
+      if (this.searchIndex) {
+        const derived = this.searchIndex.then((photos) => photos.filter((p) => p.id !== photo.id));
+        derived.catch(() => {
+          if (this.searchIndex === derived) this.searchIndex = null;
+        });
+        this.searchIndex = derived;
+      }
       for (const url of new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])])) {
         try {
           await deleteStorageObject(url);
