@@ -351,7 +351,7 @@ export function MangaReaderView({
   segmentsRef.current = segments;
   const explicitNavRef = useRef(false);
   const navEpochRef = useRef(0);
-  const pendingScrollAnchorRef = useRef<{ key: string; beforeTop: number; navEpoch: number } | null>(null);
+  const pendingScrollAnchorRef = useRef<{ key: string; beforeTop: number; beforeLeft?: number; navEpoch: number } | null>(null);
   const pendingResetTopRef = useRef<{ chapterId: string; navEpoch: number } | null>(null);
   const [stageScrollKey, setStageScrollKey] = useState(0);
   const [aspectLayoutTick, setAspectLayoutTick] = useState(0);
@@ -1202,6 +1202,17 @@ export function MangaReaderView({
       lastScrollTopRef.current = container.scrollTop;
       return;
     }
+    if (isHorizontalStrip && anchor.beforeLeft != null) {
+      const driftLeft = anchorEl.getBoundingClientRect().left - anchor.beforeLeft;
+      if (Math.abs(driftLeft) > 1) {
+        programmaticScrollRef.current = true;
+        container.scrollLeft += isRtl ? -driftLeft : driftLeft;
+        window.requestAnimationFrame(() => {
+          programmaticScrollRef.current = false;
+        });
+      }
+      return;
+    }
     const drift = anchorEl.getBoundingClientRect().top - anchor.beforeTop;
     if (Math.abs(drift) > 1) {
       const nextTop = Math.max(0, container.scrollTop + drift);
@@ -1214,7 +1225,7 @@ export function MangaReaderView({
     } else {
       lastScrollTopRef.current = container.scrollTop;
     }
-  }, [segments, loading, chapterId, stageScrollKey, aspectLayoutTick]);
+  }, [segments, loading, chapterId, stageScrollKey, aspectLayoutTick, isHorizontalStrip, isRtl]);
 
   // O(1) IntersectionObserver to track the active page in webtoon & continuous horizontal strip modes
   useEffect(() => {
@@ -1528,9 +1539,33 @@ export function MangaReaderView({
       const nextPages = await loadChapterPages(following.id, server);
       if (navEpochRef.current !== myEpoch) return;
       if (nextPages.length > 0) {
-        setSegments((prev) =>
-          prev.some((s) => s.chapter.id === following.id) ? prev : [...prev, { chapter: following, pages: nextPages }],
-        );
+        // Mirror the prepend trim: keep the previous chapter, the active
+        // chapter, and the one just appended — drop everything older so a
+        // long seamless binge does not mount hundreds of pages forever.
+        // Anchor the active page first so the scroll position survives.
+        const currentSegs = segmentsRef.current;
+        const activePosNow = currentSegs.findIndex((s) => s.chapter.id === chapterId);
+        if (activePosNow > 1) {
+          const anchorKey = pageElMapRef.current.has(activeKeyRef.current)
+            ? activeKeyRef.current
+            : `${currentSegs[activePosNow].chapter.id}:0`;
+          const anchorEl = pageElMapRef.current.get(anchorKey);
+          if (anchorEl) {
+            const rect = anchorEl.getBoundingClientRect();
+            pendingScrollAnchorRef.current = {
+              key: anchorKey,
+              beforeTop: rect.top,
+              beforeLeft: rect.left,
+              navEpoch: myEpoch,
+            };
+          }
+        }
+        setSegments((prev) => {
+          if (prev.some((s) => s.chapter.id === following.id)) return prev;
+          const next = [...prev, { chapter: following, pages: nextPages }];
+          const activePos = next.findIndex((s) => s.chapter.id === chapterId);
+          return activePos > 1 ? next.slice(activePos - 1) : next;
+        });
       }
     } catch (e) {
       Logger.e('MangaReader seamless next-chapter append failed', e);
@@ -1550,6 +1585,7 @@ export function MangaReaderView({
     chapterNavOpts,
     loadChapterPages,
     server,
+    chapterId,
   ]);
 
   // Smooth rAF auto-scroll for webtoon & continuous horizontal strip modes
@@ -2551,6 +2587,8 @@ export function MangaReaderView({
     return settings.maxWidth === 0 ? '100%' : settings.maxWidth;
   }, [settings.widthUnit, settings.maxWidthPct, settings.maxWidth]);
 
+  const activeSegIndexForRender = segments.findIndex((s) => s.chapter.id === chapterId);
+
   const displayPageLabel = useMemo(() => {
     if (pages.length === 0) return '0 / 0';
     if (!isWebtoon && currentSpread.length === 2) {
@@ -2865,7 +2903,7 @@ export function MangaReaderView({
                 {seg.pages.map((url, idx) => {
                   const key = `${seg.chapter.id}:${idx}`;
                   const isActiveSeg = seg.chapter.id === chapterId;
-                  const activeSegIndex = segments.findIndex((s) => s.chapter.id === chapterId);
+                  const activeSegIndex = activeSegIndexForRender;
                   const pendingIdx = pendingResumeRef.current?.chapterId === seg.chapter.id ? pendingResumeRef.current.pageIdx : -1;
                   const eagerForResume = pendingIdx >= 0 && idx <= pendingIdx;
                   const eagerForSegment = isActiveSeg
@@ -3014,7 +3052,7 @@ export function MangaReaderView({
                 {seg.pages.map((url, idx) => {
                   const key = `${seg.chapter.id}:${idx}`;
                   const isActiveSeg = seg.chapter.id === chapterId;
-                  const activeSegIndex = segments.findIndex((s) => s.chapter.id === chapterId);
+                  const activeSegIndex = activeSegIndexForRender;
                   const eagerForSegment = isActiveSeg
                     ? settings.dataSaver
                       ? idx === pageIdx
