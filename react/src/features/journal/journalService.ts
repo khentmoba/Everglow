@@ -464,17 +464,23 @@ class JournalService {
       e.category.includes(q);
   }
 
-  async search(term: string): Promise<JournalEntry[]> {
+  async search(term: string, opts?: { isStale?: () => boolean }): Promise<JournalEntry[]> {
     const q = term.toLowerCase().trim();
     if (isDemo()) return demoEntries().filter(this.matches(q));
     if (q === '') return [];
     const out: JournalEntry[] = [];
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-    do {
+    // Bounded scan: at most 10 pages (800 docs), newest first via fetchPage.
+    // A superseded search (term changed / screen left) stops paging instead
+    // of downloading the rest of the collection for a result nobody sees.
+    for (let pageCount = 0; pageCount < 10; pageCount++) {
+      if (opts?.isStale?.()) return [];
       const page: JournalPage = await this.fetchPage(cursor, 80);
+      if (opts?.isStale?.()) return [];
       out.push(...page.items.filter(this.matches(q)));
       cursor = page.nextCursor;
-    } while (cursor);
+      if (!cursor) break;
+    }
     return out;
   }
 

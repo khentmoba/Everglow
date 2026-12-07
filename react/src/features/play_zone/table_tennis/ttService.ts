@@ -139,16 +139,15 @@ export const ttService = {
     );
   },
 
-  /** Tick-guarded write: skipped unless the room is playing and this tick is newer. */
+  /**
+   * Plain updateDoc instead of a read+write transaction every 200ms tick:
+   * rules keep host/guest immutable after the seat claim, and both clients
+   * sync lastTick from room snapshots before incrementing it. Host and
+   * guest write disjoint fields, so a raced tick cannot clobber the peer.
+   */
   async guardedUpdate(roomId: string, localTick: number, fields: Record<string, unknown>, label: string) {
-    const ref = roomDoc(roomId);
     try {
-      await runTransaction(db, async (txn) => {
-        const snap = await txn.get(ref);
-        if (!snap.exists() || snap.data()?.status !== 'playing') return;
-        if (localTick < int(snap.data()?.lastTick) + 1) return;
-        txn.update(ref, { ...fields, lastTick: localTick, updatedAt: serverTimestamp() });
-      });
+      await updateDoc(roomDoc(roomId), { ...fields, lastTick: localTick, updatedAt: serverTimestamp() });
     } catch (e) {
       Logger.e(`${label} failed`, e);
     }
@@ -211,6 +210,7 @@ export class TTBridge {
   private timer = 0;
   private pending: (() => Promise<void>) | null = null;
   private writing = false;
+  private roomStatus: TTRoomStatus | null = null;
 
   connect(roomId: string, isHost: boolean) {
     clearInterval(this.timer);
@@ -222,6 +222,7 @@ export class TTBridge {
     this.localTick = 0;
     this.running = true;
     this.lastState = '';
+    this.roomStatus = null;
 
     const iframe = findTTIframe();
     if (iframe) post(iframe, 'START_MP', { isHost, side: isHost ? 'near' : 'far' });
@@ -229,6 +230,7 @@ export class TTBridge {
     this.unsub = ttService.watchRoom(roomId)({
       data: (room) => {
         if (!this.running || this.roomId !== roomId) return;
+        this.roomStatus = room.status;
         this.localTick = Math.max(this.localTick, room.lastTick);
         const f = findTTIframe();
         if (!f) return;
@@ -244,6 +246,7 @@ export class TTBridge {
     const roomId = this.roomId;
     const paddle = ttLocalState.localPaddleY;
     if (!this.running || roomId == null || paddle < 0) return;
+    if (this.roomStatus != null && this.roomStatus !== 'playing') return;
     const ball = ttLocalState.latestBall ?? zeroBall();
     const hostScore = ttLocalState.latestHostScore;
     const guestScore = ttLocalState.latestGuestScore;

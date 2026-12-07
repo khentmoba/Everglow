@@ -230,7 +230,7 @@ test('VideoPlayerPage and AnimeXWatchPage never automatically switch source serv
   assert.match(onErrorMatch[0], /st\.showErrorCard = state\.showingError/);
 });
 
-test('SanctuaryPage refreshes optimistic timestamp on retry so mergeMessages deduplicates after >45s', () => {
+test('SanctuaryPage mergeMessages deduplicates optimistic copies after >45s via clientId, with a 10-minute nearest fallback', () => {
   const src = read('src/features/chat/SanctuaryPage.tsx');
   assert.match(src, /\.\.\.\(failed \? \{\} : \{ timestamp: new Date\(\) \}\)/);
   const match = src.match(/function mergeMessages[\s\S]*?\n\}/);
@@ -241,11 +241,18 @@ test('SanctuaryPage refreshes optimistic timestamp on retry so mergeMessages ded
     .replace(/new Set<string>\(\)/g, 'new Set()');
   const mergeMessages = new Function(`${fnJs}; return mergeMessages;`)();
   const t0 = 1_700_000_000_000;
-  const server = [{ id: 'srv_1', sender: 'clairjassen', text: 'hi', timestamp: new Date(t0 + 60_000) }];
-  const staleOpt = [{ id: 'opt_1', sender: 'clairjassen', text: 'hi', timestamp: new Date(t0), isOptimistic: true, isFailed: false }];
-  assert.equal(mergeMessages(server, staleOpt).remaining.length, 1);
-  const refreshedOpt = [{ ...staleOpt[0], timestamp: new Date(t0 + 59_500) }];
-  assert.equal(mergeMessages(server, refreshedOpt).remaining.length, 0);
+  const server = [{ id: 'srv_1', clientId: 'opt_1', sender: 'clairjassen', text: 'hi', timestamp: new Date(t0 + 60_000) }];
+  const staleOpt = [{ id: 'opt_1', clientId: 'opt_1', sender: 'clairjassen', text: 'hi', timestamp: new Date(t0), isOptimistic: true, isFailed: false }];
+  // Slow send (>45s): exact clientId match retires the optimistic copy.
+  assert.equal(mergeMessages(server, staleOpt).remaining.length, 0);
+  // Exact clientId match wins no matter how skewed the clocks are.
+  const skewedServer = [{ ...server[0], timestamp: new Date(t0 + 2 * 3600_000) }];
+  assert.equal(mergeMessages(skewedServer, staleOpt).remaining.length, 0);
+  // Legacy server copy without clientId: nearest same sender+text within 10 minutes.
+  const legacyServer = [{ id: 'srv_1', sender: 'clairjassen', text: 'hi', timestamp: new Date(t0 + 60_000) }];
+  assert.equal(mergeMessages(legacyServer, staleOpt).remaining.length, 0);
+  const distantServer = [{ ...legacyServer[0], timestamp: new Date(t0 + 11 * 60_000) }];
+  assert.equal(mergeMessages(distantServer, staleOpt).remaining.length, 1);
 });
 
 test('WebTts notifies previous onComplete when interrupted and MotchiWidgets only stops on unmount', () => {

@@ -90,7 +90,10 @@ let _jwksExpiresAt = 0;
 const _cryptoKeyCache = new Map();
 const _verifiedTokenCache = new Map();
 const VERIFIED_TOKEN_MAX = 256;
-const VERIFIED_TOKEN_TTL_MS = 300_000;
+// 45s matches functions/common.js. Manual JWKS checks cannot see Firebase
+// revocation (revokeRefreshTokens), so a revoked token can still pass here
+// until its own exp (<=1h) — accepted residual window, same as before.
+const VERIFIED_TOKEN_TTL_MS = 45_000;
 const _inFlightResolves = new Map();
 let _tokenVerifierOverride = null;
 

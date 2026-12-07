@@ -802,7 +802,7 @@ function SearchResults({
   const scrollRef = useRememberedScroll<HTMLDivElement>('journal:entries');
   useEffect(() => {
     let live = true;
-    journalService.search(term).then(
+    journalService.search(term, { isStale: () => !live }).then(
       (data) => live && setState({ data }),
       () => live && setState({ error: true }),
     );

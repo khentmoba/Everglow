@@ -53,7 +53,12 @@ function copyText(text: string) {
   void copyTextToClipboard(text, { snackOptions: { duration: 1000, background: AppColors.velvet } });
 }
 
-/** `_mergeMessages`: an optimistic message disappears once the server copy (same sender + text within 45s) arrives. */
+/**
+ * An optimistic message disappears once its server copy arrives. Exact
+ * clientId match first (immune to slow sends and clock skew); legacy
+ * messages without one fall back to the nearest same sender+text copy
+ * within 10 minutes.
+ */
 function mergeMessages(server: ChatMessage[], optimistic: ChatMessage[]): { merged: ChatMessage[]; remaining: ChatMessage[] } {
   if (optimistic.length === 0) return { merged: server, remaining: optimistic };
   const matched = new Set<string>();
@@ -63,13 +68,19 @@ function mergeMessages(server: ChatMessage[], optimistic: ChatMessage[]): { merg
       remaining.push(opt);
       continue;
     }
-    const hit = server.find(
-      (srv) =>
-        !matched.has(srv.id) &&
-        srv.sender === opt.sender &&
-        srv.text === opt.text &&
-        Math.abs(srv.timestamp.getTime() - opt.timestamp.getTime()) < 45_000,
-    );
+    const clientId = opt.clientId ?? opt.id;
+    let hit = server.find((srv) => !matched.has(srv.id) && srv.clientId != null && srv.clientId === clientId);
+    if (!hit) {
+      let bestDiff = 10 * 60_000;
+      for (const srv of server) {
+        if (matched.has(srv.id) || srv.sender !== opt.sender || srv.text !== opt.text) continue;
+        const diff = Math.abs(srv.timestamp.getTime() - opt.timestamp.getTime());
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          hit = srv;
+        }
+      }
+    }
     if (hit) matched.add(hit.id);
     else remaining.push(opt);
   }
@@ -89,6 +100,8 @@ export function SanctuaryPage() {
   const [showScrollButton, setShowScrollButton] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const scrollAnim = useRef(0);
+  const nearBottomRef = useRef(true);
+  const prevMessageCountRef = useRef(0);
 
   const checkAuthAndConnect = useCallback(() => {
     const fail = (e: AuthError) => {
@@ -166,8 +179,19 @@ export function SanctuaryPage() {
 
   const lastId = messages.length > 0 ? messages[messages.length - 1].id : '';
   useLayoutEffect(() => {
-    if (messages.length > 0) scrollToBottom();
-    // A new message (or the first batch) brings the list to the bottom.
+    if (messages.length === 0) return;
+    const isFirstBatch = prevMessageCountRef.current === 0;
+    prevMessageCountRef.current = messages.length;
+    const last = messages[messages.length - 1];
+    const isOwn = last.sender === currentUser;
+    // Only follow the bottom when Clair is already there (or she just sent
+    // the message); never hijack her position while she reads older chat.
+    if (isFirstBatch || isOwn || nearBottomRef.current) {
+      scrollToBottom();
+    } else {
+      const el = list.current;
+      if (el && el.scrollHeight - el.clientHeight - el.scrollTop > 400) setShowScrollButton(true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages.length, lastId]);
 
@@ -188,6 +212,7 @@ export function SanctuaryPage() {
       ...list,
       {
         id: tempId,
+        clientId: tempId,
         sender: currentUser,
         senderUid: auth.uid ?? 'anonymous',
         text: words,
@@ -196,7 +221,7 @@ export function SanctuaryPage() {
       },
     ]);
     clearDraft();
-    chatService.sendMessage(words, currentUser, auth.uid ?? 'anonymous').catch((e) => {
+    chatService.sendMessage(words, currentUser, auth.uid ?? 'anonymous', tempId).catch((e) => {
       Logger.e('Sanctuary send failed', e);
       markFailed(tempId, true);
     });
@@ -204,7 +229,7 @@ export function SanctuaryPage() {
 
   const retryMessage = (msg: ChatMessage) => {
     markFailed(msg.id, false);
-    chatService.sendMessage(msg.text, msg.sender, auth.uid ?? 'anonymous').catch((e) => {
+    chatService.sendMessage(msg.text, msg.sender, auth.uid ?? 'anonymous', msg.clientId ?? msg.id).catch((e) => {
       Logger.e('Sanctuary send failed', e);
       markFailed(msg.id, true);
     });
@@ -289,7 +314,9 @@ export function SanctuaryPage() {
         aria-live="polite"
         onScroll={(e) => {
           const el = e.currentTarget;
-          const show = el.scrollHeight - el.clientHeight - el.scrollTop > 400;
+          const dist = el.scrollHeight - el.clientHeight - el.scrollTop;
+          nearBottomRef.current = dist <= 120;
+          const show = dist > 400;
           if (show !== showScrollButton) setShowScrollButton(show);
         }}
         className="no-scrollbar"

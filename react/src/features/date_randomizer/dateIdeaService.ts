@@ -10,6 +10,20 @@ import { quickAsk } from '../ai/aiService';
 
 export type DateIdea = DateIdeaFixture;
 
+function seedIdeaId(title: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < title.length; i++) {
+    hash ^= title.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return `${slug || 'idea'}-${(hash >>> 0).toString(16)}`;
+}
+
 class DateIdeaService {
   private cachedIdeas: DateIdea[] = [];
   private inflight: Promise<void> | null = null;
@@ -45,6 +59,10 @@ class DateIdeaService {
 
   private async seedIdeas(): Promise<void> {
     try {
+      // Re-check right before seeding: another client may have seeded (or be
+      // seeding) since the load that found the collection empty.
+      const existing = await withGetTimeout(getDocs(query(collection(db, 'date_ideas'), limit(1))), 'date ideas seed check');
+      if (!existing.empty) return;
       const resp = await fetch('/data/date_ideas_seed.json');
       if (!resp.ok) return;
       const data = (await resp.json()) as Array<{ title?: unknown }>;
@@ -57,7 +75,8 @@ class DateIdeaService {
           const rawTitle = data[j]?.title;
           const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
           if (!title) continue;
-          batch.set(doc(col), { title, createdAt: serverTimestamp() });
+          // Deterministic ids: two racing seeders write the same docs.
+          batch.set(doc(col, seedIdeaId(title)), { title, createdAt: serverTimestamp() });
         }
         await batch.commit();
       }
@@ -67,11 +86,9 @@ class DateIdeaService {
   }
 
   getRandomIdea(): DateIdea | null {
-    const pool = AgentMode.demo
-      ? AgentFixtures.demoDateIdeas()
-      : this.cachedIdeas.length > 0
-        ? this.cachedIdeas
-        : AgentFixtures.demoDateIdeas();
+    // Real sessions with an empty cache (load failed) get null, never demo
+    // fixture titles dressed up as the couple's own ideas.
+    const pool = AgentMode.demo ? AgentFixtures.demoDateIdeas() : this.cachedIdeas;
     return pool[Math.floor(Math.random() * pool.length)] ?? null;
   }
 

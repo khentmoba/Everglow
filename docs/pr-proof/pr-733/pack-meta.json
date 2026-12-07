@@ -1,0 +1,38 @@
+{
+  "generatedAt": "2026-12-07T19:22:45.837Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-733/dashboard.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "f85ed87477bdd6de91364ddd34bd2f989b43c2e5b9cdbd0d6ddf3db3bf0c249c"
+    },
+    {
+      "out": "docs/pr-proof/pr-733/gallery.png",
+      "route": "/gallery?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "f18926c991afc971ed7bc042d2e6b5e6e2ef6be4f526ed08beb341385b4a3685"
+    },
+    {
+      "out": "docs/pr-proof/pr-733/sanctuary.png",
+      "route": "/sanctuary?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "4800d6a4cb3f580faa1e63eb4ae49fefec8cb1079e949967bd63197bc23efcef"
+    }
+  ]
+}

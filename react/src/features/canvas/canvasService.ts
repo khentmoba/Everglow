@@ -124,28 +124,17 @@ class CanvasService {
     if (AgentMode.demo) return just([]);
     const subscribe: Source<DoodleStroke[]> = (l) => {
       let active = true;
-      let max = 300;
-      let unsub = () => {};
-      const listen = () => {
-        if (!active) return;
-        unsub = onSnapshot(
-          query(collection(db, STROKES), orderBy('createdAt'), limit(max)),
-          (snap) => {
-            if (!active) return;
-            if (snap.docs.length === max && max < MAX_STROKES) {
-              max = Math.min(max * 2, MAX_STROKES);
-              unsub();
-              listen();
-              return;
-            }
-            l.data(snap.docs.map((d) => strokeFromMap(d.data(), d.id)));
-          },
-          (e) => {
-            if (active) l.error?.(e);
-          },
-        );
-      };
-      listen();
+      // One listener at the cap: Firestore bills the docs returned, not the
+      // limit, so starting small and doubling only re-billed every snapshot.
+      const unsub = onSnapshot(
+        query(collection(db, STROKES), orderBy('createdAt'), limit(MAX_STROKES)),
+        (snap) => {
+          if (active) l.data(snap.docs.map((d) => strokeFromMap(d.data(), d.id)));
+        },
+        (e) => {
+          if (active) l.error?.(e);
+        },
+      );
       return () => {
         active = false;
         unsub();

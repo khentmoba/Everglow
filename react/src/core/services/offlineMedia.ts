@@ -1018,7 +1018,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     this.init();
     const item = this.value[itemId];
     if (!item || item.type !== 'manga') return null;
-    const files: Array<{ name: string; data: Uint8Array }> = [];
+    const files: Array<{ name: string; data: Blob }> = [];
     const totalPages = Math.max(item.pageUrls.length, item.downloadedPages ?? 0);
     let mangaCache: Cache | null = null;
     try {
@@ -1027,34 +1027,34 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       mangaCache = null;
     }
     for (let i = 1; i <= totalPages; i++) {
-      let bytes: Uint8Array | null = null;
+      let blob: Blob | null = null;
       if (mangaCache) {
         try {
           const res = await mangaCache.match(cacheKey(`${itemId}_p_${i}`, true));
           if (res) {
-            const buf = await res.arrayBuffer();
-            if (buf.byteLength > 0) bytes = new Uint8Array(buf);
+            const cached = await res.blob();
+            if (cached.size > 0) blob = cached;
           }
         } catch {
-          bytes = null;
+          blob = null;
         }
       }
-      if (!bytes && item.pageUrls[i - 1]) {
+      if (!blob && item.pageUrls[i - 1]) {
         try {
           const rawUrl = item.pageUrls[i - 1];
           const res = await fetch(rawUrl.startsWith('assets/') ? `/${rawUrl}` : rawUrl, {
             signal: AbortSignal.timeout(15_000),
           });
           if (res.ok) {
-            const buf = await res.arrayBuffer();
-            if (buf.byteLength > 0) bytes = new Uint8Array(buf);
+            const fetched = await res.blob();
+            if (fetched.size > 0) blob = fetched;
           }
         } catch {
-          bytes = null;
+          blob = null;
         }
       }
-      if (bytes && bytes.byteLength > 0) {
-        files.push({ name: `${String(i).padStart(3, '0')}.jpg`, data: bytes });
+      if (blob && blob.size > 0) {
+        files.push({ name: `${String(i).padStart(3, '0')}.jpg`, data: blob });
       }
     }
     if (files.length === 0) return null;
@@ -1085,12 +1085,12 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       `  <Web>${escapeXmlText(item.mediaId)}</Web>`,
       '</ComicInfo>',
     ].join('\n');
-    files.push({ name: 'ComicInfo.xml', data: new TextEncoder().encode(comicInfoXml) });
-    files.push({ name: 'comicinfo.json', data: new TextEncoder().encode(manifest) });
+    files.push({ name: 'ComicInfo.xml', data: new Blob([new TextEncoder().encode(comicInfoXml)] as BlobPart[]) });
+    files.push({ name: 'comicinfo.json', data: new Blob([new TextEncoder().encode(manifest)] as BlobPart[]) });
     const safeSlug = (item.mediaId || 'manga').replace(/[^a-z0-9_-]+/gi, '-');
     const safeCh = (item.chapterId || 'ch1').replace(/[^a-z0-9._-]+/gi, '-');
     return {
-      blob: buildStoreZipBlob(files),
+      blob: await buildStoreZipBlob(files),
       filename: `${safeSlug}-${safeCh}.cbz`,
     };
   }
@@ -1234,24 +1234,39 @@ const CRC32_TABLE = (() => {
   return table;
 })();
 
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
+function crc32Update(crc: number, bytes: Uint8Array): number {
+  let c = crc;
   for (let i = 0; i < bytes.length; i++) {
-    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return c;
+}
+
+async function blobCrc32(blob: Blob): Promise<number> {
+  let crc = 0xffffffff;
+  if (typeof blob.stream === 'function') {
+    const reader = blob.stream().getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) crc = crc32Update(crc, value);
+    }
+  } else {
+    crc = crc32Update(crc, new Uint8Array(await blob.arrayBuffer()));
   }
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function buildStoreZipBlob(files: Array<{ name: string; data: Uint8Array }>): Blob {
+async function buildStoreZipBlob(files: Array<{ name: string; data: Blob }>): Promise<Blob> {
   const enc = new TextEncoder();
-  const localParts: Uint8Array[] = [];
+  const localParts: BlobPart[] = [];
   const centralParts: Uint8Array[] = [];
   let offset = 0;
 
   for (const file of files) {
     const nameBytes = enc.encode(file.name);
-    const crc = crc32(file.data);
-    const size = file.data.byteLength;
+    const crc = await blobCrc32(file.data);
+    const size = file.data.size;
 
     const local = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(local.buffer);
@@ -1417,6 +1432,7 @@ export async function parseZipEntries(
   const dec = new TextDecoder();
   const out: Array<{ name: string; data: Uint8Array }> = [];
   let totalDecodedBytes = 0;
+  let failedFileEntries = 0;
 
   // Prefer Central Directory when present (handles DEFLATE + streaming data descriptors).
   const minEocdOffset = Math.max(0, buf.byteLength - 65557);
@@ -1460,11 +1476,22 @@ export async function parseZipEntries(
         if (decoded) {
           totalDecodedBytes += decoded.byteLength;
           out.push({ name, data: decoded });
+        } else if (!name.endsWith('/')) {
+          failedFileEntries += 1;
         }
+      } else if (!name.endsWith('/')) {
+        failedFileEntries += 1;
       }
       cdPos = nextCdPos;
     }
-    if (out.length > 0) return out;
+    if (out.length > 0) {
+      // A chapter with silent holes must fail loudly, not import "complete".
+      // (All-failed falls through to the local-header walk below instead.)
+      if (failedFileEntries > 0) {
+        throw new Error(`ZIP archive has ${failedFileEntries} undecodable file entries`);
+      }
+      return out;
+    }
   }
 
   // Fallback: walk Local File Headers sequentially.
@@ -1492,6 +1519,8 @@ export async function parseZipEntries(
     if (decoded) {
       totalDecodedBytes += decoded.byteLength;
       out.push({ name, data: decoded });
+    } else if (!name.endsWith('/')) {
+      throw new Error(`ZIP entry failed to decode: ${name}`);
     }
     pos = dataStart + compSize;
   }

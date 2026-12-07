@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
+import { Logger } from '../../core/system/logger';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type WatchMediaItem = {
@@ -177,15 +178,61 @@ export function watchUserWatchList(userName: string, max = 500): Source<WatchMed
   if (AgentMode.demo) {
     return just([...DEMO_CINEMA, ...DEMO_ANIME].map((item) => ({ ...item, userName })));
   }
-  // Order before the limit (index: userName + addedAt desc exists) so a
-  // list past `max` drops the oldest items, not an arbitrary doc-ID slice.
-  // Docs lacking addedAt are backfilled to epoch by migrateWatchListOwnership
-  // (tmdbService) and reappear here on the next snapshot.
-  const q = query(collection(db, 'watch_list'), where('userName', '==', userName), orderBy('addedAt', 'desc'), limit(max));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, WatchMediaItem[]>((next, error) => onSnapshot(q, next, error), mapWatchSnap),
-    { label: `watch-list-${userName}` },
+  // Two bounded arms merged client-side: newest by addedAt, plus newest by
+  // progressUpdatedAt — otherwise a long-added, actively-watched series
+  // falls outside the addedAt window and vanishes from the dashboard.
+  // Docs lacking a field are excluded from that arm only. If the
+  // progress arm fails (e.g. its index is still building after deploy),
+  // the addedAt arm alone still emits instead of blanking the shelves.
+  const byAdded = query(collection(db, 'watch_list'), where('userName', '==', userName), orderBy('addedAt', 'desc'), limit(max));
+  const byProgress = query(
+    collection(db, 'watch_list'),
+    where('userName', '==', userName),
+    orderBy('progressUpdatedAt', 'desc'),
+    limit(max),
   );
+  const merged: Source<WatchMediaItem[]> = (l) => {
+    let active = true;
+    let addedItems: WatchMediaItem[] = [];
+    let progressItems: WatchMediaItem[] = [];
+    const emit = () => {
+      if (!active) return;
+      const byId = new Map<string, WatchMediaItem>();
+      for (const item of [...addedItems, ...progressItems]) byId.set(item.id, item);
+      l.data(
+        [...byId.values()].sort(
+          (a, b) => (b.progressUpdatedAt ?? b.addedAt).getTime() - (a.progressUpdatedAt ?? a.addedAt).getTime(),
+        ),
+      );
+    };
+    const unsubAdded = onSnapshot(
+      byAdded,
+      (s) => {
+        addedItems = mapWatchSnap(s);
+        emit();
+      },
+      (e) => active && l.error?.(e),
+    );
+    const unsubProgress = onSnapshot(
+      byProgress,
+      (s) => {
+        progressItems = mapWatchSnap(s);
+        emit();
+      },
+      (e) => {
+        if (!active) return;
+        Logger.e(`watch-list progress arm failed for ${userName} (addedAt arm still live)`, e);
+        progressItems = [];
+        emit();
+      },
+    );
+    return () => {
+      active = false;
+      unsubAdded();
+      unsubProgress();
+    };
+  };
+  return withFirestoreTimeout(merged, { label: `watch-list-${userName}` });
 }
 
 export function watchOurBooks(max = 24): Source<OurBooksItem[]> {

@@ -586,6 +586,9 @@ class AuthService {
     if (this.isAgentSession || this.isResolvingPartner) return;
     const me = this.user;
     if (this.currentUser == null || me == null) return;
+    const capturedUid = me.uid;
+    const capturedUsername = this.currentUser;
+    const isStale = () => this.user?.uid !== capturedUid || this.currentUser !== capturedUsername;
     this.isResolvingPartner = true;
     this.notify();
     try {
@@ -593,6 +596,7 @@ class AuthService {
         import('firebase/firestore'),
         import('./firebase'),
       ]);
+      if (isStale()) return;
       let partnerUser = this.partnerUsername;
       try {
         const own = await getDocFast(doc(db, 'users', me.uid), 'auth own user-doc read');
@@ -601,6 +605,7 @@ class AuthService {
       } catch (e) {
         Logger.e('AuthService._resolvePartnerInfo own doc read failed', e);
       }
+      if (isStale()) return;
       if (partnerUser == null) {
         this.partnerUid = null;
         this.partnerNameResolved = null;
@@ -609,9 +614,10 @@ class AuthService {
       try {
         const q = query(collection(db, 'users'), where('username', '==', partnerUser), limit(10));
         const snap = await getQueryFast(q, 'auth partner lookup');
+        if (isStale()) return;
         const uid = pickPartnerUid(
           snap.docs.map((d) => ({ id: d.id, data: d.data() as DocumentData })),
-          this.currentUser,
+          capturedUsername,
         );
         if (uid != null) {
           this.partnerUid = uid;
