@@ -9,7 +9,7 @@ import { AppColors, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { Curves, motionReduced } from '../../core/theme/motion';
 import { boxShadow, letterSpacing, lineHeight, mixedLineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { setBoundedCache } from '../../core/utils/boundedCache';
+import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { readInstantSnapshot, useInstantSource, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { DartRandom, dartStringHash } from '../../shared/utils/dart';
 import { Confetti } from '../../shared/widgets/Confetti';
@@ -60,10 +60,11 @@ type Motion = {
 };
 
 /** _StarMotion.fromSeed(note.id.hashCode): the same Random(seed) draws, so every star sits where Flutter puts it. */
-const motions = new Map<number, Motion>();
+const motionCache = new Map<number, Motion>();
+clearOnLogout(motionCache);
 function motionFor(id: string): Motion {
   const seed = dartStringHash(id);
-  let m = motions.get(seed);
+  let m = motionCache.get(seed);
   if (!m) {
     const r = new DartRandom(seed);
     const d = () => r.nextDouble();
@@ -83,7 +84,7 @@ function motionFor(id: string): Motion {
       color: STAR_COLORS[0],
     };
     m.color = STAR_COLORS[r.nextInt(STAR_COLORS.length)];
-    motions.set(seed, m);
+    setBoundedCache(motionCache, seed, m, 256);
   }
   return m;
 }

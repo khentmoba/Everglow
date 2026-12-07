@@ -197,11 +197,12 @@ class CanvasService {
       await this.deleteCollectionChunked(LIVE, 'canvas clear live');
     } catch (e) {
       Logger.e('Canvas clearAllStrokes failed', e);
+      throw e;
     }
   }
 
   private async deleteCollectionChunked(name: string, label: string) {
-    for (let page = 0; page < 20; page++) {
+    for (;;) {
       const snap = await withGetTimeout(getDocs(query(collection(db, name), limit(500))), label);
       if (snap.empty) break;
       const batch = writeBatch(db);

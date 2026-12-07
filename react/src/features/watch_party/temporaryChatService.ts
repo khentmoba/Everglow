@@ -19,7 +19,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { snapshots, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export interface TemporaryChatMessage {
   id: string;
@@ -65,24 +65,27 @@ export function temporaryChatStream(roomId: string): Source<TemporaryChatMessage
     };
   }
   const q = query(collection(db, COLLECTION, roomId, 'messages'), orderBy('timestamp'), limitToLast(200));
-  return snapshots<QuerySnapshot<DocumentData>, TemporaryChatMessage[]>(
-    (next, error) =>
-      onSnapshot(q, next, (e) => {
-        Logger.w(`TemporaryChatService stream error: ${e}`);
-        error(e);
-      }),
-    (s) =>
-      s.docs.map((d) => {
-        const data = d.data();
-        const ts = data.timestamp as Timestamp | null | undefined;
-        return {
-          id: d.id,
-          sender: typeof data.sender === 'string' ? data.sender : '',
-          senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
-          text: typeof data.text === 'string' ? data.text : '',
-          timestamp: ts && typeof ts.toDate === 'function' ? ts.toDate() : new Date(),
-        };
-      }),
+  return withFirestoreTimeout(
+    snapshots<QuerySnapshot<DocumentData>, TemporaryChatMessage[]>(
+      (next, error) =>
+        onSnapshot(q, next, (e) => {
+          Logger.w(`TemporaryChatService stream error: ${e}`);
+          error(e);
+        }),
+      (s) =>
+        s.docs.map((d) => {
+          const data = d.data();
+          const ts = data.timestamp as Timestamp | null | undefined;
+          return {
+            id: d.id,
+            sender: typeof data.sender === 'string' ? data.sender : '',
+            senderUid: typeof data.senderUid === 'string' ? data.senderUid : '',
+            text: typeof data.text === 'string' ? data.text : '',
+            timestamp: ts && typeof ts.toDate === 'function' ? ts.toDate() : new Date(),
+          };
+        }),
+    ),
+    { label: 'temporary-chat' },
   );
 }
 

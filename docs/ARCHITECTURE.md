@@ -117,8 +117,10 @@ flowchart TB
 
 ### Layering rules
 
-1. Pages and components never touch Firestore directly; they read a feature
-   service through `useSource` or a `subscribe()` hook.
+1. Pages and components normally read a feature service through `useSource`
+   or a `subscribe()` hook; a few pages still load Firestore directly
+   (`PartnerPresenceIndicator`, `AcademyHubPage`, `GalleryPage`,
+   `JournalPage`, `SanctuaryPage`) — prefer the service for new code.
 2. Feature services return plain typed objects, not raw `DocumentSnapshot`.
 3. Live sources use `withFirestoreTimeout` (`react/src/core/utils/liveSource.ts`) so a wedged web listener degrades to a
    retry UI instead of an infinite spinner.
@@ -151,7 +153,7 @@ react/
 
 functions/
   index.js                      # thin barrel: wires HTTP functions, triggers, schedules
-  media_proxies.js              # CORS/hotlink proxies (manga, anime, gallery, video)
+  media_proxy_*.js              # CORS/hotlink proxies (manga, anime, gallery, video)
   motchi_*.js                   # AI chat core, tools, memory, schedules, prompts
   catalog.js / anime.js         # catalog + anime proxies
   system_*.js / triggers.js     # presence TTL, push fan-out, ops jobs

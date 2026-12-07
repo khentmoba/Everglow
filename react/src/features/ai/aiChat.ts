@@ -386,7 +386,8 @@ class ConversationRepository {
         return conv;
       }
     } catch (e) {
-      Logger.d(`[AIConversationRepository] Failed to load conversation from Firestore: ${e}`);
+      Logger.e(`[AIConversationRepository] Failed to load conversation from Firestore: ${e}`, e);
+      throw e;
     }
     if (generation !== this.generation || uid() !== id) return conversation(feature, feature);
     const conv = conversation(feature, feature);
@@ -402,7 +403,7 @@ class ConversationRepository {
       payload.updatedAt = conversationToJson({ ...conv, updatedAt: new Date() }).updatedAt;
       await setDoc(doc(db, 'users', id, 'ai_conversations', conv.feature), payload);
     } catch (e) {
-      Logger.d(`Failed to save AI conversation: ${e}`);
+      Logger.e(`Failed to save AI conversation: ${e}`, e);
     }
   }
 

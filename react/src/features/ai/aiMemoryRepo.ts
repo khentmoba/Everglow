@@ -52,7 +52,7 @@ export class AIMemoryRepository {
       this.factList = snap.docs.map((d) => memoryFactFromJson({ ...d.data() }, d.id)).filter((f) => f.fact !== '');
       this.loaded = true;
     } catch (e) {
-      Logger.d(`Failed to load memories: ${e}`);
+      Logger.e(`Failed to load memories: ${e}`, e);
     }
   }
 
@@ -76,7 +76,8 @@ export class AIMemoryRepository {
       this.memories.unshift(clean);
       this.factList.unshift(memoryFactFromJson({ fact: clean, category, source: this.uid }, ref.id));
     } catch (e) {
-      Logger.d(`Failed to save memory: ${e}`);
+      Logger.e(`Failed to save memory: ${e}`, e);
+      throw e;
     }
   }
 
@@ -97,7 +98,8 @@ export class AIMemoryRepository {
       if (index >= 0) this.memories.splice(index, 1);
       this.factList = this.factList.filter((f) => f.id !== factId);
     } catch (e) {
-      Logger.d(`Failed to delete memory: ${e}`);
+      Logger.e(`Failed to delete memory: ${e}`, e);
+      throw e;
     }
   }
 
@@ -107,7 +109,8 @@ export class AIMemoryRepository {
       await updateDoc(doc(factsRef(), factId), { pinned });
       this.factList = this.factList.map((f) => (f.id === factId ? { ...f, pinned } : f));
     } catch (e) {
-      Logger.d(`Failed to pin memory: ${e}`);
+      Logger.e(`Failed to pin memory: ${e}`, e);
+      throw e;
     }
   }
 
@@ -151,7 +154,8 @@ export class AIMemoryRepository {
         occurredAt: occurredAt ?? null,
       });
     } catch (e) {
-      Logger.d(`Failed to save structured memory: ${e}`);
+      Logger.e(`Failed to save structured memory: ${e}`, e);
+      throw e;
     }
   }
 

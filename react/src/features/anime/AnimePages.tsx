@@ -124,10 +124,13 @@ export function AnimeXBrowsePage({
   const [page, setPage] = useState(1);
   const [data, setData] = useState<AnimexMediaPage | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setFailed(false);
     fetchAnimexPage({
       sort,
       genres: selectedGenres.length ? selectedGenres : undefined,
@@ -136,15 +139,24 @@ export function AnimeXBrowsePage({
       page,
       perPage: 24,
       japaneseTitle: nav.titleJapanese,
-    }).then((res) => {
-      if (!alive) return;
-      setData(res);
-      setLoading(false);
-    });
+    })
+      .then((res) => {
+        if (!alive) return;
+        setData(res);
+        setFailed(res.failed === true);
+        setLoading(false);
+      })
+      .catch((e) => {
+        Logger.e('AnimeX: browse failed', e);
+        if (!alive) return;
+        setData(null);
+        setFailed(true);
+        setLoading(false);
+      });
     return () => {
       alive = false;
     };
-  }, [sort, selectedGenres, year, moviesOnly, page, nav.titleJapanese]);
+  }, [sort, selectedGenres, year, moviesOnly, page, nav.titleJapanese, retry]);
 
   const toggleGenre = (g: string) => {
     setPage(1);
@@ -308,6 +320,12 @@ export function AnimeXBrowsePage({
       <div style={{ marginTop: 24 }}>
         {loading ? (
           <AnimeXGridSkeleton width={nav.width} />
+        ) : failed ? (
+          <div style={{ padding: '48px 0', textAlign: 'center', ...dmSansStyle({ size: 14, color: AnimeXTokens.textSecondary }) }}>
+            <div>Could not load anime right now.</div>
+            <div style={{ height: 12 }} />
+            <AnimeXSecondaryButton label="Retry" onClick={() => setRetry((r) => r + 1)} />
+          </div>
         ) : (data?.items.length ?? 0) === 0 ? (
           <div style={{ padding: '48px 0', textAlign: 'center', ...dmSansStyle({ size: 14, color: AnimeXTokens.textSecondary }) }}>
             No anime matched your filters.
@@ -364,12 +382,19 @@ function isMediaInList(media: MediaItem, library: MediaItem[]): boolean {
 }
 
 export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
-  const now = new Date();
+  const [now, setNow] = useState(() => new Date());
   const todayIdx = (now.getDay() + 6) % 7;
   const [weekday, setWeekday] = useState(todayIdx);
   const [filterChoice, setFilterChoice] = useState<boolean | null>(null);
   const [entries, setEntries] = useState<AnimexScheduleEntry[]>([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      if (!document.hidden) setNow(new Date());
+    }, 60_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   const onlyMyList = filterChoice ?? nav.library.length > 0;
 
@@ -410,7 +435,7 @@ export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
       if (!best || entry.airingAt.getTime() < best.airingAt.getTime()) best = entry;
     }
     return best;
-  }, [filtered]);
+  }, [filtered, now]);
 
   return (
     <div style={{ padding: '20px 24px 64px', minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -1358,10 +1383,13 @@ export function AnimeXSeasonalPage({ nav }: { nav: AnimeNavActions }) {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<AnimexMediaPage | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     let alive = true;
     setLoading(true);
+    setFailed(false);
     fetchAnimexPage({
       season,
       seasonYear: year,
@@ -1369,15 +1397,24 @@ export function AnimeXSeasonalPage({ nav }: { nav: AnimeNavActions }) {
       page,
       perPage: 24,
       japaneseTitle: nav.titleJapanese,
-    }).then((res) => {
-      if (!alive) return;
-      setData(res);
-      setLoading(false);
-    });
+    })
+      .then((res) => {
+        if (!alive) return;
+        setData(res);
+        setFailed(res.failed === true);
+        setLoading(false);
+      })
+      .catch((e) => {
+        Logger.e('AnimeX: seasonal failed', e);
+        if (!alive) return;
+        setData(null);
+        setFailed(true);
+        setLoading(false);
+      });
     return () => {
       alive = false;
     };
-  }, [season, year, page, nav.titleJapanese]);
+  }, [season, year, page, nav.titleJapanese, retry]);
 
   return (
     <div style={{ padding: '20px 24px 64px', maxWidth: AnimeXTokens.pageMaxWidth, margin: '0 auto', minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
@@ -1424,6 +1461,12 @@ export function AnimeXSeasonalPage({ nav }: { nav: AnimeNavActions }) {
       {loading ? (
         <div style={{ padding: '48px 0', textAlign: 'center', ...dmSansStyle({ size: 14, color: AnimeXTokens.textSecondary }) }}>
           Loading seasonal chart…
+        </div>
+      ) : failed ? (
+        <div style={{ padding: '48px 0', textAlign: 'center', ...dmSansStyle({ size: 14, color: AnimeXTokens.textSecondary }) }}>
+          <div>Could not load the seasonal chart right now.</div>
+          <div style={{ height: 12 }} />
+          <AnimeXSecondaryButton label="Retry" onClick={() => setRetry((r) => r + 1)} />
         </div>
       ) : (
         <AnimeXGrid items={data?.items ?? []} width={nav.width} onSelect={(it) => nav.onWatch(it)} />

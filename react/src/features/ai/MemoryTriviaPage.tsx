@@ -6,7 +6,7 @@ import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
-import { EverglowSkeleton } from '../../shared/widgets/EverglowStates';
+import { EverglowErrorState, EverglowSkeleton } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
 import { FilledButton } from '../../shared/widgets/MaterialFields';
 import { AIMemoryRepository } from './aiMemoryRepo';
@@ -22,16 +22,28 @@ export function MemoryTriviaPage() {
   const [score, setScore] = useState(0);
   const [selected, setSelected] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [revealed, setRevealed] = useState(false);
 
   const start = async () => {
     setLoading(true);
+    setLoadFailed(false);
     setIndex(0);
     setScore(0);
     setSelected(null);
     setRevealed(false);
-    await repo.load();
-    setQuestions(generateMemoryTrivia(repo.facts, 6));
+    try {
+      await repo.load();
+      if (!repo.isLoaded) {
+        setQuestions([]);
+        setLoadFailed(true);
+      } else {
+        setQuestions(generateMemoryTrivia(repo.facts, 6));
+      }
+    } catch {
+      setQuestions([]);
+      setLoadFailed(true);
+    }
     setLoading(false);
   };
   useEffect(() => {
@@ -72,6 +84,8 @@ export function MemoryTriviaPage() {
         <EverglowSkeleton height={120} radius={16} />
       </div>
     );
+  } else if (loadFailed) {
+    body = <EverglowErrorState message="Could not load memories. Check your connection and try again." onRetry={() => void start()} />;
   } else if (questions.length === 0) {
     body = (
       <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>

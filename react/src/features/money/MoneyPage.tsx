@@ -53,6 +53,7 @@ function pickCategory(options: string[]) {
 
 export function MoneyPage() {
   const month = useMemo(() => new Date(), []);
+  const [retry, setRetry] = useState(0);
   return (
     <EverglowScaffold
       backgroundColor={AppColors.inkDeep}
@@ -81,9 +82,10 @@ export function MoneyPage() {
       <div style={{ flex: 1, minHeight: 0 }}>
         <EverglowStreamView
           source={() => moneyService.watchMonth(month)}
-          sourceKey={[month]}
+          sourceKey={[month, retry]}
           label="money-recent"
           errorMessage="Could not load our money"
+          onRetry={() => setRetry((r) => r + 1)}
           builder={(entries) => <MoneyBody entries={entries} month={month} />}
         />
       </div>
@@ -93,6 +95,7 @@ export function MoneyPage() {
 
 function MoneyBody({ entries, month }: { entries: MoneyEntry[]; month: Date }) {
   const [visible, setVisible] = useState(50);
+  const [limitsRetry, setLimitsRetry] = useState(0);
   const total = summarizeMonth(entries, month);
   const spent = spentByCategory(entries, month);
   const monthEntries = entries.filter(
@@ -107,9 +110,10 @@ function MoneyBody({ entries, month }: { entries: MoneyEntry[]; month: Date }) {
         <div style={{ height: 10 }} />
         <EverglowStreamView
           source={() => moneyService.watchLimits()}
-          sourceKey={[]}
+          sourceKey={[limitsRetry]}
           label="money-limits"
           errorMessage="Could not load budgets"
+          onRetry={() => setLimitsRetry((r) => r + 1)}
           isEmpty={(limits) => limits.length === 0}
           emptyView={<SetBudgetHint />}
           builder={(limits) => (

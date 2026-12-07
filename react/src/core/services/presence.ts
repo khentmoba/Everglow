@@ -2,7 +2,7 @@
 // lib/core/models/presence_status.dart.
 import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
-import { just, lazySource, type Source } from '../utils/liveSource';
+import { just, lazySource, withFirestoreTimeout, type Source } from '../utils/liveSource';
 import { loadFirestore } from './firebaseApp';
 
 export type PresenceStatus = {
@@ -129,7 +129,7 @@ export const presenceService = {
   // ci:unbounded-stream — onSnapshot listens to a single doc(db, 'presence', uid); collection() is only used for addDoc.
   watchPresence(uid: string): Source<PresenceStatus> {
     if (AgentMode.demo) return just(emptyPresence(uid));
-    return lazySource(async () => {
+    const src: Source<PresenceStatus> = lazySource(async () => {
       const { db, fs } = await loadFirestore();
       return (l) =>
         fs.onSnapshot(
@@ -147,11 +147,11 @@ export const presenceService = {
             });
           },
           (e) => {
-            Logger.e('PresenceService watchPresence error', e);
-            l.data(emptyPresence(uid));
+            l.error?.(e);
           },
         );
     });
+    return withFirestoreTimeout(src, { label: 'presence' });
   },
 
   startHeartbeat(uid: string, username: string): void {

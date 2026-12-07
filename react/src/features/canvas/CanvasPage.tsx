@@ -21,6 +21,7 @@ import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialog
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
 import { EverglowErrorState } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
+import { showSnackBar } from '../../shared/widgets/SnackBar';
 import {
   canvasService,
   isTextAnnotation,
@@ -374,8 +375,10 @@ export function CanvasPage() {
             color={AppColors.error}
             style={{ fontWeight: 700 }}
             onPressed={() => {
-              void canvasService.clearAllStrokes();
               close(null);
+              void canvasService.clearAllStrokes().catch(() => {
+                showSnackBar('Could not clear all doodles. Try again.');
+              });
             }}
           >
             Clear

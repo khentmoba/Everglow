@@ -87,8 +87,9 @@ function pickPdfFile(): Promise<File | null> {
 async function extractPdfText(bytes: ArrayBuffer): Promise<string> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  let task: ReturnType<typeof pdfjs.getDocument> | undefined;
   try {
-    const task = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+    task = pdfjs.getDocument({ data: new Uint8Array(bytes) });
     const pdf = await task.promise;
     let text = '';
     for (let p = 1; p <= pdf.numPages; p++) {
@@ -105,10 +106,11 @@ async function extractPdfText(bytes: ArrayBuffer): Promise<string> {
       }
       text += `${line}\n`;
     }
-    await task.destroy();
     return text;
   } catch {
     throw new StudyDocException('That file is not a readable PDF.');
+  } finally {
+    await task?.destroy().catch(() => {});
   }
 }
 
