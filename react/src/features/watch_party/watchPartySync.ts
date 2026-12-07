@@ -191,24 +191,24 @@ export async function resolveWatchPartyStream(room: WatchPartyRoom, signal?: Abo
   const onAbort = () => ctrl.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
   const url = withMediaToken(`${PROXY_CINEMA_ORIGIN}/proxyAnime?${params.toString()}`);
-  let resp: Response;
+  let json: Record<string, unknown>;
   try {
-    resp = await fetch(url, { signal: ctrl.signal });
+    const resp = await fetch(url, { signal: ctrl.signal });
+    if (!resp.ok) {
+      let detail = `Stream resolver returned ${resp.status}`;
+      try {
+        const body = (await resp.json()) as { error?: string };
+        if (body.error) detail = body.error;
+      } catch {
+        // ignore non-JSON body
+      }
+      throw new Error(detail);
+    }
+    json = (await resp.json()) as Record<string, unknown>;
   } finally {
     window.clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
-  if (!resp.ok) {
-    let detail = `Stream resolver returned ${resp.status}`;
-    try {
-      const body = (await resp.json()) as { error?: string };
-      if (body.error) detail = body.error;
-    } catch {
-      // ignore non-JSON body
-    }
-    throw new Error(detail);
-  }
-  const json = (await resp.json()) as Record<string, unknown>;
   const src = typeof json.src === 'string' ? json.src : '';
   if (!src.startsWith('https://')) {
     throw new Error('No direct HLS stream available for this title');
