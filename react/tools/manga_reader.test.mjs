@@ -839,3 +839,58 @@ test('Appended next chapter eager-loads page 1 first and stays pinned to page 1 
     server.close();
   }
 });
+
+test('Webtoon slider jump to page 1-5 lands accurately without smooth-scroll drift', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(250);
+
+    // Jump to page 5 via range slider, then back to page 1
+    await page.evaluate(() => {
+      const slider = document.querySelector('input[aria-label="Jump to page"]');
+      if (!slider) return;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(slider, '5');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.waitForTimeout(150);
+    const atPage5 = await page.evaluate(() => ({
+      live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+    }));
+    assert.match(atPage5.live, /Chapter 42.*5 \/ 6/, `Expected slider jump to land on page 5, got: ${atPage5.live}`);
+
+    await page.evaluate(() => {
+      const slider = document.querySelector('input[aria-label="Jump to page"]');
+      if (!slider) return;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(slider, '1');
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await page.waitForTimeout(150);
+    const atPage1 = await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      return {
+        scrollTop: Math.round(scroller?.scrollTop ?? -1),
+        live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+      };
+    });
+    assert.equal(atPage1.scrollTop, 0, `Expected slider jump to page 1 to reset scrollTop to 0, got ${atPage1.scrollTop}`);
+    assert.match(atPage1.live, /Chapter 42.*1 \/ 6/, `Expected slider jump to land on page 1, got: ${atPage1.live}`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});

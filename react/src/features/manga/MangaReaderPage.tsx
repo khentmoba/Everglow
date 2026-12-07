@@ -354,6 +354,7 @@ export function MangaReaderView({
   const pendingScrollAnchorRef = useRef<{ key: string; beforeTop: number; navEpoch: number } | null>(null);
   const pendingResetTopRef = useRef<{ chapterId: string; navEpoch: number } | null>(null);
   const [stageScrollKey, setStageScrollKey] = useState(0);
+  const [aspectLayoutTick, setAspectLayoutTick] = useState(0);
   const lastLoadKeyRef = useRef('');
   const offlineBlobUrlsRef = useRef<Set<string>>(new Set());
   const appendingNextRef = useRef(false);
@@ -1106,7 +1107,9 @@ export function MangaReaderView({
       const container = scrollRef.current;
       if (!el || !container) return false;
       const lineOffset = offsetRatio > 0 ? el.offsetHeight * offsetRatio - container.clientHeight * 0.35 : 0;
-      const targetTop = Math.max(0, Math.round(el.offsetTop + lineOffset));
+      const isFirstSegTop =
+        targetPageIdx === 0 && offsetRatio === 0 && segmentsRef.current[0]?.chapter.id === targetChapterId;
+      const targetTop = isFirstSegTop ? 0 : Math.max(0, Math.round(el.offsetTop + lineOffset));
       programmaticScrollRef.current = true;
       scrollDownAccumRef.current = 0;
       container.scrollTo({ top: targetTop, behavior });
@@ -1208,7 +1211,7 @@ export function MangaReaderView({
     } else {
       lastScrollTopRef.current = container.scrollTop;
     }
-  }, [segments, loading, chapterId, stageScrollKey]);
+  }, [segments, loading, chapterId, stageScrollKey, aspectLayoutTick]);
 
   // O(1) IntersectionObserver to track the active page in webtoon & continuous horizontal strip modes
   useEffect(() => {
@@ -1232,6 +1235,7 @@ export function MangaReaderView({
           }
           return;
         }
+        if (programmaticScrollRef.current) return;
         const rootRect = root.getBoundingClientRect();
         const probePos = isHorizontalStrip
           ? rootRect.left + rootRect.width * 0.5
@@ -1909,7 +1913,7 @@ export function MangaReaderView({
       if (isWebtoon) {
         userScrolledRef.current = true;
         pendingResumeRef.current = null;
-        scrollToWebtoonPage(chapterId, clamped, 0, motionReduced() ? 'auto' : 'smooth');
+        scrollToWebtoonPage(chapterId, clamped, 0, 'auto');
       } else if (isHorizontalStrip) {
         pageElMapRef.current.get(`${chapterId}:${clamped}`)?.scrollIntoView({
           inline: 'center',
@@ -2513,6 +2517,25 @@ export function MangaReaderView({
               scrollToWebtoonPage(chapterId, activeResume.pageIdx, activeResume.offsetRatio, 'auto');
             }
           });
+        } else if (
+          isWebtoon &&
+          !resume &&
+          !pendingResetTopRef.current &&
+          scrollRef.current &&
+          scrollRef.current.scrollTop > 2 &&
+          !(typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto'))
+        ) {
+          const activeKey = activeKeyRef.current;
+          const changedEl = pageElMapRef.current.get(`${segChapterId}:${idx}`);
+          const anchorEl = activeKey ? pageElMapRef.current.get(activeKey) : undefined;
+          if (changedEl && anchorEl && changedEl !== anchorEl && changedEl.getBoundingClientRect().top < anchorEl.getBoundingClientRect().top) {
+            pendingScrollAnchorRef.current = {
+              key: activeKey,
+              beforeTop: anchorEl.getBoundingClientRect().top,
+              navEpoch: navEpochRef.current,
+            };
+            setAspectLayoutTick((t) => t + 1);
+          }
         }
       }
     },
