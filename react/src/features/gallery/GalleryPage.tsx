@@ -999,7 +999,7 @@ function ViewerIconButton({
   );
 }
 
-function ZoomableImage({ photo }: { photo: MemoryPhoto }) {
+function ZoomableImage({ photo, active = true }: { photo: MemoryPhoto; active?: boolean }) {
   const [view, setView] = useState({ scale: 1, x: 0, y: 0 });
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; scale: number } | null>(null);
@@ -1062,10 +1062,10 @@ function ZoomableImage({ photo }: { photo: MemoryPhoto }) {
       }}
     >
       <div style={{ position: 'absolute', inset: 0, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
-        {thumb && !fullLoaded && (
+        {active && thumb && !fullLoaded && (
           <img src={thumb} alt="" aria-hidden onError={(e) => (e.currentTarget.style.display = 'none')} style={fill} />
         )}
-        {!fullFailed && (
+        {active && !fullFailed && (
           <img
             src={displayGalleryUrl(photo.imageUrl)}
             alt={photo.caption}
@@ -1074,12 +1074,12 @@ function ZoomableImage({ photo }: { photo: MemoryPhoto }) {
             style={{ ...fill, opacity: fullLoaded ? 1 : 0 }}
           />
         )}
-        {!thumb && !fullLoaded && !fullFailed && (
+        {active && !thumb && !fullLoaded && !fullFailed && (
           <div style={{ ...fill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <CircularProgress size={36} strokeWidth={4} color={AppColors.blushGold} />
           </div>
         )}
-        {!thumb && fullFailed && (
+        {active && !thumb && fullFailed && (
           <div style={{ ...fill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <Icon name="broken_image" size={48} color={AppColors.roseQuartz} />
           </div>
@@ -1251,8 +1251,8 @@ export function PhotoViewerScreen({
         className="no-scrollbar"
         style={{ flex: 1, minHeight: 0, display: 'flex', overflowX: 'auto', overflowY: 'hidden', scrollSnapType: 'x mandatory' }}
       >
-        {photos.map((p) => (
-          <ZoomableImage key={p.id} photo={p} />
+        {photos.map((p, i) => (
+          <ZoomableImage key={p.id} photo={p} active={Math.abs(i - index) <= 1} />
         ))}
       </div>
       {current && (
