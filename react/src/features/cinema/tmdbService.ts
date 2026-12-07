@@ -506,7 +506,10 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
   }
 
   const { db, fs } = await loadFirestore();
-  const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500)));
+  const snap = await withGetTimeout(
+    fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500))),
+    'watchlist membership lookup',
+  );
   const existing = snap.docs.find((d) => {
     const data = d.data();
     return (
@@ -599,7 +602,10 @@ export async function saveWatchProgress(
   }
 
   const { db, fs } = await loadFirestore();
-  const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500)));
+  const snap = await withGetTimeout(
+    fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500))),
+    'watchlist membership lookup',
+  );
   const existing = snap.docs.find((d) => {
     const data = d.data();
     if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
@@ -786,7 +792,10 @@ const catalogIdOf = (item: MediaItem) => (item.tmdbId > 0 ? item.tmdbId : (item.
 async function findCatalogDoc(item: MediaItem, userName: string) {
   const { db, fs } = await loadFirestore();
   const id = catalogIdOf(item);
-  const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', id), fs.where('userName', '==', userName), fs.limit(20)));
+  const snap = await withGetTimeout(
+    fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', id), fs.where('userName', '==', userName), fs.limit(20))),
+    'watchlist catalog lookup',
+  );
   const mt = (v: unknown) => (String(v ?? 'movie').trim().toLowerCase() === 'tv' ? 'tv' : 'movie');
   return snap.docs.find((d) => {
     const data = d.data();

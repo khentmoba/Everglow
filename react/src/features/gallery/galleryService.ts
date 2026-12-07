@@ -226,7 +226,7 @@ class GalleryService {
     const q = cursor
       ? fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(cursor), fs.limit(max))
       : fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(fs.Timestamp.fromDate(before)), fs.limit(max));
-    const snap = await fs.getDocs(q);
+    const snap = await withGetTimeout(fs.getDocs(q), 'gallery older photos');
     return {
       items: snap.docs.map(mapDoc),
       nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1],
@@ -256,8 +256,9 @@ class GalleryService {
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
     for (let page = 0; page < maxPages; page++) {
       const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
-      const snap: QuerySnapshot<DocumentData> = await fs.getDocs(
-        cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize)),
+      const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
+        fs.getDocs(cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize))),
+        'gallery search scan page',
       );
       photos.push(...snap.docs.map(mapDoc));
       cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
@@ -270,10 +271,16 @@ class GalleryService {
     const { db, fs } = await loadFirestore();
     const col = fs.collection(db, COLLECTION);
     const [capSnap, tagSnap] = await Promise.all([
-      fs.getDocs(
-        fs.query(col, fs.where('captionLower', '>=', q), fs.where('captionLower', '<=', `${q}\uf8ff`), fs.orderBy('captionLower'), fs.limit(100)),
+      withGetTimeout(
+        fs.getDocs(
+          fs.query(col, fs.where('captionLower', '>=', q), fs.where('captionLower', '<=', `${q}\uf8ff`), fs.orderBy('captionLower'), fs.limit(100)),
+        ),
+        'gallery caption search',
       ),
-      fs.getDocs(fs.query(col, fs.where('tagsLower', 'array-contains', q), fs.limit(100))),
+      withGetTimeout(
+        fs.getDocs(fs.query(col, fs.where('tagsLower', 'array-contains', q), fs.limit(100))),
+        'gallery tag search',
+      ),
     ]);
     const byId = new Map<string, MemoryPhoto>();
     for (const doc of [...capSnap.docs, ...tagSnap.docs]) {
@@ -317,7 +324,10 @@ class GalleryService {
     }
     try {
       const { db, fs } = await loadFirestore();
-      const snap = await fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max)));
+      const snap = await withGetTimeout(
+        fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max))),
+        'gallery photos with location',
+      );
       return snap.docs.map(mapDoc).filter((p) => p.latitude != null && p.longitude != null);
     } catch (e) {
       Logger.e('Gallery getPhotosWithLocation failed', e);

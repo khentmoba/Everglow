@@ -331,7 +331,10 @@ export class TimeoutError extends Error {}
  * is slow on flaky mobile data, or a mid-session network error, now recovers
  * instead of leaving the screen empty/frozen until remount. A browser
  * `online` event also re-attaches immediately. Permanent errors
- * (permission-denied, invalid query, …) still fail at once.
+ * (permission-denied, invalid query, …) still fail at once. Re-attaches use
+ * exponential backoff with jitter, and the failure counter only resets
+ * after 30s of error-free streaming, so a flapping connection gives up
+ * after 8 consecutive failures instead of retrying every 2s forever.
  */
 export function withFirestoreTimeout<T>(
   first: Source<T>,
@@ -345,6 +348,9 @@ export function withFirestoreTimeout<T>(
   return (l) => {
     let attempt = 0;
     let receivedFirst = false;
+    let receivedEver = false;
+    let firstDataAtMs: number | null = null;
+    let consecutiveFailures = 0;
     let settled = false;
     let unsub: (() => void) | null = null;
     let budgetTimer = 0;
@@ -375,10 +381,18 @@ export function withFirestoreTimeout<T>(
     };
     const reattach = () => {
       clearTimeout(backoffTimer);
+      const grown = retryDelay * 2 ** Math.min(Math.max(0, consecutiveFailures - 1), 4);
+      const delay = Math.min(30_000, grown) + Math.floor(Math.random() * 500);
       backoffTimer = window.setTimeout(() => {
         if (settled) return;
         attach(resubscribe());
-      }, retryDelay);
+      }, delay);
+    };
+    const noteFailure = () => {
+      const sustained = firstDataAtMs != null && Date.now() - firstDataAtMs >= 30_000;
+      if (sustained) consecutiveFailures = 0;
+      consecutiveFailures++;
+      firstDataAtMs = null;
     };
     const attach = (source: Source<T>) => {
       attempt++;
@@ -386,7 +400,8 @@ export function withFirestoreTimeout<T>(
       budgetTimer = window.setTimeout(() => {
         if (receivedFirst || settled) return;
         cancelSub();
-        if (attempt < maxAttempts) {
+        noteFailure();
+        if (attempt < maxAttempts && consecutiveFailures < 8) {
           Logger.w(`[Firestore] ${name} no first event after ${budget / 1000}s (attempt ${attempt}/${maxAttempts}) — re-attaching…`);
           reattach();
         } else {
@@ -397,7 +412,8 @@ export function withFirestoreTimeout<T>(
         data: (v) => {
           if (!receivedFirst) {
             receivedFirst = true;
-            // A delivered value proves the stream works; later failures get a fresh attempt budget each time.
+            receivedEver = true;
+            firstDataAtMs = Date.now();
             attempt = 0;
             clearTimeout(budgetTimer);
           }
@@ -406,8 +422,9 @@ export function withFirestoreTimeout<T>(
         error: (e) => {
           if (isPermanent(e)) return finishError(e);
           cancelSub();
+          noteFailure();
           receivedFirst = false;
-          if (attempt < maxAttempts) {
+          if (attempt < maxAttempts && consecutiveFailures < 8) {
             Logger.w(`[Firestore] ${name} attempt ${attempt}/${maxAttempts} failed (${shortError(e)}) — re-attaching…`);
             reattach();
           } else {
@@ -417,7 +434,8 @@ export function withFirestoreTimeout<T>(
         done: () => {
           if (receivedFirst) return close();
           cancelSub();
-          if (attempt < maxAttempts && !settled) reattach();
+          noteFailure();
+          if ((attempt < maxAttempts || receivedEver) && consecutiveFailures < 8 && !settled) reattach();
           else close();
         },
       });
@@ -429,6 +447,8 @@ export function withFirestoreTimeout<T>(
       cancelSub();
       cancelTimers();
       receivedFirst = false;
+      firstDataAtMs = null;
+      consecutiveFailures = 0;
       attempt = 0;
       attach(resubscribe());
     };

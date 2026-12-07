@@ -2,7 +2,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, type Source } from '../../core/utils/liveSource';
+import { Changes, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, type MediaItem } from '../cinema/cinemaTypes';
 import { clearWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
 
@@ -840,7 +840,10 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
   await setListMembership({ ...item, isAnime: true }, userName, add);
   if (add && !AgentMode.demo && item.anilistId) {
     const { db, fs } = await loadFirestore();
-    const snap = await fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500)));
+    const snap = await withGetTimeout(
+      fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500))),
+      'anime watchlist lookup',
+    );
     const existing = snap.docs.find((d) => Number(d.data().tmdbId ?? 0) === item.tmdbId);
     if (existing) {
       await fs.updateDoc(existing.ref, {
