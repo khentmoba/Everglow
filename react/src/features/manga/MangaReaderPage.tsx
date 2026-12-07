@@ -1275,22 +1275,6 @@ export function MangaReaderView({
           }
           setChapterId(chId);
           flashToast(chapterDisplayTitle(chapterById(chId)));
-
-          const activeSegIdx = segments.findIndex((s) => s.chapter.id === chId);
-          if (isWebtoon && activeSegIdx >= 2) {
-            const anchorEl = pageElMapRef.current.get(nextKey);
-            if (anchorEl) {
-              pendingScrollAnchorRef.current = {
-                key: nextKey,
-                beforeTop: anchorEl.getBoundingClientRect().top,
-                navEpoch: navEpochRef.current,
-              };
-            }
-            setSegments((prev) => {
-              const currentIdx = prev.findIndex((s) => s.chapter.id === chId);
-              return currentIdx >= 2 ? prev.slice(currentIdx - 1) : prev;
-            });
-          }
         }
 
         setPageIdx(pIdx);
@@ -2888,7 +2872,7 @@ export function MangaReaderView({
                     : !settings.dataSaver &&
                       (activeSegIndex >= 0 && segIdx < activeSegIndex
                         ? idx >= seg.pages.length - 2
-                        : idx <= 2);
+                        : idx <= 4);
                   return (
                     <div
                       key={key}
@@ -3035,7 +3019,7 @@ export function MangaReaderView({
                     : !settings.dataSaver &&
                       (activeSegIndex >= 0 && segIdx < activeSegIndex
                         ? idx >= seg.pages.length - 2
-                        : idx <= 2);
+                        : idx <= 4);
                   return (
                     <div
                       key={key}
