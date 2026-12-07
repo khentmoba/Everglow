@@ -26,7 +26,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { just, snapshots, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type AcademyQuestion = {
   id: string;
@@ -337,9 +337,12 @@ export const academyService = {
   },
 
   watchMatch(matchId: string): Source<GameMatch | null> {
-    return snapshots<DocumentSnapshot, GameMatch | null>(
-      (next, error) => onSnapshot(doc(matchesRef(), matchId), next, error),
-      (snap) => (snap.exists() ? matchFromMap(snap.data(), snap.id) : null),
+    return withFirestoreTimeout(
+      snapshots<DocumentSnapshot, GameMatch | null>(
+        (next, error) => onSnapshot(doc(matchesRef(), matchId), next, error),
+        (snap) => (snap.exists() ? matchFromMap(snap.data(), snap.id) : null),
+      ),
+      { label: 'academy-match' },
     );
   },
 };
@@ -545,17 +548,20 @@ export const studySetService = {
     if (AgentMode.demo) return just(null);
     const uid = auth.currentUser?.uid;
     if (!uid) return just(null);
-    return snapshots<DocumentSnapshot, SoloStats | null>(
-      (next, error) => onSnapshot(progressRef(uid), next, error),
-      (snap) => {
-        if (!snap.exists()) return null;
-        try {
-          return soloStatsFromMap(snap.data() ?? {});
-        } catch (e) {
-          Logger.e('Error reading solo stats', e);
-          return null;
-        }
-      },
+    return withFirestoreTimeout(
+      snapshots<DocumentSnapshot, SoloStats | null>(
+        (next, error) => onSnapshot(progressRef(uid), next, error),
+        (snap) => {
+          if (!snap.exists()) return null;
+          try {
+            return soloStatsFromMap(snap.data() ?? {});
+          } catch (e) {
+            Logger.e('Error reading solo stats', e);
+            return null;
+          }
+        },
+      ),
+      { label: 'academy-solo-stats' },
     );
   },
 };

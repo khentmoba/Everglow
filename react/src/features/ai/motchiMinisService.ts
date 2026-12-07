@@ -14,7 +14,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, parseTimestampOrNull as parseTimestamp, snapshots, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestampOrNull as parseTimestamp, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 export type MiniGame = { id: string; title: string; html: string; createdBy: string; createdAt: Date | null };
 
@@ -24,20 +24,23 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 export const motchiMinisService = {
   watchMinis(): Source<MiniGame[]> {
     if (AgentMode.demo) return just([]);
-    return snapshots<QuerySnapshot, MiniGame[]>(
-      (next, error) =>
-        onSnapshot(query(collection(db, 'motchi_games'), orderBy('createdAt', 'desc'), limit(SHELF_LIMIT)), next, error),
-      (snap) =>
-        snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            title: str(data.title),
-            html: str(data.html),
-            createdBy: str(data.createdBy),
-            createdAt: parseTimestamp(data.createdAt),
-          };
-        }),
+    return withFirestoreTimeout(
+      snapshots<QuerySnapshot, MiniGame[]>(
+        (next, error) =>
+          onSnapshot(query(collection(db, 'motchi_games'), orderBy('createdAt', 'desc'), limit(SHELF_LIMIT)), next, error),
+        (snap) =>
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              title: str(data.title),
+              html: str(data.html),
+              createdBy: str(data.createdBy),
+              createdAt: parseTimestamp(data.createdAt),
+            };
+          }),
+      ),
+      { label: 'motchi-minis' },
     );
   },
 

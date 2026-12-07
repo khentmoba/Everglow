@@ -8,9 +8,9 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, boxShadow, letterSpacing, linear, shadowLayer, sigma } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
-import { EverglowSkeleton } from '../../shared/widgets/EverglowStates';
+import { EverglowErrorState, EverglowSkeleton } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
 import { academyService, displayNameFor, type AcademyQuestion, type GameMatch } from './academyService';
 import { useRoseGold } from './SoloStudyPage';
@@ -28,8 +28,13 @@ const LOADING = Symbol('loading');
 function GameBoard({ matchId, username, questions }: BoardArgs) {
   const navigate = useNavigate();
   const [isLocked, setIsLocked] = useState(false);
+  const [retry, setRetry] = useState(0);
   const lockTimer = useRef<number | null>(null);
-  const match = useSource<GameMatch | null | typeof LOADING>(() => academyService.watchMatch(matchId), [matchId], LOADING);
+  const { value: match, error } = useSourceState<GameMatch | null | typeof LOADING>(
+    () => academyService.watchMatch(matchId),
+    [matchId, retry],
+    LOADING,
+  );
 
   useEffect(() => () => void (lockTimer.current != null && clearTimeout(lockTimer.current)), []);
 
@@ -50,7 +55,13 @@ function GameBoard({ matchId, username, questions }: BoardArgs) {
   };
 
   let body;
-  if (match === LOADING) {
+  if (match === LOADING && error != null) {
+    body = (
+      <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <EverglowErrorState message="Could not load this match" onRetry={() => setRetry((r) => r + 1)} />
+      </div>
+    );
+  } else if (match === LOADING) {
     body = (
       <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <EverglowSkeleton height={80} radius={16} />

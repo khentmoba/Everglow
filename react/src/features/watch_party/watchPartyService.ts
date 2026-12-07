@@ -217,7 +217,7 @@ export function roomsStream(uid: string): Source<WatchPartyRoom[]> {
     return demoRoomChanges.source;
   }
 
-  return (l) => {
+  const subscribe: Source<WatchPartyRoom[]> = (l) => {
     const hostMap = new Map<string, WatchPartyRoom>();
     const partMap = new Map<string, WatchPartyRoom>();
     const emit = () => {
@@ -244,7 +244,7 @@ export function roomsStream(uid: string): Source<WatchPartyRoom[]> {
         for (const d of s.docs) hostMap.set(d.id, fromFirestoreRoom(d.data(), d.id));
         emit();
       },
-      (e) => Logger.e('WatchParty host stream failed', e),
+      (e) => l.error?.(e),
     );
     const u2 = onSnapshot(
       partQ,
@@ -253,13 +253,14 @@ export function roomsStream(uid: string): Source<WatchPartyRoom[]> {
         for (const d of s.docs) partMap.set(d.id, fromFirestoreRoom(d.data(), d.id));
         emit();
       },
-      (e) => Logger.e('WatchParty partner stream failed', e),
+      (e) => l.error?.(e),
     );
     return () => {
       u1();
       u2();
     };
   };
+  return withFirestoreTimeout(subscribe, { label: 'watch-party-rooms', resubscribe: () => subscribe });
 }
 
 /** `WatchPartyService.getRooms`: a one-off read of both room queries, newest first. */
