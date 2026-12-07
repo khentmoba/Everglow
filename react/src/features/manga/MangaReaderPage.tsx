@@ -1147,6 +1147,7 @@ export function MangaReaderView({
           programmaticScrollRef.current = false;
         });
       }
+      pendingResumeRef.current = null;
       return;
     }
     const clamped = Math.min(pages.length - 1, Math.max(0, resume.pageIdx));
@@ -2508,18 +2509,7 @@ export function MangaReaderView({
         if (isWebtoon && resume && !userScrolledRef.current && resume.chapterId === chapterId && idx <= resume.pageIdx) {
           window.requestAnimationFrame(() => {
             const activeResume = pendingResumeRef.current;
-            if (userScrolledRef.current || !activeResume || activeResume.chapterId !== chapterId) return;
-            if (activeResume.pageIdx <= 0 && activeResume.offsetRatio <= 0) {
-              if (scrollRef.current && scrollRef.current.scrollTop > 0) {
-                programmaticScrollRef.current = true;
-                scrollRef.current.scrollTop = 0;
-                scrollRef.current.scrollLeft = 0;
-                lastScrollTopRef.current = 0;
-                window.requestAnimationFrame(() => {
-                  programmaticScrollRef.current = false;
-                });
-              }
-            } else {
+            if (!userScrolledRef.current && activeResume && activeResume.chapterId === chapterId) {
               scrollToWebtoonPage(chapterId, activeResume.pageIdx, activeResume.offsetRatio, 'auto');
             }
           });
