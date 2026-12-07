@@ -42,7 +42,6 @@ const { spotifyExchange } = require('./spotify.js');
 const { proxyComick, proxyMangaDex, resolveMangaApiUrl } = require('./media_proxy_manga.js');
 const { resolveCatalogUpstream } = require('./media_proxy_catalog.js');
 const { parseStudySet } = require('./motchi_study.js');
-const { proxyAnime } = require('./anime.js');
 const { proxyAnimeImage } = require('./media_proxy_anime.js');
 const { proxyMangaImage } = require('./media_proxy_manga.js');
 const { handleProxyAI } = require('./motchi_chat.js');
@@ -57,7 +56,6 @@ const { proxyWatchStream } = require('./media_proxy_video.js');
 const { proxyTmdb } = require('./catalog.js');
 const { proxyCatalog } = require('./media_proxy_catalog.js');
 const { isAllowedTmdbPath } = require('./media_proxy_core.js');
-const { proxyMegavidHls } = require('./anime.js');
 const { exec_get_gallery } = require('./motchi_exec_social.js');
 const { getMoodContext, getWatchContext, getRecentChatContext } = require('./motchi_context.js');
 const { onNewChatMessage } = require('./triggers.js');
@@ -403,54 +401,6 @@ test('proxyTmdb sets private, no-store on non-200 upstream responses and private
   assert.equal(okRes.headers['Cache-Control'], 'private, max-age=300');
 });
 
-test('proxyMegavidHls marks 206 partial responses private, no-store with Vary: Origin, Range', async (t) => {
-  const dns = require('node:dns').promises;
-  t.mock.method(dns, 'lookup', async () => [{ address: '93.184.216.34', family: 4 }]);
-  t.mock.method(common.getAdmin(), 'auth', () => ({
-    verifyIdToken: async () => ({
-      uid: 'u-hls-206',
-      username: 'clairjassen',
-      firebase: { sign_in_provider: 'custom' },
-    }),
-  }));
-  t.mock.method(common, 'fetchPublicUrl', async () => ({
-    ok: true,
-    status: 206,
-    headers: new Headers({
-      'content-type': 'video/mp2t',
-      'content-range': 'bytes 0-10/100',
-      'accept-ranges': 'bytes',
-    }),
-    arrayBuffer: async () => Buffer.from('01234567890'),
-  }));
-  const res = {
-    code: 200,
-    headers: {},
-    set(k, v) { this.headers[k] = v; return this; },
-    status(n) { this.code = n; return this; },
-    send(b) { this.body = b; return this; },
-    json(b) { this.body = b; return this; },
-  };
-  await proxyMegavidHls(
-    {
-      method: 'GET',
-      headers: { authorization: 'Bearer test-token', range: 'bytes=0-10' },
-      get: (h) => {
-        const k = String(h).toLowerCase();
-        if (k === 'authorization') return 'Bearer test-token';
-        if (k === 'range') return 'bytes=0-10';
-        return '';
-      },
-      ip: '203.0.113.24',
-      query: { u: 'https://megavid.buzz/seg1.ts' },
-    },
-    res,
-  );
-  assert.equal(res.code, 206);
-  assert.equal(res.headers['Cache-Control'], 'private, no-store');
-  assert.equal(res.headers['Vary'], 'Origin, Range');
-});
-
 test('isSafeDocId accepts normal Firestore IDs and rejects traversal, reserved, and control chars', () => {
   assert.equal(common.isSafeDocId('abc123_-XYZ'), true);
   assert.equal(common.isSafeDocId('sess_1700000000_khent_ab12'), true);
@@ -672,21 +622,6 @@ test('parseStudySet returns structured error for null and primitive JSON payload
   assert.deepEqual(parseStudySet('"hello"'), { error: 'not-an-array' });
 });
 
-test('proxyAnime sets private cache and vary headers on early error responses', async () => {
-  const res = {
-    code: 200,
-    headers: {},
-    set(k, v) { this.headers[k] = v; return this; },
-    status(n) { this.code = n; return this; },
-    send(b) { this.body = b; return this; },
-    json(b) { this.body = b; return this; },
-  };
-  await proxyAnime({ method: 'POST', headers: {}, get: () => '', query: {} }, res);
-  assert.equal(res.code, 405);
-  assert.equal(res.headers['Cache-Control'], 'private, no-store');
-  assert.equal(res.headers.Vary, 'Origin, Authorization');
-});
-
 test('motchi_exec_tools bounds _idempotencyCache to IDEMPOTENCY_MAX_ENTRIES', async () => {
   const {
     executeToolCall,
@@ -879,49 +814,6 @@ test('watchlist mutation tools bound watch_list scans with .limit()', async () =
   await exec_mark_watchlist_item_watched(makeCtx({ db: makeDb() }), { title: 'Spirited Away' });
   await exec_remove_from_watchlist(makeCtx({ db: makeDb() }), { title: 'Spirited Away' });
   assert.deepEqual(limits, [200, 200]);
-});
-
-test('proxyMegavidHls resolves relative playlist entries against redirected upstream.url', async (t) => {
-  const authInstance = common.getAdmin().auth();
-  t.mock.method(authInstance, 'verifyIdToken', async () => ({
-    uid: 'khent-uid',
-    username: 'khentsgdz',
-    firebase: { sign_in_provider: 'custom' },
-  }));
-  t.mock.method(common, 'isPublicDnsHost', async () => true);
-  t.mock.method(common, 'fetchPublicUrl', async () => ({
-    ok: true,
-    status: 200,
-    url: 'https://cdn.megavid.buzz/edge-2/nested/master.m3u8',
-    headers: new Headers({ 'content-type': 'application/vnd.apple.mpegurl' }),
-    body: new ReadableStream({
-      start(c) {
-        c.enqueue(new TextEncoder().encode('#EXTM3U\n#EXTINF:6,\nseg01.ts\n'));
-        c.close();
-      },
-    }),
-  }));
-  const res = {
-    code: 200,
-    headers: {},
-    set(k, v) { this.headers[k] = v; return this; },
-    status(n) { this.code = n; return this; },
-    send(b) { this.body = b; return this; },
-    json(b) { this.body = b; return this; },
-  };
-  await proxyMegavidHls(
-    {
-      method: 'GET',
-      protocol: 'https',
-      headers: { authorization: 'Bearer tok', host: 'us-central1-everglow-1c6db.cloudfunctions.net' },
-      get: (h) => (h.toLowerCase() === 'authorization' ? 'Bearer tok' : h.toLowerCase() === 'host' ? 'us-central1-everglow-1c6db.cloudfunctions.net' : ''),
-      ip: '203.0.113.59',
-      query: { u: 'https://megavid.buzz/start.m3u8' },
-    },
-    res,
-  );
-  assert.equal(res.code, 200);
-  assert.ok(String(res.body).includes(encodeURIComponent('https://cdn.megavid.buzz/edge-2/nested/seg01.ts')));
 });
 
 test('motchiStats returns generic 500 error without leaking internal error details', async (t) => {
