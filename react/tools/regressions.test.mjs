@@ -569,6 +569,23 @@ test('Dashboard Mangacelestia shelf shows each reader’s chapter and a Finished
     await page.waitForSelector('text=finished reading', { state: 'attached', timeout: 5_000 });
     await page.waitForSelector('text=Demo Paper Moon', { state: 'attached', timeout: 5_000 });
 
+    const shelf = page.locator('[data-shelf="mangacelestia"]');
+    await shelf.scrollIntoViewIfNeeded();
+    await page.waitForFunction(
+      () => {
+        const imgs = [...document.querySelectorAll('[data-shelf="mangacelestia"] img')].filter((img) => {
+          const r = img.getBoundingClientRect();
+          return r.width > 0 && r.left >= 0 && r.right <= window.innerWidth;
+        });
+        return imgs.length > 0 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+    const srcs = await shelf.locator('img').evaluateAll((imgs) => imgs.map((i) => i.getAttribute('src') ?? ''));
+    assert.ok(srcs.length > 0, 'expected Mangacelestia cover images');
+    assert.ok(srcs.every((s) => !s.includes('image.tmdb.org')), `Mangacelestia covers should not be rewritten to TMDB: ${srcs[0]}`);
+
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
     await context.close();
   } finally {
