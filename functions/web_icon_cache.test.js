@@ -155,6 +155,33 @@ test("manga image SW cache survives rotated ?t= tokens and skips network on unau
   assert.equal(w.getFetchCount(), 1);
 });
 
+test("gallery SW caches survive rotated ?t= tokens for kept and private-media photos", async () => {
+  const w = workerFromViteConfig();
+  const base = "https://us-central1-everglow-1c6db.cloudfunctions.net/proxyGalleryImage?url=https%3A%2F%2Ffirebasestorage.googleapis.com%2Fphoto.jpg";
+  await (await w.caches.open("everglow-offline-photos-v1")).put(base, new Response("kept-photo"));
+
+  // Kept photo saved under the token-stripped key hits with a rotated token, offline
+  w.offline();
+  const kept = await w.request(`${base}&t=token-hour-2`);
+  assert.equal(kept.status, 200);
+  assert.equal(await kept.text(), "kept-photo");
+  assert.equal(w.getFetchCount(), 0);
+
+  // Private-media cache also keys by the canonical URL across rotations
+  const w2 = workerFromViteConfig();
+  const first = await w2.request(`${base}&t=token-hour-1`);
+  assert.equal(first.status, 200);
+  assert.equal(await first.text(), "fresh-asset");
+  assert.equal(w2.getFetchCount(), 1);
+  w2.offline();
+  const rotated = await w2.request(`${base}&t=token-hour-2`);
+  assert.equal(rotated.status, 200);
+  assert.equal(await rotated.text(), "fresh-asset");
+  const warmNoToken = await w2.request(base);
+  assert.equal(warmNoToken.status, 200);
+  assert.equal(w2.getFetchCount(), 1);
+});
+
 test("manga image SW cache never serves an opaque response to a CORS-mode request", async () => {
   const w = workerFromViteConfig();
   const base = "https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaKatana?url=https%3A%2F%2Fi1.mangakatana.com%2Fcors-cover.webp";
