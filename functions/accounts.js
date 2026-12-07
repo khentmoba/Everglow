@@ -12,7 +12,7 @@ const {
   isReservedUsername,
   trustedProfileUsername,
 } = require('./auth_core.js');
-const { _pcLockoutAttempt } = require('./passcode.js');
+const { _pcLockoutAttempt, _sleep } = require('./passcode.js');
 
 const MIN_PASSWORD_LEN = 6;
 const MAX_PASSWORD_LEN = 128;
@@ -155,12 +155,13 @@ async function verifyPasswordAsync(password, salt, expectedHash) {
   }
 }
 
-async function isAccountLocked(ipRef, globalRef) {
+async function isAccountLocked(ipRef, _globalRef) {
+  // Per-IP lock only: a global lock lets rotating IPs lock out every correct
+  // login. The global counter in _pcLockoutAttempt now only adds delay.
   const now = Date.now();
-  const [ipSnap, globalSnap] = await Promise.all([ipRef.get(), globalRef.get()]);
+  const ipSnap = await ipRef.get();
   const ipUntil = Number(ipSnap.exists ? ipSnap.data()?.lockedUntil || 0 : 0);
-  const globalUntil = Number(globalSnap.exists ? globalSnap.data()?.lockedUntil || 0 : 0);
-  return ipUntil > now || globalUntil > now;
+  return ipUntil > now;
 }
 
 function serializeAccount(id, data) {
@@ -351,6 +352,7 @@ const loginAccount = cappedHttps(10, async (req, res) => {
       return;
     }
     if (!validPassword || !data) {
+      if (lock.delayMs > 0) await _sleep(lock.delayMs);
       res.status(401).json({ error: 'Invalid username or password' });
       return;
     }
