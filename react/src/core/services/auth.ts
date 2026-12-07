@@ -496,10 +496,12 @@ class AuthService {
     const { auth, signOut } = await this.ensureFirebaseAuth();
     const me = auth.currentUser;
     if (!me || !this.currentUser) return;
+    const username = this.currentUser;
+    const partnerUsername = this.partnerUsername;
     this.hasSyncedUserDoc = true;
     try {
       const identity = await me.getIdTokenResult();
-      if (identity.signInProvider === 'password' && this.isCinemaOnlyUser) {
+      if (identity.signInProvider === 'password' && !COUPLE.has(username)) {
         this.currentUser = null;
         this.user = null;
         this.hasSyncedUserDoc = false;
@@ -508,7 +510,7 @@ class AuthService {
         this.notify();
         return;
       }
-      if (identity.claims['username'] !== this.currentUser) {
+      if (identity.claims['username'] !== username) {
         this.hasSyncedUserDoc = false;
         return;
       }
@@ -524,16 +526,16 @@ class AuthService {
       ]);
       await setDoc(
         doc(db, 'users', me.uid),
-        { username: this.currentUser, partnerUsername: this.partnerUsername, updatedAt: serverTimestamp() },
+        { username, partnerUsername, updatedAt: serverTimestamp() },
         { merge: true },
       );
-      Logger.i(`[AuthService] users doc synced for ${this.currentUser} (${me.uid})`);
+      Logger.i(`[AuthService] users doc synced for ${username} (${me.uid})`);
       void Promise.all([
         this.resolvePartnerInfo().catch((e) => Logger.e('AuthService._resolvePartnerInfo failed (bg)', e)),
         import('../../features/xp/xpService')
           .then(({ initializeProgress }) => initializeProgress(me.uid))
           .catch((e) => Logger.e('XP init failed (bg)', e)),
-        ...(this.isCoupleUser
+        ...(COUPLE.has(username)
           ? [
               import('../../features/dashboard/letterboxService')
                 .then(({ letterboxService }) => letterboxService.ensureSeeded())
@@ -547,18 +549,18 @@ class AuthService {
     } catch (e) {
       let repaired = false;
       try {
-        repaired = await this.repairStaleUserDoc(me.uid);
+        repaired = await this.repairStaleUserDoc(me.uid, username, partnerUsername);
       } catch (e2) {
-        Logger.e(`[AuthService] users doc repair failed for ${this.currentUser} (${me.uid})`, e2);
+        Logger.e(`[AuthService] users doc repair failed for ${username} (${me.uid})`, e2);
       }
       if (!repaired) {
         this.hasSyncedUserDoc = false;
-        Logger.e(`[AuthService] _syncUserDoc failed for ${this.currentUser} (${me.uid})`, e);
+        Logger.e(`[AuthService] _syncUserDoc failed for ${username} (${me.uid})`, e);
       }
     }
   }
 
-  private async repairStaleUserDoc(myUid: string): Promise<boolean> {
+  private async repairStaleUserDoc(myUid: string, username: string, partnerUsername: string | null): Promise<boolean> {
     const [{ deleteDoc, doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
       import('firebase/firestore'),
       import('./firebase'),
@@ -566,15 +568,15 @@ class AuthService {
     const ref = doc(db, 'users', myUid);
     const snap = await getDocFast(ref, 'auth stale user-doc check');
     if (!snap.exists()) return false;
-    if (!needsUserDocRepair(snap.data() ?? {}, this.currentUser)) return false;
-    Logger.i(`[AuthService] repairing stale users doc for ${this.currentUser} (${myUid})`);
+    if (!needsUserDocRepair(snap.data() ?? {}, username)) return false;
+    Logger.i(`[AuthService] repairing stale users doc for ${username} (${myUid})`);
     await deleteDoc(ref);
     await setDoc(
       ref,
-      { username: this.currentUser, partnerUsername: this.partnerUsername, updatedAt: serverTimestamp() },
+      { username, partnerUsername, updatedAt: serverTimestamp() },
       { merge: true },
     );
-    Logger.i(`[AuthService] users doc repaired for ${this.currentUser} (${myUid})`);
+    Logger.i(`[AuthService] users doc repaired for ${username} (${myUid})`);
     return true;
   }
 

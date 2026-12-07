@@ -40,6 +40,13 @@ const health = cappedHttps(10, async (req, res) => {
   });
 });
 
+function oldClosedSessionPruneQuery(db, epoch, cutoff) {
+  return db.collection('presence_sessions')
+    .where('endedAt', '>', epoch)
+    .where('endedAt', '<', cutoff)
+    .limit(250);
+}
+
 const sweepStalePresence = onSchedule({
   schedule: 'every 10 minutes',
   timeZone: 'UTC',
@@ -86,16 +93,19 @@ const sweepStalePresence = onSchedule({
   }));
 
   // Closed presence sessions were never deleted; prune ones closed >30d ago.
-  // Single-field range only (endedAt < cutoff uses the built-in index):
-  // equality+range across two fields would need a composite index, and a
-  // missing index fails failed-precondition after the index deploy lands.
-  // Filter isActive client-side instead.
+  // Single-field ranges only (endedAt > epoch and < cutoff use the built-in
+  // index): equality+range across two fields would need a composite index,
+  // and a missing index fails failed-precondition after the index deploy
+  // lands. Filter isActive client-side instead. The > epoch bound keeps
+  // never-closed sessions (endedAt: null sorts before timestamps) from
+  // consuming the limit window ahead of genuinely closable docs.
   try {
-    const sessionCutoff = getAdmin().firestore.Timestamp.fromMillis(Date.now() - 30 * 86_400_000);
-    const oldSessions = await db.collection('presence_sessions')
-      .where('endedAt', '<', sessionCutoff)
-      .limit(250)
-      .get();
+    const Ts = getAdmin().firestore.Timestamp;
+    const oldSessions = await oldClosedSessionPruneQuery(
+      db,
+      Ts.fromMillis(0),
+      Ts.fromMillis(Date.now() - 30 * 86_400_000),
+    ).get();
     const closed = oldSessions.docs.filter((d) => (d.data() || {}).isActive === false);
     if (closed.length) {
       await Promise.allSettled(closed.map((d) => d.ref.delete()));
@@ -117,4 +127,5 @@ const sweepStalePresence = onSchedule({
 module.exports = {
   health,
   sweepStalePresence,
+  oldClosedSessionPruneQuery,
 };

@@ -417,11 +417,6 @@ export function BooksPage() {
 
   useEffect(() => {
     const q = searchQuery.trim();
-    if (q) {
-      const nextRecent = [q, ...recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 6);
-      setRecentSearches(nextRecent);
-      Prefs.set('recent_book_searches', nextRecent);
-    }
     if (!q) {
       setSearchResults([]);
       setSearching(false);
@@ -433,6 +428,9 @@ export function BooksPage() {
     setSearchError(false);
     const failureAt = catalogFailureAt();
     const t = window.setTimeout(() => {
+      const nextRecent = [q, ...recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 6);
+      setRecentSearches(nextRecent);
+      Prefs.set('recent_book_searches', nextRecent);
       searchBooksCatalog(q, {
         filetype: searchFormat || undefined,
         language: searchLang !== 'All' ? LANG_CODES[searchLang] : undefined,
