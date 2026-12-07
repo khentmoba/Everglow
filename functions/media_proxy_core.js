@@ -109,6 +109,16 @@ function resolveGalleryDeletePath(imageUrl) {
   return objectPath;
 }
 
+/** Origin + path only — never log a full URL that may carry a signed query. */
+function safeUrlPath(raw) {
+  try {
+    const u = new URL(String(raw));
+    return u.origin + u.pathname;
+  } catch {
+    return '<invalid-url>';
+  }
+}
+
 function resolveKatanaServerCookie(hostname, cookieParam) {
   const host = String(hostname || '');
   const hostOk =
@@ -128,4 +138,5 @@ module.exports = {
   parseProjectStorageUrl,
   resolveGalleryDeletePath,
   resolveKatanaServerCookie,
+  safeUrlPath,
 };

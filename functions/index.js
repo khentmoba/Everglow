@@ -34,7 +34,6 @@ const {
   onNewMilestone,
 } = require('./triggers.js');
 
-const { proxyAnime, proxyAnimeSegment, proxyMegavidHls } = require('./anime.js');
 const { proxySpotifySearch, spotifyExchange, spotifyRefresh, spotifyCurrentlyPlaying } = require('./spotify.js');
 const { verifyPasscode } = require('./passcode.js');
 const { registerAccount, loginAccount, manageAccounts, communityWatchPartyAccess } = require('./accounts.js');
@@ -94,9 +93,6 @@ module.exports = Object.assign({}, module.exports, {
   proxyFetchHtml,
   proxyMangaDex,
   proxyWatchStream,
-  proxyAnime,
-  proxyAnimeSegment,
-  proxyMegavidHls,
   proxySpotifySearch,
   spotifyExchange,
   spotifyRefresh,

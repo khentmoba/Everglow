@@ -11,6 +11,7 @@ const {
   _setExternalCache,
 } = common;
 const { resolveRasterImageStream, streamMediaBody } = require('./stream_media_body');
+const { safeUrlPath } = require('./media_proxy_core.js');
 
 const SANDBOX_CSP = "default-src 'none'; sandbox";
 const MANGA_API_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -312,7 +313,7 @@ const proxyMangaImage = cappedHttps(30, async (req, res) => {
       res,
     );
   } catch (e) {
-    console.warn(`proxyMangaImage failed (${targetUrl}):`, e.message);
+    console.warn(`proxyMangaImage failed (${safeUrlPath(targetUrl)}):`, e.message);
     if (res.headersSent || res.destroyed) {
       if (!res.destroyed) res.destroy(e);
       return;
@@ -387,7 +388,7 @@ const proxyMangaKakalotImage = cappedHttps(30, async (req, res) => {
       res,
     );
   } catch (e) {
-    console.warn(`proxyMangaKakalotImage failed (${targetUrl}):`, e.message);
+    console.warn(`proxyMangaKakalotImage failed (${safeUrlPath(targetUrl)}):`, e.message);
     if (res.headersSent || res.destroyed) {
       if (!res.destroyed) res.destroy(e);
       return;
@@ -464,7 +465,7 @@ const proxyMangaKatana = cappedHttps(30, async (req, res) => {
       res,
     );
   } catch (e) {
-    console.warn(`proxyMangaKatana failed (${targetUrl}):`, e.message);
+    console.warn(`proxyMangaKatana failed (${safeUrlPath(targetUrl)}):`, e.message);
     if (res.headersSent || res.destroyed) {
       if (!res.destroyed) res.destroy(e);
       return;
@@ -553,7 +554,7 @@ const proxyComick = cappedHttps(30, async (req, res) => {
     res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {
-    console.warn(`proxyComick failed (${targetUrl}):`, e.message);
+    console.warn(`proxyComick failed (${safeUrlPath(targetUrl)}):`, e.message);
     res.status(502).json({ error: 'Upstream fetch failed' });
   }
 });
@@ -638,7 +639,7 @@ const proxyMangaDex = cappedHttps(30, async (req, res) => {
     res.set('X-Cache', 'MISS');
     res.send(body);
   } catch (e) {
-    console.warn(`proxyMangaDex failed (${targetUrl}):`, e.message);
+    console.warn(`proxyMangaDex failed (${safeUrlPath(targetUrl)}):`, e.message);
     res.status(502).json({ error: 'Upstream fetch failed' });
   }
 });

@@ -1,20 +1,10 @@
 'use strict';
 
 const { enforceRateLimit, getAdmin, getVerifiedUsername, httpRoute } = require('./common.js');
-const { parseProjectStorageUrl, resolveGalleryDeletePath } = require('./media_proxy_core.js');
+const { parseProjectStorageUrl, resolveGalleryDeletePath, safeUrlPath } = require('./media_proxy_core.js');
 const { streamMediaBody } = require('./stream_media_body');
 
 const RASTER_IMAGE_RE = /^image\/(jpeg|jpg|png|webp|gif|heic|heif|avif)(?:;|$)/i;
-
-/** Object path only — drops the signed `?token=` capability from log lines. */
-function safeUrlPath(raw) {
-  try {
-    const u = new URL(String(raw));
-    return u.origin + u.pathname;
-  } catch {
-    return '<invalid-url>';
-  }
-}
 
 const proxyGalleryImage = httpRoute(
   {

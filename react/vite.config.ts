@@ -98,7 +98,7 @@ async function trimCache(cache, maxEntries) {
     // ignore cache trim errors
   }
 }
-function canonicalMangaImageKey(reqUrl) {
+function canonicalImageKey(reqUrl) {
   try {
     const u = new URL(reqUrl);
     u.searchParams.delete("t");
@@ -166,11 +166,12 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.pathname.endsWith("/proxyGalleryImage")) {
+    const normalizedKey = canonicalImageKey(req.url);
     event.respondWith(
       caches.open(OFFLINE_PHOTOS).then(async (cache) => {
-        const hit = await cache.match(req);
+        const hit = (await cache.match(normalizedKey)) || (await cache.match(req));
         if (hit) return hit;
-        return serveCachedImage(PRIVATE_MEDIA_CACHE, req, 220);
+        return serveCachedImage(PRIVATE_MEDIA_CACHE, req, 220, normalizedKey);
       })
     );
     return;
@@ -178,7 +179,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) {
     const host = url.hostname.toLowerCase();
     if (host === MANGA_PROXY_HOST && MANGA_PROXY_IMG_PATHS.has(url.pathname)) {
-      const normalizedKey = canonicalMangaImageKey(req.url);
+      const normalizedKey = canonicalImageKey(req.url);
       event.respondWith(
         caches.open(OFFLINE_MANGA).then(async (offlineCache) => {
           const offlineHit = (await offlineCache.match(normalizedKey)) || (await offlineCache.match(req));

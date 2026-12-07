@@ -3,6 +3,7 @@
 const common = require('./common.js');
 const { httpRoute } = common;
 const { streamMediaBody } = require('./stream_media_body');
+const { safeUrlPath } = require('./media_proxy_core.js');
 
 const LASTFM_IMAGE_HOSTS = new Set([
   'lastfm-img.freetls.fastly.net',
@@ -73,7 +74,7 @@ const proxyLastfmImage = httpRoute(
     res.set('Cache-Control', 'public, max-age=31536000, immutable');
     await streamMediaBody(upstream.body, res);
   } catch (e) {
-    console.warn(`proxyLastfmImage failed (${targetUrl}):`, e.message);
+    console.warn(`proxyLastfmImage failed (${safeUrlPath(targetUrl)}):`, e.message);
     if (res.headersSent || res.destroyed) {
       if (!res.destroyed) res.destroy(e);
       return;

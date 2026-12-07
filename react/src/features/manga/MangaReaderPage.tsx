@@ -864,6 +864,9 @@ export function MangaReaderView({
         }
         const filtered = resolved.filter(Boolean);
         if (filtered.length > 0) {
+          if (evictedCount === 0) {
+            setLruEntry(prefetchedChapterRef.current, cacheKey, filtered, 12);
+          }
           return filtered;
         }
       } else {
