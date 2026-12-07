@@ -51,7 +51,7 @@ exact style:
 - **Webhook & avatar:** Post through the persistent `Everglow Release` webhook
   (ID `1573786061044195468`) with `username: "Everglow Release"` and the
   Everglow cat logo avatar
-  `https://raw.githubusercontent.com/khentmoba/Everglow/main/assets/images/logo.jpg`
+  `https://raw.githubusercontent.com/khentmoba/Everglow/main/assets/images/logo.webp`
   set on both the webhook (`avatar`) and the send call (`avatarURL`). Leave the
   webhook in place for future releases. If the current tool cannot read the
   existing webhook's token, create a fresh `Everglow Release` webhook with that
