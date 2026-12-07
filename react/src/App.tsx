@@ -350,7 +350,7 @@ function RootLayout() {
   return (
     <>
       <RouteErrorBoundary
-        resetKey={location.pathname}
+        resetKey={`${location.pathname}${location.search}${location.key ?? ''}`}
         onGoHome={() => {
           const home = !authService.hasActiveSession ? '/' : authService.isCinemaOnlyUser ? '/cinema' : '/dashboard';
           if (location.pathname === home) window.location.reload();
