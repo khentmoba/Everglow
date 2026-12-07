@@ -18,6 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 export const kMaxStudyPdfBytes = 10 * 1024 * 1024;
 export const kMaxStudyDocs = 3;
@@ -85,7 +86,7 @@ function pickPdfFile(): Promise<File | null> {
 
 async function extractPdfText(bytes: ArrayBuffer): Promise<string> {
   const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+  pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
   try {
     const task = pdfjs.getDocument({ data: new Uint8Array(bytes) });
     const pdf = await task.promise;
