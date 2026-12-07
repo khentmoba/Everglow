@@ -468,6 +468,14 @@ class GalleryService {
     if (AgentMode.demo) return;
     try {
       const { db, fs } = await loadFirestore();
+      for (const url of new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])]).filter((u) => u !== '')) {
+        try {
+          await deleteStorageObject(url);
+        } catch (err) {
+          Logger.e(`Gallery: failed to delete file ${safeUrlPath(url)} for photo ${photo.id}`, err);
+          throw err;
+        }
+      }
       await fs.deleteDoc(fs.doc(db, COLLECTION, photo.id));
       if (this.searchIndex) {
         const derived = this.searchIndex.then((photos) => photos.filter((p) => p.id !== photo.id));
@@ -475,13 +483,6 @@ class GalleryService {
           if (this.searchIndex === derived) this.searchIndex = null;
         });
         this.searchIndex = derived;
-      }
-      for (const url of new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])])) {
-        try {
-          await deleteStorageObject(url);
-        } catch (err) {
-          Logger.e(`Gallery: failed to delete file ${safeUrlPath(url)} for deleted photo ${photo.id}`, err);
-        }
       }
     } catch (e) {
       Logger.e(`Error deleting photo: ${photo.id}`, e);
