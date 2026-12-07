@@ -13,7 +13,16 @@ const proxyGalleryImage = httpRoute(
     rateLimit: { endpoint: 'proxyGalleryImage', limit: 240, windowMs: 60000 },
     auth: 'media',
   },
-  async (req, res) => {
+  async (req, res, { auth: decoded }) => {
+
+  // Gallery photos are couple-only (storage.rules + deleteGalleryPhoto):
+  // a leaked download-token URL must not become a standing bypass for
+  // cinema/member profiles.
+  const username = await getVerifiedUsername(decoded);
+  if (username !== 'khentsgdz' && username !== 'clairjassen') {
+    res.status(403).json({ error: 'Couple only' });
+    return;
+  }
 
   const targetUrl = req.query.url;
   if (typeof targetUrl !== 'string' || targetUrl.length === 0) {

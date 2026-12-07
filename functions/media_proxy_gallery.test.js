@@ -62,6 +62,27 @@ test('gallery proxy rejects malicious URLs before fetch and forbids redirects', 
   assert.equal(requests[0].opts.redirect, 'error');
 });
 
+test('gallery proxy rejects non-couple trusted profiles before fetch', async (t) => {
+  t.mock.method(common.getAdmin(), 'auth', () => ({
+    verifyIdToken: async () => ({
+      uid: 'u-guest',
+      username: 'breyan',
+      firebase: { sign_in_provider: 'custom' },
+    }),
+  }));
+  const requests = [];
+  t.mock.method(global, 'fetch', async (url, opts) => {
+    requests.push({ url, opts });
+    return { ok: true, headers: new Headers({ 'Content-Type': 'image/jpeg' }),
+      body: null, arrayBuffer: async () => Buffer.from('demo image') };
+  });
+  const req = { method: 'GET', query: { url: good }, headers: { authorization: 'Bearer test-token' }, get: () => '', ip: '203.0.113.5' };
+  const res = response();
+  await proxyGalleryImage(req, res);
+  assert.equal(res.code, 403);
+  assert.equal(requests.length, 0);
+});
+
 test('gallery proxy logs only the object path, never the signed token', async (t) => {
   t.mock.method(common.getAdmin(), 'auth', () => ({
     verifyIdToken: async () => ({

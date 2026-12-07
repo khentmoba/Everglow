@@ -61,6 +61,27 @@ function checkWorkerRateLimit(request, bucket, limit, windowMs = 60_000) {
 }
 
 const FIREBASE_PROJECT_ID = 'everglow-1c6db';
+
+// Mirror of functions/auth_core.js trustedProfileUsername: the Worker must
+// not accept just any non-anonymous Firebase token (e.g. a password-provider
+// account created in the console) when every Cloud Function requires a
+// trusted Everglow profile.
+const LEGACY_PROFILES = new Set(['khentsgdz', 'clairjassen', 'breyan', 'octagram']);
+const RESERVED_USERNAMES = new Set([
+  'khentsgdz', 'clairjassen', 'breyan', 'octagram', 'khent', 'clair',
+  'admin', 'system', 'everglow', 'moderator', 'mod',
+]);
+
+function hasTrustedProfile(payload) {
+  if (payload?.firebase?.sign_in_provider !== 'custom') return false;
+  if (typeof payload.username !== 'string') return false;
+  if (LEGACY_PROFILES.has(payload.username)) return true;
+  return (
+    payload.accountType === 'member' &&
+    /^[a-zA-Z0-9_-]{3,24}$/.test(payload.username) &&
+    !RESERVED_USERNAMES.has(payload.username.toLowerCase())
+  );
+}
 const FIREBASE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 
@@ -123,7 +144,7 @@ async function verifyFirebaseIdToken(token) {
     if (payload.aud !== FIREBASE_PROJECT_ID) return false;
     if (!payload.sub || typeof payload.exp !== 'number' || payload.exp <= now) return false;
     if (typeof payload.iat === 'number' && payload.iat > now + 300) return false;
-    if (payload.firebase?.sign_in_provider === 'anonymous') return false;
+    if (!hasTrustedProfile(payload)) return false;
     let keys = await loadFirebaseJwks();
     let jwk = keys.get(header.kid);
     if (!jwk) {

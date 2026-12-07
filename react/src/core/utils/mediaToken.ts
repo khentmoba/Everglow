@@ -28,10 +28,19 @@ export function useMediaToken(): string | null {
   return useSyncExternalStore(subscribeMediaToken, cachedMediaToken, () => null);
 }
 
+const MEDIA_TOKEN_HOSTS = new Set([
+  'us-central1-everglow-1c6db.cloudfunctions.net',
+  'everglow-stream.khentplaysmoba.workers.dev',
+]);
+
 export function withMediaToken(url: string): string {
   if (!cachedToken || !url) return url;
   try {
     const parsed = new URL(url, window.location.href);
+    // Only ever attach the ID token to our own media proxies. A substring
+    // check ("url includes proxyMangaImage") would leak it to a hostile
+    // provider URL like https://evil.example/proxyMangaImage/x.jpg.
+    if (!MEDIA_TOKEN_HOSTS.has(parsed.hostname.toLowerCase())) return url;
     parsed.searchParams.set('t', cachedToken);
     return parsed.toString();
   } catch {
