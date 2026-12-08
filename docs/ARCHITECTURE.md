@@ -477,7 +477,8 @@ device; logout clears the personal items.
 | Manga catalog API proxies | `Cache-Control: private, max-age=180` |
 | Manga image proxy | `Cache-Control: public, max-age=604800, stale-while-revalidate=2592000` |
 | Gallery proxy | `max-age=3600` |
-| Catalog proxies | `Cache-Control: private, max-age=300` |
+| proxyCatalog (`media_proxy_catalog.js`) | `Cache-Control: public, max-age=300` on 200s (`private, no-store` otherwise) |
+| Catalog endpoints (`catalog.js`) | `Cache-Control: private, max-age=300` on 200s |
 | Health | `no-store` |
 | AI streams | never cached |
 

@@ -310,6 +310,46 @@ test('audit guards flag resurrecting bookmarks, client reader timestamps, blocki
     findMechanicalViolations({
       reactFiles: [{ path: 'react/src/core/services/auth.ts', content: "const prefixes = ['reader_progress::', 'reader_bookmarks::'];" }],
     }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [
+        {
+          path: 'react/src/core/services/auth.ts',
+          content:
+            "const prefixes = ['reader_progress::', 'reader_bookmarks::', 'reader_highlights::', 'katana_reader_resume_v1_', 'katana_reader_page_bm_v1_', 'katana_reader_series_v3_', 'katana_reader_aspects_v1_', 'katana_reader_ch_filter_v1_']; Prefs.remove('recent_book_searches');",
+        },
+      ],
+    }).length,
     0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/books/BookReaderPage.tsx', content: 'if (synced.highlights.length > 0) replaceHighlights(k, synced.highlights);' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/manga/katanaService.ts', content: 'setDoc(ref, { updatedAt: Date.now() });' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [
+        { path: 'functions/spotify.js', content: "console.warn('[spotifyExchange]',\n  r.status,\n  text);" },
+      ],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [
+        { path: 'functions/spotify.js', content: "console.warn('[spotifyRefresh]', r.status, bodyText);" },
+      ],
+    }).length,
+    1,
   );
 });
