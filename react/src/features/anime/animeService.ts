@@ -840,11 +840,34 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
   await setListMembership({ ...item, isAnime: true }, userName, add);
   if (add && !AgentMode.demo && item.anilistId) {
     const { db, fs } = await loadFirestore();
-    const snap = await withGetTimeout(
-      fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500))),
+    const byTmdb = await withGetTimeout(
+      fs.getDocs(
+        fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', item.tmdbId), fs.where('userName', '==', userName), fs.limit(20)),
+      ),
       'anime watchlist lookup',
     );
-    const existing = snap.docs.find((d) => Number(d.data().tmdbId ?? 0) === item.tmdbId);
+    const candidates = [...byTmdb.docs];
+    try {
+      const byAnilist = await withGetTimeout(
+        fs.getDocs(
+          fs.query(fs.collection(db, 'watch_list'), fs.where('anilistId', '==', item.anilistId), fs.where('userName', '==', userName), fs.limit(20)),
+        ),
+        'anime watchlist lookup',
+      );
+      const seen = new Set(candidates.map((d) => d.id));
+      for (const d of byAnilist.docs) if (!seen.has(d.id)) candidates.push(d);
+    } catch (e) {
+      Logger.w(`anime anilistId lookup unavailable, using tmdbId results only: ${String(e)}`);
+    }
+    const existing = candidates.find((d) => {
+      const data = d.data();
+      if (data.anilistId === item.anilistId) return true;
+      return (
+        Number(data.tmdbId ?? 0) === item.tmdbId &&
+        String(data.source ?? 'tmdb') === (item.source || 'tmdb') &&
+        String(data.mediaType ?? 'movie').toLowerCase() === item.mediaType.toLowerCase()
+      );
+    });
     if (existing) {
       await fs.updateDoc(existing.ref, {
         anilistId: item.anilistId,

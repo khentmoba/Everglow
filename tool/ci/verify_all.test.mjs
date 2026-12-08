@@ -18,6 +18,7 @@ test('listToolUnitTests discovers tool and tool/ci tests and excludes browser-on
 test('selectScopes skips untouched backend packages and enables all on tool/ci, unknown, or empty diffs', () => {
   assert.deepEqual(selectScopes(['react/src/App.tsx']), { functions: false, cloudflare: false });
   assert.deepEqual(selectScopes(['functions/index.js']), { functions: true, cloudflare: false });
+  assert.deepEqual(selectScopes(['functions/hls_player.js']), { functions: true, cloudflare: true });
   assert.deepEqual(selectScopes(['cloudflare/src/index.js']), { functions: false, cloudflare: true });
   assert.deepEqual(selectScopes(['tool/ci/verify_all.mjs']), { functions: true, cloudflare: true });
   assert.deepEqual(selectScopes(['infra/new.tf']), { functions: true, cloudflare: true });

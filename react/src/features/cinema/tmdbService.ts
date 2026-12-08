@@ -487,6 +487,35 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
   });
 }
 
+// Targeted membership lookup: an equality query on tmdbId (+ anilistId for
+// anime-shaped docs) finds the doc at any collection size, unlike an
+// unordered limit(500) scan that returns an arbitrary ID-sorted subset.
+async function watchlistMembershipDocs(item: { tmdbId: number; anilistId?: number | null }, userName: string) {
+  const { db, fs } = await loadFirestore();
+  const byTmdb = await withGetTimeout(
+    fs.getDocs(
+      fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', item.tmdbId), fs.where('userName', '==', userName), fs.limit(20)),
+    ),
+    'watchlist membership lookup',
+  );
+  const docs = [...byTmdb.docs];
+  if ((item.anilistId ?? 0) > 0) {
+    try {
+      const byAnilist = await withGetTimeout(
+        fs.getDocs(
+          fs.query(fs.collection(db, 'watch_list'), fs.where('anilistId', '==', item.anilistId), fs.where('userName', '==', userName), fs.limit(20)),
+        ),
+        'watchlist membership lookup',
+      );
+      const seen = new Set(docs.map((d) => d.id));
+      for (const d of byAnilist.docs) if (!seen.has(d.id)) docs.push(d);
+    } catch (e) {
+      Logger.w(`watchlist anilistId lookup unavailable, using tmdbId results only: ${String(e)}`);
+    }
+  }
+  return docs;
+}
+
 export async function setListMembership(item: MediaItem, userName: string, add: boolean): Promise<void> {
   const key = catalogKeyOf(item);
   if (AgentMode.demo) {
@@ -506,12 +535,10 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
   }
 
   const { db, fs } = await loadFirestore();
-  const snap = await withGetTimeout(
-    fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500))),
-    'watchlist membership lookup',
-  );
-  const existing = snap.docs.find((d) => {
+  const membershipDocs = await watchlistMembershipDocs(item, userName);
+  const existing = membershipDocs.find((d) => {
     const data = d.data();
+    if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
     return (
       Number(data.tmdbId ?? 0) === item.tmdbId &&
       String(data.source ?? 'tmdb') === (item.source || 'tmdb') &&
@@ -602,11 +629,8 @@ export async function saveWatchProgress(
   }
 
   const { db, fs } = await loadFirestore();
-  const snap = await withGetTimeout(
-    fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.limit(500))),
-    'watchlist membership lookup',
-  );
-  const existing = snap.docs.find((d) => {
+  const membershipDocs = await watchlistMembershipDocs(item, userName);
+  const existing = membershipDocs.find((d) => {
     const data = d.data();
     if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
     return (
@@ -1030,7 +1054,7 @@ export async function heartbeatProgress(
   }
 }
 
-// The migration scan reads up to 500 docs unfiltered, so it must run once per
+// The migration scan reads the whole collection unfiltered, so it must run once per
 // session (cleared on logout like the other caches), not on every watchlist
 // subscription mount. Login already kicks it off in the background.
 let watchlistMigrationPromise: Promise<number> | null = null;
@@ -1050,12 +1074,18 @@ export async function migrateWatchListOwnership(): Promise<number> {
 async function runWatchlistMigration(): Promise<number> {
   try {
     const { db, fs } = await loadFirestore();
-    const snap = await withGetTimeout(
-      fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.limit(500))),
-      'watchlist ownership migration scan',
-    );
     let migrated = 0;
-    for (const d of snap.docs) {
+    // Paginate the whole collection: a single limit(500) page would leave
+    // legacy docs beyond the first 500 (by ID) unmigrated and invisible.
+    let cursor: import('firebase/firestore').QueryDocumentSnapshot | undefined;
+    for (;;) {
+      const pageQuery = cursor
+        ? fs.query(fs.collection(db, 'watch_list'), fs.startAfter(cursor), fs.limit(500))
+        : fs.query(fs.collection(db, 'watch_list'), fs.limit(500));
+      const snap = await withGetTimeout(fs.getDocs(pageQuery), 'watchlist ownership migration scan');
+      if (snap.empty) break;
+      cursor = snap.docs[snap.docs.length - 1];
+      for (const d of snap.docs) {
       const data = d.data();
       const needsUserName = !(typeof data.userName === 'string' && data.userName !== '');
       // The watchlist streams order by addedAt; docs lacking it would be
@@ -1075,6 +1105,8 @@ async function runWatchlistMigration(): Promise<number> {
         // e.g. backfilling another profile's doc: skip it, keep migrating the rest.
         Logger.w(`[WatchlistMigration] skipped doc ${d.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
+      }
+      if (snap.docs.length < 500) break;
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
     return migrated;

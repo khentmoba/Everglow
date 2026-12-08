@@ -674,6 +674,9 @@ class AuthService {
     for (const draftKey of Prefs.keysWithPrefix('draft:')) {
       Prefs.remove(draftKey);
     }
+    for (const bookTextKey of Prefs.keysWithPrefix('book_text::')) {
+      Prefs.remove(bookTextKey);
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('everglow:logout'));
     }
@@ -693,6 +696,7 @@ class AuthService {
       await caches.delete('everglow-private-media-v1').catch(() => undefined);
       await caches.delete('everglow-media-img-v1').catch(() => undefined);
       await caches.delete('everglow-manga-img-v1').catch(() => undefined);
+      await caches.delete('everglow-book-text-v1').catch(() => undefined);
     }
     if (!wasAgent) {
       const { clearFirestoreCache } = await import('./firebase');

@@ -77,7 +77,9 @@ function PollCard({ poll, currentUser }: { poll: DatePoll; currentUser: string }
 
   const vote = (optionId: string) => {
     if (currentUser === '') return;
-    void calendarPollService.vote(poll.id, currentUser, optionId);
+    void calendarPollService
+      .vote(poll.id, currentUser, optionId)
+      .catch(() => showSnackBar('Could not save your vote — please try again.', { background: AppColors.deepRose }));
   };
 
   const finalize = async () => {
@@ -140,7 +142,9 @@ function PollCard({ poll, currentUser }: { poll: DatePoll; currentUser: string }
           className="bare-button"
           onClick={() => {
             close(null);
-            void calendarPollService.delete(poll.id);
+            void calendarPollService
+              .delete(poll.id)
+              .catch(() => showSnackBar('Could not delete the poll — please try again.', { background: AppColors.deepRose }));
           }}
           style={{ width: '100%', height: 56, padding: '0 16px', display: 'flex', alignItems: 'center', gap: 16 }}
         >
@@ -340,7 +344,11 @@ function PollCard({ poll, currentUser }: { poll: DatePoll; currentUser: string }
             Decided: {decided}
           </span>
           <TextButton
-            onPressed={() => void calendarPollService.reopen(poll.id)}
+            onPressed={() =>
+              void calendarPollService
+                .reopen(poll.id)
+                .catch(() => showSnackBar('Could not reopen the poll — please try again.', { background: AppColors.deepRose }))
+            }
             style={{ ...AppTypography.outfitWhite, fontSize: 11, color: AppColors.blushGold }}
           >
             Reopen

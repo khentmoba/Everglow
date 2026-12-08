@@ -127,9 +127,9 @@ class CanvasService {
       // One listener at the cap: Firestore bills the docs returned, not the
       // limit, so starting small and doubling only re-billed every snapshot.
       const unsub = onSnapshot(
-        query(collection(db, STROKES), orderBy('createdAt'), limit(MAX_STROKES)),
+        query(collection(db, STROKES), orderBy('createdAt', 'desc'), limit(MAX_STROKES)),
         (snap) => {
-          if (active) l.data(snap.docs.map((d) => strokeFromMap(d.data(), d.id)));
+          if (active) l.data(snap.docs.map((d) => strokeFromMap(d.data(), d.id)).reverse());
         },
         (e) => {
           if (active) l.error?.(e);
