@@ -13,6 +13,7 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { withMediaToken } from '../../core/utils/mediaToken';
+import { timestampMillis } from '../../core/utils/timestamp';
 import { Changes, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { katanaChapterNumFromId, proxyKatanaImageUrl } from './katanaImageUrls';
@@ -5554,7 +5555,7 @@ export async function syncMangaReaderGlobalSettings<T extends object>(userName: 
     const { db, fs: mod } = await loadFirestore();
     await mod.setDoc(
       mod.doc(db, 'reader_state', `${userName}__manga_reader_v1`),
-      { userName, kind: 'manga_reader_global', settings, updatedAt: Date.now() },
+      { userName, kind: 'manga_reader_global', settings, updatedAt: mod.serverTimestamp() },
       { merge: true },
     );
   } catch (err) {
@@ -5580,15 +5581,34 @@ export async function hydrateMangaReaderSeriesState(
     const snap = await mod.getDoc(mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`));
     if (!snap.exists()) return null;
     const data = snap.data();
+    const rawResume =
+      data?.resume && typeof data.resume === 'object'
+        ? (data.resume as { chapterId: string; pageIdx: number; offsetRatio: number; updatedAt?: unknown })
+        : null;
+    const rawChapters =
+      data?.resumeChapters && typeof data.resumeChapters === 'object'
+        ? (data.resumeChapters as Record<string, { pageIdx: number; offsetRatio: number; updatedAt?: unknown }>)
+        : null;
     return {
       override: data?.override && typeof data.override === 'object' ? (data.override as Record<string, unknown>) : null,
-      resume: data?.resume && typeof data.resume === 'object' ? (data.resume as SyncedMangaSeriesReaderState['resume']) : null,
-      resumeChapters:
-        data?.resumeChapters && typeof data.resumeChapters === 'object'
-          ? (data.resumeChapters as SyncedMangaSeriesReaderState['resumeChapters'])
-          : null,
+      resume: rawResume
+        ? {
+            chapterId: rawResume.chapterId,
+            pageIdx: rawResume.pageIdx,
+            offsetRatio: rawResume.offsetRatio,
+            updatedAt: timestampMillis(rawResume.updatedAt) || undefined,
+          }
+        : null,
+      resumeChapters: rawChapters
+        ? Object.fromEntries(
+            Object.entries(rawChapters).map(([chId, entry]) => [
+              chId,
+              { pageIdx: entry.pageIdx, offsetRatio: entry.offsetRatio, updatedAt: timestampMillis(entry.updatedAt) },
+            ]),
+          )
+        : null,
       bookmarks: Array.isArray(data?.bookmarks) ? (data.bookmarks as SyncedMangaSeriesReaderState['bookmarks']) : undefined,
-      updatedAt: typeof data?.updatedAt === 'number' ? data.updatedAt : undefined,
+      updatedAt: timestampMillis(data?.updatedAt) || undefined,
     };
   } catch (err) {
     Logger.e('KatanaService: hydrateMangaReaderSeriesState failed', err);
@@ -5604,9 +5624,23 @@ export async function syncMangaReaderSeriesState(
   if (!userName || !slug || AgentMode.demo) return;
   try {
     const { db, fs: mod } = await loadFirestore();
+    const stampedChapters = patch.resumeChapters
+      ? Object.fromEntries(
+          Object.entries(patch.resumeChapters).map(([chId, entry]) => [chId, { ...entry, updatedAt: mod.serverTimestamp() }]),
+        )
+      : patch.resumeChapters;
+    const stampedResume = patch.resume ? { ...patch.resume, updatedAt: mod.serverTimestamp() } : patch.resume;
     await mod.setDoc(
       mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`),
-      { userName, kind: 'manga_reader_series', slug, ...patch, updatedAt: Date.now() },
+      {
+        userName,
+        kind: 'manga_reader_series',
+        slug,
+        ...patch,
+        resume: stampedResume,
+        resumeChapters: stampedChapters,
+        updatedAt: mod.serverTimestamp(),
+      },
       { merge: true },
     );
   } catch (err) {

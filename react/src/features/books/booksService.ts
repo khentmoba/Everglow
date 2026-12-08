@@ -4,6 +4,7 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
+import { timestampMillis } from '../../core/utils/timestamp';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import {
   buildReadCandidates,
@@ -626,21 +627,6 @@ const EMPTY_READER_STATE: SyncedReaderState = { progress: null, bookmarks: [], h
 const READER_STATE_COL = 'reader_state';
 const readerStateId = (userName: string, workKey: string) => `${encodeURIComponent(userName)}__${encodeURIComponent(workKey)}`;
 
-function timestampMillis(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (value && typeof value === 'object') {
-    const v = value as { toMillis?: unknown; seconds?: unknown; nanoseconds?: unknown };
-    if (typeof v.toMillis === 'function') {
-      const ms = (v.toMillis as () => unknown).call(value);
-      if (typeof ms === 'number' && Number.isFinite(ms)) return ms;
-    }
-    if (typeof v.seconds === 'number' && Number.isFinite(v.seconds)) {
-      return v.seconds * 1000 + (typeof v.nanoseconds === 'number' ? Math.floor(v.nanoseconds / 1e6) : 0);
-    }
-  }
-  return 0;
-}
-
 function mapReaderState(data: Record<string, unknown> | undefined): SyncedReaderState {
   if (!data) return EMPTY_READER_STATE;
   const rawProgress = data.progress as ReaderProgress | undefined;
@@ -702,9 +688,12 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
   if (AgentMode.demo) return just([]);
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
+    // Manga reader docs share this collection and have no book progress, so
+    // over-fetch a bounded page and filter before slicing to limitCount.
+    const fetchLimit = limitCount * 5;
     const q = userName
-      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(limitCount))
-      : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(limitCount));
+      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(fetchLimit))
+      : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(fetchLimit));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, ReaderProgress[]>(
         (next, err) => fs.onSnapshot(q, next, err),
@@ -795,7 +784,11 @@ async function saveToReadListUnlocked(item: BookItem, status: string, userName: 
   }
 }
 
-export async function removeFromReadList(workKey: string, userName: string): Promise<void> {
+export function removeFromReadList(workKey: string, userName: string): Promise<void> {
+  return serialiseByKey(bookWriteChains, `readlist:${userName}:${workKey}`, () => removeFromReadListUnlocked(workKey, userName));
+}
+
+async function removeFromReadListUnlocked(workKey: string, userName: string): Promise<void> {
   if (!userName || !workKey) return;
   if (AgentMode.demo) {
     demoReadlist.set(userName, (demoReadlist.get(userName) ?? []).filter((b) => b.workKey !== workKey));
