@@ -677,6 +677,11 @@ class AuthService {
     for (const bookTextKey of Prefs.keysWithPrefix('book_text::')) {
       Prefs.remove(bookTextKey);
     }
+    for (const readerPrefix of ['reader_progress::', 'reader_bookmarks::', 'reader_highlights::', 'katana_reader_resume_v1_', 'katana_reader_page_bm_v1_']) {
+      for (const readerKey of Prefs.keysWithPrefix(readerPrefix)) {
+        Prefs.remove(readerKey);
+      }
+    }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event('everglow:logout'));
     }
