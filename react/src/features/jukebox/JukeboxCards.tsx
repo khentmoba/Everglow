@@ -963,6 +963,23 @@ export function MusicStatsSection() {
   const auth = useAuth();
   const { width } = useViewport();
   const [data, setData] = useState<MusicStatsData | null>(() => getCachedMusicStats());
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const inViewRef = useRef(true);
+
+  // Re-observe when the skeleton swaps for the real section (new host node).
+  const hasData = data != null;
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        inViewRef.current = entries[0]?.isIntersecting ?? true;
+      },
+      { threshold: 0 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasData]);
 
   useEffect(() => {
     let alive = true;
@@ -1031,7 +1048,9 @@ export function MusicStatsSection() {
     let interval = 0;
     const startPolling = () => {
       if (interval || document.hidden) return;
-      interval = window.setInterval(() => load(true), 60_000);
+      interval = window.setInterval(() => {
+        if (inViewRef.current) load(true);
+      }, 60_000);
     };
     const stopPolling = () => {
       if (!interval) return;
@@ -1064,6 +1083,7 @@ export function MusicStatsSection() {
   if (!data) {
     return (
       <div
+        ref={hostRef}
         style={{
           padding: AppSpacing.xl,
           borderRadius: AppRadius.x2,
@@ -1098,6 +1118,7 @@ export function MusicStatsSection() {
 
   return (
     <div
+      ref={hostRef}
       style={{
         padding: AppSpacing.xl,
         borderRadius: AppRadius.x2,

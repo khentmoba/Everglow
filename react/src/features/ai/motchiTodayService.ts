@@ -3,6 +3,7 @@ import { collection, doc, getDocs, limit, orderBy, query, where } from 'firebase
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import { withGetTimeout } from '../../core/utils/liveSource';
 import { memoryFactFromJson, type MemoryFact, type Mood } from './memory';
 
 export type TodaySnapshot = {
@@ -24,11 +25,26 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
   }
   try {
     const [moods, activity, cinema, stars, memories] = await Promise.all([
-      getDocs(query(collection(db, 'moods'), where('date', '==', isoDay(now)), limit(10))),
-      getDocs(query(collection(db, 'recent_activity'), orderBy('timestamp', 'desc'), limit(5))),
-      getDocs(query(collection(db, 'watch_list'), where('userName', 'in', ['khentsgdz', 'clairjassen']), limit(5))),
-      getDocs(query(collection(db, 'starlight_jar'), orderBy('timestamp', 'desc'), limit(3))),
-      getDocs(query(collection(doc(db, 'ai_memories', 'shared'), 'facts'), orderBy('createdAt', 'desc'), limit(300))),
+      withGetTimeout(
+        getDocs(query(collection(db, 'moods'), where('date', '==', isoDay(now)), limit(10))),
+        'today recap moods',
+      ),
+      withGetTimeout(
+        getDocs(query(collection(db, 'recent_activity'), orderBy('timestamp', 'desc'), limit(5))),
+        'today recap activity',
+      ),
+      withGetTimeout(
+        getDocs(query(collection(db, 'watch_list'), where('userName', 'in', ['khentsgdz', 'clairjassen']), limit(5))),
+        'today recap watchlist',
+      ),
+      withGetTimeout(
+        getDocs(query(collection(db, 'starlight_jar'), orderBy('timestamp', 'desc'), limit(3))),
+        'today recap starlight',
+      ),
+      withGetTimeout(
+        getDocs(query(collection(doc(db, 'ai_memories', 'shared'), 'facts'), orderBy('createdAt', 'desc'), limit(300))),
+        'today recap memories',
+      ),
     ]);
     return {
       date: now,

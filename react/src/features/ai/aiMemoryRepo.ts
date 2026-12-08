@@ -16,6 +16,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import { withGetTimeout } from '../../core/utils/liveSource';
 import { memoryFactFromJson, parseFactStructure, type MemoryFact } from './memory';
 
 const factsRef = () => collection(doc(db, 'ai_memories', 'shared'), 'facts');
@@ -47,7 +48,10 @@ export class AIMemoryRepository {
       return;
     }
     try {
-      const snap = await getDocs(query(factsRef(), orderBy('createdAt', 'desc'), limit(150)));
+      const snap = await withGetTimeout(
+        getDocs(query(factsRef(), orderBy('createdAt', 'desc'), limit(150))),
+        'AI memories load',
+      );
       this.memories = snap.docs.map((d) => d.data().fact).filter((f): f is string => typeof f === 'string' && f !== '');
       this.factList = snap.docs.map((d) => memoryFactFromJson({ ...d.data() }, d.id)).filter((f) => f.fact !== '');
       this.loaded = true;
