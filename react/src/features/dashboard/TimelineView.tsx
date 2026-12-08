@@ -108,7 +108,7 @@ function MilestonePhoto({
 }
 
 export function TimelineView() {
-  const { data: milestones } = useDashboardSection<Milestone[] | null>(
+  const { data: milestones, phase, retry } = useDashboardSection<Milestone[] | null>(
     DASHBOARD_SNAPSHOT_KEYS.milestones,
     () => milestoneService.milestonesPreview(12),
     null,
@@ -346,13 +346,32 @@ export function TimelineView() {
           if (e.pointerType === 'mouse') setCarouselHovered(false);
         }}
       >
-        {milestones == null ? (
+        {milestones == null && phase === 'error' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+            <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: withAlpha(AppColors.petalWhite, 0.7) }}>
+              Could not load memories.
+            </span>
+            <button
+              type="button"
+              className="bare-button"
+              onClick={retry}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px' }}
+            >
+              <Icon name="refresh" size={16} color={AppColors.auroraRose} />
+              <span style={{ ...AppTypography.outfitBold, fontSize: 12.5, color: AppColors.auroraRose }}>Tap to retry</span>
+            </button>
+          </div>
+        ) : milestones == null ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
             <CircularProgress size={24} strokeWidth={2} color={withAlpha(AppColors.deepRose, 0.5)} />
             <span style={{ ...AppTypography.outfitWhite, fontSize: 12, color: withAlpha(AppColors.roseQuartz, 0.5) }}>
               Loading memories...
             </span>
           </div>
+        ) : milestones.length === 0 ? (
+          <span style={{ ...AppTypography.handwrittenBody, fontSize: 17, color: withAlpha(AppColors.roseQuartz, 0.8) }}>
+            little moments will live here soon
+          </span>
         ) : (
           <>
             <div

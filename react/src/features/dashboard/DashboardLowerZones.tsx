@@ -2,8 +2,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
+import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
-import { AppRadius, AppSpacing } from '../../core/theme/layout';
+import { AppBreakpoint, AppRadius, AppSpacing } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
@@ -46,13 +47,20 @@ function DashboardZoneSection({
   children: ReactNode;
 }) {
   const zone = DASHBOARD_ZONE_BY_ID[id];
+  const { width } = useViewport();
+  // The Together pair stacks on phones (Timeline ~452px + jar ~350px +
+  // headers), so the 420px placeholder badly underestimates its real height
+  // and the scroller jumps as it renders. Use a per-breakpoint estimate;
+  // `auto` still takes over with the real size once rendered at this width.
+  const intrinsicHeight =
+    id === 'zone-together' ? (width >= AppBreakpoint.mobile ? 640 : 1050) : zone.minHeight;
   return (
     <div
       data-zone-id={id}
       ref={(el) => registerZone(id, el)}
       style={
         zone.contain
-          ? { contentVisibility: 'auto', containIntrinsicSize: `auto ${zone.minHeight}px` }
+          ? { contentVisibility: 'auto', containIntrinsicSize: `auto ${intrinsicHeight}px` }
           : undefined
       }
     >

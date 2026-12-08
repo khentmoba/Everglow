@@ -1030,8 +1030,24 @@ export async function heartbeatProgress(
   }
 }
 
+// The migration scan reads up to 500 docs unfiltered, so it must run once per
+// session (cleared on logout like the other caches), not on every watchlist
+// subscription mount. Login already kicks it off in the background.
+let watchlistMigrationPromise: Promise<number> | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    watchlistMigrationPromise = null;
+  });
+}
+
 export async function migrateWatchListOwnership(): Promise<number> {
   if (AgentMode.demo) return 0;
+  if (watchlistMigrationPromise) return watchlistMigrationPromise;
+  watchlistMigrationPromise = runWatchlistMigration();
+  return watchlistMigrationPromise;
+}
+
+async function runWatchlistMigration(): Promise<number> {
   try {
     const { db, fs } = await loadFirestore();
     const snap = await withGetTimeout(

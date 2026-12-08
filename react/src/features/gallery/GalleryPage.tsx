@@ -21,6 +21,7 @@ import { MaterialIconButton } from '../../shared/widgets/MaterialFields';
 import { openSharedMemory } from '../journal/openSharedMemory';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
+import { useMediaToken } from '../../core/utils/mediaToken';
 import { anniversaryDayDiff, displayGalleryUrl, galleryService, gridPhotoUrl, type MemoryPhoto } from './galleryService';
 
 type TabIdx = 0 | 1 | 2;
@@ -425,6 +426,9 @@ function FloatingAddButton({ onPressed }: { onPressed: () => void }) {
 
 function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; featured?: boolean; onClick: () => void }) {
   const [hovered, setHovered] = useState(false);
+  // Re-render on token rotation so lazy <img> URLs get a fresh ?t= token
+  // instead of carrying an expired one after the hourly rotation.
+  useMediaToken();
   return (
     <button
       type="button"
@@ -1426,6 +1430,13 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
 
   const pick = (file: File | undefined) => {
     if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      showSnackBar('That photo is very large — please choose a smaller copy.', {
+        background: AppColors.deepRose,
+        duration: 5000,
+      });
+      return;
+    }
     const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'jpg';
     setImage({ file, url: URL.createObjectURL(file) });
     setFileName(`photo_${Date.now()}.${ext}`);
@@ -1455,6 +1466,11 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
       onClose(photo);
     } catch (e) {
       Logger.e('Gallery upload failed', e);
+      const message = e instanceof Error ? e.message : '';
+      if (message.includes('too large')) {
+        showSnackBar(message, { background: AppColors.deepRose, duration: 6000 });
+        return;
+      }
       showSnackBar("Couldn't upload the photo. It's still here — try again.", {
         background: AppColors.deepRose,
         duration: 6000,

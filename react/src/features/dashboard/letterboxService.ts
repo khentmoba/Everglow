@@ -1,5 +1,5 @@
 // Port of lib/features/dashboard/data/services/letterbox_service.dart + HiddenNote.
-import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type HiddenNoteFixture } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
@@ -82,6 +82,36 @@ class LetterboxService {
 
   notesAll(): Source<HiddenNote[]> {
     return this.notesPreview(200);
+  }
+
+  /**
+   * One page of notes after the last loaded one (the archive's "load more"
+   * past the live first 200). Pages from the last doc snapshot, not its
+   * timestamp: letters share exact unlockDates (saved at 09:00), so a
+   * timestamp cursor would silently skip same-day letters at a boundary.
+   */
+  async fetchNotesAfter(afterId: string, after: Date, limit = 200): Promise<HiddenNote[]> {
+    if (AgentMode.isActive.value) return [];
+    const { db, fs } = await loadFirestore();
+    let cursor: DocumentSnapshot<DocumentData> | Timestamp = fs.Timestamp.fromDate(after);
+    try {
+      const snap = await fs.getDoc(fs.doc(db, 'notes', afterId));
+      if (snap.exists()) cursor = snap;
+    } catch {
+      // Fall back to the timestamp cursor below.
+    }
+    const q = fs.query(fs.collection(db, 'notes'), fs.orderBy('unlockDate', 'asc'), fs.startAfter(cursor), fs.limit(limit));
+    const snap = await withGetTimeout(fs.getDocs(q), 'letterbox older notes');
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        title: String(data.title ?? ''),
+        content: String(data.content ?? ''),
+        unlockDate: (data.unlockDate as Timestamp | undefined)?.toDate() ?? new Date(),
+        isRead: Boolean(data.isRead),
+      };
+    });
   }
 
   /** Seeds one sample note when the letterbox is empty (cache, disk and server all checked). */

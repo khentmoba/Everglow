@@ -215,7 +215,9 @@ class GardenStore {
     const uid = this.uid;
     if (!uid) return;
     const previous = this.stats.value;
-    if (previous) {
+    // One counted visit per day: remounts and letter opens the same day must
+    // not advance the plant, matching the "count today's visit" intent.
+    if (previous && !sameDay(previous.lastVisit, new Date())) {
       const total = previous.totalInteractions + 1;
       this.stats.value = { ...previous, totalInteractions: total, currentStage: calculateStage(total), lastVisit: new Date() };
     }
@@ -232,10 +234,11 @@ class GardenStore {
         }
         const current = fromMap(snap.data());
         let streak = current.streakCount;
+        const visitedToday = sameDay(current.lastVisit, now);
         const yesterday = new Date(now.getTime() - 86400000);
         if (sameDay(current.lastVisit, yesterday)) streak += 1;
-        else if (!sameDay(current.lastVisit, now)) streak = 1;
-        const total = current.totalInteractions + 1;
+        else if (!visitedToday) streak = 1;
+        const total = visitedToday ? current.totalInteractions : current.totalInteractions + 1;
         txn.update(ref, {
           currentStage: calculateStage(total),
           lastVisit: fs.Timestamp.fromDate(now),
