@@ -798,7 +798,7 @@ export function BooksPage() {
                   style={{ flex: 1, background: 'transparent', border: 'none', color: BookColors.white, fontSize: 16, outlineOffset: 2 }}
                 />
                 {searchQuery && (
-                  <button type="button" className="bare-button" onClick={() => setSearchQuery('')}>
+                  <button type="button" className="bare-button" aria-label="Clear search" onClick={() => setSearchQuery('')}>
                     <Icon name="close" size={18} color={BookColors.muted} />
                   </button>
                 )}

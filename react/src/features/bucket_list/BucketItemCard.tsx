@@ -1,6 +1,7 @@
 // Port of lib/features/bucket_list/presentation/widgets/bucket_item_card.dart:
 // the dream card (swipe to fulfil or let go), and the dream detail sheet.
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Logger } from '../../core/system/logger';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -500,7 +501,11 @@ function DreamDetailSheet({ item, currentUsername, close }: { item: BucketItem; 
   const cat = categoryInfo(item.category);
   const isCompleted = item.status === 'completed';
   const overdue = isBucketOverdue(item);
-  const after = (p: Promise<unknown>) => p.then(close);
+  const after = (p: Promise<unknown>) =>
+    p.then(close).catch((e) => {
+      Logger.e('Bucket list update failed', e);
+      showSnackBar('Could not save that change — try again.');
+    });
 
   const planThis = async () => {
     if (item.calendarEventId != null) {

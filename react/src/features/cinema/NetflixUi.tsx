@@ -150,7 +150,7 @@ function NetflixHoverPreview({
   onClose: () => void;
   onTap: () => void;
   onPlay?: (item: MediaItem) => void;
-  onToggleList?: (item: MediaItem, add: boolean) => void;
+  onToggleList?: (item: MediaItem, add: boolean) => Promise<boolean>;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
   onWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
@@ -158,6 +158,7 @@ function NetflixHoverPreview({
   const key = `${item.tmdbId}:${item.mediaType}`;
   const [details, setDetails] = useState<Record<string, unknown> | null>(() => cinemaDetailCache.get(key) ?? null);
   const [listed, setListed] = useState(inList);
+  const togglePendingRef = useRef(false);
 
   useEffect(() => {
     setListed(inList);
@@ -331,9 +332,22 @@ function NetflixHoverPreview({
               title={listed ? 'Remove from My List' : 'Add to My List'}
               onClick={(e) => {
                 e.stopPropagation();
+                // One toggle at a time: a second tap mid-write would let the
+                // first failure's revert invert the final state.
+                if (togglePendingRef.current) return;
+                togglePendingRef.current = true;
                 const next = !listed;
                 setListed(next);
-                onToggleList(item, next);
+                void onToggleList(item, next)
+                  .then(
+                    (ok) => {
+                      if (!ok) setListed(!next);
+                    },
+                    () => setListed(!next),
+                  )
+                  .finally(() => {
+                    togglePendingRef.current = false;
+                  });
               }}
               style={{
                 width: 44,
@@ -452,7 +466,7 @@ export function NetflixPosterCard({
   onTap: () => void;
   onPlay?: (item: MediaItem) => void;
   onRestart?: (item: MediaItem) => void;
-  onToggleList?: (item: MediaItem, add: boolean) => void;
+  onToggleList?: (item: MediaItem, add: boolean) => Promise<boolean>;
   isInList?: (item: MediaItem) => boolean;
   progress?: number | null;
   /** "1h 4m left" under the progress bar. */
@@ -836,7 +850,7 @@ export function NetflixRow({
   onTapItem: (item: MediaItem) => void;
   onPlayItem?: (item: MediaItem) => void;
   onRestartItem?: (item: MediaItem) => void;
-  onToggleListItem?: (item: MediaItem, add: boolean) => void;
+  onToggleListItem?: (item: MediaItem, add: boolean) => Promise<boolean>;
   onOptionsItem?: (item: MediaItem) => void;
   isInList?: (item: MediaItem) => boolean;
   /** 0..1 resume position, drawn as the red hairline Netflix puts on a tile. */
@@ -1044,7 +1058,7 @@ export function NetflixBillboard({
   /** Saved place in seconds, when this title is mid-watch. */
   resumeOf?: (item: MediaItem) => number | null;
   inListOf?: (item: MediaItem) => boolean;
-  onToggleList?: (item: MediaItem, add: boolean) => void;
+  onToggleList?: (item: MediaItem, add: boolean) => Promise<boolean>;
   onPlay: (item: MediaItem) => void;
   onInfo: (item: MediaItem) => void;
 }) {
@@ -1253,7 +1267,9 @@ export function NetflixBillboard({
               className="bare-button"
               aria-pressed={inList}
               aria-label={inList ? 'In My List' : 'Add to My List'}
-              onClick={() => onToggleList(item, !inList)}
+              onClick={() => {
+                void onToggleList(item, !inList).catch((e) => Logger.e('Cinema: list update failed', e));
+              }}
               style={{
                 minWidth: 48,
                 minHeight: 48,

@@ -2,7 +2,7 @@
 // canvas_painter.dart, canvas_toolbar.dart and
 // lib/shared/widgets/partner_doodle_indicator.dart.
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   presenceService,
   isActivelyDoodlingAt,
@@ -81,17 +81,8 @@ function drawStroke(ctx: CanvasRenderingContext2D, w: number, h: number, stroke:
   segments(stroke.strokeWidth, color);
 }
 
-function paintSurface(canvas: HTMLCanvasElement, strokes: DoodleStroke[]) {
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-  }
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+/** Background + strokes onto a context whose transform is already set. */
+function paintStrokes(ctx: CanvasRenderingContext2D, w: number, h: number, strokes: DoodleStroke[]) {
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = withAlpha(AppColors.velvet, 0.25);
   ctx.fillRect(0, 0, w, h);
@@ -104,6 +95,13 @@ function paintSurface(canvas: HTMLCanvasElement, strokes: DoodleStroke[]) {
     }
   }
   for (const s of strokes) drawStroke(ctx, w, h, s);
+}
+
+function sizeCanvas(canvas: HTMLCanvasElement, w: number, h: number, dpr: number) {
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
 }
 
 export function CanvasPage() {
@@ -124,6 +122,18 @@ export function CanvasPage() {
   const lastPresence = useRef(0);
   const dragging = useRef(false);
   const erasedThisGesture = useRef<Set<string>>(new Set());
+  // History layer cache: repainted only when the saved strokes (or the size)
+  // change, so pointermove only blits it and draws the active stroke.
+  const historyLayerRef = useRef<HTMLCanvasElement | null>(null);
+  const historyLayerForRef = useRef<DoodleStroke[] | null>(null);
+  const strokeBoxesRef = useRef<{
+    history: DoodleStroke[];
+    boxes: Map<string, { minX: number; minY: number; maxX: number; maxY: number }>;
+    w: number;
+    h: number;
+  } | null>(null);
+  const eraseRafRef = useRef<number | null>(null);
+  const erasePendingRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     setSaved({ data: null, error: null });
@@ -135,18 +145,60 @@ export function CanvasPage() {
 
   useEffect(() => () => void presenceService.clearDoodling(userId), [userId]);
 
-  const history = saved.data ?? [];
-  const othersLive = live.filter((s) => s.userId !== userId);
+  const history = useMemo(() => saved.data ?? [], [saved.data]);
+  const othersLive = useMemo(() => live.filter((s) => s.userId !== userId), [live, userId]);
+  // The <canvas> unmounts while an error shows; its mount/unmount must
+  // re-run the paint effect even when the stroke arrays keep their identity.
+  const hasError = saved.error != null;
+
+  useEffect(
+    () => () => {
+      if (eraseRafRef.current != null) cancelAnimationFrame(eraseRafRef.current);
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const draw = () => paintSurface(canvas, [...history, ...othersLive, ...(active ? [active] : [])]);
+    const draw = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      // A 0-sized canvas (collapsed container, pre-layout) makes drawImage throw.
+      if (Math.round(w * dpr) <= 0 || Math.round(h * dpr) <= 0) return;
+      sizeCanvas(canvas, w, h, dpr);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      let layer = historyLayerRef.current;
+      if (!layer) {
+        layer = document.createElement('canvas');
+        historyLayerRef.current = layer;
+      }
+      if (
+        historyLayerForRef.current !== history ||
+        layer.width !== Math.round(w * dpr) ||
+        layer.height !== Math.round(h * dpr)
+      ) {
+        sizeCanvas(layer, w, h, dpr);
+        const lctx = layer.getContext('2d');
+        if (lctx) {
+          lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          paintStrokes(lctx, w, h, history);
+        }
+        historyLayerForRef.current = history;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(layer, 0, 0, w, h);
+      for (const s of othersLive) drawStroke(ctx, w, h, s);
+      if (active) drawStroke(ctx, w, h, active);
+    };
     draw();
     const ro = new ResizeObserver(draw);
     ro.observe(canvas);
     return () => ro.disconnect();
-  });
+  }, [history, othersLive, active, hasError]);
 
   const bumpPresence = useCallback(() => {
     const now = Date.now();
@@ -160,10 +212,44 @@ export function CanvasPage() {
     return { lx: clientX - r.left, ly: clientY - r.top, w: r.width, h: r.height };
   };
 
+  const strokeBoxes = (w: number, h: number) => {
+    const cached = strokeBoxesRef.current;
+    // Boxes are in viewport pixels, so they are only valid at this size too.
+    if (cached && cached.history === history && cached.w === w && cached.h === h) return cached.boxes;
+    const boxes = new Map<string, { minX: number; minY: number; maxX: number; maxY: number }>();
+    for (const stroke of history) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of stroke.points) {
+        const sp = mapCanvasPointToViewport(p.x, p.y, w, h, stroke.canvasAspectRatio);
+        if (sp.x < minX) minX = sp.x;
+        if (sp.y < minY) minY = sp.y;
+        if (sp.x > maxX) maxX = sp.x;
+        if (sp.y > maxY) maxY = sp.y;
+      }
+      boxes.set(stroke.id, { minX, minY, maxX, maxY });
+    }
+    strokeBoxesRef.current = { history, boxes, w, h };
+    return boxes;
+  };
+
   const erase = (clientX: number, clientY: number) => {
+    // A queued rAF pass can land after the canvas unmounted (load error).
+    if (!canvasRef.current) return;
     const { lx, ly, w, h } = localPoint(clientX, clientY);
+    const boxes = strokeBoxes(w, h);
     for (const stroke of history) {
       if (erasedThisGesture.current.has(stroke.id)) continue;
+      // Bounding-box prefilter: most strokes are nowhere near the pointer.
+      const box = boxes.get(stroke.id);
+      if (
+        box &&
+        (lx < box.minX - ERASER_RADIUS || lx > box.maxX + ERASER_RADIUS || ly < box.minY - ERASER_RADIUS || ly > box.maxY + ERASER_RADIUS)
+      ) {
+        continue;
+      }
       for (const p of stroke.points) {
         const sp = mapCanvasPointToViewport(p.x, p.y, w, h, stroke.canvasAspectRatio);
         if ((sp.x - lx) ** 2 + (sp.y - ly) ** 2 < ERASER_RADIUS * ERASER_RADIUS) {
@@ -173,6 +259,18 @@ export function CanvasPage() {
         }
       }
     }
+  };
+
+  /** Coalesce erase work to one pass per frame, at the latest pointer position. */
+  const scheduleErase = (clientX: number, clientY: number) => {
+    erasePendingRef.current = { x: clientX, y: clientY };
+    if (eraseRafRef.current != null) return;
+    eraseRafRef.current = requestAnimationFrame(() => {
+      eraseRafRef.current = null;
+      const pending = erasePendingRef.current;
+      erasePendingRef.current = null;
+      if (pending) erase(pending.x, pending.y);
+    });
   };
 
   const saveText = (text: string, x: number, y: number, aspect: number) => {
@@ -261,7 +359,7 @@ export function CanvasPage() {
     e.currentTarget.setPointerCapture(e.pointerId);
     dragging.current = true;
     erasedThisGesture.current.clear();
-    if (tool === 'eraser') erase(e.clientX, e.clientY);
+    if (tool === 'eraser') scheduleErase(e.clientX, e.clientY);
     else if (tool === 'text') textTool(e.clientX, e.clientY);
     else {
       const { lx, ly, w, h } = localPoint(e.clientX, e.clientY);
@@ -285,7 +383,7 @@ export function CanvasPage() {
 
   const onMove = (e: React.PointerEvent) => {
     if (!dragging.current) return;
-    if (tool === 'eraser') erase(e.clientX, e.clientY);
+    if (tool === 'eraser') scheduleErase(e.clientX, e.clientY);
     else if (activeRef.current) {
       const { lx, ly, w, h } = localPoint(e.clientX, e.clientY);
       const p = { x: Math.min(1, Math.max(0, lx / w)), y: Math.min(1, Math.max(0, ly / h)) };
@@ -307,6 +405,14 @@ export function CanvasPage() {
 
   const onUp = () => {
     dragging.current = false;
+    // Flush a pending eraser pass before the gesture set resets.
+    if (eraseRafRef.current != null) {
+      cancelAnimationFrame(eraseRafRef.current);
+      eraseRafRef.current = null;
+      const pending = erasePendingRef.current;
+      erasePendingRef.current = null;
+      if (pending) erase(pending.x, pending.y);
+    }
     erasedThisGesture.current.clear();
     const cur = activeRef.current;
     if (!cur) return;

@@ -11,7 +11,14 @@ import {
 } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { Changes, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import {
+  Changes,
+  lazySource,
+  snapshots,
+  withFirestoreTimeout,
+  withGetTimeout,
+  type Source,
+} from '../../core/utils/liveSource';
 
 export type EveningEnergy = 'quiet' | 'playful' | 'adventurous';
 export type TonightPreferences = {
@@ -266,8 +273,11 @@ class TonightService {
   private async fetchMovieSuggestion(maxMinutes: number | null): Promise<TonightOption> {
     try {
       const { db, fs: mod } = await loadFirestore();
-      const snap = await mod.getDocs(
-        mod.query(mod.collection(db, 'watch_list'), mod.where('userName', 'in', ['khentsgdz', 'clairjassen']), mod.limit(25)),
+      const snap = await withGetTimeout(
+        mod.getDocs(
+          mod.query(mod.collection(db, 'watch_list'), mod.where('userName', 'in', ['khentsgdz', 'clairjassen']), mod.limit(25)),
+        ),
+        'tonight movie suggestions',
       );
       const movies = snap.docs.filter((d) => {
         const data = d.data();
@@ -290,7 +300,10 @@ class TonightService {
   private async fetchDateIdeaSuggestion(): Promise<TonightOption> {
     try {
       const { db, fs: mod } = await loadFirestore();
-      const snap = await mod.getDocs(mod.query(mod.collection(db, 'date_ideas'), mod.limit(25)));
+      const snap = await withGetTimeout(
+        mod.getDocs(mod.query(mod.collection(db, 'date_ideas'), mod.limit(25))),
+        'tonight date suggestions',
+      );
       if (!snap.empty) {
         const picked = snap.docs[Math.floor(Math.random() * snap.docs.length)];
         return {
@@ -345,7 +358,7 @@ class TonightService {
     const { db, fs: mod } = await loadFirestore();
     const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
     if (!force) {
-      const existing = await mod.getDoc(ref);
+      const existing = await withGetTimeout(mod.getDoc(ref), 'tonight active decision');
       if (existing.exists() && fromMap(existing.data(), existing.id).status !== 'planned') {
         return;
       }

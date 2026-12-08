@@ -4,6 +4,7 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import { withGetTimeout } from '../../core/utils/liveSource';
 import { resolvedSpotifyUrl } from './jukeboxPure';
 import { FUNCTIONS_BASE_URL, fetchLastfmJson, functionEndpointUrl, getIdToken, pickLastfmImageUrl, type MusicStatus } from './jukeboxService';
 
@@ -180,7 +181,7 @@ async function storedAccessToken(): Promise<{ token: string; expiresAt: number }
   const uid = auth.currentUser?.uid;
   if (!uid) return null;
   try {
-    const snap = await getDoc(doc(db, 'spotify_tokens', uid));
+    const snap = await withGetTimeout(getDoc(doc(db, 'spotify_tokens', uid)), 'spotify token load');
     const data = snap.data();
     const t = data?.access_token;
     const rawExpires = data?.expires_at;

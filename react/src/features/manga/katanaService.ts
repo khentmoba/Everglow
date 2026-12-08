@@ -14,7 +14,14 @@ import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { timestampMillis } from '../../core/utils/timestamp';
-import { Changes, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import {
+  Changes,
+  lazySource,
+  snapshots,
+  withFirestoreTimeout,
+  withGetTimeout,
+  type Source,
+} from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { katanaChapterNumFromId, proxyKatanaImageUrl } from './katanaImageUrls';
 import { exportReaderBackupData, importReaderBackupData } from './readerSettings';
@@ -2726,7 +2733,10 @@ async function getKatanaBookmark(slug: string, userName: string): Promise<Katana
   if (AgentMode.demo) return (demoBookmarks.get(userName) ?? []).find((b) => b.slug === slug) ?? null;
   try {
     const { db, fs: mod } = await loadFirestore();
-    const snap = await mod.getDoc(mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`));
+    const snap = await withGetTimeout(
+      mod.getDoc(mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`)),
+      'katana bookmark load',
+    );
     return snap.exists() ? bookmarkFromDoc(snap.data(), snap.id) : null;
   } catch {
     return null;
@@ -5545,7 +5555,10 @@ export async function hydrateMangaReaderGlobalSettings<T extends object>(userNam
   if (!userName || AgentMode.demo) return null;
   try {
     const { db, fs: mod } = await loadFirestore();
-    const snap = await mod.getDoc(mod.doc(db, 'reader_state', `${userName}__manga_reader_v1`));
+    const snap = await withGetTimeout(
+      mod.getDoc(mod.doc(db, 'reader_state', `${userName}__manga_reader_v1`)),
+      'manga reader settings load',
+    );
     if (!snap.exists()) return null;
     const data = snap.data();
     return data?.settings && typeof data.settings === 'object' ? (data.settings as Partial<T>) : null;
@@ -5584,7 +5597,10 @@ export async function hydrateMangaReaderSeriesState(
   if (!userName || !slug || AgentMode.demo) return null;
   try {
     const { db, fs: mod } = await loadFirestore();
-    const snap = await mod.getDoc(mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`));
+    const snap = await withGetTimeout(
+      mod.getDoc(mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`)),
+      'manga reader state load',
+    );
     if (!snap.exists()) return null;
     const data = snap.data();
     const rawResume =

@@ -23,6 +23,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { ValueNotifier } from '../../core/system/store';
+import { withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { AI_PROXY_URL } from './aiService';
 import {
   aiMessage,
@@ -378,7 +379,10 @@ class ConversationRepository {
       return conv;
     }
     try {
-      const snap = await getDoc(doc(db, 'users', id, 'ai_conversations', feature));
+      const snap = await withGetTimeout(
+        getDoc(doc(db, 'users', id, 'ai_conversations', feature)),
+        'AI conversation load',
+      );
       if (generation !== this.generation || uid() !== id) return conversation(feature, feature);
       if (snap.exists() && snap.data()) {
         const conv = conversationFromJson(snap.data() as Json);
@@ -420,14 +424,16 @@ class ConversationRepository {
       });
       void this.trimFullSessions();
     } catch (e) {
-      Logger.d(`Failed to archive session: ${e}`);
+      Logger.e(`Failed to archive session: ${e}`, e);
+      throw e;
     }
   }
 
   private async trimFullSessions(): Promise<void> {
     try {
-      const snapshot = await getDocs(
-        query(sessionsRef(), where('hasSummary', '==', false), orderBy('createdAt', 'desc'), limit(25)),
+      const snapshot = await withGetTimeout(
+        getDocs(query(sessionsRef(), where('hasSummary', '==', false), orderBy('createdAt', 'desc'), limit(25))),
+        'AI sessions trim',
       );
       if (snapshot.docs.length <= 8) return;
       for (const d of snapshot.docs.slice(8, 13)) {
@@ -481,7 +487,10 @@ class ConversationRepository {
 
   private async compressOldSessions(): Promise<void> {
     try {
-      const snapshot = await getDocs(query(sessionsRef(), where('hasSummary', '==', true), orderBy('createdAt'), limit(40)));
+      const snapshot = await withGetTimeout(
+        getDocs(query(sessionsRef(), where('hasSummary', '==', true), orderBy('createdAt'), limit(40))),
+        'AI sessions compress',
+      );
       if (snapshot.docs.length <= 20) return;
       const toMerge = snapshot.docs.slice(0, snapshot.docs.length - 8);
       const summaries = toMerge
@@ -526,14 +535,26 @@ class ConversationRepository {
     const id = AgentMode.demo ? '' : uid();
     const conv = this.get(feature);
     const toArchive = archive && conv && conv.messages.length >= 2 ? conv : null;
-    this.set(feature, conversation(feature, feature));
+    // Archive first: if that write fails, the live conversation is still
+    // untouched in memory and in Firestore, and the caller hears about it.
     if (toArchive) await this.archiveSession(toArchive);
+    // Re-check ownership after the await, before touching the slot: an auth
+    // switch during archiving must not write into the new owner's chat.
     this.resetWhenOwnerChanges();
-    if (generation !== this.generation || owner !== this.owner || id === '') return;
+    if (generation !== this.generation || owner !== this.owner) return;
+    this.set(feature, conversation(feature, feature));
+    if (id === '') return;
     try {
       await deleteConversation(id, feature);
     } catch (e) {
-      Logger.d(`[AIConversationRepository] Failed to delete conversation: ${e}`);
+      Logger.e(`[AIConversationRepository] Failed to delete conversation: ${e}`, e);
+      // The saved doc survived: put the conversation back (null when it was
+      // never loaded, so the next read refetches it) so a reload (or the
+      // next save) cannot resurrect — or silently replace — it. Refresh the
+      // owner first so the guard cannot pass on a stale owner.
+      this.resetWhenOwnerChanges();
+      if (generation === this.generation && owner === this.owner) this.set(feature, conv);
+      throw e;
     }
   }
 
@@ -555,7 +576,7 @@ class ConversationRepository {
 
   async listSessions(max = 50): Promise<AISession[]> {
     if (AgentMode.demo) return [];
-    const snap = await getDocs(this.sessionsQuery(max));
+    const snap = await withGetTimeout(getDocs(this.sessionsQuery(max)), 'AI sessions list');
     return snap.docs.map(sessionFromDoc);
   }
 
@@ -564,19 +585,22 @@ class ConversationRepository {
       queueMicrotask(() => onData([]));
       return () => {};
     }
-    return onSnapshot(
-      this.sessionsQuery(max),
-      (snap) => onData(snap.docs.map(sessionFromDoc)),
-      (e) => {
-        Logger.e('Failed to watch sessions', e);
-        onError(e);
-      },
-    );
+    const src: Source<AISession[]> = (l) =>
+      onSnapshot(
+        this.sessionsQuery(max),
+        (snap) => l.data(snap.docs.map(sessionFromDoc)),
+        (e) => {
+          Logger.e('Failed to watch sessions', e);
+          l.error?.(e);
+        },
+      );
+    return withFirestoreTimeout(src, { label: 'ai-sessions' })({ data: onData, error: onError });
   }
 
   async loadSession(
     sessionId: string,
-    readSession: (id: string) => Promise<DocumentSnapshot> = (id) => getDoc(doc(sessionsRef(), id)),
+    readSession: (id: string) => Promise<DocumentSnapshot> = (id) =>
+      withGetTimeout(getDoc(doc(sessionsRef(), id)), 'AI session load'),
   ): Promise<boolean> {
     this.resetWhenOwnerChanges();
     const generation = this.generation;
@@ -611,7 +635,8 @@ class ConversationRepository {
     try {
       await deleteDoc(doc(sessionsRef(), sessionId));
     } catch (e) {
-      Logger.d(`Failed to delete session: ${e}`);
+      Logger.e(`Failed to delete session: ${e}`, e);
+      throw e;
     }
   }
 }

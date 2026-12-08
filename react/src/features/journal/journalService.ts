@@ -532,7 +532,7 @@ class JournalService {
   }
 
   async get(id: string): Promise<JournalEntry> {
-    const snapshot = await getDoc(doc(db, COLLECTION, id));
+    const snapshot = await withGetTimeout(getDoc(doc(db, COLLECTION, id)), 'journal entry load');
     const data = snapshot.data();
     if (!snapshot.exists() || data == null) throw new Error(`Journal entry ${id} no longer exists`);
     return entryFromMap(data, id);

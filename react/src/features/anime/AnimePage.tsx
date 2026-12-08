@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
+import { Logger } from '../../core/system/logger';
 import { useSource } from '../../core/utils/liveSource';
+import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { catalogKeyOf, resumeSecondsOf, type MediaItem } from '../cinema/cinemaTypes';
 import { isCurrentlyWatchingItem, isWatchedItem } from '../cinema/tmdbService';
 import { AnimeXHomePage, type AnimeNavActions } from './AnimeHomePage';
@@ -222,7 +224,14 @@ export function AnimePage() {
       setBrowsePreset(preset);
       goTo('browse');
     },
-    onToggleLibrary: (item, add) => void toggleAnimeList(item, userName, add),
+    onToggleLibrary: async (item, add) => {
+      try {
+        await toggleAnimeList(item, userName, add);
+      } catch (e) {
+        Logger.e('Anime: list update failed', e);
+        showSnackBar('Could not update your list — try again.');
+      }
+    },
     onClearHistory: async (entries) => {
       for (const e of entries) {
         if (e.savedItem) await clearAnimeWatchProgress(e.savedItem, userName);

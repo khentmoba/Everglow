@@ -87,8 +87,24 @@ export function motionReduced(): boolean {
   return reduceQuery?.matches ?? false;
 }
 
+/** Slow devices (≤4 cores or ≤4 GB) skip ambient motion too — see system/device.ts. */
+export function isLowEndDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const flag = new URLSearchParams(window.location.search).get('lowend');
+  if (flag != null) {
+    const lower = flag.trim().toLowerCase();
+    if (lower === '1' || lower === 'true') return true;
+    if (lower === '0' || lower === 'false') return false;
+  }
+  const cores = navigator.hardwareConcurrency > 0 ? navigator.hardwareConcurrency : 4;
+  if (cores > 0 && cores <= 4) return true;
+  const mem = (navigator as { deviceMemory?: number }).deviceMemory;
+  if (mem != null && mem > 0 && mem <= 4) return true;
+  return false;
+}
+
 export function reduceAmbientMotion(width: number, height: number): boolean {
-  return motionReduced() || Math.min(width, height) < 600;
+  return motionReduced() || Math.min(width, height) < 600 || isLowEndDevice();
 }
 
 export function orZero(ms: number): number {

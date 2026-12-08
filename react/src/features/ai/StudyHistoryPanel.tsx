@@ -5,6 +5,7 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { orZero } from '../../core/theme/motion';
 import { Align, letterSpacing, linear, lineHeight } from '../../core/theme/paint';
+import { Logger } from '../../core/system/logger';
 import { AppTypography } from '../../core/theme/typography';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { AlertDialog, showDialog, TextButton } from '../../shared/widgets/Dialogs';
@@ -57,6 +58,7 @@ export function StudyHistoryPanel({
   const { width } = useViewport();
   const desktop = width >= 1024;
   const [sessions, setSessions] = useState<StudySession[]>([]);
+  const [historyFailed, setHistoryFailed] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState(false);
   const [query, setQuery] = useState('');
@@ -66,6 +68,10 @@ export function StudyHistoryPanel({
     try {
       const list = await studyHistory.listSessions(30);
       setSessions(list);
+      setHistoryFailed(false);
+    } catch (e) {
+      Logger.e('Study history failed to load', e);
+      setHistoryFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -125,6 +131,8 @@ export function StudyHistoryPanel({
       query={query}
       onQueryChanged={setQuery}
       sessions={filtered}
+      hasSessions={sessions.length > 0}
+      historyFailed={historyFailed}
       isLoading={isLoading}
       isDeleting={isDeleting}
       grouped={grouped}
@@ -153,6 +161,8 @@ function PanelContent({
   query,
   onQueryChanged,
   sessions,
+  hasSessions,
+  historyFailed,
   isLoading,
   isDeleting,
   grouped,
@@ -167,6 +177,9 @@ function PanelContent({
   query: string;
   onQueryChanged: (q: string) => void;
   sessions: StudySession[];
+  /** Unfiltered list is non-empty (sessions here is the search-filtered view). */
+  hasSessions: boolean;
+  historyFailed: boolean;
   isLoading: boolean;
   isDeleting: boolean;
   grouped: Map<string, StudySession[]>;
@@ -320,11 +333,63 @@ function PanelContent({
         </button>
       </div>
 
+      {historyFailed && hasSessions && !isLoading && (
+        <div style={{ padding: '0 12px 8px', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ ...AppTypography.bodySmall, color: Derived.textMuted, fontSize: 11 }}>
+            Could not refresh study history.
+          </span>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={onRefresh}
+            style={{ padding: '4px 10px', borderRadius: AppRadius.sm, background: withAlpha(AppColors.blushGold, 0.18) }}
+          >
+            <span style={{ ...AppTypography.bodySmall, color: AppColors.blushGold, fontWeight: 600, fontSize: 11 }}>
+              Retry
+            </span>
+          </button>
+        </div>
+      )}
+
       {/* Session list */}
       <div className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         {isLoading ? (
           <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <CircularProgress size={24} strokeWidth={2} color={withAlpha(AppColors.blushGold, 0.65)} />
+          </div>
+        ) : historyFailed && !hasSessions ? (
+          <div
+            style={{
+              height: '100%',
+              padding: AppSpacing.lg + 8,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
+            }}
+          >
+            <Icon name="error_outline" size={28} color={Derived.textMuted} />
+            <div style={{ height: 10 }} />
+            <div style={{ ...AppTypography.bodySmall, color: Derived.textMuted, lineHeight: 1.5 }}>
+              Could not load study history.
+            </div>
+            <div style={{ height: 12 }} />
+            <button
+              type="button"
+              className="bare-button"
+              onClick={onRefresh}
+              style={{
+                padding: '8px 16px',
+                borderRadius: AppRadius.lg,
+                background: linear([AppColors.blushGold, AppColors.deepRose], {
+                  begin: Align.topLeft,
+                  end: Align.bottomRight,
+                }),
+              }}
+            >
+              <span style={{ ...AppTypography.bodySmall, color: AppColors.petalWhite, fontWeight: 600 }}>Retry</span>
+            </button>
           </div>
         ) : sessions.length === 0 ? (
           <div

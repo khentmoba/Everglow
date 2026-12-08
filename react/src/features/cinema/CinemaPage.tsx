@@ -503,7 +503,16 @@ export function CinemaPage() {
             onContinueOptions={(item) => void handleContinueOptions(item)}
             onPlay={(item) => launchPlayer(item)}
             onRestart={(item) => launchPlayer(item, undefined, undefined, { restart: true })}
-            onToggleList={(item, add) => void setListMembership(item, userName, add)}
+            onToggleList={async (item, add) => {
+              try {
+                await setListMembership(item, userName, add);
+                return true;
+              } catch (e) {
+                Logger.e('Cinema: list update failed', e);
+                showSnackBar('Could not update your list — try again.');
+                return false;
+              }
+            }}
             isInList={inList}
             rankOf={rankOf}
             progressOf={progressOf}
@@ -618,7 +627,7 @@ function HomeTab({
   onContinueOptions: (m: MediaItem) => void;
   onPlay: (m: MediaItem) => void;
   onRestart: (m: MediaItem) => void;
-  onToggleList: (m: MediaItem, add: boolean) => void;
+  onToggleList: (m: MediaItem, add: boolean) => Promise<boolean>;
   isInList: (m: MediaItem) => boolean;
   rankOf: (m: MediaItem) => number | null;
   progressOf: (m: MediaItem) => number | null;

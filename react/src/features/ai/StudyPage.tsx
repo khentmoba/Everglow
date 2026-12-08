@@ -163,6 +163,8 @@ export function StudyPage() {
       setSources(full.sources);
       setTurns(full.turns);
       scrollToBottom(false);
+    } catch {
+      if (gen === sessionGenRef.current) snack('Could not open that study — try again.', true);
     } finally {
       setRestoring(false);
     }
