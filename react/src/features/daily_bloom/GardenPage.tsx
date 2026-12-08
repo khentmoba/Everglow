@@ -26,8 +26,11 @@ export function GardenPage() {
   const partnerStats = useValue(gardenStore.partnerStats);
 
   useEffect(() => {
+    // Own stats are subscribed by the dashboard widget; a cold load straight
+    // here must subscribe too or Clair's plant reads as a new sprout.
+    gardenStore.updateUserId(auth.uid);
     gardenStore.watchPartner(auth.partnerUid);
-  }, [auth.partnerUid]);
+  }, [auth.uid, auth.partnerUid]);
   useEffect(() => () => gardenStore.stopWatchingPartner(), []);
 
   const myName = auth.currentUser === 'khentsgdz' ? 'Khent' : 'Clair';

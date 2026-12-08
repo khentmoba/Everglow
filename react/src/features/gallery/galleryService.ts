@@ -94,6 +94,11 @@ async function prepareImages(file: Blob): Promise<{ full: Blob; thumb: Blob | nu
     };
     return { full: await resize(1600), thumb: await resize(400) };
   } catch (e) {
+    // Storage rules reject anything >= 8MB, so an oversized original can never
+    // upload as-is. Fail with a clear message instead of a generic retry loop.
+    if (file.size >= 8 * 1024 * 1024) {
+      throw new Error('This photo is too large (over 8MB) and could not be resized on this device. Try a smaller copy.');
+    }
     Logger.e('Browser image preparation failed, using original bytes', e);
     return { full: file, thumb: null };
   } finally {
@@ -400,7 +405,10 @@ class GalleryService {
     const put = async (path: string, blob: Blob) => {
       const { storage, mod } = await loadStorage();
       const fileRef = mod.ref(storage, path);
-      const task = mod.uploadBytesResumable(fileRef, blob, { contentType: 'image/jpeg', cacheControl: 'public, max-age=31536000' });
+      // Resized blobs are always JPEG; the original-bytes fallback keeps its
+      // real type (e.g. PNG/HEIC) instead of being mislabelled as JPEG.
+      const contentType = blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
+      const task = mod.uploadBytesResumable(fileRef, blob, { contentType, cacheControl: 'public, max-age=31536000' });
       const stop = task.on(
         'state_changed',
         (snap) => report(snap.bytesTransferred),

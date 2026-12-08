@@ -33,6 +33,44 @@ test('WatchPartyClock clears stale negative offset when an accurate live sample 
   assert.equal(clock.offset, 0);
 });
 
+test('WatchPartyClock ignores pending-write near-zero samples while fresh and clears a positive offset once stale', async () => {
+  const src = read('src/features/watch_party/watchPartySync.ts');
+  const match = src.match(/export class WatchPartyClock \{[\s\S]*?\n\}/);
+  assert.ok(match, 'WatchPartyClock class should exist');
+  const js = match[0]
+    .replace(/^export\s+/, '')
+    .replace(/private static readonly /g, 'static ')
+    .replace(/private /g, '')
+    .replace(/:\s*number\s*\|\s*null/g, '')
+    .replace(/:\s*number/g, '')
+    .replace(/:\s*Date\s*\|\s*undefined/g, '')
+    .replace(/:\s*WatchPartyRoom/g, '')
+    .replace(/:\s*boolean/g, '')
+    .replace(/:\s*void/g, '');
+  const WatchPartyClock = new Function(`${js}; return WatchPartyClock;`)();
+
+  const clock = new WatchPartyClock();
+  const baseMs = 1_700_000_000_000;
+  // A large positive offset (phone clock was behind when sampled): a fresh
+  // near-zero sample is a pending own-write echoing local time, so it must NOT
+  // clear the offset. Once stale (>10 min without an accepted sample) it may.
+  clock.observe(new Date(baseMs + 180_000), baseMs);
+  assert.equal(clock.offset, 180_000);
+  clock.observe(new Date(baseMs + 5_020), baseMs + 5_020);
+  assert.equal(clock.offset, 180_000);
+  clock.observe(new Date(baseMs + 5_020 + 11 * 60_000), baseMs + 5_020 + 11 * 60_000);
+  assert.equal(clock.offset, 0);
+
+  // A lower (but non-near-zero) sample is ignored while fresh, then accepted
+  // once the last accepted sample is over 10 minutes old.
+  clock.observe(new Date(baseMs + 70_000), baseMs + 10_000);
+  assert.equal(clock.offset, 60_000);
+  clock.observe(new Date(baseMs + 50_000), baseMs + 20_000);
+  assert.equal(clock.offset, 60_000);
+  clock.observe(new Date(baseMs + 710_000), baseMs + 20_000 + 11 * 60_000);
+  assert.equal(clock.offset, 30_000);
+});
+
 test('anniversaryDayDiff handles Dec/Jan year-boundary memories', () => {
   const src = read('src/features/gallery/galleryService.ts');
   const match = src.match(/export function anniversaryDayDiff[\s\S]*?\n\}/);

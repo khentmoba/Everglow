@@ -6,7 +6,9 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { orZero } from '../../core/theme/motion';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { Logger } from '../../core/system/logger';
 import { AlertDialog, showDialog, TextButton } from '../../shared/widgets/Dialogs';
+import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { EverglowBackground, type RadialGlow } from '../../shared/widgets/EverglowBackground';
 import { EverglowEmptyState, EverglowErrorState, EverglowSkeleton } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
@@ -47,6 +49,9 @@ export function LetterboxArchivePage() {
   const [hasError, setHasError] = useState(false);
   const [subscription, setSubscription] = useState(0);
   const [searchNotes, setSearchNotes] = useState<HiddenNote[] | null>(null);
+  const [extraNotes, setExtraNotes] = useState<HiddenNote[]>([]);
+  const [extraDone, setExtraDone] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const retries = useRef(0);
 
   useEffect(() => {
@@ -87,11 +92,60 @@ export function LetterboxArchivePage() {
       void showLockedAlert(note);
       return;
     }
-    if (!note.isRead) void letterboxService.markAsRead(note.id);
+    if (!note.isRead) {
+      void letterboxService.markAsRead(note.id);
+      // Load-more letters are a local copy; patch them too or they stay unread.
+      setExtraNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, isRead: true } : n)));
+    }
     void showNoteDialog(note);
   };
 
-  const notes = allNotes.filter((n) => matchesFilter(n, filter));
+  // Live first page (200 asc) plus any "load more" pages, deduped by id.
+  const combinedNotes = [...allNotes, ...extraNotes.filter((n) => !allNotes.some((a) => a.id === n.id))];
+  const canLoadMore = !extraDone && (allNotes.length >= 200 || extraNotes.length >= 200);
+  const loadMore = async () => {
+    const last = combinedNotes[combinedNotes.length - 1];
+    if (!last || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const page = await letterboxService.fetchNotesAfter(last.id, last.unlockDate);
+      setExtraNotes((prev) => [...prev, ...page.filter((n) => !prev.some((p) => p.id === n.id))]);
+      if (page.length < 200) setExtraDone(true);
+    } catch (e) {
+      Logger.e('Letterbox load more failed', e);
+      showSnackBar("Couldn't load more letters — try again.", {
+        background: AppColors.deepRose,
+        duration: 5000,
+        action: { label: 'Retry', onPressed: () => void loadMore() },
+      });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const notes = combinedNotes.filter((n) => matchesFilter(n, filter));
+
+  const loadMoreButton = canLoadMore ? (
+    <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 16px' }}>
+      <button
+        type="button"
+        className="bare-button"
+        disabled={loadingMore}
+        onClick={() => void loadMore()}
+        style={{
+          padding: '9px 18px',
+          borderRadius: 999,
+          background: withAlpha(AppColors.blushGold, 0.14),
+          border: `1px solid ${withAlpha(AppColors.blushGold, 0.35)}`,
+          ...AppTypography.outfitBold,
+          fontSize: 12.5,
+          color: AppColors.blushGold,
+        }}
+      >
+        {loadingMore ? 'Loading…' : 'Load more letters'}
+      </button>
+    </div>
+  ) : null;
 
   let list: ReactNode;
   if (isLoading && allNotes.length === 0) {
@@ -107,12 +161,17 @@ export function LetterboxArchivePage() {
   } else if (hasError && allNotes.length === 0) {
     list = <EverglowErrorState message="Could not load letters" onRetry={retry} icon="cloud_off" />;
   } else if (notes.length === 0) {
+    // A filter miss on page 1 is not proof the archive is empty: letters past
+    // #200 may match, so the load-more control stays reachable here too.
     list = (
-      <EverglowEmptyState
-        icon="mail_outline"
-        title={filter === 'all' ? 'No letters yet' : `No ${filter} letters`}
-        subtitle="Check back later! 🌸"
-      />
+      <>
+        <EverglowEmptyState
+          icon="mail_outline"
+          title={filter === 'all' ? 'No letters yet' : `No ${filter} letters`}
+          subtitle="Check back later! 🌸"
+        />
+        {loadMoreButton}
+      </>
     );
   } else {
     list = (
@@ -120,6 +179,7 @@ export function LetterboxArchivePage() {
         {notes.map((n) => (
           <LetterListTile key={n.id} note={n} onTap={() => openNote(n)} />
         ))}
+        {loadMoreButton}
       </div>
     );
   }
@@ -148,7 +208,7 @@ export function LetterboxArchivePage() {
             type="button"
             className="bare-button"
             aria-label="Search letters"
-            onClick={() => setSearchNotes(allNotes.filter((n) => matchesFilter(n, filter)))}
+            onClick={() => setSearchNotes(combinedNotes.filter((n) => matchesFilter(n, filter)))}
             style={{ width: 48, height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name="search" color={AppColors.blushGold} />

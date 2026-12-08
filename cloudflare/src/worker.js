@@ -20,6 +20,11 @@ const ALLOWED_ORIGINS = new Set([
   'https://everglow-1c6db.firebaseapp.com',
 ]);
 
+// NOTE: per-isolate in-memory buckets are a soft limit — they reset whenever
+// Cloudflare recycles the isolate. Accepted deliberately: access is still
+// gated on every request (JWT verification on proxyAnime, the signed seal in
+// scopedTarget on proxyHls), so this is quota/abuse headroom, not an access
+// hole. Move to a Rate Limiting binding/KV only if abuse ever shows up.
 const WORKER_RATE_BUCKETS = new Map();
 
 function isAllowedOriginUrl(raw, selfOrigin) {

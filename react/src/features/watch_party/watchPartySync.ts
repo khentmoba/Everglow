@@ -69,6 +69,11 @@ export class WatchPartyClock {
       this.sampledAtMs == null ||
       receivedAtMs - this.sampledAtMs > WatchPartyClock.MAX_SAMPLE_AGE_MS;
     if (Math.abs(sample) <= WatchPartyClock.PENDING_EPSILON_MS) {
+      // A near-zero sample is usually our own pending write echoing local time
+      // (positionAt still null, updatedAt falls back to new Date()), not a real
+      // server sample — it must not wipe a correct positive offset. Only a
+      // stale offset may be cleared this way; the accepted-sample-only
+      // sampledAtMs below is what eventually lets a stale sample lower it.
       if (!stale && this.offsetMs >= -WatchPartyClock.PENDING_EPSILON_MS) return;
       this.offsetMs = 0;
       this.sampledAtMs = receivedAtMs;
@@ -79,8 +84,11 @@ export class WatchPartyClock {
         -WatchPartyClock.MAX_OFFSET_MS,
         Math.min(WatchPartyClock.MAX_OFFSET_MS, sample),
       );
+      // Only an accepted sample refreshes the sample age. Refreshing on every
+      // observation would keep `stale` false forever while room updates keep
+      // arriving, so a large positive offset could never come back down.
+      this.sampledAtMs = receivedAtMs;
     }
-    this.sampledAtMs = receivedAtMs;
   }
 
   expectedPosition(room: WatchPartyRoom): number {

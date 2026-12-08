@@ -14,7 +14,7 @@ const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
 
 export function CalendarPreview() {
   const navigate = useNavigate();
-  const { data: events, phase } = useDashboardSection<CalendarEvent[] | null>(
+  const { data: events, phase, retry } = useDashboardSection<CalendarEvent[] | null>(
     DASHBOARD_SNAPSHOT_KEYS.calendar,
     () => calendarService.getUpcomingEvents(60),
     calendarService.cachedUpcoming,
@@ -26,7 +26,7 @@ export function CalendarPreview() {
       hue={AppColors.warmAmber}
       title="Upcoming Dates"
       subtitle={
-        phase === 'error'
+        phase === 'error' && events == null
           ? 'could not load dates'
           : events == null
             ? 'loading dates…'
@@ -37,7 +37,22 @@ export function CalendarPreview() {
       trailing={<SectionPillLink label="Open" hue={AppColors.warmAmber} onTap={() => navigate('/calendar')} />}
       onTap={() => navigate('/calendar')}
     >
-      {events == null ? (
+      {phase === 'error' && events == null ? (
+        <button
+          type="button"
+          className="bare-button"
+          onClick={(e) => {
+            e.stopPropagation();
+            retry();
+          }}
+          style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10 }}
+        >
+          <Icon name="refresh" size={18} color={AppColors.warmAmber} />
+          <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: withAlpha(AppColors.petalWhite, 0.65) }}>
+            Could not load dates — tap to retry.
+          </span>
+        </button>
+      ) : events == null ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <CircularProgress size={16} strokeWidth={2} color={AppColors.warmAmber} />
           <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: withAlpha(AppColors.petalWhite, 0.65) }}>
