@@ -720,23 +720,31 @@ test('spotifyExchange sanitizes upstream error bodies and rejects missing access
       text: async () => '{"error":"invalid_grant","error_description":"sensitive-upstream-detail"}',
     });
     const res1 = makeRes();
-    await spotifyExchange(
-      {
-        method: 'POST',
-        headers: { authorization: 'Bearer tok' },
-        get: () => 'Bearer tok',
-        ip: '203.0.113.56',
-        body: {
-          code: 'abc',
-          redirectUri: 'https://everglow-1c6db.web.app/spotify/callback',
-          codeVerifier: 'verifier-123',
+    const warnings = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.map((a) => String(a)).join(' '));
+    try {
+      await spotifyExchange(
+        {
+          method: 'POST',
+          headers: { authorization: 'Bearer tok' },
+          get: () => 'Bearer tok',
+          ip: '203.0.113.56',
+          body: {
+            code: 'abc',
+            redirectUri: 'https://everglow-1c6db.web.app/spotify/callback',
+            codeVerifier: 'verifier-123',
+          },
         },
-      },
-      res1,
-    );
+        res1,
+      );
+    } finally {
+      console.warn = origWarn;
+    }
     assert.equal(res1.code, 400);
     assert.equal(res1.body.error, 'Spotify token exchange failed');
     assert.ok(!String(res1.body.error).includes('sensitive-upstream-detail'));
+    assert.ok(!warnings.join(' ').includes('sensitive-upstream-detail'), 'token error body must not reach the logs');
 
     globalThis.fetch = async () => ({
       ok: true,

@@ -283,6 +283,12 @@ export function findMechanicalViolations({
         break;
       }
     }
+    for (const line of content.split(/\r?\n/)) {
+      if (/console\.(?:warn|log|error)\s*\(/.test(line) && /\[spotify/i.test(line) && /\b(?:text|res\.text|r\.text)\b/.test(line)) {
+        errors.push(`${path}: Spotify token-endpoint error bodies must not be logged (log the status only).`);
+        break;
+      }
+    }
     if (path !== 'functions/common.js') {
       const lines = content.split(/\r?\n/);
       const authCallLines = [];
@@ -313,6 +319,23 @@ export function findMechanicalViolations({
     }
   }
   const outlineNoneFiles = [];
+  const auditPathGuards = [
+    {
+      path: 'react/src/features/books/BookReaderPage.tsx',
+      pattern: /if\s*\(\s*synced\.(?:bookmarks|highlights)\.length\s*\)/,
+      message: 'conditional synced bookmark/highlight replace resurrects deletions from the other device (replace unconditionally once remote settles).',
+    },
+    {
+      path: 'react/src/features/books/booksService.ts',
+      pattern: /updatedAt:\s*Date\.now\(\)/,
+      message: 'reader_state updatedAt must be a server timestamp, not the writer device clock.',
+    },
+    {
+      path: 'react/src/features/cinema/tmdbService.ts',
+      pattern: /\bawait\s+migrateWatchListOwnership\s*\(/,
+      message: 'watchlist ownership migration must not be awaited in the stream (fire-and-forget; the listener picks up patched docs).',
+    },
+  ];
   const bannedClientApiHosts = [
     'api.themoviedb.org',
     'ws.audioscrobbler.com',
@@ -350,6 +373,14 @@ export function findMechanicalViolations({
           break;
         }
       }
+    }
+    for (const guard of auditPathGuards) {
+      if (path === guard.path && guard.pattern.test(content)) {
+        errors.push(`${path}: ${guard.message}`);
+      }
+    }
+    if (path === 'react/src/core/services/auth.ts' && !content.includes("'reader_progress::'")) {
+      errors.push(`${path}: logout() must clear personal reader Prefs (reader_progress::, reader_bookmarks::, reader_highlights::, manga resume/bookmarks).`);
     }
     const joined = content.replace(/(['"])\s*\+\s*(['"])/g, '');
     for (const host of bannedClientApiHosts) {
