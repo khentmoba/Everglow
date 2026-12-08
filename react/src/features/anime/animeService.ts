@@ -1,8 +1,8 @@
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, loadFirestore } from '../../core/services/firebaseApp';
+import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, type MediaItem } from '../cinema/cinemaTypes';
 import { clearWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
 
@@ -837,74 +837,18 @@ export function watchAnimeWatchlist(userName: string): Source<MediaItem[]> {
 }
 
 export async function toggleAnimeList(item: MediaItem, userName: string, add: boolean): Promise<void> {
-  await setListMembership({ ...item, isAnime: true }, userName, add);
-  if (add && !AgentMode.demo && item.anilistId) {
-    const { db, fs } = await loadFirestore();
-    const byTmdb = await withGetTimeout(
-      fs.getDocs(
-        fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', item.tmdbId), fs.where('userName', '==', userName), fs.limit(20)),
-      ),
-      'anime watchlist lookup',
-    );
-    const candidates = [...byTmdb.docs];
-    try {
-      const byAnilist = await withGetTimeout(
-        fs.getDocs(
-          fs.query(fs.collection(db, 'watch_list'), fs.where('anilistId', '==', item.anilistId), fs.where('userName', '==', userName), fs.limit(20)),
-        ),
-        'anime watchlist lookup',
-      );
-      const seen = new Set(candidates.map((d) => d.id));
-      for (const d of byAnilist.docs) if (!seen.has(d.id)) candidates.push(d);
-    } catch (e) {
-      Logger.w(`anime anilistId lookup unavailable, using tmdbId results only: ${String(e)}`);
-    }
-    const matches = candidates.filter((d) => {
-      const data = d.data();
-      if (data.anilistId === item.anilistId) return true;
-      return (
-        Number(data.tmdbId ?? 0) === item.tmdbId &&
-        String(data.source ?? 'tmdb') === (item.source || 'tmdb') &&
-        String(data.mediaType ?? 'movie').toLowerCase() === item.mediaType.toLowerCase()
-      );
-    });
-    const existing = matches[0];
-    if (existing) {
-      await fs.updateDoc(existing.ref, {
-        anilistId: item.anilistId,
-        episodeCount: item.episodeCount ?? null,
-        airingStatus: item.airingStatus,
-        format: item.format,
-        studio: item.studio,
-        synopsis: item.synopsis,
-      });
-      for (const dup of matches.slice(1)) {
-        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate anime watchlist cleanup failed: ${String(e)}`));
-      }
-    } else {
-      await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
-        tmdbId: item.tmdbId,
-        anilistId: item.anilistId,
-        title: item.title,
-        mediaType: item.mediaType,
-        posterPath: item.posterPath,
-        backdropPath: item.backdropPath,
-        year: item.year,
-        status: 'to-watch',
-        isAnime: true,
-        userName,
-        source: item.source || 'jikan',
-        episodeCount: item.episodeCount ?? null,
-        airingStatus: item.airingStatus,
-        format: item.format,
-        studio: item.studio,
-        genres: item.genres,
-        score: item.score ?? null,
-        synopsis: item.synopsis,
-        addedAt: fs.serverTimestamp(),
-      });
-    }
-  }
+  const animeFields =
+    add && item.anilistId
+      ? {
+          anilistId: item.anilistId,
+          episodeCount: item.episodeCount ?? null,
+          airingStatus: item.airingStatus,
+          format: item.format,
+          studio: item.studio,
+          synopsis: item.synopsis,
+        }
+      : undefined;
+  await setListMembership({ ...item, isAnime: true }, userName, add, animeFields ? { animeFields } : undefined);
 }
 
 export { clearWatchProgress as clearAnimeWatchProgress };

@@ -519,11 +519,21 @@ async function watchlistMembershipDocs(item: { tmdbId: number; anilistId?: numbe
 const watchlistWriteChains = new Map<string, Promise<unknown>>();
 clearOnLogout(watchlistWriteChains);
 
-export function setListMembership(item: MediaItem, userName: string, add: boolean): Promise<void> {
-  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => setListMembershipUnlocked(item, userName, add));
+export function setListMembership(
+  item: MediaItem,
+  userName: string,
+  add: boolean,
+  opts?: { animeFields?: Record<string, unknown> },
+): Promise<void> {
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => setListMembershipUnlocked(item, userName, add, opts));
 }
 
-async function setListMembershipUnlocked(item: MediaItem, userName: string, add: boolean): Promise<void> {
+async function setListMembershipUnlocked(
+  item: MediaItem,
+  userName: string,
+  add: boolean,
+  opts?: { animeFields?: Record<string, unknown> },
+): Promise<void> {
   const key = catalogKeyOf(item);
   if (AgentMode.demo) {
     const prev = demoWatchlist.get(userName) ?? [];
@@ -556,7 +566,7 @@ async function setListMembershipUnlocked(item: MediaItem, userName: string, add:
 
   if (add) {
     if (existing) {
-      await fs.updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath });
+      await fs.updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath, ...(opts?.animeFields ?? {}) });
       for (const dup of matches.slice(1)) {
         await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
       }
@@ -574,6 +584,7 @@ async function setListMembershipUnlocked(item: MediaItem, userName: string, add:
         userName,
         source: item.source || 'tmdb',
         ...(item.anilistId != null ? { anilistId: item.anilistId } : {}),
+        ...(opts?.animeFields ?? {}),
         genres: item.genres,
         score: item.score ?? null,
         addedAt: fs.serverTimestamp(),
@@ -698,7 +709,11 @@ async function saveWatchProgressUnlocked(
   }
 }
 
-export async function clearWatchProgress(item: MediaItem, userName: string): Promise<void> {
+export function clearWatchProgress(item: MediaItem, userName: string): Promise<void> {
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => clearWatchProgressUnlocked(item, userName));
+}
+
+async function clearWatchProgressUnlocked(item: MediaItem, userName: string): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     const key = catalogKeyOf(item);
@@ -1110,7 +1125,17 @@ async function updateProgressUnlocked(
 }
 
 /** TMDBWatchlistService.heartbeatProgress: moves the saved spot without touching the status. */
-export async function heartbeatProgress(
+export function heartbeatProgress(
+  catalogId: number,
+  userName: string,
+  opts: { source: string; mediaType: string; season?: number; episode?: number; timestamp?: number; durationSeconds?: number },
+): Promise<void> {
+  const mt = opts.mediaType.trim().toLowerCase() === 'tv' ? 'tv' : 'movie';
+  const key = `watchlist:${userName}:${opts.source || 'tmdb'}:${mt}:${catalogId}`;
+  return serialiseByKey(watchlistWriteChains, key, () => heartbeatProgressUnlocked(catalogId, userName, opts));
+}
+
+async function heartbeatProgressUnlocked(
   catalogId: number,
   userName: string,
   opts: { source: string; mediaType: string; season?: number; episode?: number; timestamp?: number; durationSeconds?: number },
@@ -1156,6 +1181,7 @@ async function runWatchlistMigration(): Promise<number> {
   try {
     const { db, fs } = await loadFirestore();
     let migrated = 0;
+    let skipped = 0;
     // Paginate the whole collection: a single limit(500) page would leave
     // legacy docs beyond the first 500 (by ID) unmigrated and invisible.
     let cursor: import('firebase/firestore').QueryDocumentSnapshot | undefined;
@@ -1184,13 +1210,14 @@ async function runWatchlistMigration(): Promise<number> {
         migrated++;
       } catch (e) {
         // e.g. backfilling another profile's doc: skip it, keep migrating the rest.
+        skipped++;
         Logger.w(`[WatchlistMigration] skipped doc ${d.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
       }
       if (snap.docs.length < 500) break;
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
-    Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
+    if (skipped === 0) Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
     return migrated;
   } catch (e) {
     Logger.e('Watchlist migration error', e);
