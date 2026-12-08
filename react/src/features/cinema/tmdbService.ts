@@ -473,6 +473,7 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
       });
   }
   return lazySource(async () => {
+    // Fire-and-forget: the live listener picks up migrated docs as snapshots arrive.
     void migrateWatchListOwnership().catch(() => 0);
     const { db, fs } = await loadFirestore();
     const q = fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(500));
