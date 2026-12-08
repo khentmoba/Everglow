@@ -668,6 +668,7 @@ class AuthService {
     RouteMemory.clear();
     Prefs.remove('spotify_code_verifier');
     Prefs.remove('spotify_oauth_state');
+    Prefs.remove('recent_book_searches');
     Prefs.remove('letterbox_notes_cache_v1');
     Prefs.remove('journal_preview_cache_v1');
     Prefs.remove('journal_pending_id');
@@ -677,7 +678,16 @@ class AuthService {
     for (const bookTextKey of Prefs.keysWithPrefix('book_text::')) {
       Prefs.remove(bookTextKey);
     }
-    for (const readerPrefix of ['reader_progress::', 'reader_bookmarks::', 'reader_highlights::', 'katana_reader_resume_v1_', 'katana_reader_page_bm_v1_']) {
+    for (const readerPrefix of [
+      'reader_progress::',
+      'reader_bookmarks::',
+      'reader_highlights::',
+      'katana_reader_resume_v1_',
+      'katana_reader_page_bm_v1_',
+      'katana_reader_series_v3_',
+      'katana_reader_aspects_v1_',
+      'katana_reader_ch_filter_v1_',
+    ]) {
       for (const readerKey of Prefs.keysWithPrefix(readerPrefix)) {
         Prefs.remove(readerKey);
       }
