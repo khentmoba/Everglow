@@ -5626,7 +5626,9 @@ export async function syncMangaReaderSeriesState(
     const { db, fs: mod } = await loadFirestore();
     const stampedChapters = patch.resumeChapters
       ? Object.fromEntries(
-          Object.entries(patch.resumeChapters).map(([chId, entry]) => [chId, { ...entry, updatedAt: mod.serverTimestamp() }]),
+          Object.entries(patch.resumeChapters).map(([chId, entry]) =>
+            patch.resume?.chapterId === chId ? [chId, { ...entry, updatedAt: mod.serverTimestamp() }] : [chId, entry],
+          ),
         )
       : patch.resumeChapters;
     const stampedResume = patch.resume ? { ...patch.resume, updatedAt: mod.serverTimestamp() } : patch.resume;
