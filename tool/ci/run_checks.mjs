@@ -283,6 +283,16 @@ export function findMechanicalViolations({
         break;
       }
     }
+    const joinedContent = content.replace(/\s+/g, ' ');
+    for (const m of joinedContent.matchAll(/console\.(?:warn|log|error)\s*\(([^;]{0,300})/g)) {
+      const args = m[1];
+      if (!/\[spotify/i.test(args)) continue;
+      const commaCount = (args.match(/,/g) ?? []).length;
+      if (/\b(?:res|response|r)\.text\s*\(/.test(args) || /\btext\b/.test(args) || commaCount >= 2) {
+        errors.push(`${path}: Spotify token-endpoint error bodies must not be logged (log the status only).`);
+        break;
+      }
+    }
     if (path !== 'functions/common.js') {
       const lines = content.split(/\r?\n/);
       const authCallLines = [];
@@ -313,6 +323,44 @@ export function findMechanicalViolations({
     }
   }
   const outlineNoneFiles = [];
+  const auditPathGuards = [
+    {
+      path: 'react/src/features/books/BookReaderPage.tsx',
+      pattern: /if\s*\(\s*synced\.(?:bookmarks|highlights)\.length\s*(?:\)|>\s*0\b|!==?\s*0\b)/,
+      message: 'conditional synced bookmark/highlight replace resurrects deletions from the other device (replace unconditionally once remote settles).',
+    },
+    {
+      path: 'react/src/features/books/booksService.ts',
+      pattern: /updatedAt:\s*Date\.now\(\)/,
+      message: 'reader_state updatedAt must be a server timestamp, not the writer device clock.',
+    },
+    {
+      path: 'react/src/features/cinema/tmdbService.ts',
+      pattern: /\bawait\s+migrateWatchListOwnership\s*\(/,
+      message: 'watchlist ownership migration must not be awaited in the stream (fire-and-forget; the listener picks up patched docs).',
+    },
+    {
+      path: 'react/src/features/manga/katanaService.ts',
+      pattern: /updatedAt:\s*Date\.now\(\)/,
+      message: 'manga reader_state updatedAt must be a server timestamp, not the writer device clock.',
+    },
+  ];
+
+  const LOGOUT_READER_PREFIXES = [
+    'reader_progress::',
+    'reader_bookmarks::',
+    'reader_highlights::',
+    'katana_reader_resume_v1_',
+    'katana_reader_page_bm_v1_',
+    'katana_reader_series_v3_',
+    'katana_reader_aspects_v1_',
+    'katana_reader_ch_filter_v1_',
+    'recent_book_searches',
+    'katana_reader_settings_v3',
+    'reader_settings',
+    'katana_reader_hint_seen_v1',
+    'everglow_katana_recent_searches_v1',
+  ];
   const bannedClientApiHosts = [
     'api.themoviedb.org',
     'ws.audioscrobbler.com',
@@ -349,6 +397,17 @@ export function findMechanicalViolations({
           );
           break;
         }
+      }
+    }
+    for (const guard of auditPathGuards) {
+      if (path === guard.path && guard.pattern.test(content)) {
+        errors.push(`${path}: ${guard.message}`);
+      }
+    }
+    if (path === 'react/src/core/services/auth.ts') {
+      const missingPrefix = LOGOUT_READER_PREFIXES.find((prefix) => !content.includes(`'${prefix}'`));
+      if (missingPrefix) {
+        errors.push(`${path}: logout() must clear personal reader Prefs; missing '${missingPrefix}' (all of ${LOGOUT_READER_PREFIXES.join(', ')}).`);
       }
     }
     const joined = content.replace(/(['"])\s*\+\s*(['"])/g, '');

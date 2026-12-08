@@ -143,7 +143,7 @@ self.addEventListener("install", (event) => {
     caches.open(SHELL).then(async (cache) => {
       const core = PRECACHE.filter(isCorePrecache);
       const extra = PRECACHE.filter((url) => !isCorePrecache(url));
-      await Promise.all(core.map((url) => cache.add(url)));
+      await Promise.allSettled(core.map((url) => cache.add(url)));
       await Promise.allSettled(extra.map((url) => cache.add(url)));
       await self.skipWaiting();
     })

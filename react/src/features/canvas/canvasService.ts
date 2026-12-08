@@ -117,7 +117,7 @@ export function simplifyCanvasPoints(points: CanvasPoint[], epsilon = 0.001): Ca
 
 const STROKES = 'canvas_strokes';
 const LIVE = 'live_canvas';
-const MAX_STROKES = 2400;
+export const MAX_STROKES = 2400;
 
 class CanvasService {
   getStrokesStream(): Source<DoodleStroke[]> {

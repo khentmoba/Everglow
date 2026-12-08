@@ -244,3 +244,112 @@ test('guards catch split hosts, variable postMessage targets, and exported cache
     2,
   );
 });
+
+test('audit guards flag resurrecting bookmarks, client reader timestamps, blocking migration, logged token bodies, and missing logout clear', () => {
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/books/BookReaderPage.tsx', content: 'if (synced.bookmarks.length) replaceBookmarks(k, synced.bookmarks);' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/books/BookReaderPage.tsx', content: 'replaceBookmarks(k, synced.bookmarks);' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/books/booksService.ts', content: 'setDoc(ref, { updatedAt: Date.now() });' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/books/booksService.ts', content: 'setDoc(ref, { updatedAt: fs.serverTimestamp() });' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/cinema/tmdbService.ts', content: 'await migrateWatchListOwnership().catch(() => 0);' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/cinema/tmdbService.ts', content: 'void migrateWatchListOwnership().catch(() => 0);' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [{ path: 'functions/spotify.js', content: "console.warn('[spotifyRefresh]', r.status, text);" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [{ path: 'functions/spotify.js', content: "if (!res.ok) { console.warn('[spotify] token error', res.status, await res.text()); }" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [{ path: 'functions/spotify.js', content: "console.warn('[spotifyRefresh]', r.status);" }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/core/services/auth.ts', content: 'async logout() {}' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/core/services/auth.ts', content: "const prefixes = ['reader_progress::', 'reader_bookmarks::'];" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [
+        {
+          path: 'react/src/core/services/auth.ts',
+          content:
+            "const prefixes = ['reader_progress::', 'reader_bookmarks::', 'reader_highlights::', 'katana_reader_resume_v1_', 'katana_reader_page_bm_v1_', 'katana_reader_series_v3_', 'katana_reader_aspects_v1_', 'katana_reader_ch_filter_v1_']; Prefs.remove('recent_book_searches'); Prefs.remove('katana_reader_settings_v3'); Prefs.remove('reader_settings'); Prefs.remove('katana_reader_hint_seen_v1'); localStorage.removeItem('everglow_katana_recent_searches_v1');",
+        },
+      ],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/books/BookReaderPage.tsx', content: 'if (synced.highlights.length > 0) replaceHighlights(k, synced.highlights);' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/features/manga/katanaService.ts', content: 'setDoc(ref, { updatedAt: Date.now() });' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [
+        { path: 'functions/spotify.js', content: "console.warn('[spotifyExchange]',\n  r.status,\n  text);" },
+      ],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [
+        { path: 'functions/spotify.js', content: "console.warn('[spotifyRefresh]', r.status, bodyText);" },
+      ],
+    }).length,
+    1,
+  );
+});

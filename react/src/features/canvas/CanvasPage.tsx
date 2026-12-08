@@ -24,6 +24,7 @@ import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import {
   canvasService,
+  MAX_STROKES,
   isTextAnnotation,
   mapCanvasPointToViewport,
   simplifyCanvasPoints,
@@ -427,6 +428,26 @@ export function CanvasPage() {
             {isLoading && (
               <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <CircularProgress size={36} strokeWidth={2} color={AppColors.roseQuartz} />
+              </div>
+            )}
+            {!isLoading && history.length >= MAX_STROKES && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 10,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  padding: '6px 12px',
+                  borderRadius: 999,
+                  background: withAlpha(AppColors.inkDeep, 0.8),
+                  color: AppColors.petalWhite,
+                  ...AppTypography.outfitMedium,
+                  fontSize: 12,
+                  whiteSpace: 'nowrap',
+                  pointerEvents: 'none',
+                }}
+              >
+                Showing the newest {MAX_STROKES.toLocaleString()} strokes
               </div>
             )}
             {!isLoading && history.length + othersLive.length === 0 && active == null && (

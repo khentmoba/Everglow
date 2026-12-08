@@ -428,9 +428,11 @@ export function BooksPage() {
     setSearchError(false);
     const failureAt = catalogFailureAt();
     const t = window.setTimeout(() => {
-      const nextRecent = [q, ...recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 6);
-      setRecentSearches(nextRecent);
-      Prefs.set('recent_book_searches', nextRecent);
+      setRecentSearches((prev) => {
+        const nextRecent = [q, ...prev.filter((s) => s.toLowerCase() !== q.toLowerCase())].slice(0, 6);
+        Prefs.set('recent_book_searches', nextRecent);
+        return nextRecent;
+      });
       searchBooksCatalog(q, {
         filetype: searchFormat || undefined,
         language: searchLang !== 'All' ? LANG_CODES[searchLang] : undefined,

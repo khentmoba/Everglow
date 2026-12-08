@@ -3,7 +3,8 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
+import { timestampMillis } from '../../core/utils/timestamp';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import {
   buildReadCandidates,
@@ -619,18 +620,21 @@ export interface SyncedReaderState {
   progress: ReaderProgress | null;
   bookmarks: ReaderBookmark[];
   highlights: ReaderHighlight[];
+  updatedAt: number;
 }
 
-const EMPTY_READER_STATE: SyncedReaderState = { progress: null, bookmarks: [], highlights: [] };
+const EMPTY_READER_STATE: SyncedReaderState = { progress: null, bookmarks: [], highlights: [], updatedAt: 0 };
 const READER_STATE_COL = 'reader_state';
 const readerStateId = (userName: string, workKey: string) => `${encodeURIComponent(userName)}__${encodeURIComponent(workKey)}`;
 
 function mapReaderState(data: Record<string, unknown> | undefined): SyncedReaderState {
   if (!data) return EMPTY_READER_STATE;
+  const rawProgress = data.progress as ReaderProgress | undefined;
   return {
-    progress: (data.progress as ReaderProgress) ?? null,
+    progress: rawProgress ? { ...rawProgress, updatedAt: timestampMillis(rawProgress.updatedAt) } : null,
     bookmarks: Array.isArray(data.bookmarks) ? (data.bookmarks as ReaderBookmark[]) : [],
     highlights: Array.isArray(data.highlights) ? (data.highlights as ReaderHighlight[]) : [],
+    updatedAt: timestampMillis(data.updatedAt),
   };
 }
 
@@ -684,18 +688,24 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
   if (AgentMode.demo) return just([]);
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
+    // Manga reader docs share this collection and have no book progress, so
+    // over-fetch a bounded page and filter before slicing to limitCount.
+    const fetchLimit = limitCount * 5;
     const q = userName
-      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(500))
-      : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(limitCount));
+      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(fetchLimit))
+      : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(fetchLimit));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, ReaderProgress[]>(
         (next, err) => fs.onSnapshot(q, next, err),
         (s) =>
           s.docs
-            .map((d) => ({
-              updatedAt: Number(d.data().updatedAt ?? 0),
-              progress: d.data().progress as ReaderProgress | undefined,
-            }))
+            .map((d) => {
+              const rawProgress = d.data().progress as ReaderProgress | undefined;
+              return {
+                updatedAt: timestampMillis(d.data().updatedAt),
+                progress: rawProgress ? { ...rawProgress, updatedAt: timestampMillis(rawProgress.updatedAt) } : undefined,
+              };
+            })
             .sort((a, b) => b.updatedAt - a.updatedAt)
             .map((x) => x.progress)
             .filter((p): p is ReaderProgress => Boolean(p?.title && p?.workKey))
@@ -710,9 +720,10 @@ export async function saveReaderState(userName: string, workKey: string, state: 
   if (!userName || !workKey || AgentMode.demo) return;
   try {
     const { db, fs } = await loadFirestore();
+    const stampedProgress = state.progress ? { ...state.progress, updatedAt: fs.serverTimestamp() } : state.progress;
     await fs.setDoc(
       fs.doc(db, READER_STATE_COL, readerStateId(userName, workKey)),
-      { ...state, userName, workKey, updatedAt: Date.now() },
+      { ...state, progress: stampedProgress, userName, workKey, updatedAt: fs.serverTimestamp() },
       { merge: true },
     );
   } catch (e) {
@@ -720,7 +731,14 @@ export async function saveReaderState(userName: string, workKey: string, state: 
   }
 }
 
-export async function saveToReadList(item: BookItem, status: string, userName: string): Promise<void> {
+const bookWriteChains = new Map<string, Promise<unknown>>();
+clearOnLogout(bookWriteChains);
+
+export function saveToReadList(item: BookItem, status: string, userName: string): Promise<void> {
+  return serialiseByKey(bookWriteChains, `readlist:${userName}:${item.workKey}`, () => saveToReadListUnlocked(item, status, userName));
+}
+
+async function saveToReadListUnlocked(item: BookItem, status: string, userName: string): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     const prev = demoReadlist.get(userName) ?? [];
@@ -736,11 +754,14 @@ export async function saveToReadList(item: BookItem, status: string, userName: s
   const { db, fs } = await loadFirestore();
   const col = fs.collection(db, 'read_list');
   const existing = await withGetTimeout(
-    fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1))),
+    fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(10))),
     'readlist lookup',
   );
   if (existing.docs.length > 0) {
     await fs.updateDoc(existing.docs[0].ref, { status, addedAt: fs.serverTimestamp() });
+    for (const dup of existing.docs.slice(1)) {
+      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate readlist cleanup failed: ${String(e)}`));
+    }
   } else {
     await fs.addDoc(col, {
       workKey: item.workKey,
@@ -763,7 +784,11 @@ export async function saveToReadList(item: BookItem, status: string, userName: s
   }
 }
 
-export async function removeFromReadList(workKey: string, userName: string): Promise<void> {
+export function removeFromReadList(workKey: string, userName: string): Promise<void> {
+  return serialiseByKey(bookWriteChains, `readlist:${userName}:${workKey}`, () => removeFromReadListUnlocked(workKey, userName));
+}
+
+async function removeFromReadListUnlocked(workKey: string, userName: string): Promise<void> {
   if (!userName || !workKey) return;
   if (AgentMode.demo) {
     demoReadlist.set(userName, (demoReadlist.get(userName) ?? []).filter((b) => b.workKey !== workKey));
@@ -778,7 +803,11 @@ export async function removeFromReadList(workKey: string, userName: string): Pro
   for (const d of existing.docs) await fs.deleteDoc(d.ref);
 }
 
-export async function toggleBookFavorite(item: BookItem, userName: string, add: boolean): Promise<void> {
+export function toggleBookFavorite(item: BookItem, userName: string, add: boolean): Promise<void> {
+  return serialiseByKey(bookWriteChains, `bookfav:${userName}:${item.workKey}`, () => toggleBookFavoriteUnlocked(item, userName, add));
+}
+
+async function toggleBookFavoriteUnlocked(item: BookItem, userName: string, add: boolean): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     const prev = demoFavorites.get(userName) ?? [];
@@ -794,9 +823,14 @@ export async function toggleBookFavorite(item: BookItem, userName: string, add: 
   const { db, fs } = await loadFirestore();
   const col = fs.collection(db, 'book_favorites');
   const existing = await withGetTimeout(
-    fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(1))),
+    fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(10))),
     'book favorite lookup',
   );
+  if (add && existing.docs.length > 1) {
+    for (const dup of existing.docs.slice(1)) {
+      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate book favorite cleanup failed: ${String(e)}`));
+    }
+  }
   if (add && existing.docs.length === 0) {
     await fs.addDoc(col, {
       workKey: item.workKey,
@@ -814,7 +848,11 @@ export async function toggleBookFavorite(item: BookItem, userName: string, add: 
   }
 }
 
-export async function recordBookDownload(item: BookItem, format: string, userName: string): Promise<void> {
+export function recordBookDownload(item: BookItem, format: string, userName: string): Promise<void> {
+  return serialiseByKey(bookWriteChains, `bookdl:${userName}:${item.workKey}:${format}`, () => recordBookDownloadUnlocked(item, format, userName));
+}
+
+async function recordBookDownloadUnlocked(item: BookItem, format: string, userName: string): Promise<void> {
   if (!userName || !item.workKey) return;
   if (AgentMode.demo) {
     const prev = demoDownloads.get(userName) ?? [];
@@ -828,12 +866,15 @@ export async function recordBookDownload(item: BookItem, format: string, userNam
     const col = fs.collection(db, 'book_download_history');
     const existing = await withGetTimeout(
       fs.getDocs(
-        fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.where('format', '==', format), fs.limit(1)),
+        fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.where('format', '==', format), fs.limit(10)),
       ),
       'book download history lookup',
     );
     if (existing.docs.length > 0) {
       await fs.updateDoc(existing.docs[0].ref, { addedAt: fs.serverTimestamp() });
+      for (const dup of existing.docs.slice(1)) {
+        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate book download cleanup failed: ${String(e)}`));
+      }
       return;
     }
     await fs.addDoc(col, {

@@ -162,7 +162,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const syncedState = useSourceState(
     () => (book ? watchReaderState(currentUser ?? '', book.workKey) : null),
     [currentUser ?? '', book?.workKey ?? ''],
-    { progress: null, bookmarks: [], highlights: [] },
+    { progress: null, bookmarks: [], highlights: [], updatedAt: 0 },
   );
   const synced = syncedState.value;
 
@@ -249,6 +249,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         progress: loadProgress(key),
         bookmarks: loadBookmarks(key),
         highlights: loadHighlights(key),
+        updatedAt: 0,
       });
     }, 1200);
   };
@@ -433,7 +434,8 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     const remote = synced.progress;
     if (!remote || remote.workKey !== book.workKey) return;
     const local = loadProgress(book.workKey);
-    if (local && local.updatedAt >= remote.updatedAt) return;
+    const remoteStamp = synced.updatedAt > 0 ? synced.updatedAt : remote.updatedAt;
+    if (local && local.updatedAt >= remoteStamp) return;
     const idx = Math.max(0, Math.min(remote.chapter, chapters.length - 1));
     const syncParas = chapters[idx] ? toParagraphs(chapters[idx].body) : [];
     const syncPerPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
@@ -448,8 +450,8 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     setScrollPct(remote.scroll);
     scrollFracRef.current = remote.scroll;
     saveProgress({ ...remote, workKey: book.workKey });
-    if (synced.bookmarks.length) replaceBookmarks(book.workKey, synced.bookmarks);
-    if (synced.highlights.length) replaceHighlights(book.workKey, synced.highlights);
+    replaceBookmarks(book.workKey, synced.bookmarks);
+    replaceHighlights(book.workKey, synced.highlights);
     setBookmarks(loadBookmarks(book.workKey));
     setHighlights(loadHighlights(book.workKey));
     window.requestAnimationFrame(() => {

@@ -64,7 +64,7 @@ export function GatewayPage() {
       void authTask
         .then(() => {
           void import('../cinema/tmdbService')
-            .then((m) => m.migrateWatchListOwnership())
+            .then((m) => (isCinemaOnly ? 0 : m.migrateWatchListOwnership()))
             .catch((e) => Logger.e('Watchlist migration background error', e));
         })
         .catch((e) => {

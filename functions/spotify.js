@@ -38,7 +38,7 @@ async function _getSpotifyAppToken() {
       body: 'grant_type=client_credentials',
       signal: AbortSignal.timeout(10000),
     });
-    if (!res.ok) { console.warn('[spotify] token error', res.status, await res.text().catch(() => '')); return null; }
+    if (!res.ok) { console.warn('[spotify] token error', res.status); return null; }
     const data = await res.json();
     if (!data || typeof data.access_token !== 'string' || !data.access_token) return null;
     const expiresInSec = _normExpiresIn(data);
@@ -181,7 +181,7 @@ const spotifyExchange = cappedHttps(10, async (req, res) => {
     const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
     const text = await r.text();
     if (!r.ok) {
-      console.warn('[spotifyExchange]', r.status, text);
+      console.warn('[spotifyExchange]', r.status);
       const status = r.status >= 400 && r.status <= 599 ? r.status : 502;
       res.status(status).json({ error: 'Spotify token exchange failed' });
       return;
@@ -244,7 +244,7 @@ const spotifyRefresh = cappedHttps(10, async (req, res) => {
       const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
     const text = await r.text();
     if (!r.ok) {
-      console.warn('[spotifyRefresh]', r.status, text);
+      console.warn('[spotifyRefresh]', r.status);
       const status = r.status >= 400 && r.status <= 599 ? r.status : 502;
       res.status(status).json({ error: 'Spotify token refresh failed' });
       return;
