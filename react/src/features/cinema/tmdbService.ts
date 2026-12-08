@@ -2,7 +2,8 @@ import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore'
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+import { Prefs } from '../../core/system/prefs';
+import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, TmdbImages, type MediaItem } from './cinemaTypes';
 import { agentTmdbResponse } from './tmdbAgentCatalogue';
@@ -472,9 +473,7 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
       });
   }
   return lazySource(async () => {
-    // Backfill addedAt on legacy docs first: the ordered query below would
-    // otherwise exclude docs that lack the field entirely.
-    await migrateWatchListOwnership().catch(() => 0);
+    void migrateWatchListOwnership().catch(() => 0);
     const { db, fs } = await loadFirestore();
     const q = fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(500));
     return withFirestoreTimeout(
@@ -516,7 +515,14 @@ async function watchlistMembershipDocs(item: { tmdbId: number; anilistId?: numbe
   return docs;
 }
 
-export async function setListMembership(item: MediaItem, userName: string, add: boolean): Promise<void> {
+const watchlistWriteChains = new Map<string, Promise<unknown>>();
+clearOnLogout(watchlistWriteChains);
+
+export function setListMembership(item: MediaItem, userName: string, add: boolean): Promise<void> {
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => setListMembershipUnlocked(item, userName, add));
+}
+
+async function setListMembershipUnlocked(item: MediaItem, userName: string, add: boolean): Promise<void> {
   const key = catalogKeyOf(item);
   if (AgentMode.demo) {
     const prev = demoWatchlist.get(userName) ?? [];
@@ -536,7 +542,7 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
 
   const { db, fs } = await loadFirestore();
   const membershipDocs = await watchlistMembershipDocs(item, userName);
-  const existing = membershipDocs.find((d) => {
+  const matches = membershipDocs.filter((d) => {
     const data = d.data();
     if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
     return (
@@ -545,10 +551,14 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
       String(data.mediaType ?? 'movie').toLowerCase() === item.mediaType.toLowerCase()
     );
   });
+  const existing = matches[0];
 
   if (add) {
     if (existing) {
       await fs.updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath });
+      for (const dup of matches.slice(1)) {
+        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      }
     } else {
       const ref = fs.doc(fs.collection(db, 'watch_list'));
       await fs.setDoc(ref, {
@@ -567,12 +577,29 @@ export async function setListMembership(item: MediaItem, userName: string, add: 
         addedAt: fs.serverTimestamp(),
       });
     }
-  } else if (existing) {
-    await fs.deleteDoc(existing.ref);
+  } else {
+    for (const match of matches) await fs.deleteDoc(match.ref);
   }
 }
 
-export async function saveWatchProgress(
+export function saveWatchProgress(
+  item: Pick<
+    MediaItem,
+    'tmdbId' | 'title' | 'mediaType' | 'posterPath' | 'backdropPath' | 'year' | 'isAnime' | 'source' | 'anilistId' | 'episodeCount' | 'format'
+  >,
+  userName: string,
+  opts: {
+    season?: number;
+    episode?: number;
+    timestamp?: number;
+    durationSeconds?: number;
+    status?: string;
+  },
+): Promise<void> {
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => saveWatchProgressUnlocked(item, userName, opts));
+}
+
+async function saveWatchProgressUnlocked(
   item: Pick<
     MediaItem,
     'tmdbId' | 'title' | 'mediaType' | 'posterPath' | 'backdropPath' | 'year' | 'isAnime' | 'source' | 'anilistId' | 'episodeCount' | 'format'
@@ -630,13 +657,14 @@ export async function saveWatchProgress(
 
   const { db, fs } = await loadFirestore();
   const membershipDocs = await watchlistMembershipDocs(item, userName);
-  const existing = membershipDocs.find((d) => {
+  const matches = membershipDocs.filter((d) => {
     const data = d.data();
     if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
     return (
       Number(data.tmdbId ?? 0) === item.tmdbId && String(data.mediaType ?? 'movie').toLowerCase() === item.mediaType.toLowerCase()
     );
   });
+  const existing = matches[0];
   const payload = {
     tmdbId: item.tmdbId,
     title: item.title,
@@ -659,6 +687,9 @@ export async function saveWatchProgress(
   };
   if (existing) {
     await fs.updateDoc(existing.ref, payload);
+    for (const dup of matches.slice(1)) {
+      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+    }
   } else {
     const ref = fs.doc(fs.collection(db, 'watch_list'));
     await fs.setDoc(ref, { ...payload, addedAt: fs.serverTimestamp() });
@@ -952,13 +983,18 @@ const sameCatalogDoc = (data: Record<string, unknown>, id: number, source: strin
   return data.tmdbId === id && (data.source ?? 'tmdb') === source && mt(data.mediaType) === mt(mediaType);
 };
 
-async function catalogDocFor(id: number, userName: string, source: string, mediaType: string) {
+async function catalogDocsFor(id: number, userName: string, source: string, mediaType: string) {
   const { db, fs } = await loadFirestore();
   const snap = await withGetTimeout(
     fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('tmdbId', '==', id), fs.where('userName', '==', userName), fs.limit(20))),
     'watch progress lookup',
   );
-  return snap.docs.find((d) => sameCatalogDoc(d.data(), id, source, mediaType));
+  return snap.docs.filter((d) => sameCatalogDoc(d.data(), id, source, mediaType));
+}
+
+async function catalogDocFor(id: number, userName: string, source: string, mediaType: string) {
+  const docs = await catalogDocsFor(id, userName, source, mediaType);
+  return docs[0];
 }
 
 /** TMDBWatchlistService.getSavedProgress (TMDB titles; none in agent mode). */
@@ -978,21 +1014,30 @@ export async function getSavedProgress(
 }
 
 /** TMDBWatchlistService.updateProgress: the player's first save for this episode. */
-export async function updateProgress(
+export function updateProgress(
+  item: MediaItem,
+  userName: string,
+  opts: { season?: number; episode?: number; timestamp?: number; durationSeconds?: number; status?: string },
+): Promise<void> {
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => updateProgressUnlocked(item, userName, opts));
+}
+
+async function updateProgressUnlocked(
   item: MediaItem,
   userName: string,
   opts: { season?: number; episode?: number; timestamp?: number; durationSeconds?: number; status?: string },
 ): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
-    await saveWatchProgress(item, userName, opts);
+    await saveWatchProgressUnlocked(item, userName, opts);
     return;
   }
   try {
     const id = catalogIdOf(item);
     if (id <= 0) return;
     const { db, fs } = await loadFirestore();
-    const existing = item.tmdbId > 0 ? await catalogDocFor(item.tmdbId, userName, item.source, item.mediaType) : undefined;
+    const matchDocs = item.tmdbId > 0 ? await catalogDocsFor(item.tmdbId, userName, item.source, item.mediaType) : [];
+    const existing = matchDocs[0];
     let status = opts.status == null ? null : toSelfStatus(opts.status);
     const isMovie = item.mediaType.trim().toLowerCase() !== 'tv' || item.format.trim().toLowerCase() === 'movie';
     const finale = !isMovie && item.episodeCount != null && item.episodeCount > 1 && opts.episode != null && opts.episode >= item.episodeCount;
@@ -1011,6 +1056,9 @@ export async function updateProgress(
       if (item.posterPath && !old.posterPath) data.posterPath = item.posterPath;
       if (item.title && !old.title) data.title = item.title;
       await fs.updateDoc(existing.ref, data);
+      for (const dup of matchDocs.slice(1)) {
+        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      }
     } else {
       await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
         tmdbId: id,
@@ -1054,9 +1102,8 @@ export async function heartbeatProgress(
   }
 }
 
-// The migration scan reads the whole collection unfiltered, so it must run once per
-// session (cleared on logout like the other caches), not on every watchlist
-// subscription mount. Login already kicks it off in the background.
+// The migration scan reads the whole collection unfiltered, so it runs at most
+// weekly per device (marker below), not on every login or subscription mount.
 let watchlistMigrationPromise: Promise<number> | null = null;
 if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
@@ -1064,9 +1111,14 @@ if (typeof window !== 'undefined') {
   });
 }
 
+const WATCHLIST_MIGRATION_MARKER_KEY = 'watchlist_migration_done_at_v1';
+const WATCHLIST_MIGRATION_TTL_MS = 7 * 24 * 60 * 60_000;
+
 export async function migrateWatchListOwnership(): Promise<number> {
   if (AgentMode.demo) return 0;
   if (watchlistMigrationPromise) return watchlistMigrationPromise;
+  const lastRun = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
+  if (Number.isFinite(lastRun) && lastRun > 0 && lastRun <= Date.now() && Date.now() - lastRun < WATCHLIST_MIGRATION_TTL_MS) return 0;
   watchlistMigrationPromise = runWatchlistMigration();
   return watchlistMigrationPromise;
 }
@@ -1109,6 +1161,7 @@ async function runWatchlistMigration(): Promise<number> {
       if (snap.docs.length < 500) break;
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
+    Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
     return migrated;
   } catch (e) {
     Logger.e('Watchlist migration error', e);

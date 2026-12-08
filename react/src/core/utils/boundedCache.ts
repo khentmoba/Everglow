@@ -14,6 +14,18 @@ export function setBoundedCache<K, V>(cache: Map<K, V>, key: K, value: V, maxSiz
   }
 }
 
+/** Runs tasks for the same key one at a time, so lookup-then-add writes cannot race themselves. */
+export function serialiseByKey<T>(chains: Map<string, Promise<unknown>>, key: string, task: () => Promise<T>): Promise<T> {
+  const prev = chains.get(key) ?? Promise.resolve();
+  const run = prev.catch(() => undefined).then(task);
+  const settled = run.catch(() => undefined);
+  chains.set(key, settled);
+  void settled.finally(() => {
+    if (chains.get(key) === settled) chains.delete(key);
+  });
+  return run;
+}
+
 /** Drops the given caches when a profile signs out, so the next one starts fresh. */
 export function clearOnLogout(...caches: { clear(): void }[]): void {
   if (typeof window === 'undefined') return;
