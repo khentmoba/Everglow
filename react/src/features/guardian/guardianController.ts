@@ -157,6 +157,10 @@ class GuardianController {
     const minutes = 3 + Math.floor(Math.random() * 5);
     this.idleTimer = window.setTimeout(() => {
       if (this.idlePaused) return;
+      if (document.hidden) {
+        this.startIdleTimer();
+        return;
+      }
       void this.showMessage();
       this.startIdleTimer();
     }, minutes * 60_000);

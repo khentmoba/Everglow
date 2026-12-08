@@ -202,6 +202,7 @@ export function HlsServerPlayer({
   useEffect(() => {
     if (!stream || room.state !== 'playing') return;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       const v = videoRef.current;
       const cur = roomRef.current;
       if (!v || cur.state !== 'playing' || v.paused || v.seeking || v.readyState < 2) return;
