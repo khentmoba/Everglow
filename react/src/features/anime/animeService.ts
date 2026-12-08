@@ -859,7 +859,7 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
     } catch (e) {
       Logger.w(`anime anilistId lookup unavailable, using tmdbId results only: ${String(e)}`);
     }
-    const existing = candidates.find((d) => {
+    const matches = candidates.filter((d) => {
       const data = d.data();
       if (data.anilistId === item.anilistId) return true;
       return (
@@ -868,6 +868,7 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
         String(data.mediaType ?? 'movie').toLowerCase() === item.mediaType.toLowerCase()
       );
     });
+    const existing = matches[0];
     if (existing) {
       await fs.updateDoc(existing.ref, {
         anilistId: item.anilistId,
@@ -877,6 +878,9 @@ export async function toggleAnimeList(item: MediaItem, userName: string, add: bo
         studio: item.studio,
         synopsis: item.synopsis,
       });
+      for (const dup of matches.slice(1)) {
+        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate anime watchlist cleanup failed: ${String(e)}`));
+      }
     } else {
       await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
         tmdbId: item.tmdbId,

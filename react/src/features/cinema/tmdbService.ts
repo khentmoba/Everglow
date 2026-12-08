@@ -573,6 +573,7 @@ async function setListMembershipUnlocked(item: MediaItem, userName: string, add:
         isAnime: item.isAnime,
         userName,
         source: item.source || 'tmdb',
+        ...(item.anilistId != null ? { anilistId: item.anilistId } : {}),
         genres: item.genres,
         score: item.score ?? null,
         addedAt: fs.serverTimestamp(),
@@ -845,7 +846,7 @@ function toSelfStatus(status: string): string {
 
 const catalogIdOf = (item: MediaItem) => (item.tmdbId > 0 ? item.tmdbId : (item.anilistId ?? 0));
 
-async function findCatalogDoc(item: MediaItem, userName: string) {
+async function findCatalogDocs(item: MediaItem, userName: string) {
   const { db, fs } = await loadFirestore();
   const id = catalogIdOf(item);
   const snap = await withGetTimeout(
@@ -853,7 +854,7 @@ async function findCatalogDoc(item: MediaItem, userName: string) {
     'watchlist catalog lookup',
   );
   const mt = (v: unknown) => (String(v ?? 'movie').trim().toLowerCase() === 'tv' ? 'tv' : 'movie');
-  return snap.docs.find((d) => {
+  return snap.docs.filter((d) => {
     const data = d.data();
     return data.tmdbId === id && (data.source ?? 'tmdb') === item.source && mt(data.mediaType) === mt(item.mediaType);
   });
@@ -869,7 +870,17 @@ function demoUpsert(item: MediaItem, userName: string, status: string | null) {
 }
 
 /** TMDBWatchlistService.saveToWatchList. */
-export async function saveToWatchList(
+export function saveToWatchList(
+  item: MediaItem,
+  status: string,
+  userName: string,
+  opts: { isAnimeOverride?: boolean | null; statusOwner?: string | null } = {},
+): Promise<void> {
+  const owner = opts.statusOwner ?? userName;
+  return serialiseByKey(watchlistWriteChains, `watchlist:${owner}:${catalogKeyOf(item)}`, () => saveToWatchListUnlocked(item, status, userName, opts));
+}
+
+async function saveToWatchListUnlocked(
   item: MediaItem,
   status: string,
   userName: string,
@@ -887,7 +898,8 @@ export async function saveToWatchList(
   }
   const isAnime = opts.isAnimeOverride ?? item.isAnime;
   const { db, fs } = await loadFirestore();
-  const existing = await findCatalogDoc(item, owner);
+  const matches = await findCatalogDocs(item, owner);
+  const existing = matches[0];
   if (existing) {
     await fs.updateDoc(existing.ref, {
       status: effectiveStatus,
@@ -898,8 +910,12 @@ export async function saveToWatchList(
       year: item.year,
       mediaType: item.mediaType,
       source: item.source,
+      ...(item.anilistId != null ? { anilistId: item.anilistId } : {}),
       ...(item.posterPath ? { posterPath: item.posterPath } : {}),
     });
+    for (const dup of matches.slice(1)) {
+      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+    }
   } else {
     await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
       tmdbId: catalogIdOf(item),
@@ -922,19 +938,27 @@ export async function saveToWatchList(
 }
 
 /** TMDBWatchlistService.removeFromWatchList. */
-export async function removeFromWatchList(item: MediaItem, userName: string): Promise<void> {
+export function removeFromWatchList(item: MediaItem, userName: string): Promise<void> {
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => removeFromWatchListUnlocked(item, userName));
+}
+
+async function removeFromWatchListUnlocked(item: MediaItem, userName: string): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     demoUpsert(item, userName, null);
     return;
   }
   const { fs } = await loadFirestore();
-  const existing = await findCatalogDoc(item, userName);
-  if (existing) await fs.deleteDoc(existing.ref);
+  const matches = await findCatalogDocs(item, userName);
+  for (const match of matches) await fs.deleteDoc(match.ref);
 }
 
 /** TMDBWatchlistService.cleanStalePartnerStatus: drop the opposite watching/watched status left on the viewer's doc. */
-export async function cleanStalePartnerStatus(item: MediaItem, userName: string, newStatus: string): Promise<void> {
+export function cleanStalePartnerStatus(item: MediaItem, userName: string, newStatus: string): Promise<void> {
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => cleanStalePartnerStatusUnlocked(item, userName, newStatus));
+}
+
+async function cleanStalePartnerStatusUnlocked(item: MediaItem, userName: string, newStatus: string): Promise<void> {
   if (AgentMode.demo) return;
   const companion: Record<string, string> = {
     'watched-clair': 'watching-clair',
@@ -944,9 +968,12 @@ export async function cleanStalePartnerStatus(item: MediaItem, userName: string,
   };
   try {
     const { fs } = await loadFirestore();
-    const existing = await findCatalogDoc(item, userName);
+    const matches = await findCatalogDocs(item, userName);
     const stale = companion[newStatus];
-    if (existing && stale && existing.data().status === stale) await fs.updateDoc(existing.ref, { status: 'to-watch' });
+    if (!stale) return;
+    for (const match of matches) {
+      if (match.data().status === stale) await fs.updateDoc(match.ref, { status: 'to-watch' });
+    }
   } catch (e) {
     Logger.e('[WatchList] Error cleaning stale partner status', e);
   }
@@ -1071,6 +1098,7 @@ async function updateProgressUnlocked(
         isAnime: item.isAnime,
         userName,
         source: item.source || 'tmdb',
+        ...(item.anilistId != null ? { anilistId: item.anilistId } : {}),
         ...data,
         status: status ?? 'watching-self',
         addedAt: fs.serverTimestamp(),
