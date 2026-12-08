@@ -790,8 +790,10 @@ export async function getWatchListFromThisDay(): Promise<MediaItem[]> {
     }
     return out;
   } catch (e) {
+    // Propagate: the only caller (On This Day) must distinguish failure
+    // from a genuine empty result, or it overwrites its cache with [].
     Logger.e('Error getting on-this-day watchlist items', e);
-    return [];
+    throw e;
   }
 }
 

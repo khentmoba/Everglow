@@ -6,7 +6,7 @@ import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { AppBreakpoint } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { TvMediaNavHeader } from '../../shared/widgets/shelf/TvMediaNavHeader';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -83,7 +83,11 @@ export function CinemaPage() {
   const isTablet = !isDesktop && width >= 700;
   const isWide = isDesktop || isTablet;
 
-  const watchlist = useSource(() => watchCinemaWatchlist(userName), [userName], []);
+  // useSourceState (not useSource): a dead watchlist stream must not silently
+  // empty Continue Watching / My List; the retry key re-subscribes on demand.
+  const [watchlistRetryKey, setWatchlistRetryKey] = useState(0);
+  const watchlistState = useSourceState(() => watchCinemaWatchlist(userName), [userName, watchlistRetryKey], []);
+  const watchlist = watchlistState.value;
   const watchingList = useMemo(
     () =>
       watchlist
@@ -442,6 +446,44 @@ export function CinemaPage() {
         }}
         style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}
       >
+        {watchlistState.error != null && (
+          <div
+            role="alert"
+            style={{
+              margin: 'calc(72px + env(safe-area-inset-top, 0px)) 16px 0',
+              padding: '12px 16px',
+              borderRadius: 12,
+              background: NetflixColors.surfaceElevated,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <Icon name="cloud_off" variant="outlined" size={20} color={NetflixColors.textPrimary} />
+            <span style={{ ...AppTypography.outfitWhite, color: NetflixColors.textPrimary, flex: 1 }}>
+              Your list couldn’t load. Continue Watching may be missing.
+            </span>
+            <button
+              type="button"
+              className="bare-button"
+              onClick={() => setWatchlistRetryKey((k) => k + 1)}
+              style={{
+                padding: '8px 14px',
+                borderRadius: 8,
+                background: NetflixColors.surface,
+                ...AppTypography.outfitBold,
+                color: NetflixColors.textPrimary,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                flexShrink: 0,
+              }}
+            >
+              <Icon name="refresh" size={15} color={NetflixColors.textPrimary} />
+              Retry
+            </button>
+          </div>
+        )}
         {currentTab === 0 && (
           <HomeTab
             isDesktop={isDesktop}

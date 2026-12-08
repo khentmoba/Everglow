@@ -26,19 +26,34 @@ type OnThisDayMemory = {
   posterUrl?: string;
 };
 
-const withTimeout = <T,>(p: Promise<T>, ms: number, fallback: T) =>
-  Promise.race([p, new Promise<T>((resolve) => window.setTimeout(() => resolve(fallback), ms))]);
+/** Resolves `null` on timeout so a slow network can never pose as "no memories". */
+const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
+  new Promise<T | null>((resolve, reject) => {
+    const timer = window.setTimeout(() => resolve(null), ms);
+    p.then(
+      (v) => {
+        window.clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        window.clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
 
 /** `OnThisDayService.getAllMemories`: gallery, watch list and chat from today's date in past years, newest first. */
 async function getAllMemories(): Promise<OnThisDayMemory[]> {
   try {
-    const [tmdb, photos, messages] = await Promise.all([
-      import('../cinema/tmdbService').catch(() => null),
+    // No catch-to-null on the import: a failed chunk load must reject like
+    // any other sub-read failure so the caller keeps its cached snapshot.
+    const tmdb = await import('../cinema/tmdbService');
+    const [items, photos, messages] = await Promise.all([
+      tmdb.getWatchListFromThisDay(),
       getPhotosFromThisDay(),
       chatService.getMessagesFromThisDay(),
     ]);
-    const items = tmdb ? await tmdb.getWatchListFromThisDay() : [];
-    const isWatchedItem = tmdb?.isWatchedItem ?? (() => false);
+    const isWatchedItem = tmdb.isWatchedItem;
     const all: OnThisDayMemory[] = [
       ...photos.map((p) => ({
         source: 'gallery' as const,
@@ -63,8 +78,9 @@ async function getAllMemories(): Promise<OnThisDayMemory[]> {
     ];
     return all.sort((a, b) => b.date.getTime() - a.date.getTime());
   } catch (e) {
-    Logger.e('Error fetching on-this-day memories', e);
-    return [];
+    // Rethrow: returning [] here made a failure indistinguishable from a
+    // genuine empty result, blanking the card and poisoning today's cache.
+    throw e;
   }
 }
 
@@ -101,12 +117,19 @@ export function OnThisDayCard() {
   useEffect(() => {
     let alive = true;
     const key = todayCacheKey();
-    void withTimeout(getAllMemories(), 10_000, []).then((list) => {
-      if (!alive) return;
-      writeInstantSnapshot(key, list);
-      setMemories(list);
-      if (list.length > 0) requestAnimationFrame(() => alive && setRevealed(true));
-    });
+    void withTimeout(getAllMemories(), 10_000)
+      .then((list) => {
+        // Timeout (null): keep whatever snapshot is already on screen and
+        // write nothing — the underlying reads allow 25s, so a 10s race
+        // losing meant good data was overwritten with [].
+        if (!alive || list === null) return;
+        writeInstantSnapshot(key, list);
+        setMemories(list);
+        if (list.length > 0) requestAnimationFrame(() => alive && setRevealed(true));
+      })
+      .catch((e) => {
+        if (alive) Logger.e('Error fetching on-this-day memories; keeping cached memories', e);
+      });
     return () => {
       alive = false;
     };

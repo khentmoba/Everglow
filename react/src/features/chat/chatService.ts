@@ -51,6 +51,47 @@ class ChatService {
     });
   }
 
+  /**
+   * One page older than `before`, oldest first (mirrors the journal/gallery
+   * cursor pattern). Without this the live newest-50 window was all Clair
+   * could ever see — everything older sat in Firestore, unreachable.
+   * Cursors on the boundary document snapshot (id tiebreak), not the bare
+   * timestamp, so messages sharing the boundary millisecond aren't skipped.
+   */
+  async fetchOlderMessages(before: ChatMessage, max = 50): Promise<ChatMessage[]> {
+    if (AgentMode.demo) {
+      const bt = before.timestamp.getTime();
+      return AgentFixtures.demoChatMessages()
+        .filter((m) => m.timestamp.getTime() < bt || (m.timestamp.getTime() === bt && m.id < before.id))
+        .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime() || (a.id < b.id ? 1 : -1))
+        .slice(0, max)
+        .reverse()
+        .map((m) => ({ ...m }));
+    }
+    const { db, fs } = await loadFirestore();
+    const boundary = await withGetTimeout(
+      fs.getDoc(fs.doc(db, 'sanctuary_messages', before.id)),
+      'sanctuary older messages boundary',
+    );
+    const base = fs.query(fs.collection(db, 'sanctuary_messages'), fs.orderBy('timestamp', 'desc'));
+    // The boundary doc came from the live window moments ago and chat has no
+    // delete path, so the timestamp fallback is unreachable in practice; it
+    // only keeps a stale-id caller from crashing (same-ms ties aside).
+    const q = boundary.exists()
+      ? fs.query(base, fs.startAfter(boundary), fs.limit(max))
+      : fs.query(base, fs.startAfter(fs.Timestamp.fromDate(before.timestamp)), fs.limit(max));
+    const snap = await withGetTimeout(fs.getDocs(q), 'sanctuary older messages');
+    const messages: ChatMessage[] = [];
+    for (const d of snap.docs) {
+      try {
+        messages.push(fromDoc(d.id, d.data()));
+      } catch (e) {
+        Logger.e(`Error parsing older message document ${d.id}`, e);
+      }
+    }
+    return messages.reverse();
+  }
+
   async sendMessage(text: string, sender: string, senderUid: string, clientId?: string): Promise<void> {
     if (text.trim() === '') return;
     if (AgentMode.demo) {
@@ -91,8 +132,10 @@ class ChatService {
             m.timestamp.getFullYear() !== now.getFullYear(),
         );
     } catch (e) {
+      // Propagate: the only caller (On This Day) must distinguish failure
+      // from a genuine empty result, or it overwrites its cache with [].
       Logger.e('Error getting on-this-day messages', e);
-      return [];
+      throw e;
     }
   }
 }

@@ -6,7 +6,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppMotion, CssCurves, orZero } from '../../core/theme/motion';
 import { boxShadow, insetBorder, lineHeight, linear, mixedLineHeight, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { showDialog } from '../../shared/widgets/Dialogs';
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
 import { EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
@@ -27,12 +27,13 @@ export function CalendarPage() {
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const [tab, setTab] = useState(0);
   const [refresh, setRefresh] = useState(0);
-  const monthEvents = useSource(
-    () => calendarService.getEventsForMonth(month),
-    [month.getTime(), refresh],
-    [] as CalendarEvent[],
-  );
-  const upcoming = useSource(() => calendarService.getUpcomingEvents(60), [refresh], [] as CalendarEvent[]);
+  // useSourceState (not useSource): a dead stream must surface as an error
+  // with Retry, not silently read as "nothing planned".
+  const monthState = useSourceState(() => calendarService.getEventsForMonth(month), [month.getTime(), refresh], [] as CalendarEvent[]);
+  const upcomingState = useSourceState(() => calendarService.getUpcomingEvents(60), [refresh], [] as CalendarEvent[]);
+  const monthEvents = monthState.value;
+  const upcoming = upcomingState.value;
+  const loadFailed = monthState.error != null || upcomingState.error != null;
 
   const reload = () => setRefresh((r) => r + 1);
   const openDaySheet = (day: Date) => void showDayDetailSheet(day, { onEventAdded: reload });
@@ -81,6 +82,7 @@ export function CalendarPage() {
       <div style={{ height: 12, flexShrink: 0 }} />
       {tab === 0 ? (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          {loadFailed && <LoadErrorRow onRetry={reload} />}
           <CalendarGrid
             month={month}
             events={monthEvents}
@@ -89,10 +91,14 @@ export function CalendarPage() {
             onMonthChanged={setMonth}
           />
           <div style={{ height: 14, flexShrink: 0 }} />
-          <UpcomingHeader count={upcoming.length} />
+          <UpcomingHeader count={upcoming.length} failed={loadFailed} />
           <div style={{ height: 6, flexShrink: 0 }} />
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            {upcoming.length === 0 ? (
+            {upcoming.length === 0 && loadFailed ? (
+              // The error row above already says loading failed; also showing
+              // "nothing planned" would contradict it. Keep the space quiet.
+              <div style={{ flex: 1 }} />
+            ) : upcoming.length === 0 ? (
               <EmptyState onAdd={() => void openAddEvent()} />
             ) : (
               <div className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '2px 16px 96px' }}>
@@ -118,7 +124,7 @@ export function CalendarPage() {
   );
 }
 
-function UpcomingHeader({ count }: { count: number }) {
+function UpcomingHeader({ count, failed }: { count: number; failed?: boolean }) {
   return (
     <div style={{ padding: '0 20px', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
       <HueGlyph icon="event" hue={AppColors.auroraRose} size={34} iconSize={17} />
@@ -137,7 +143,7 @@ function UpcomingHeader({ count }: { count: number }) {
         </div>
         <div style={{ height: 2 }} />
         <div style={{ ...AppTypography.handwrittenBody, fontSize: 16, lineHeight: 1.1, color: withAlpha(AppColors.blushGold, 0.9) }}>
-          {count === 0 ? 'nothing planned yet' : 'your next dates'}
+          {count === 0 ? (failed ? 'couldn’t load your dates' : 'nothing planned yet') : 'your next dates'}
         </div>
       </div>
       <div style={{ flex: 1 }} />
@@ -638,6 +644,51 @@ function TimePill({ label, hue }: { label: string; hue: string }) {
     >
       {label}
     </span>
+  );
+}
+
+function LoadErrorRow({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      style={{
+        margin: '0 16px 10px',
+        padding: '10px 14px',
+        borderRadius: 16,
+        background: withAlpha(AppColors.deepRose, 0.14),
+        border: `1px solid ${withAlpha(AppColors.deepRose, 0.45)}`,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        flexShrink: 0,
+      }}
+    >
+      <Icon name="cloud_off" size={18} color={AppColors.roseQuartz} />
+      <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, lineHeight: lineHeight(12.5, 1.4), color: AppColors.petalWhite, flex: 1 }}>
+        Your dates couldn’t load. Check your connection and try again.
+      </span>
+      <button
+        type="button"
+        className="bare-button"
+        onClick={onRetry}
+        style={{
+          padding: '7px 13px',
+          borderRadius: 999,
+          background: linear([AppColors.auroraRose, AppColors.deepRose]),
+          ...AppTypography.outfitBold,
+          fontSize: 12,
+          lineHeight: lineHeight(12),
+          color: AppColors.petalWhite,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 5,
+          flexShrink: 0,
+        }}
+      >
+        <Icon name="refresh" size={13} color={AppColors.petalWhite} />
+        Retry
+      </button>
+    </div>
   );
 }
 

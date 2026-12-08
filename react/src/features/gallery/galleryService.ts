@@ -72,7 +72,9 @@ function mapDoc(d: QueryDocumentSnapshot<DocumentData>): MemoryPhoto {
 
 // Port of upload_image_preparation_web.dart: a 1600px full image and a 400px
 // thumb, both JPEG 0.85; the original bytes (and no thumb) if the browser fails.
-async function prepareImages(file: Blob): Promise<{ full: Blob; thumb: Blob | null }> {
+// Exported so other uploads (milestone photos) resize instead of shipping
+// full-size originals to a ~300px card.
+export async function prepareImages(file: Blob): Promise<{ full: Blob; thumb: Blob | null }> {
   const url = URL.createObjectURL(file);
   const image = new Image();
   image.src = url;
@@ -328,12 +330,11 @@ class GalleryService {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
     try {
-      const { db, fs } = await loadFirestore();
-      const snap = await withGetTimeout(
-        fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max))),
-        'gallery photos with location',
-      );
-      return snap.docs.map(mapDoc).filter((p) => p.latitude != null && p.longitude != null);
+      // Scan the capped paginated index (newest first) and collect located
+      // photos, instead of filtering only the newest `max` photos: once the
+      // album passes that count, older pinned memories dropped off the map.
+      const all = await this.readAllPhotos();
+      return all.filter((p) => p.latitude != null && p.longitude != null).slice(0, max);
     } catch (e) {
       Logger.e('Gallery getPhotosWithLocation failed', e);
       throw e;
@@ -486,15 +487,18 @@ class GalleryService {
     if (AgentMode.demo) return;
     try {
       const { db, fs } = await loadFirestore();
+      // Doc first, storage second: a failed doc delete must leave the photo
+      // intact (the caller rolls back on throw), while orphaned storage
+      // files are invisible and swept by the server-side cleanup. Deleting
+      // storage first left a live doc pointing at dead URLs on failure.
+      await fs.deleteDoc(fs.doc(db, COLLECTION, photo.id));
       for (const url of [...new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])])].filter((u) => u !== '')) {
         try {
           await deleteStorageObject(url);
         } catch (err) {
           Logger.e(`Gallery: failed to delete file ${safeUrlPath(url)} for photo ${photo.id}`, err);
-          throw err;
         }
       }
-      await fs.deleteDoc(fs.doc(db, COLLECTION, photo.id));
       if (this.searchIndex) {
         const derived = this.searchIndex.then((photos) => photos.filter((p) => p.id !== photo.id));
         derived.catch(() => {
@@ -551,7 +555,9 @@ export async function getPhotosFromThisDay(): Promise<MemoryPhoto[]> {
           p.uploadedAt.getFullYear() !== now.getFullYear(),
       );
   } catch (e) {
+    // Propagate: the only caller (On This Day) must distinguish failure
+    // from a genuine empty result, or it overwrites its cache with [].
     Logger.e('Error getting on-this-day photos', e);
-    return [];
+    throw e;
   }
 }
