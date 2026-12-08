@@ -50,7 +50,7 @@ import {
   FMOV_ORIGIN,
   MEGAPLAY_HOSTS,
 } from './anime.js';
-import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, __setTokenVerifierForTests } from './worker.js';
+import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, fetchPublicHls, __setTokenVerifierForTests } from './worker.js';
 
 __setTokenVerifierForTests(async (token) => token === 'test-token');
 const AUTH_HEADERS = { Authorization: 'Bearer test-token' };
@@ -3297,6 +3297,37 @@ test('handleProxyHls forces octet-stream for XML and legacy ECMAScript MIME type
       assert.equal(resp.status, 200);
       assert.equal(resp.headers.get('content-type'), 'application/octet-stream');
     }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('fetchPublicHls timeout bounds time-to-headers but not the media body', async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      });
+    await assert.rejects(fetchPublicHls('https://cache.vdrk.site/v1/seg.ts', {}, 30), /aborted/);
+
+    let seenSignal;
+    globalThis.fetch = (_url, init) => {
+      seenSignal = init.signal;
+      const stream = new ReadableStream({
+        start(controller) {
+          setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode('slow-body'));
+            controller.close();
+          }, 60);
+        },
+      });
+      return Promise.resolve(new Response(stream, { status: 200, headers: { 'content-type': 'video/mp2t' } }));
+    };
+    const resp = await fetchPublicHls('https://cache.vdrk.site/v1/seg.ts', {}, 30);
+    await new Promise((resolve) => setTimeout(resolve, 45));
+    assert.equal(seenSignal.aborted, false);
+    assert.equal(await resp.text(), 'slow-body');
   } finally {
     globalThis.fetch = realFetch;
   }

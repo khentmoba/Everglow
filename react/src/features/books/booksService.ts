@@ -600,7 +600,7 @@ function watchUserBookCol(colName: string, userName: string, demoStore: Map<stri
   }
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
-    const q = fs.query(fs.collection(db, colName), fs.where('userName', '==', userName), fs.limit(500));
+    const q = fs.query(fs.collection(db, colName), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(500));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, BookItem[]>(
         (next, err) => fs.onSnapshot(q, next, err),
@@ -685,7 +685,7 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
     const q = userName
-      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.limit(500))
+      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(500))
       : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(limitCount));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, ReaderProgress[]>(

@@ -53,7 +53,11 @@ export function selectScopes(changedFiles) {
   let cloudflare = false;
   for (const p of changedFiles) {
     if (p.startsWith('tool/ci/') || p.startsWith('.github/')) return { functions: true, cloudflare: true };
-    if (p.startsWith('functions/') || p === 'firebase.json') {
+    if (p === 'functions/hls_player.js') {
+      // Shipped by both Firebase Functions and the Cloudflare Worker.
+      functions = true;
+      cloudflare = true;
+    } else if (p.startsWith('functions/') || p === 'firebase.json') {
       functions = true;
     } else if (p.startsWith('cloudflare/')) {
       cloudflare = true;

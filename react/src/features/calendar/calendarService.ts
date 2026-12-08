@@ -431,6 +431,7 @@ class CalendarPollService {
       await fs.updateDoc(fs.doc(db, POLLS, pollId), { [`votes.${username}`]: optionId });
     } catch (e) {
       Logger.e('Error voting', e);
+      throw e;
     }
   }
 
@@ -460,6 +461,7 @@ class CalendarPollService {
       await fs.updateDoc(fs.doc(db, POLLS, pollId), { status: 'open', decidedOptionId: fs.deleteField() });
     } catch (e) {
       Logger.e('Error reopening poll', e);
+      throw e;
     }
   }
 
@@ -474,6 +476,7 @@ class CalendarPollService {
       await fs.deleteDoc(fs.doc(db, POLLS, pollId));
     } catch (e) {
       Logger.e('Error deleting poll', e);
+      throw e;
     }
   }
 }

@@ -577,38 +577,48 @@ function isBlockedRedirectHost(hostname) {
   return false;
 }
 
-async function fetchPublicHls(initialTarget, initialHeaders, signal, method = 'GET') {
-  let current = new URL(initialTarget);
-  const reqHeaders = { ...initialHeaders };
-  for (let hop = 0; hop <= 5; hop++) {
-    if (current.protocol !== 'https:' || current.username || current.password || isBlockedRedirectHost(current.hostname)) {
-      throw new Error('Redirect host not allowed');
-    }
-    const resp = await fetch(current.toString(), {
-      method,
-      headers: reqHeaders,
-      redirect: 'manual',
-      signal,
-    });
-    if ([301, 302, 303, 307, 308].includes(resp.status)) {
-      const loc = resp.headers.get('location');
-      await resp.body?.cancel().catch(() => {});
-      if (!loc || hop === 5) throw new Error('Invalid or excessive redirects');
-      const next = new URL(loc, current);
-      if (next.origin !== current.origin) {
-        for (const key of Object.keys(reqHeaders)) {
-          const lower = key.toLowerCase();
-          if (lower === 'referer' || lower === 'cookie' || lower === 'authorization') {
-            delete reqHeaders[key];
+async function fetchPublicHls(initialTarget, initialHeaders, timeoutMs = 25_000, method = 'GET') {
+  // The timeout bounds time-to-headers (including redirect hops) only. It is
+  // cleared as soon as a final response arrives, so a slow media body that
+  // legitimately takes longer than the timeout to download is not aborted.
+  const controller = new AbortController();
+  const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 25_000;
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    let current = new URL(initialTarget);
+    const reqHeaders = { ...initialHeaders };
+    for (let hop = 0; hop <= 5; hop++) {
+      if (current.protocol !== 'https:' || current.username || current.password || isBlockedRedirectHost(current.hostname)) {
+        throw new Error('Redirect host not allowed');
+      }
+      const resp = await fetch(current.toString(), {
+        method,
+        headers: reqHeaders,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+      if ([301, 302, 303, 307, 308].includes(resp.status)) {
+        const loc = resp.headers.get('location');
+        await resp.body?.cancel().catch(() => {});
+        if (!loc || hop === 5) throw new Error('Invalid or excessive redirects');
+        const next = new URL(loc, current);
+        if (next.origin !== current.origin) {
+          for (const key of Object.keys(reqHeaders)) {
+            const lower = key.toLowerCase();
+            if (lower === 'referer' || lower === 'cookie' || lower === 'authorization') {
+              delete reqHeaders[key];
+            }
           }
         }
+        current = next;
+        continue;
       }
-      current = next;
-      continue;
+      return resp;
     }
-    return resp;
+    throw new Error('Excessive redirects');
+  } finally {
+    clearTimeout(timer);
   }
-  throw new Error('Excessive redirects');
 }
 
 async function readLimitedText(response, maxBytes) {
@@ -745,7 +755,7 @@ async function handleProxyHls(request, env, ctx) {
     upstream = await fetchPublicHls(
       target,
       headers,
-      AbortSignal.timeout(25_000),
+      25_000,
       request.method === 'HEAD' ? 'HEAD' : 'GET',
     );
   } catch (e) {
@@ -927,4 +937,4 @@ export default {
   },
 };
 
-export { handleProxyAnime, handleProxyHls, verifyFirebaseIdToken };
+export { handleProxyAnime, handleProxyHls, verifyFirebaseIdToken, fetchPublicHls };

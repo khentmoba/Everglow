@@ -2701,7 +2701,7 @@ export function watchKatanaBookmarks(userName: string): Source<KatanaBookmark[]>
   if (AgentMode.demo) return (l) => demoChanges.source({ data: (all) => l.data(all[userName] ?? []) });
   return lazySource(async () => {
     const { db, fs: mod } = await loadFirestore();
-    const q = mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.limit(500));
+    const q = mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.orderBy('addedAt', 'desc'), mod.limit(500));
     return withFirestoreTimeout(
       snapshots(
         (next: (s: QuerySnapshot<DocumentData>) => void, error) => mod.onSnapshot(q, next, error),
