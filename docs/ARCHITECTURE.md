@@ -328,7 +328,7 @@ token verified when present, allow-listed upstream hosts, bounded timeouts.
 | `/api/health` | GET | none | `{status, service, version, time, uptimeSeconds, checks}` |
 | `/api/proxyAI` | POST | `{messages, feature}` | SSE stream of `{reasoning, content}` deltas |
 | `/api/proxyBookText` | POST | `{urls: string[]}` | `{text, usedUrl, attempted}` |
-| `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: max-age=600` |
+| `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: public, max-age=604800, stale-while-revalidate=2592000` |
 | `/api/cleanupGallery` | POST | `{confirm: true}` | `{deleted}` (Khent only; no hosting rewrite — direct function URL only) |
 
 Errors follow `{error: string}` with conventional status codes: `400` shape,

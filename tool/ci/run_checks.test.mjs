@@ -318,7 +318,7 @@ test('audit guards flag resurrecting bookmarks, client reader timestamps, blocki
         {
           path: 'react/src/core/services/auth.ts',
           content:
-            "const prefixes = ['reader_progress::', 'reader_bookmarks::', 'reader_highlights::', 'katana_reader_resume_v1_', 'katana_reader_page_bm_v1_', 'katana_reader_series_v3_', 'katana_reader_aspects_v1_', 'katana_reader_ch_filter_v1_']; Prefs.remove('recent_book_searches');",
+            "const prefixes = ['reader_progress::', 'reader_bookmarks::', 'reader_highlights::', 'katana_reader_resume_v1_', 'katana_reader_page_bm_v1_', 'katana_reader_series_v3_', 'katana_reader_aspects_v1_', 'katana_reader_ch_filter_v1_']; Prefs.remove('recent_book_searches'); Prefs.remove('katana_reader_settings_v3'); Prefs.remove('reader_settings'); Prefs.remove('katana_reader_hint_seen_v1'); localStorage.removeItem('everglow_katana_recent_searches_v1');",
         },
       ],
     }).length,

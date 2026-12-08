@@ -669,6 +669,14 @@ class AuthService {
     Prefs.remove('spotify_code_verifier');
     Prefs.remove('spotify_oauth_state');
     Prefs.remove('recent_book_searches');
+    Prefs.remove('katana_reader_settings_v3');
+    Prefs.remove('reader_settings');
+    Prefs.remove('katana_reader_hint_seen_v1');
+    try {
+      localStorage.removeItem('everglow_katana_recent_searches_v1');
+    } catch {
+      // Storage blocked.
+    }
     Prefs.remove('letterbox_notes_cache_v1');
     Prefs.remove('journal_preview_cache_v1');
     Prefs.remove('journal_pending_id');

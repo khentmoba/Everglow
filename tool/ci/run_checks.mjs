@@ -356,6 +356,10 @@ export function findMechanicalViolations({
     'katana_reader_aspects_v1_',
     'katana_reader_ch_filter_v1_',
     'recent_book_searches',
+    'katana_reader_settings_v3',
+    'reader_settings',
+    'katana_reader_hint_seen_v1',
+    'everglow_katana_recent_searches_v1',
   ];
   const bannedClientApiHosts = [
     'api.themoviedb.org',
