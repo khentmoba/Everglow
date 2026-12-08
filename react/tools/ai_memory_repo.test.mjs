@@ -13,6 +13,9 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('/core/system/logger')) {
     return { url: 'mock:logger', shortCircuit: true };
   }
+  if (specifier.endsWith('/core/utils/liveSource')) {
+    return { url: 'mock:livesource', shortCircuit: true };
+  }
   return nextResolve(specifier, context);
 }
 
@@ -77,6 +80,16 @@ export async function load(url, context, nextLoad) {
       \`,
     };
   }
+  if (url === 'mock:livesource') {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: \`
+        export const withGetTimeout = (p) => p;
+        export class TimeoutError extends Error {}
+      \`,
+    };
+  }
   return nextLoad(url, context);
 }
 `;
@@ -86,6 +99,7 @@ register(`data:text/javascript;base64,${Buffer.from(mockLoader).toString('base64
 
 const { state: firestoreState } = await import('firebase/firestore');
 const { AIMemoryRepository } = await import('../src/features/ai/aiMemoryRepo.ts');
+const { isOnThisDay } = await import('../src/features/ai/memory.ts');
 
 test('AIMemoryRepository keeps Firestore doc ids on save/saveStructured so pin and delete work immediately', async () => {
   firestoreState.nextId = 1;
@@ -128,4 +142,24 @@ test('AIMemoryRepository does not lock loaded=true after a failed Firestore read
   assert.equal(repo.isLoaded, true);
   assert.equal(repo.facts.length, 1);
   assert.equal(repo.facts[0].id, 'loaded_1');
+});
+
+test('AIMemoryRepository parses Firestore Timestamp dates so On-This-Day survives reload', async () => {
+  const occurred = new Date(2025, 1, 14, 12);
+  const created = new Date(2025, 1, 14, 13);
+  const ts = (d) => ({ toDate: () => d });
+  firestoreState.docs = [
+    {
+      id: 'ts_1',
+      data: () => ({ fact: 'Khent and Clair first trip', category: 'date', occurredAt: ts(occurred), createdAt: ts(created) }),
+    },
+  ];
+
+  const repo = new AIMemoryRepository();
+  await repo.load();
+  assert.equal(repo.facts.length, 1);
+  assert.ok(repo.facts[0].occurredAt instanceof Date);
+  assert.equal(repo.facts[0].occurredAt.getTime(), occurred.getTime());
+  assert.equal(repo.facts[0].createdAt.getTime(), created.getTime());
+  assert.equal(isOnThisDay(repo.facts[0], new Date(2026, 1, 14)), true);
 });

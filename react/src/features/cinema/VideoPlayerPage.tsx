@@ -775,7 +775,12 @@ class PlayerController {
       durationSeconds: this.durationSeconds > 0 ? this.durationSeconds : undefined,
       status,
     };
-    void this.writer.writeNow(() => updateProgress(item, userName, opts));
+    void this.writer
+      .writeNow(() => updateProgress(item, userName, opts))
+      .catch(() => {
+        // Let the next playback tick retry the first save (writer already logged).
+        this.hasSavedWatchProgress = false;
+      });
     this.persistPlayerMemory();
   }
 
@@ -821,6 +826,8 @@ class PlayerController {
         this.durationSeconds = duration;
       });
       this.startProgressHeartbeat();
+      // No-op once saved; retries here if the first save failed.
+      this.saveWatchProgress();
     }
     this.checkUpNext();
   }

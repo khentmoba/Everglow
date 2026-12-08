@@ -4,6 +4,16 @@ const { isSafeDocId } = require('./common.js');
 const { parseFactStructure, rankMemories, findContradiction, simpleEmbedding, tokenize } = require('./motchi_core.js');
 const { loadMemoryFacts, invalidateMemoryCache } = require('./motchi_memory.js');
 
+// Tool args arrive as strings; readers assume a Firestore Timestamp
+// (`.toDate?.()`), so normalise to one, or null when unparseable.
+function normalizeOccurredAt(ctx, value) {
+    if (value == null || value === '') return null;
+    if (value && typeof value.toDate === 'function') return value;
+    const d = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(d.getTime())) return null;
+    return ctx.admin.firestore.Timestamp.fromDate(d);
+}
+
 async function exec_remember_fact(ctx, args) {
     const fact = (args.fact || '').trim();
     if (!fact) return JSON.stringify({ error: 'No fact provided' });
@@ -41,7 +51,7 @@ async function exec_remember_fact(ctx, args) {
       subject: args.subject || parsed.subject || null,
       relation: args.relation || parsed.relation || null,
       object: args.object || parsed.object || null,
-      occurredAt: args.occurred_at || args.occurredAt || null,
+      occurredAt: normalizeOccurredAt(ctx, args.occurred_at || args.occurredAt || null),
       addedBy: ctx.callerUid || 'motchi',
       createdAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
       confidence: 1.0,
@@ -72,7 +82,7 @@ async function exec_read_memories(ctx, args) {
       subject: data.subject || null,
       relation: data.relation || null,
       object: data.object || null,
-      occurredAt: data.occurredAt?.toISOString() || null,
+      occurredAt: (data.occurredAt?.toDate?.() || data.occurredAt)?.toISOString?.() || null,
       pinned: data.pinned === true,
       provenance: data.provenance || null,
       source: data.source || null,

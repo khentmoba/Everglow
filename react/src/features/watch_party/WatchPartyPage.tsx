@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { displayNameFor, useAuth } from '../../core/services/auth';
+import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
@@ -1154,6 +1155,12 @@ function WatchPartyRoomView({
   const patchRoom = (patch: Record<string, unknown>) =>
     isHub ? updateCommunityWatchPartyRoom(roomId, patch) : updateWatchPartyRoom(roomId, patch);
 
+  const patchRoomQuiet = (patch: Record<string, unknown>) =>
+    patchRoom(patch).catch((e) => {
+      Logger.e('WatchParty room patch failed', e);
+      showSnackBar('Could not sync with your partner — check connection');
+    });
+
   const swapMedia = (picked: Parameters<typeof updateRoomMedia>[1]) =>
     isHub ? updateCommunityRoomMedia(roomId, picked, myUid) : updateRoomMedia(roomId, picked, myUid);
 
@@ -1187,10 +1194,10 @@ function WatchPartyRoomView({
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.state !== 'playing') return;
       if (clock.isAnchorStale(currentRoom)) return;
-      void patchRoom({
+      void patchRoomQuiet({
         currentTime: clock.expectedPosition(currentRoom),
         updatedBy: myUid,
-      }).catch(() => {});
+      });
     }, 10_000);
     return () => window.clearInterval(id);
   }, [room?.id, room?.hostUid, room?.state, myUid, isHub, clock]);
@@ -1204,11 +1211,11 @@ function WatchPartyRoomView({
       fired = true;
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.state !== 'playing') return;
-      void patchRoom({
+      void patchRoomQuiet({
         state: 'paused',
         currentTime: clock.expectedPosition(currentRoom),
         updatedBy: myUid,
-      }).catch(() => {});
+      });
     };
     window.addEventListener('pagehide', onUnload);
     window.addEventListener('beforeunload', onUnload);
@@ -1246,13 +1253,13 @@ function WatchPartyRoomView({
       }
       if (Date.now() < suppressEmbedEventsUntil.current) return;
       if (ev.name === 'play' && currentRoom.state !== 'playing') {
-        void patchRoom({
+        void patchRoomQuiet({
           state: 'playing',
           currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
           updatedBy: myUid,
         });
       } else if (ev.name === 'pause' && currentRoom.state === 'playing') {
-        void patchRoom({
+        void patchRoomQuiet({
           state: 'paused',
           currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
           updatedBy: myUid,
@@ -1261,7 +1268,7 @@ function WatchPartyRoomView({
         lastEmbedTimeRef.current = ev.currentTime;
         if (clock.isAnchorStale(currentRoom)) return;
         if (isUserSeek(clock.expectedPosition(currentRoom), ev.currentTime, 2.5)) {
-          void patchRoom({
+          void patchRoomQuiet({
             currentTime: ev.currentTime,
             updatedBy: myUid,
           });
@@ -1433,7 +1440,7 @@ function WatchPartyRoomView({
     if (!isHlsMode) {
       postEmbedCommand(nextState === 'playing' ? 'play' : 'pause');
     }
-    void patchRoom({
+    void patchRoomQuiet({
       state: nextState,
       currentTime: nextTime,
       updatedBy: myUid,
@@ -1441,31 +1448,41 @@ function WatchPartyRoomView({
   };
 
   const openMediaPicker = async () => {
-    const picked = await showWatchPartyMediaPicker({
-      currentTitle: room.title,
-      initialCategory: room.isAnime ? 'anime' : 'cinema',
-    });
-    if (!picked) return;
-    await swapMedia(picked);
-    showSnackBar(`Switched to ${picked.title}`);
+    try {
+      const picked = await showWatchPartyMediaPicker({
+        currentTitle: room.title,
+        initialCategory: room.isAnime ? 'anime' : 'cinema',
+      });
+      if (!picked) return;
+      await swapMedia(picked);
+      showSnackBar(`Switched to ${picked.title}`);
+    } catch (e) {
+      Logger.e('WatchParty media switch failed', e);
+      showSnackBar('Could not switch media — check connection');
+    }
   };
 
   const openEpisodePicker = async () => {
     if (!hasMedia || (room.mediaType !== 'tv' && !room.isAnime)) return;
-    const picked = await showEpisodePicker({
-      title: room.title,
-      isAnime: room.isAnime,
-      maxEpisodes: room.episodeCount,
-    });
-    if (!picked) return;
-    await patchRoom({
-      season: picked.season,
-      episode: picked.episode,
-      currentTime: 0,
-      state: 'paused',
-      updatedBy: myUid,
-    });
-    showSnackBar(room.isAnime ? `Episode ${picked.episode}` : `S${picked.season} E${picked.episode}`);
+    try {
+      const picked = await showEpisodePicker({
+        title: room.title,
+        isAnime: room.isAnime,
+        maxEpisodes: room.episodeCount,
+      });
+      if (!picked) return;
+      await patchRoom({
+        season: picked.season,
+        episode: picked.episode,
+        currentTime: 0,
+        state: 'paused',
+        updatedBy: myUid,
+      });
+      showSnackBar(room.isAnime ? `Episode ${picked.episode}` : `S${picked.season} E${picked.episode}`);
+    } catch (e) {
+      Logger.e('WatchParty episode switch failed', e);
+      showSnackBar('Could not switch episode — check connection');
+    }
   };
 
   return (
@@ -1660,11 +1677,11 @@ function WatchPartyRoomView({
                   <HlsServerPlayer
                     room={room}
                     clock={clock}
-                    onUserPlay={(sec) => void patchRoom({ state: 'playing', currentTime: sec, updatedBy: myUid })}
-                    onUserPause={(sec) => void patchRoom({ state: 'paused', currentTime: sec, updatedBy: myUid })}
-                    onUserSeek={(sec) => void patchRoom({ currentTime: sec, updatedBy: myUid })}
+                    onUserPlay={(sec) => void patchRoomQuiet({ state: 'playing', currentTime: sec, updatedBy: myUid })}
+                    onUserPause={(sec) => void patchRoomQuiet({ state: 'paused', currentTime: sec, updatedBy: myUid })}
+                    onUserSeek={(sec) => void patchRoomQuiet({ currentTime: sec, updatedBy: myUid })}
                     onFallbackToEmbed={() =>
-                      void patchRoom({
+                      void patchRoomQuiet({
                         serverType: everglowEmbed?.type ?? 'embed',
                         serverName: 'Everglow Server',
                         serverHost: 'everglow',
@@ -1726,7 +1743,7 @@ function WatchPartyRoomView({
                   onClick={() => {
                     const target = Math.max(0, clock.expectedPosition(room) - 15);
                     if (!isHlsMode) postEmbedCommand('seek', [target]);
-                    void patchRoom({
+                    void patchRoomQuiet({
                       currentTime: target,
                       updatedBy: myUid,
                     });
@@ -1747,7 +1764,7 @@ function WatchPartyRoomView({
                   onClick={() => {
                     const target = Math.max(0, clock.expectedPosition(room) + 15);
                     if (!isHlsMode) postEmbedCommand('seek', [target]);
-                    void patchRoom({
+                    void patchRoomQuiet({
                       currentTime: target,
                       updatedBy: myUid,
                     });

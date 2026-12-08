@@ -361,8 +361,9 @@ export class PlaybackProgressWriter {
 
   writeNow(write: () => Promise<void>): Promise<void> {
     void this.flush();
-    this.writes = this.writes.then(write).catch((e: unknown) => Logger.e('Cinema: progress save failed', e));
-    return this.writes;
+    const run = this.writes.then(write);
+    this.writes = run.catch((e: unknown) => Logger.e('Cinema: progress save failed', e));
+    return run;
   }
 
   flush(): Promise<void> {
@@ -370,7 +371,7 @@ export class PlaybackProgressWriter {
     this.timer = null;
     const write = this.pending;
     this.pending = null;
-    if (write) return this.writeNow(write);
+    if (write) void this.writeNow(write);
     return this.writes;
   }
 }

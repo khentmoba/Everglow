@@ -125,7 +125,7 @@ test('WatchPartyPage pauses with currentTime on pagehide, ignores initial/older 
   const src = read('src/features/watch_party/WatchPartyPage.tsx');
   assert.match(src, /lastObservedAnchorMsRef/);
   assert.match(src, /if \(anchorMs > prev\)/);
-  assert.match(src, /if \(!currentRoom \|\| currentRoom\.state !== 'playing'\) return;\s*void patchRoom\(\{\s*state: 'paused',\s*currentTime: clock\.expectedPosition\(currentRoom\)/);
+  assert.match(src, /if \(!currentRoom \|\| currentRoom\.state !== 'playing'\) return;\s*void patchRoomQuiet\(\{\s*state: 'paused',\s*currentTime: clock\.expectedPosition\(currentRoom\)/);
   assert.match(src, /if \(ev\.name === 'ready'\)/);
 });
 

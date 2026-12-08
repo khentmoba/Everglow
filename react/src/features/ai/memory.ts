@@ -21,7 +21,16 @@ const nullableStr = (v: unknown) => (typeof v === 'string' ? v : null);
 function parseDate(v: unknown): Date | null {
   if (v == null) return null;
   if (v instanceof Date) return v;
+  // Firestore Timestamp (client or admin SDK): duck-typed toDate().
+  if (typeof (v as { toDate?: unknown }).toDate === 'function') {
+    const d = (v as { toDate: () => Date }).toDate();
+    return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
+  }
   if (typeof v === 'string' && v !== '') {
+    const d = new Date(v);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if (typeof v === 'number') {
     const d = new Date(v);
     return Number.isNaN(d.getTime()) ? null : d;
   }

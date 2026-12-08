@@ -40,10 +40,19 @@ export function GlobalChatPage() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const nearBottomRef = useRef(true);
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
 
   useEffect(() => {
+    // Only follow the bottom when already there or the new last message is
+    // ours; never hijack the reader's position while they read older chat.
+    // The isOwn arm matters: Firestore's optimistic local write can land
+    // before the send promise resolves and sets nearBottomRef.
+    const last = messages[messages.length - 1];
+    const isOwn = last != null && myUid !== '' && last.senderUid === myUid;
+    if (!nearBottomRef.current && !isOwn) return;
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastMessageId]);
 
   const handleSend = async (e: FormEvent) => {
@@ -53,6 +62,7 @@ export function GlobalChatPage() {
     setSending(true);
     try {
       await sendGlobalChatMessage({ senderUid: myUid, senderName: myUsername, text });
+      nearBottomRef.current = true;
       setDraft('');
     } catch (err) {
       showSnackBar(err instanceof Error ? err.message : 'Could not send message.');
@@ -141,6 +151,10 @@ export function GlobalChatPage() {
 
       <div
         className="no-scrollbar"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          nearBottomRef.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 120;
+        }}
         style={{
           flex: 1,
           overflowY: 'auto',

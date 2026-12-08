@@ -1121,6 +1121,7 @@ async function updateProgressUnlocked(
     }
   } catch (e) {
     Logger.e('Error updating watch progress', e);
+    throw e;
   }
 }
 
