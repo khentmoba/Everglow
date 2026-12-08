@@ -329,14 +329,14 @@ token verified when present, allow-listed upstream hosts, bounded timeouts.
 | `/api/proxyAI` | POST | `{messages, feature}` | SSE stream of `{reasoning, content}` deltas |
 | `/api/proxyBookText` | POST | `{urls: string[]}` | `{text, usedUrl, attempted}` |
 | `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: max-age=600` |
-| `/api/cleanupGallery` | POST | `{confirm: true}` | `{deleted}` (Khent only) |
+| `/api/cleanupGallery` | POST | `{confirm: true}` | `{deleted}` (Khent only; no hosting rewrite — direct function URL only) |
 
 Errors follow `{error: string}` with conventional status codes: `400` shape,
 `401` token, `403` host/owner, `405` method, `502` upstream, `503` degraded.
 
 ### 6.3 Scheduled jobs
 
-- `sweepStalePresence`: every 2 minutes, Firestore-indexed stale sweep.
+- `sweepStalePresence`: every 10 minutes, Firestore-indexed stale sweep.
 - `motchiDailyDigest` / `motchiNightRecap` / `motchiMoodCheckIn` /
   `motchiSpecialDayNudge`: Asia/Manila timezone proactive features.
 
@@ -380,9 +380,11 @@ long search once.
 
 ## 7. Database Schema
 
-All timestamps are Firestore server timestamps; IDs are client-created or
-`add()` generated. The schema below is the MVP set plus the couple-only rooms
-that already exist.
+Firestore timestamps are server timestamps, except expiry fields stored as
+epoch millis (`spotify_tokens.expires_at`) and legacy numeric
+`reader_state.updatedAt` values from before the server-timestamp switch
+(readers convert both forms). IDs are client-created or `add()` generated.
+The schema below is the MVP set plus the couple-only rooms that already exist.
 
 ### `users/{uid}`
 
@@ -409,7 +411,7 @@ Index: `isOnline ASC, lastSeen ASC` (sweeper query).
 | Field | Type | Notes |
 |-------|------|-------|
 | `username` | string | partner lookup key |
-| `uid` | string | optional auth uid for resilient partner resolution |
+| `uid` | string | username (`moodService` writes `uid = username`; schedules match on it) |
 | `moodScore` | int | 1-5 |
 | `moodEmoji` | string | display emoji |
 | `timestamp` | timestamp | date-scoped |
@@ -456,22 +458,26 @@ long-lived immutable caching. `index.html`, `sw.js`, and `version.json` are
 ### Layer 2: Service worker shell
 
 The generated `sw.js` precaches the app shell so the app starts offline.
-Firestore uses its default in-memory cache; `withFirestoreTimeout` turns a
-hung listener into a retry state instead of a frozen screen.
+Firestore uses a persistent local cache with multiple-tab manager
+(`persistentLocalCache` + `persistentMultipleTabManager`); `withFirestoreTimeout`
+turns a hung listener into a retry state instead of a frozen screen.
 
 ### Layer 3: Local device state
 
 `localStorage` (`core/system/prefs.ts`) keeps the current profile
-(`current_user_name`) and small UI preferences. This is the only cross-restart session state; everything else
-is derived from Firestore.
+(`current_user_name`), small UI preferences, and per-book reader
+progress/bookmarks/highlight notes plus manga resume positions. Instant
+snapshots, cached book text, and offline media/photos also persist on the
+device; logout clears the personal items.
 
 ### Layer 4: Function response caching
 
 | Surface | Policy |
 |---------|--------|
-| Manga/anime image proxies | `Cache-Control: public, max-age=600` |
+| Manga catalog API proxies | `Cache-Control: private, max-age=180` |
+| Manga image proxy | `Cache-Control: public, max-age=604800, stale-while-revalidate=2592000` |
 | Gallery proxy | `max-age=3600` |
-| Catalog proxies | `max-age=60` |
+| Catalog proxies | `Cache-Control: private, max-age=300` |
 | Health | `no-store` |
 | AI streams | never cached |
 
