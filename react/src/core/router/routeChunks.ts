@@ -195,33 +195,3 @@ export function prefetchRoute(route: string): void {
     prefetched.delete(path);
   });
 }
-
-let idlePrefetchScheduled = false;
-
-export function scheduleIdleMediaPrefetch(): void {
-  if (idlePrefetchScheduled || typeof window === 'undefined') return;
-  const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-  if (conn?.saveData) return;
-  if (conn?.effectiveType && ['slow-2g', '2g', '3g'].includes(conn.effectiveType)) return;
-  if (window.matchMedia?.('(pointer: coarse)')?.matches || window.innerWidth < 900) return;
-  idlePrefetchScheduled = true;
-  const targets = ['/cinema', '/anime', '/manga', '/books'];
-  let idx = 0;
-  const step = () => {
-    if (idx >= targets.length) return;
-    prefetchRoute(targets[idx++]);
-    if (idx < targets.length) {
-      globalThis.setTimeout(runNext, 2000);
-    }
-  };
-  const runNext = () => {
-    const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void })
-      .requestIdleCallback;
-    if (typeof ric === 'function') {
-      ric(step, { timeout: 6000 });
-    } else {
-      globalThis.setTimeout(step, 1500);
-    }
-  };
-  globalThis.setTimeout(runNext, 4500);
-}

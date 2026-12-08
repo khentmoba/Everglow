@@ -213,12 +213,19 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
 
   useEffect(() => {
     let raf = 0;
+    let inView = true;
+    let lastDraw = 0;
     const start = performance.now();
     const render = (now: number) => {
-      if (!reduceAmbient && document.hidden) {
+      if (!reduceAmbient && (document.hidden || !inView)) {
         raf = 0;
         return;
       }
+      if (!reduceAmbient && lastDraw && now - lastDraw < 42) {
+        raf = requestAnimationFrame(render);
+        return;
+      }
+      lastDraw = now;
       const canvas = canvasRef.current;
       if (!canvas) return;
       const w = canvas.clientWidth || 190;
@@ -238,9 +245,9 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
       if (!reduceAmbient) raf = requestAnimationFrame(render);
       else raf = 0;
     };
-    const onVisibility = () => {
+    const syncLoop = () => {
       if (reduceAmbient) return;
-      if (document.hidden) {
+      if (document.hidden || !inView) {
         if (raf) {
           cancelAnimationFrame(raf);
           raf = 0;
@@ -249,11 +256,23 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
         raf = requestAnimationFrame(render);
       }
     };
+    let observer: IntersectionObserver | null = null;
+    if (!reduceAmbient && typeof IntersectionObserver !== 'undefined' && canvasRef.current) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          inView = entries[0]?.isIntersecting ?? true;
+          syncLoop();
+        },
+        { threshold: 0 },
+      );
+      observer.observe(canvasRef.current);
+    }
     if (reduceAmbient || !document.hidden) raf = requestAnimationFrame(render);
-    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('visibilitychange', syncLoop);
     return () => {
       cancelAnimationFrame(raf);
-      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('visibilitychange', syncLoop);
+      observer?.disconnect();
     };
   }, [plantType.id, stage, reduceAmbient]);
 

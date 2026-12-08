@@ -24,21 +24,20 @@ export function EverglowGuardian() {
   const [particles, setParticles] = useState<Particle[]>([]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [chatText, setChatText] = useState('');
+  const [want3d, setWant3d] = useState(false);
   const catRef = useRef<HTMLButtonElement | null>(null);
-  const floatYRef = useRef(0);
   const bounceScaleRef = useRef(1);
   const particleTimer = useRef<number | null>(null);
   const longPressTimer = useRef<number | null>(null);
   const didLongPress = useRef(false);
 
-  // Both idle animations run every frame. Writing the transform straight to
-  // the DOM keeps them off React state, so the guardian and its thought bubble
-  // are not re-rendered ~60 times a second on the main screen.
+  // Idle float runs on the GPU compositor via CSS (.guardian-float); JS only
+  // updates the scale transform during the short tap bounce.
   const applyTransform = useCallback(() => {
     const el = catRef.current;
     if (!el) return;
     const scale = reduced ? 1 : bounceScaleRef.current;
-    el.style.transform = `translateY(${floatYRef.current.toFixed(2)}px) scale(${scale.toFixed(4)})`;
+    el.style.transform = scale === 1 ? '' : `scale(${scale.toFixed(4)})`;
   }, [reduced]);
 
   useEffect(() => {
@@ -50,27 +49,6 @@ export function EverglowGuardian() {
       if (longPressTimer.current) clearTimeout(longPressTimer.current);
     };
   }, []);
-
-  // Idle floating animation (3s easeInOut reverse repeat, 0 to -15px)
-  useEffect(() => {
-    if (reduceAmbient || reduced) {
-      floatYRef.current = 0;
-      applyTransform();
-      return;
-    }
-    let raf = 0;
-    const start = performance.now();
-    const tick = (now: number) => {
-      raf = requestAnimationFrame(tick);
-      if (document.hidden) return;
-      const cycle = ((now - start) % 6000) / 3000;
-      const t = cycle <= 1 ? cycle : 2 - cycle;
-      floatYRef.current = -15 * Curves.easeInOut(t);
-      applyTransform();
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [reduceAmbient, reduced, applyTransform]);
 
   const playBounce = () => {
     if (reduced) return;
@@ -178,42 +156,51 @@ export function EverglowGuardian() {
         </div>
       )}
 
-      <button
-        ref={catRef}
-        type="button"
-        className="bare-button"
-        aria-label="Everglow Guardian Cat"
-        onPointerDown={() => {
-          didLongPress.current = false;
-          longPressTimer.current = window.setTimeout(() => {
-            didLongPress.current = true;
-            guardianController.toggleAIMode();
-            if (guardianController.isAIMode.value) createParticles();
-          }, 500);
-        }}
-        onPointerUp={() => {
-          if (longPressTimer.current) clearTimeout(longPressTimer.current);
-        }}
-        onPointerCancel={() => {
-          if (longPressTimer.current) clearTimeout(longPressTimer.current);
-        }}
-        onPointerLeave={() => {
-          if (longPressTimer.current) clearTimeout(longPressTimer.current);
-        }}
-        onClick={handleTap}
-      >
-        {reduceAmbient ? (
-          <img
-            src="/images/guardian_cat.webp"
-            alt="Everglow Guardian Cat"
-            width={80}
-            height={80}
-            style={{ display: 'block' }}
-          />
-        ) : (
-          <CatVisuals size={80} autoRotate={false} />
-        )}
-      </button>
+      <div className={reduceAmbient || reduced ? undefined : 'guardian-float'}>
+        <button
+          ref={catRef}
+          type="button"
+          className="bare-button"
+          aria-label="Everglow Guardian Cat"
+          onPointerEnter={() => {
+            if (!reduceAmbient && !want3d) setWant3d(true);
+          }}
+          onFocus={() => {
+            if (!reduceAmbient && !want3d) setWant3d(true);
+          }}
+          onPointerDown={() => {
+            if (!reduceAmbient && !want3d) setWant3d(true);
+            didLongPress.current = false;
+            longPressTimer.current = window.setTimeout(() => {
+              didLongPress.current = true;
+              guardianController.toggleAIMode();
+              if (guardianController.isAIMode.value) createParticles();
+            }, 500);
+          }}
+          onPointerUp={() => {
+            if (longPressTimer.current) clearTimeout(longPressTimer.current);
+          }}
+          onPointerCancel={() => {
+            if (longPressTimer.current) clearTimeout(longPressTimer.current);
+          }}
+          onPointerLeave={() => {
+            if (longPressTimer.current) clearTimeout(longPressTimer.current);
+          }}
+          onClick={handleTap}
+        >
+          {reduceAmbient || !want3d ? (
+            <img
+              src="/images/guardian_cat.webp"
+              alt="Everglow Guardian Cat"
+              width={80}
+              height={80}
+              style={{ display: 'block' }}
+            />
+          ) : (
+            <CatVisuals size={80} autoRotate={false} initDelayMs={0} fallbackSrc="/images/guardian_cat.webp" />
+          )}
+        </button>
+      </div>
 
       {sheetOpen && (
         <div

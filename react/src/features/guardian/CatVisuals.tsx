@@ -54,12 +54,14 @@ export function CatVisuals({
   orientation,
   clip = true,
   initDelayMs = 1500,
+  fallbackSrc = '/images/motchi_avatar.webp',
 }: {
   size?: number;
   autoRotate?: boolean;
   orientation?: string;
   clip?: boolean;
   initDelayMs?: number;
+  fallbackSrc?: string;
 }) {
   const [ready, setReady] = useState(initDelayMs === 0);
   const [viewerReady, setViewerReady] = useState(
@@ -88,7 +90,7 @@ export function CatVisuals({
   const inner = show3d
     ? createElement('model-viewer', {
         src: '/models/chibi_cat.glb',
-        poster: '/images/motchi_avatar.webp',
+        poster: fallbackSrc,
         alt: 'Everglow Guardian Cat',
         'camera-controls': 'false',
         'disable-zoom': '',
@@ -101,7 +103,7 @@ export function CatVisuals({
         style: { width: '100%', height: '100%', backgroundColor: 'transparent', display: 'block' },
       })
     : createElement('img', {
-        src: '/images/motchi_avatar.webp',
+        src: fallbackSrc,
         alt: 'Everglow Guardian Cat',
         style: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
       });

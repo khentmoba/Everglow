@@ -212,6 +212,7 @@ function HeroDaysNumber({ value, label }: { value: number; label: string }) {
 
       {/* Metallic liquid-gold sweeping numeral */}
       <span
+        key={`shimmer-${burstKey}`}
         className={reduced ? 'tabular-nums' : 'tabular-nums days-hero-shimmer'}
         style={{
           position: 'relative',

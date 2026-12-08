@@ -1,6 +1,5 @@
 // Everglow Dashboard — intimate night-sanctuary home for Khent & Clair.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { scheduleIdleMediaPrefetch } from '../../core/router/routeChunks';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
@@ -66,7 +65,7 @@ function DeferredLowerZones({
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) mount();
       },
-      { rootMargin: '900px 0px' },
+      { rootMargin: '240px 0px' },
     );
     observer.observe(host);
     return () => {
@@ -142,6 +141,19 @@ export function DashboardPage() {
   );
 
   const dismissLoadVeil = useCallback(() => setShowLoadVeil(false), []);
+  const heroRef = useRef<HTMLDivElement>(null);
+  const [heroOffscreen, setHeroOffscreen] = useState(false);
+
+  useEffect(() => {
+    const el = heroRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => setHeroOffscreen(!(entries[0]?.isIntersecting ?? true)),
+      { threshold: 0 },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [auth.isReady]);
 
   useEffect(() => {
     if (!showLoadVeil) return;
@@ -152,7 +164,6 @@ export function DashboardPage() {
   useEffect(() => {
     if (!auth.isReady) return;
     warmDashboardResources();
-    scheduleIdleMediaPrefetch();
     const t = window.setTimeout(() => void guardianService.initialize(), 600);
     const user = auth.currentUser;
     if (user) {
@@ -200,7 +211,11 @@ export function DashboardPage() {
           }}
         >
           {/* Hero Sanctuary + Anniversary Timepiece (side-by-side on tablet, compact stack on phone) */}
-          <div style={{ padding: `${kTopActionsReserveCss} ${hPad}px 0` }}>
+          <div
+            ref={heroRef}
+            className={heroOffscreen ? 'eg-hero-paused' : undefined}
+            style={{ padding: `${kTopActionsReserveCss} ${hPad}px 0` }}
+          >
             <div
               style={{
                 display: 'grid',

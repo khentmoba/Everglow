@@ -187,7 +187,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (w <= 0 || h <= 0) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, w < 600 ? 1 : 1.5);
+      const dpr = 1;
       const pw = Math.round(w * dpr);
       const ph = Math.round(h * dpr);
       if (canvas.width !== pw || canvas.height !== ph) {
