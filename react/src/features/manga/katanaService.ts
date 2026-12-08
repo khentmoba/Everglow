@@ -2702,7 +2702,11 @@ export function watchKatanaBookmarks(userName: string): Source<KatanaBookmark[]>
   if (AgentMode.demo) return (l) => demoChanges.source({ data: (all) => l.data(all[userName] ?? []) });
   return lazySource(async () => {
     const { db, fs: mod } = await loadFirestore();
-    const q = mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.orderBy('addedAt', 'desc'), mod.limit(500));
+    // No server-side addedAt ordering: Firestore excludes docs missing the field, and
+    // reading-progress docs can lack addedAt — they vanished from the reading list
+    // when this was added in #738. The client sort below orders by addedAt anyway,
+    // and a plain equality query needs no composite index.
+    const q = mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.limit(500));
     return withFirestoreTimeout(
       snapshots(
         (next: (s: QuerySnapshot<DocumentData>) => void, error) => mod.onSnapshot(q, next, error),
@@ -2918,7 +2922,7 @@ export async function saveKatanaReadingProgress(p: {
     {
       slug: p.slug,
       userName: p.userName,
-      ...(existing == null ? { bookmarked: false, notifyOnUpdate: true } : {}),
+      ...(existing == null ? { bookmarked: false, notifyOnUpdate: true, addedAt: mod.Timestamp.now() } : {}),
       lastReadAt: mod.Timestamp.now(),
       lastReadChapterId: p.chapterId,
       lastReadPage: p.page,
@@ -3085,7 +3089,9 @@ export async function markKatanaChaptersRead(
     {
       slug: manga.slug,
       userName,
-      ...(existing == null ? { bookmarked: false, title: manga.title, coverUrl: manga.coverUrl, status: manga.status } : {}),
+      ...(existing == null
+        ? { bookmarked: false, title: manga.title, coverUrl: manga.coverUrl, status: manga.status, addedAt: mod.Timestamp.now() }
+        : {}),
       readChapterIds,
     },
     { merge: true },
@@ -5687,7 +5693,12 @@ export async function setKatanaSeriesCover(
     demoChanges.emit();
     return;
   }
+  const existing = await getKatanaBookmark(slug, userName);
   const { db, fs: mod } = await loadFirestore();
   const ref = mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`);
-  await mod.setDoc(ref, { slug, title, coverUrl, userName }, { merge: true });
+  await mod.setDoc(
+    ref,
+    { slug, title, coverUrl, userName, ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}) },
+    { merge: true },
+  );
 }
