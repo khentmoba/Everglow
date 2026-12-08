@@ -1676,6 +1676,7 @@ export function ArtistShowdownCard() {
         <button
           type="button"
           className="bare-button"
+          aria-label="Search artist"
           onClick={() => {
             if (queryStr.trim()) {
               void loadArtist(queryStr);

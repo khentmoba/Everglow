@@ -1,6 +1,6 @@
 // Port of lib/features/chat/presentation/screens/sanctuary_chat_screen.dart,
 // widgets/chat_bubble.dart and widgets/pulsing_heart_loader.dart.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useController } from '../../core/anim/controller';
@@ -26,6 +26,15 @@ import { chatService, type ChatMessage } from './chatService';
 
 type AuthError = 'not_authenticated' | 'cinema_only' | 'not_couple_user';
 type StreamState = { data: ChatMessage[] | null; error: unknown; done: boolean };
+
+// content-visibility:auto rows unlock at their real height when scrolled
+// near; without CSS scroll anchoring that expansion shifts the reading
+// position, so browsers lacking overflow-anchor (e.g. iOS Safari) skip the
+// guard entirely. Same feature check as MangaReaderPage.
+const supportsOverflowAnchor =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('overflow-anchor', 'auto');
 
 const isSameDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -301,14 +310,21 @@ export function SanctuaryPage() {
     }
   };
 
-  const markFailed = (id: string, failed: boolean) =>
-    setOptimistic((list) =>
-      list.map((m) =>
-        m.id === id
-          ? { ...m, isFailed: failed, isOptimistic: !failed, ...(failed ? {} : { timestamp: new Date() }) }
-          : m,
+  const markFailed = useCallback(
+    (id: string, failed: boolean) =>
+      setOptimistic((list) =>
+        list.map((m) =>
+          m.id === id
+            ? { ...m, isFailed: failed, isOptimistic: !failed, ...(failed ? {} : { timestamp: new Date() }) }
+            : m,
+        ),
       ),
-    );
+    [],
+  );
+
+  const dismissMessage = useCallback((id: string) => {
+    setOptimistic((list) => list.filter((m) => m.id !== id));
+  }, []);
 
   const sendMessage = () => {
     const words = text.trim();
@@ -333,13 +349,16 @@ export function SanctuaryPage() {
     });
   };
 
-  const retryMessage = (msg: ChatMessage) => {
-    markFailed(msg.id, false);
-    chatService.sendMessage(msg.text, msg.sender, auth.uid ?? 'anonymous', msg.clientId ?? msg.id).catch((e) => {
-      Logger.e('Sanctuary send failed', e);
-      markFailed(msg.id, true);
-    });
-  };
+  const retryMessage = useCallback(
+    (msg: ChatMessage) => {
+      markFailed(msg.id, false);
+      chatService.sendMessage(msg.text, msg.sender, auth.uid ?? 'anonymous', msg.clientId ?? msg.id).catch((e) => {
+        Logger.e('Sanctuary send failed', e);
+        markFailed(msg.id, true);
+      });
+    },
+    [auth.uid, markFailed],
+  );
 
   const canSend = authChecked && authError == null && text.trim() !== '';
   // The live window is the newest 50; a full window means older history may
@@ -466,16 +485,25 @@ export function SanctuaryPage() {
           const isGrouped =
             prev != null && prev.sender === message.sender && message.timestamp.getTime() - prev.timestamp.getTime() < 5 * 60_000;
           const showDayHeader = prev == null || !isSameDay(message.timestamp, prev.timestamp);
+          // Skip off-screen layout only outside the newest tail: at the tail,
+          // Chromium measures skipped rows at the 80px placeholder, so
+          // scroll-to-bottom lands short of the newest messages. Older rows
+          // (including a just-prepended page) keep the guard from their first
+          // render so their skipped size never flips after the anchor shift.
+          const skipContent = supportsOverflowAnchor && index < messages.length - 20;
           return (
-            <div key={message.id}>
+            <div
+              key={message.id}
+              style={skipContent ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 80px' } : undefined}
+            >
               {showDayHeader && <DayHeader date={message.timestamp} />}
               <div style={{ paddingTop: isGrouped ? 2 : 8 }}>
                 <ChatBubble
                   message={message}
                   isMe={isMe}
                   showSender={!isGrouped}
-                  onRetry={() => retryMessage(message)}
-                  onDismiss={() => setOptimistic((list) => list.filter((m) => m.id !== message.id))}
+                  onRetry={retryMessage}
+                  onDismiss={dismissMessage}
                 />
               </div>
             </div>
@@ -735,7 +763,7 @@ function DayHeader({ date }: { date: Date }) {
   );
 }
 
-function ChatBubble({
+const ChatBubble = memo(function ChatBubble({
   message,
   isMe,
   showSender,
@@ -745,8 +773,8 @@ function ChatBubble({
   message: ChatMessage;
   isMe: boolean;
   showSender: boolean;
-  onRetry: () => void;
-  onDismiss: () => void;
+  onRetry: (message: ChatMessage) => void;
+  onDismiss: (id: string) => void;
 }) {
   const press = useRef(0);
   const timeStr = formatTime(message.timestamp);
@@ -837,14 +865,14 @@ function ChatBubble({
         {message.isFailed && (
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ ...AppTypography.bodySmall, lineHeight: lineHeight(12.5), color: AppColors.error }}>Not sent</span>
-            <TextButton onPressed={onRetry}>Retry</TextButton>
-            <TextButton onPressed={onDismiss}>Delete</TextButton>
+            <TextButton onPressed={() => onRetry(message)}>Retry</TextButton>
+            <TextButton onPressed={() => onDismiss(message.id)}>Delete</TextButton>
           </div>
         )}
       </div>
     </div>
   );
-}
+});
 
 /** PopupMenuButton with one "Copy message" item: a 44px button in a 48px tap slot, an M3 menu over it. */
 function MessageActions({ onCopy }: { onCopy: () => void }) {

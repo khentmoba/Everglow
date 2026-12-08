@@ -18,6 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import { withGetTimeout } from '../../core/utils/liveSource';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 export const kMaxStudyPdfBytes = 10 * 1024 * 1024;
@@ -230,15 +231,21 @@ export const studyHistory = {
   async listSessions(max = 30): Promise<StudySession[]> {
     if (AgentMode.demo) return [];
     try {
-      const snap = await getDocs(query(sessionsRef(), orderBy('updatedAt', 'desc'), limit(max)));
+      const snap = await withGetTimeout(
+        getDocs(query(sessionsRef(), orderBy('updatedAt', 'desc'), limit(max))),
+        'study sessions list',
+      );
       return snap.docs.map(fromDoc);
     } catch {
       try {
-        const snap = await getDocs(query(sessionsRef(), orderBy('createdAt', 'desc'), limit(max)));
+        const snap = await withGetTimeout(
+          getDocs(query(sessionsRef(), orderBy('createdAt', 'desc'), limit(max))),
+          'study sessions list (fallback)',
+        );
         return snap.docs.map(fromDoc).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
       } catch (e2) {
         Logger.e('[StudyHistory] list failed', e2);
-        return [];
+        throw e2;
       }
     }
   },
@@ -246,12 +253,12 @@ export const studyHistory = {
   async loadSession(sessionId: string): Promise<StudySession | null> {
     if (AgentMode.demo) return null;
     try {
-      const snap = await getDoc(doc(sessionsRef(), sessionId));
+      const snap = await withGetTimeout(getDoc(doc(sessionsRef(), sessionId)), 'study session load');
       if (!snap.exists()) return null;
       return fromDoc(snap);
     } catch (e) {
       Logger.e('[StudyHistory] load failed', e);
-      return null;
+      throw e;
     }
   },
 

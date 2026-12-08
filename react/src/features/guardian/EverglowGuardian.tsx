@@ -284,6 +284,7 @@ export function EverglowGuardian() {
               <button
                 type="button"
                 className="bare-button"
+                aria-label="Send"
                 onClick={sendChat}
                 style={{
                   width: 46,

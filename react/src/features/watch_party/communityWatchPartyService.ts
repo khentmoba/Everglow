@@ -18,7 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { Changes, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import type { MediaRef, WatchPartyChatMessage, WatchPartyRoom } from './watchPartyService';
 
 export interface CommunityWatchPartyRoom extends WatchPartyRoom {
@@ -220,7 +220,10 @@ export async function checkCommunityRoomMembership(roomId: string, uid: string):
   if (isCommunityRoomUnlocked(roomId)) return true;
   if (AgentMode.demo) return false;
   try {
-    const snap = await getDoc(doc(db, 'community_watch_rooms', roomId, 'members', uid));
+    const snap = await withGetTimeout(
+      getDoc(doc(db, 'community_watch_rooms', roomId, 'members', uid)),
+      'community watch room membership',
+    );
     if (snap.exists()) {
       markCommunityRoomUnlocked(roomId);
       return true;

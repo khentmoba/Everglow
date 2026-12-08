@@ -14,6 +14,17 @@ const MAX_INIT_ATTEMPTS = 3;
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Deterministic id from category+content: two racing seeders write the same docs. */
+function seedMessageId(category: string, content: string): string {
+  const input = `${category}\n${content}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `seed-${(hash >>> 0).toString(16)}`;
+}
+
 class GuardianService {
   private cachedMessages: GuardianMessage[] = [];
   private byCategory = new Map<string, GuardianMessage[]>();
@@ -107,6 +118,13 @@ class GuardianService {
       if (!Array.isArray(data) || data.length === 0) return;
       const { db, fs } = await loadFirestore();
       const col = fs.collection(db, 'guardian_messages');
+      // Re-check right before seeding: another client may have seeded (or be
+      // seeding) since the load that found the collection empty.
+      const existing = await withGetTimeout(
+        fs.getDocs(fs.query(col, fs.limit(1))),
+        'guardian messages seed check',
+      );
+      if (!existing.empty) return;
       const chunkSize = 400;
       for (let i = 0; i < data.length; i += chunkSize) {
         const batch = fs.writeBatch(db);
@@ -115,9 +133,10 @@ class GuardianService {
           const item = data[j];
           const content = typeof item?.content === 'string' ? item.content.trim() : '';
           if (!content) continue;
-          batch.set(fs.doc(col), {
+          const category = typeof item.category === 'string' ? item.category : 'idle';
+          batch.set(fs.doc(col, seedMessageId(category, content)), {
             content,
-            category: typeof item.category === 'string' ? item.category : 'idle',
+            category,
             createdAt: fs.serverTimestamp(),
           });
         }

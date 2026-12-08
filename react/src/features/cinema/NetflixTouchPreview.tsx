@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
 import { showDialog } from '../../shared/widgets/Dialogs';
@@ -11,7 +11,7 @@ export function showNetflixTouchPreview(opts: {
   onTap?: () => void;
   onPlay?: () => void;
   onRestart?: () => void;
-  onToggleList?: (add: boolean) => void;
+  onToggleList?: (add: boolean) => Promise<boolean>;
 }): Promise<void> {
   if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
     try {
@@ -37,10 +37,11 @@ function TouchPreviewDialog({
   onTap?: () => void;
   onPlay?: () => void;
   onRestart?: () => void;
-  onToggleList?: (add: boolean) => void;
+  onToggleList?: (add: boolean) => Promise<boolean>;
   onClose: () => void;
 }) {
   const [inList, setInList] = useState(initialInList);
+  const togglePendingRef = useRef(false);
   const backdrop = TmdbImages.backdropFor(item.backdropPath) || TmdbImages.posterFor(item.posterPath);
   const hasResume = (resumeSecondsOf(item) ?? 0) > 0;
 
@@ -174,9 +175,20 @@ function TouchPreviewDialog({
               className="bare-button"
               aria-label={inList ? 'Remove from My List' : 'Add to My List'}
               onClick={() => {
+                if (togglePendingRef.current) return;
+                togglePendingRef.current = true;
                 const next = !inList;
                 setInList(next);
-                onToggleList(next);
+                void onToggleList(next)
+                  .then(
+                    (ok) => {
+                      if (!ok) setInList(!next);
+                    },
+                    () => setInList(!next),
+                  )
+                  .finally(() => {
+                    togglePendingRef.current = false;
+                  });
               }}
               style={{
                 width: 40,

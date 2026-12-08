@@ -88,7 +88,10 @@ export class AIMemoryRepository {
   async delete(factId: string): Promise<void> {
     try {
       if (factId === '') {
-        const snap = await getDocs(query(factsRef(), where('fact', '==', factId), limit(1)));
+        const snap = await withGetTimeout(
+          getDocs(query(factsRef(), where('fact', '==', factId), limit(1))),
+          'AI memory lookup',
+        );
         for (const d of snap.docs) {
           await deleteDoc(d.ref);
           this.memories = this.memories.filter((m) => m !== factId);

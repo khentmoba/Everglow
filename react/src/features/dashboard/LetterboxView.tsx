@@ -15,7 +15,7 @@ import { showNoteDialog } from './NoteDialog';
 
 export function LetterboxView() {
   const navigate = useNavigate();
-  const { data: notes, phase } = useDashboardSection<HiddenNote[]>(
+  const { data: notes, phase, retry } = useDashboardSection<HiddenNote[]>(
     DASHBOARD_SNAPSHOT_KEYS.letterbox,
     () => letterboxService.notesPreview(10),
     letterboxService.cachedNotes.slice(0, 10),
@@ -65,8 +65,13 @@ export function LetterboxView() {
           ))}
         </div>
       ) : hasError && notes.length === 0 ? (
-        <div
+        <button
+          type="button"
+          className="bare-button"
+          aria-label="Retry loading letters"
+          onClick={retry}
           style={{
+            width: '100%',
             height: 152,
             borderRadius: AppRadius.lg,
             background: withAlpha(AppColors.velvet, 0.35),
@@ -76,8 +81,8 @@ export function LetterboxView() {
             justifyContent: 'center',
           }}
         >
-          <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5 }}>Could not load letters</span>
-        </div>
+          <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5 }}>Could not load letters — tap to retry</span>
+        </button>
       ) : (
         <div className="no-scrollbar" style={{ overflowX: 'auto', scrollSnapType: 'x proximity' }}>
           <div style={{ display: 'flex', gap: 10, width: 'max-content' }}>

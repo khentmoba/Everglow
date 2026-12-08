@@ -95,7 +95,7 @@ class LetterboxService {
     const { db, fs } = await loadFirestore();
     let cursor: DocumentSnapshot<DocumentData> | Timestamp = fs.Timestamp.fromDate(after);
     try {
-      const snap = await fs.getDoc(fs.doc(db, 'notes', afterId));
+      const snap = await withGetTimeout(fs.getDoc(fs.doc(db, 'notes', afterId)), 'letterbox cursor');
       if (snap.exists()) cursor = snap;
     } catch {
       // Fall back to the timestamp cursor below.
@@ -124,7 +124,8 @@ class LetterboxService {
       const { db, fs } = await loadFirestore();
       const existing = await withGetTimeout(fs.getDocs(fs.query(fs.collection(db, 'notes'), fs.limit(1))), 'letterbox seed check');
       if (!existing.empty) return;
-      await fs.addDoc(fs.collection(db, 'notes'), {
+      // Deterministic id: two racing seeders write the same doc, not duplicates.
+      await fs.setDoc(fs.doc(db, 'notes', 'seed-my-favorite-number'), {
         title: 'My Favorite Number',
         content: '1111',
         unlockDate: fs.Timestamp.fromDate(new Date()),

@@ -108,7 +108,17 @@ test('Dashboard: Living Archive images, Jukebox artwork, carousels, and scroll r
     const innerTrackAfter = await page.locator('[data-archive-photo-track]').first().evaluate((el) => el.style.transform);
     assert.ok(innerTrackAfter.startsWith('translate3d(-100%'), `expected inner archive photo track to slide to photo 2, got ${innerTrackAfter}`);
 
-    // On desktop width, EverglowGuardian triggers on-demand model-viewer loading for the 3D cat.
+    // Low-end devices skip the 3D cat entirely (the unified reduceAmbientMotion gate);
+    // on a capable desktop, EverglowGuardian triggers on-demand model-viewer loading.
+    await page.waitForTimeout(2_000);
+    assert.equal(
+      await page.locator('script[data-everglow-model-viewer], model-viewer').count(),
+      0,
+      'low-end device must not load the 3D model-viewer',
+    );
+    await page.goto(`${baseUrl}/dashboard?agent=1&lowend=0`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Jump to Together' }).click();
+    await page.waitForSelector('text=LIVING ARCHIVE', { timeout: 10_000 });
     await page.waitForSelector('script[data-everglow-model-viewer], model-viewer', { state: 'attached', timeout: 5_000 });
 
     // Jukebox Top 10, Recently Heard, and Artist Showdown render album artwork.
