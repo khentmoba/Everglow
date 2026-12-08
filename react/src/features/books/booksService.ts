@@ -619,18 +619,36 @@ export interface SyncedReaderState {
   progress: ReaderProgress | null;
   bookmarks: ReaderBookmark[];
   highlights: ReaderHighlight[];
+  updatedAt: number;
 }
 
-const EMPTY_READER_STATE: SyncedReaderState = { progress: null, bookmarks: [], highlights: [] };
+const EMPTY_READER_STATE: SyncedReaderState = { progress: null, bookmarks: [], highlights: [], updatedAt: 0 };
 const READER_STATE_COL = 'reader_state';
 const readerStateId = (userName: string, workKey: string) => `${encodeURIComponent(userName)}__${encodeURIComponent(workKey)}`;
 
+function timestampMillis(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (value && typeof value === 'object') {
+    const v = value as { toMillis?: unknown; seconds?: unknown; nanoseconds?: unknown };
+    if (typeof v.toMillis === 'function') {
+      const ms = (v.toMillis as () => unknown).call(value);
+      if (typeof ms === 'number' && Number.isFinite(ms)) return ms;
+    }
+    if (typeof v.seconds === 'number' && Number.isFinite(v.seconds)) {
+      return v.seconds * 1000 + (typeof v.nanoseconds === 'number' ? Math.floor(v.nanoseconds / 1e6) : 0);
+    }
+  }
+  return 0;
+}
+
 function mapReaderState(data: Record<string, unknown> | undefined): SyncedReaderState {
   if (!data) return EMPTY_READER_STATE;
+  const rawProgress = data.progress as ReaderProgress | undefined;
   return {
-    progress: (data.progress as ReaderProgress) ?? null,
+    progress: rawProgress ? { ...rawProgress, updatedAt: timestampMillis(rawProgress.updatedAt) } : null,
     bookmarks: Array.isArray(data.bookmarks) ? (data.bookmarks as ReaderBookmark[]) : [],
     highlights: Array.isArray(data.highlights) ? (data.highlights as ReaderHighlight[]) : [],
+    updatedAt: timestampMillis(data.updatedAt),
   };
 }
 
@@ -685,17 +703,20 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
     const q = userName
-      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(500))
+      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(limitCount))
       : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(limitCount));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, ReaderProgress[]>(
         (next, err) => fs.onSnapshot(q, next, err),
         (s) =>
           s.docs
-            .map((d) => ({
-              updatedAt: Number(d.data().updatedAt ?? 0),
-              progress: d.data().progress as ReaderProgress | undefined,
-            }))
+            .map((d) => {
+              const rawProgress = d.data().progress as ReaderProgress | undefined;
+              return {
+                updatedAt: timestampMillis(d.data().updatedAt),
+                progress: rawProgress ? { ...rawProgress, updatedAt: timestampMillis(rawProgress.updatedAt) } : undefined,
+              };
+            })
             .sort((a, b) => b.updatedAt - a.updatedAt)
             .map((x) => x.progress)
             .filter((p): p is ReaderProgress => Boolean(p?.title && p?.workKey))
@@ -710,9 +731,10 @@ export async function saveReaderState(userName: string, workKey: string, state: 
   if (!userName || !workKey || AgentMode.demo) return;
   try {
     const { db, fs } = await loadFirestore();
+    const stampedProgress = state.progress ? { ...state.progress, updatedAt: fs.serverTimestamp() } : state.progress;
     await fs.setDoc(
       fs.doc(db, READER_STATE_COL, readerStateId(userName, workKey)),
-      { ...state, userName, workKey, updatedAt: Date.now() },
+      { ...state, progress: stampedProgress, userName, workKey, updatedAt: fs.serverTimestamp() },
       { merge: true },
     );
   } catch (e) {
