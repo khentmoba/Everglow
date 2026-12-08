@@ -185,7 +185,10 @@ export function DashboardPage() {
       <div
         ref={scrollRef}
         className="no-scrollbar"
-        style={{ position: 'relative', height: '100%', overflowY: 'auto', overflowX: 'hidden' }}
+        // Scroll position is managed by useRememberedScroll's restore loop;
+        // browser scroll anchoring would fight it by shifting scrollTop when
+        // deferred zones above the viewport mount and grow the page.
+        style={{ position: 'relative', height: '100%', overflowY: 'auto', overflowX: 'hidden', overflowAnchor: 'none' }}
       >
         <div
           style={{

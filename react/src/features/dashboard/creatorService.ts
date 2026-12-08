@@ -23,6 +23,7 @@ import { probeSystemHealth, type SystemStatus } from '../../core/system/healthSe
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { prepareImages } from '../gallery/galleryService';
 import type { HiddenNote } from './letterboxService';
 import type { Milestone } from './milestoneService';
 
@@ -175,10 +176,22 @@ export const creatorService = {
   async uploadMilestoneImage(file: File, userId: string): Promise<string | null> {
     if (AgentMode.demo) return null;
     try {
+      // Resize to the gallery's 1600px JPEG first: the dashboard carousel
+      // shows these in a ~300px card, so full-size originals (up to the 8MB
+      // storage limit) were wasted data on Clair's phone. Immutable
+      // cache-control matches the gallery uploads; the timestamped name
+      // makes the URL unique per upload.
+      const images = await prepareImages(file);
+      const blob = images.full;
+      const contentType = blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
+      const stem = file.name.replace(/\.[^.]*$/, '').replace(/[^a-zA-Z0-9._-]/g, '_') || 'photo';
+      const safeName = `${Date.now()}_${stem}${contentType === 'image/jpeg' ? '.jpg' : ''}`;
       const { storage, mod } = await loadStorage();
-      const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
       const storageRef = mod.ref(storage, `milestones/${userId}/${safeName}`);
-      const snap = await mod.uploadBytes(storageRef, file, { contentType: file.type || 'image/jpeg' });
+      const snap = await mod.uploadBytes(storageRef, blob, {
+        contentType,
+        cacheControl: 'public, max-age=31536000',
+      });
       return await mod.getDownloadURL(snap.ref);
     } catch (e) {
       Logger.e('CreatorService: milestone image upload failed', e);

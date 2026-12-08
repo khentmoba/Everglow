@@ -1,5 +1,5 @@
 // Lower dashboard zones: Just Us, Places & Keepsakes, and Sound & Screen.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
@@ -37,6 +37,51 @@ const MUSIC_ARCHIVE_TABS: Array<{ id: MusicArchiveTab; label: string; icon: stri
   { id: 'loved', label: 'Loved Tracks', icon: 'favorite' },
 ];
 
+/**
+ * Mounts a zone's widgets only once the zone nears the viewport, and keeps
+ * them mounted after that. Previously the whole lower-zones chunk mounted
+ * at once: every subscription and image download in all three zones started
+ * together when Clair merely neared the first one. The placeholder holds
+ * the zone's estimated height so the scroller doesn't jump when it fills in.
+ */
+function DeferredZoneChildren({ minHeight, children }: { minHeight: number; children: ReactNode }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (mounted) return;
+    const host = hostRef.current;
+    if (!host || typeof IntersectionObserver === 'undefined') {
+      setMounted(true);
+      return;
+    }
+    // Already scrolled past (e.g. scroll restoration landing deep in the
+    // page): the placeholder will never intersect, so mount right away —
+    // its content exists above the viewport exactly as before deferral.
+    if (host.getBoundingClientRect().bottom < 0) {
+      setMounted(true);
+      return;
+    }
+    let done = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (done) return;
+        // Intersecting now, or scrolled past during a jump/restore between
+        // observer deliveries: either way the zone should be mounted.
+        if (!entries.some((e) => e.isIntersecting || e.boundingClientRect.bottom < 0)) return;
+        done = true;
+        setMounted(true);
+        observer.disconnect();
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [mounted]);
+
+  return <div ref={hostRef}>{mounted ? children : <div style={{ minHeight }} aria-hidden />}</div>;
+}
+
 function DashboardZoneSection({
   id,
   registerZone,
@@ -54,6 +99,13 @@ function DashboardZoneSection({
   // `auto` still takes over with the real size once rendered at this width.
   const intrinsicHeight =
     id === 'zone-together' ? (width >= AppBreakpoint.mobile ? 640 : 1050) : zone.minHeight;
+  // containIntrinsicSize estimates the whole section (header included) at
+  // intrinsicHeight, so a contained zone's placeholder reserves only the
+  // remainder below the header (~113px: 36 top pad + ~50 title/subtitle row
+  // + 13 divider + 14 bottom pad in DashboardZoneHeader). Without this,
+  // mounting jumps by roughly the header height. Non-contained zones have
+  // no intrinsic-size estimate, so their placeholder keeps the full height.
+  const placeholderHeight = zone.contain ? Math.max(0, intrinsicHeight - 113) : intrinsicHeight;
   return (
     <div
       data-zone-id={id}
@@ -70,7 +122,7 @@ function DashboardZoneSection({
         icon={zone.headerIcon}
         hue={zone.hue}
       />
-      {children}
+      <DeferredZoneChildren minHeight={placeholderHeight}>{children}</DeferredZoneChildren>
     </div>
   );
 }

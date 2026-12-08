@@ -184,12 +184,10 @@ export function GalleryPage() {
   }, [tab, mapPhotos, mapLoading, mapFailed, weekPhotos, weekLoading, weekFailed]);
 
   const handleDelete = async (photo: MemoryPhoto) => {
-    try {
-      await galleryService.deletePhoto(photo);
-    } catch {
-      showSnackBar('Couldn’t delete that photo. Please try again.', { background: AppColors.velvet, duration: 3000 });
-      return;
-    }
+    // Rethrow on failure: PhotoViewerScreen rolls back its optimistic removal
+    // and shows the retry snackbar. Swallowing here left the rollback dead —
+    // the photo vanished in the viewer, then reappeared on gallery reopen.
+    await galleryService.deletePhoto(photo);
     setOlder((o) => o.filter((p) => p.id !== photo.id));
   };
   const closeViewer = useCallback(() => setViewer(null), []);

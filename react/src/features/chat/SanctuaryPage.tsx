@@ -97,11 +97,23 @@ export function SanctuaryPage() {
   const [authError, setAuthError] = useState<AuthError | null>(null);
   const [connection, setConnection] = useState(0);
   const [stream, setStream] = useState<StreamState>({ data: null, error: null, done: false });
+  const [olderMessages, setOlderMessages] = useState<ChatMessage[]>([]);
+  const [olderExhausted, setOlderExhausted] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const scrollAnim = useRef(0);
   const nearBottomRef = useRef(true);
   const prevMessageCountRef = useRef(0);
+  const prevLiveRef = useRef<ChatMessage[]>([]);
+  // Bumped on every (re)connect so an in-flight older-page fetch from the
+  // previous session can never apply its results after the reset.
+  const olderGenerationRef = useRef(0);
+  // scrollHeight captured at the moment an older page is applied, tied to the
+  // exact ids being inserted: the layout effect consumes it only when those
+  // ids actually appear, so appends during the fetch can't steal the anchor.
+  const prependAnchorRef = useRef<{ height: number; ids: Set<string> } | null>(null);
 
   const checkAuthAndConnect = useCallback(() => {
     const fail = (e: AuthError) => {
@@ -133,8 +145,46 @@ export function SanctuaryPage() {
   useEffect(() => {
     if (connection === 0) return;
     setStream({ data: null, error: null, done: false });
+    setOlderMessages([]);
+    setOlderExhausted(false);
+    setOlderFailed(false);
+    setLoadingOlder(false);
+    prevMessageCountRef.current = 0;
+    prevLiveRef.current = [];
+    prependAnchorRef.current = null;
+    olderGenerationRef.current += 1;
     return chatService.watchMessages()({
-      data: (data) => setStream({ data, error: null, done: false }),
+      data: (data) => {
+        // Retain messages the live newest-50 window just evicted at its old
+        // end (before the new seam, in doc order) into the older set — otherwise
+        // once pages are loaded, seam messages end up in neither set and a
+        // permanent gap opens. Middle-window removals aren't retained.
+        const prevLive = prevLiveRef.current;
+        prevLiveRef.current = data;
+        if (prevLive.length > 0 && data.length > 0) {
+          const newIds = new Set(data.map((m) => m.id));
+          // Doc-order seam: everything before the new oldest message in the
+          // previous window that vanished was evicted by the limit(50) window.
+          // Index-based, not timestamp-based, so a same-millisecond neighbor
+          // before the seam is retained too. (Seam doc absent from prevLive
+          // falls back to the timestamp comparison.)
+          const seamIndex = prevLive.findIndex((m) => m.id === data[0].id);
+          const seamPrev =
+            seamIndex >= 0
+              ? prevLive.slice(0, seamIndex)
+              : prevLive.filter((m) => m.timestamp.getTime() < data[0].timestamp.getTime());
+          const evicted = seamPrev.filter((m) => !newIds.has(m.id));
+          if (evicted.length > 0) {
+            setOlderMessages((older) => {
+              const ids = new Set(older.map((m) => m.id));
+              const fresh = evicted.filter((m) => !ids.has(m.id));
+              if (fresh.length === 0) return older;
+              return [...fresh, ...older].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+            });
+          }
+        }
+        setStream({ data, error: null, done: false });
+      },
       error: (error) => setStream({ data: null, error, done: false }),
       done: () => setStream((s) => ({ ...s, done: true })),
     });
@@ -171,7 +221,14 @@ export function SanctuaryPage() {
   }, []);
   useEffect(() => () => cancelAnimationFrame(scrollAnim.current), []);
 
-  const { merged, remaining } = mergeMessages(stream.data ?? [], optimistic);
+  // Older pages fetched on demand sit before the live newest-50 window.
+  const seenServerIds = new Set<string>();
+  const serverAll = [...olderMessages, ...(stream.data ?? [])].filter((m) => {
+    if (seenServerIds.has(m.id)) return false;
+    seenServerIds.add(m.id);
+    return true;
+  });
+  const { merged, remaining } = mergeMessages(serverAll, optimistic);
   const messages = merged.filter((m) => !(m.sender === 'System' && m.text === 'DIAGNOSTIC_CHECK'));
   useEffect(() => {
     if (remaining !== optimistic) setOptimistic(remaining);
@@ -180,6 +237,18 @@ export function SanctuaryPage() {
   const lastId = messages.length > 0 ? messages[messages.length - 1].id : '';
   useLayoutEffect(() => {
     if (messages.length === 0) return;
+    // The anchored older page just landed: shift by the height delta and
+    // stay put — never let the bottom-follow logic below hijack her reading
+    // position. Until its ids appear, leave the anchor pending and run the
+    // normal logic below (appends during the fetch keep their own behavior).
+    const anchor = prependAnchorRef.current;
+    if (anchor != null && messages.some((m) => anchor.ids.has(m.id))) {
+      const el = list.current;
+      if (el) el.scrollTop += el.scrollHeight - anchor.height;
+      prependAnchorRef.current = null;
+      prevMessageCountRef.current = messages.length;
+      return;
+    }
     const isFirstBatch = prevMessageCountRef.current === 0;
     prevMessageCountRef.current = messages.length;
     const last = messages[messages.length - 1];
@@ -194,6 +263,43 @@ export function SanctuaryPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages.length, lastId]);
+
+  const loadOlderMessages = async () => {
+    const oldest = olderMessages[0] ?? stream.data?.[0];
+    if (loadingOlder || !oldest) return;
+    const generation = olderGenerationRef.current;
+    setLoadingOlder(true);
+    setOlderFailed(false);
+    try {
+      const page = await chatService.fetchOlderMessages(oldest, 50);
+      // A reconnect during the fetch reset the session: discard this page.
+      if (generation !== olderGenerationRef.current) return;
+      if (page.length === 0) {
+        setOlderExhausted(true);
+        return;
+      }
+      setOlderExhausted(page.length < 50);
+      const existing = new Set([...olderMessages.map((m) => m.id), ...(stream.data ?? []).map((m) => m.id)]);
+      const fresh = page.filter((m) => !existing.has(m.id));
+      if (fresh.length === 0) return;
+      // Anchor now — at apply time, against the ids being inserted — not
+      // before the await, where any append would consume it wrongly.
+      const el = list.current;
+      if (el) prependAnchorRef.current = { height: el.scrollHeight, ids: new Set(fresh.map((m) => m.id)) };
+      setOlderMessages((prev) => {
+        const ids = new Set(prev.map((m) => m.id));
+        const add = fresh.filter((m) => !ids.has(m.id));
+        if (add.length === 0) return prev;
+        return [...add, ...prev].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+      });
+    } catch (e) {
+      if (generation !== olderGenerationRef.current) return;
+      Logger.e('Sanctuary: loading older messages failed', e);
+      setOlderFailed(true);
+    } finally {
+      if (generation === olderGenerationRef.current) setLoadingOlder(false);
+    }
+  };
 
   const markFailed = (id: string, failed: boolean) =>
     setOptimistic((list) =>
@@ -236,6 +342,10 @@ export function SanctuaryPage() {
   };
 
   const canSend = authChecked && authError == null && text.trim() !== '';
+  // The live window is the newest 50; a full window means older history may
+  // exist. Once a page has loaded, keep offering more until a short page
+  // says the beginning has been reached.
+  const showLoadOlder = !olderExhausted && messages.length > 0 && (olderMessages.length > 0 || (stream.data?.length ?? 0) >= 50);
 
   let body: ReactNode;
   if (!authChecked) {
@@ -322,6 +432,34 @@ export function SanctuaryPage() {
         className="no-scrollbar"
         style={{ position: 'absolute', inset: 0, overflowY: 'auto', padding: '20px 16px 24px', boxSizing: 'border-box' }}
       >
+        {showLoadOlder && (
+          <div style={{ display: 'flex', justifyContent: 'center', padding: '2px 0 14px' }}>
+            <button
+              type="button"
+              className="bare-button"
+              disabled={loadingOlder}
+              onClick={() => void loadOlderMessages()}
+              style={{
+                padding: '9px 16px',
+                borderRadius: 999,
+                background: AppColors.silk,
+                border: `1px solid ${Derived.border}`,
+                boxSizing: 'border-box',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                ...AppTypography.outfitBold,
+                fontSize: 12.5,
+                lineHeight: lineHeight(12.5),
+                color: AppColors.roseQuartz,
+                opacity: loadingOlder ? 0.6 : 1,
+              }}
+            >
+              <Icon name="history" size={15} color={AppColors.roseQuartz} />
+              {loadingOlder ? 'Loading older messages…' : olderFailed ? 'Try again — load older messages' : 'Load older messages'}
+            </button>
+          </div>
+        )}
         {messages.map((message, index) => {
           const isMe = message.sender === currentUser;
           const prev = index > 0 ? messages[index - 1] : null;
