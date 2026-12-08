@@ -312,6 +312,36 @@ test('HlsServerPlayer recovers from autoplay blocks without dragging partner bac
   assert.match(page, /useState<'hub' \| 'couple'>\('couple'\)/);
 });
 
+test('Manga reading list query never server-sorts by addedAt, and bookmark creators stamp addedAt', () => {
+  // Regression (#738): orderBy('addedAt') in watchKatanaBookmarks made Firestore
+  // drop every katana_bookmarks doc without an addedAt field — exactly the docs
+  // saveKatanaReadingProgress creates — so the reading list looked deleted.
+  const src = read('src/features/manga/katanaService.ts');
+  const slice = (startMarker, endMarker) => {
+    const start = src.indexOf(startMarker);
+    assert.ok(start >= 0, `${startMarker} should exist`);
+    let end = endMarker ? src.indexOf(endMarker, start + startMarker.length) : src.length;
+    if (endMarker === '\nexport ' && end < 0) end = src.length; // last export in the file
+    assert.ok(end > start, `${endMarker} should follow ${startMarker}`);
+    return src.slice(start, end);
+  };
+
+  const watch = slice('export function watchKatanaBookmarks', 'async function getKatanaBookmark');
+  assert.doesNotMatch(watch, /\.orderBy\(/);
+  assert.match(watch, /where\('userName', '==', userName\)/);
+  // Client-side sort by addedAt stays, so ordering is unchanged.
+  assert.match(watch, /\.sort\(\(a, b\) => b\.addedAt\.getTime\(\) - a\.addedAt\.getTime\(\)\)/);
+
+  for (const [fn, nextFn] of [
+    ['export async function saveKatanaReadingProgress', 'export async function setKatanaLibraryStatus'],
+    ['export async function markKatanaChaptersRead', 'export async function clearKatanaReadingProgress'],
+    ['export async function setKatanaSeriesCover', '\nexport '],
+  ]) {
+    const body = slice(fn, nextFn);
+    assert.match(body, /addedAt:\s*mod\.Timestamp\.now\(\)/, `${fn} must stamp addedAt when it creates a bookmark doc`);
+  }
+});
+
 test('AnimeXWatchPage Playback and More actions sheets use sheetBox and reactive store state', () => {
   const src = read('src/features/anime/AnimeXWatchPage.tsx');
   assert.match(src, /const sheetBox: CSSProperties = \{[\s\S]*?background: T\.surfaceRaised,[\s\S]*?maxWidth: 640,/);
