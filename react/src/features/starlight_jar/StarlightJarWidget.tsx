@@ -6,7 +6,7 @@ import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, M3Scheme, withAlpha } from '../../core/theme/colors';
-import { Curves, motionReduced } from '../../core/theme/motion';
+import { Curves, isLowEndDevice, motionReduced } from '../../core/theme/motion';
 import { boxShadow, letterSpacing, lineHeight, mixedLineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
@@ -331,7 +331,11 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   }, []);
 
   const compact = Math.min(viewport.width, viewport.height) < 600;
-  const idle = !motionReduced() && jarInView;
+  // Same low-end gate as the rest of the dashboard: a ≤4-core/≤4GB phone
+  // gets the still jar instead of a continuous canvas repaint loop. Phones
+  // keep animating (the jar is the Together zone's ambient piece); only
+  // slow hardware and reduced-motion users get the still frame.
+  const idle = !motionReduced() && !isLowEndDevice() && jarInView;
   useEffect(() => {
     if (!idle) return;
     const minFrameMs = compact ? 67 : 50;

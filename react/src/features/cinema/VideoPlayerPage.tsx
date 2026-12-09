@@ -108,7 +108,10 @@ export function VideoPlayerPage() {
   return <VideoPlayerScreen key={location.pathname + location.search} {...props} />;
 }
 
-const LOAD_TIMEOUT = 15000;
+// 20s, not 15s: the Worker's cinema budget is 14.5s (measured lanes swing
+// 1-10s), and the player HTML still has to arrive and signal ready after that.
+// A 500ms margin let slow-but-working streams trip this failover.
+const LOAD_TIMEOUT = 20000;
 const UP_NEXT_SECONDS = 10;
 
 /** The page's mutable state and timers (Flutter's `_VideoPlayerScreenStateBase`). */
@@ -154,6 +157,7 @@ class PlayerController {
   playerAreaHeight = 0;
   playerHost: HTMLDivElement | null = null;
   private video: HTMLVideoElement | null = null;
+  private videoAbort: AbortController | null = null;
   private isOfflinePlayback = false;
   private exitButton: HTMLDivElement | null = null;
   private exitFadeTimer: number | null = null;
@@ -310,6 +314,10 @@ class PlayerController {
     this.hideExitButton();
     offlineMedia.flushPlaybackPosition();
     if (this.video) {
+      // Detach the offline listeners first, so a reused controller never
+      // keeps stale timeupdate/error handlers on a dropped element.
+      this.videoAbort?.abort();
+      this.videoAbort = null;
       this.video.pause();
       const prevSrc = this.video.src;
       this.video.removeAttribute('src');
@@ -388,10 +396,15 @@ class PlayerController {
       Object.assign(v.style, { width: '100%', height: '100%', backgroundColor: '#000', display: 'block' });
       v.setAttribute('playsinline', 'true');
       v.setAttribute('webkit-playsinline', 'true');
+      // One AbortController owns every offline listener; dispose() aborts it
+      // so none of them outlive the element.
+      const videoAbort = new AbortController();
+      const signal = videoAbort.signal;
+      this.videoAbort = videoAbort;
       v.addEventListener('loadeddata', () => {
         this.setState(() => (this.isLoading = false));
         this.saveWatchProgress();
-      });
+      }, { signal });
       v.addEventListener('timeupdate', () => {
         if (!this.mounted || this.video !== v) return;
         const pos = Math.round(v.currentTime);
@@ -401,20 +414,20 @@ class PlayerController {
         const current = offlineMedia.getItem(this.currentDownloadId);
         if (current) offlineMedia.updatePlaybackPosition(current.id, pos);
         this.saveWatchProgress();
-      });
+      }, { signal });
       v.addEventListener('ended', () => {
         if (this.mounted && this.p.mediaType === 'tv' && this.nextEpisode) this.playNextEpisode();
-      });
+      }, { signal });
       v.addEventListener('error', () => {
         this.setState(() => {
           this.isLoading = false;
           this.iframeFailed = true;
         });
-      });
+      }, { signal });
       v.addEventListener('wheel', (e) => {
         const dy = parseEmbedScrollDelta({ type: 'everglow-embed-scroll', deltaY: e.deltaY, deltaMode: e.deltaMode });
         if (dy != null) this.applyEmbedScroll(dy);
-      });
+      }, { signal });
       this.video = v;
     }
     const video = this.video;
@@ -442,7 +455,7 @@ class PlayerController {
             }
           };
           if (video.readyState >= 1) applyStart();
-          else video.addEventListener('loadedmetadata', applyStart, { once: true });
+          else video.addEventListener('loadedmetadata', applyStart, { once: true, signal: this.videoAbort?.signal });
         }
         void video.play().catch(() => undefined);
       } else {

@@ -170,7 +170,7 @@ test('mechanical guards flag banned rules, proxy, React, and Playwright patterns
   );
   assert.equal(
     findMechanicalViolations({
-      cinemaAnimeJs: 'const CINEMA_BUDGET_MS = 20_000;\nconst CINEMA_PICK_BUDGET_MS = 14_500;',
+      cinemaAnimeJs: 'const CINEMA_BUDGET_MS = 20_000;\nconst CINEMA_PICK_BUDGET_MS = 9_500;',
       cinemaPlayerTsx: 'const LOAD_TIMEOUT = 15_000;',
     }).length,
     1,
@@ -185,9 +185,18 @@ test('mechanical guards flag banned rules, proxy, React, and Playwright patterns
   assert.equal(
     findMechanicalViolations({
       cinemaAnimeJs: 'const CINEMA_BUDGET_MS = 14500;\nconst CINEMA_PICK_BUDGET_MS = 14500;',
-      cinemaPlayerTsx: 'const LOAD_TIMEOUT = 15000;',
+      cinemaPlayerTsx: 'const LOAD_TIMEOUT = 20000;',
     }).length,
     0,
+  );
+  // Budget within 5s of the load timer still fails: the margin must leave
+  // room for the player HTML to arrive and signal ready after the resolve.
+  assert.equal(
+    findMechanicalViolations({
+      cinemaAnimeJs: 'const CINEMA_BUDGET_MS = 14500;\nconst CINEMA_PICK_BUDGET_MS = 14500;',
+      cinemaPlayerTsx: 'const LOAD_TIMEOUT = 16000;',
+    }).length,
+    2,
   );
 });
 

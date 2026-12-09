@@ -61,8 +61,10 @@ const MEGAPLAY_HMAC_SECRET = 'MpCdnT0k3n!9f2K#xQ7vL5mR8wN1pY4s';
 
 // The listed lanes swing 1-10s from the edge, so the budget has to sit above the
 // slowest of them or the automatic pick times out on a title that would play.
-// It must stay under the app's 15s iframe load timer (LOAD_TIMEOUT in
-// VideoPlayerPage), which fails over to the next provider at 15s.
+// It must stay at least 5s under the app's 20s iframe load timer (LOAD_TIMEOUT
+// in VideoPlayerPage), which fails over to the next provider at 20s: a resolve
+// that returns at 14.5s needs the remaining seconds for the player HTML to
+// arrive and signal ready before that timer fires.
 const CINEMA_BUDGET_MS = 14500;
 const CINEMA_PICK_BUDGET_MS = 14500;
 const CINEMA_PICK_PLAYLIST_MS = 12000;
