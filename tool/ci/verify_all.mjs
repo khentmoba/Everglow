@@ -110,6 +110,16 @@ export function killStepTree(child) {
     } catch {
       // fall through to child.kill()
     }
+  } else if (child.pid) {
+    // POSIX: steps are spawned detached (their own process group), so
+    // killing -pid takes npm -> node -> chrome down together instead of
+    // orphaning grandchildren that keep ports/profiles for later steps.
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+      return;
+    } catch {
+      // fall through to child.kill()
+    }
   }
   try {
     child.kill('SIGKILL');
@@ -128,13 +138,32 @@ export function runStepAsync(label, cmd, cmdArgs, timeoutMs = STEP_TIMEOUT_MS) {
       clearTimeout(timer);
       resolveStep({ label, status, ms: Date.now() - start, output });
     };
-    const child = spawn(cmd, cmdArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-    const chunks = [];
-    child.stdout.on('data', (d) => chunks.push(d));
-    child.stderr.on('data', (d) => chunks.push(d));
+    // Detached (own process group) off-Windows so killStepTree can take the
+    // whole tree down; on Windows taskkill /T already handles the tree.
+    const child = spawn(cmd, cmdArgs, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    });
+    // Tail-only buffer: a verbose or hung step must not grow runner memory
+    // until its 10-15min timeout. Keep the last ~2MB (the part anyone reads).
+    const MAX_TAIL_BYTES = 2 * 1024 * 1024;
+    let tail = Buffer.alloc(0);
+    let truncated = false;
+    const pushChunk = (d) => {
+      const buf = Buffer.isBuffer(d) ? d : Buffer.from(String(d));
+      tail = Buffer.concat([tail, buf]);
+      if (tail.length > MAX_TAIL_BYTES) {
+        truncated = true;
+        tail = tail.subarray(tail.length - MAX_TAIL_BYTES);
+      }
+    };
+    const tailText = () =>
+      (truncated ? '[verify_all] earlier output truncated (tail shown)\n' : '') + tail.toString('utf8');
+    child.stdout.on('data', pushChunk);
+    child.stderr.on('data', pushChunk);
     const timer = setTimeout(() => {
       const secs = Math.round(timeoutMs / 1000);
-      const partial = Buffer.concat(chunks).toString('utf8');
+      const partial = tailText();
       killStepTree(child);
       finish(1, `${partial}\n[verify_all] step "${label}" timed out after ${secs}s and was killed`);
     }, timeoutMs);
@@ -143,7 +172,7 @@ export function runStepAsync(label, cmd, cmdArgs, timeoutMs = STEP_TIMEOUT_MS) {
       finish(1, String(err.message || err));
     });
     child.on('close', (code) => {
-      finish(code ?? 1, Buffer.concat(chunks).toString('utf8'));
+      finish(code ?? 1, tailText());
     });
   });
 }

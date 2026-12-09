@@ -1,6 +1,7 @@
 // Everglow Dashboard — intimate night-sanctuary home for Khent & Clair.
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
+import { loadNamedModule } from '../../core/router/routeChunks';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -21,8 +22,11 @@ import { DASHBOARD_ZONE_BY_ID, useDashboardZones, type DashboardZoneId } from '.
 import { DashboardLoadVeil, DashboardLoadVeilControl } from './DashboardLoadVeil';
 import { BreathingEmblem, DashboardAmbience, PulseHeart, ShimmerTitle } from './DashboardMotion';
 
+// Route through loadNamedModule (same reload-once chunk recovery as routed
+// pages): a deploy while Clair's tab is open must not strand the dashboard
+// on a 404'd chunk — it reloads once and picks up the fresh build.
 const LazyDashboardLowerZones = lazy(() =>
-  import('./DashboardLowerZones').then((m) => ({ default: m.DashboardLowerZones })),
+  loadNamedModule(() => import('./DashboardLowerZones'), 'DashboardLowerZones'),
 );
 
 /**

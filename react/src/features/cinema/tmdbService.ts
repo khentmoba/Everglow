@@ -293,11 +293,26 @@ async function tmdbJson(pathWithQuery: string): Promise<Record<string, unknown> 
   if (pending) return pending;
 
   const task = (async (): Promise<Record<string, unknown> | null> => {
-    await auth.authStateReady();
+    // Bound auth/token acquisition: while pending, this path's in-flight
+    // dedupe entry is retained for every later caller, so a hung token
+    // refresh (flaky mobile data at first browse) pinned the spinner until
+    // reload. On timeout return null — already this fetch's failure mode —
+    // which also clears the dedupe entry in the finally below.
+    try {
+      await Promise.race([
+        auth.authStateReady(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('auth-not-ready')), 3000)),
+      ]);
+    } catch {
+      return null;
+    }
     const user = auth.currentUser;
     if (!user) return null;
     try {
-      const token = await user.getIdToken();
+      const token = await Promise.race([
+        user.getIdToken(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), 3000)),
+      ]);
       const resp = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(12000),

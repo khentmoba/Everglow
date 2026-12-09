@@ -1453,17 +1453,29 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
   const picker = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
 
+  // Dismissing mid-upload would orphan the UploadTask: bytes keep flowing
+  // (or fail silently) with no dialog left to show progress or Retry.
+  const tryClose = () => {
+    if (uploadingRef.current) {
+      showSnackBar('Uploading…', { background: AppColors.deepRose, duration: 3000 });
+      return;
+    }
+    onClose();
+  };
+
   useEffect(() => {
     const raf = requestAnimationFrame(() => setShown(true));
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') onClose();
+      if (ev.key === 'Escape') tryClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
     };
-  }, [onClose]);
+    // tryClose reads the stable uploadingRef, so subscribing once is enough.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(
     () => () => {
       if (image) URL.revokeObjectURL(image.url);
@@ -1530,7 +1542,7 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
   const tint = on ? AppColors.blushGold : withAlpha(AppColors.petalWhite, 0.6);
   return (
     <div
-      onClick={() => onClose()}
+      onClick={tryClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -1703,7 +1715,7 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
           )}
           <div style={{ height: 24, flexShrink: 0 }} />
           <div style={{ width: '100%', display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
-            <TextButton onPressed={onClose} style={{ ...AppTypography.outfitWhite, color: withAlpha(AppColors.roseQuartz, 0.6) }}>
+            <TextButton onPressed={tryClose} style={{ ...AppTypography.outfitWhite, color: withAlpha(AppColors.roseQuartz, 0.6) }}>
               Cancel
             </TextButton>
             <div style={{ width: 12 }} />

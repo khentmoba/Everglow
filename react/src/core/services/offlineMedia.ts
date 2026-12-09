@@ -1019,7 +1019,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
    * containing `001.jpg..NNN.jpg` plus a `comicinfo.json` manifest so pages are never trapped
    * inside browser Cache Storage.
    */
-  async exportMangaChapterCbz(itemId: string): Promise<{ blob: Blob; filename: string } | null> {
+  async exportMangaChapterCbz(itemId: string): Promise<{ blob: Blob; filename: string } | 'too-large' | null> {
     this.init();
     const item = this.value[itemId];
     if (!item || item.type !== 'manga') return null;
@@ -1031,6 +1031,10 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     } catch {
       mangaCache = null;
     }
+    // Bound the held set as it grows: every page blob is retained until the
+    // ZIP is built, so check the running total per page and bail before the
+    // oversized set is fully materialized.
+    let heldBytes = 0;
     for (let i = 1; i <= totalPages; i++) {
       let blob: Blob | null = null;
       if (mangaCache) {
@@ -1059,6 +1063,13 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         }
       }
       if (blob && blob.size > 0) {
+        heldBytes += blob.size;
+        if (heldBytes > MAX_CBZ_EXPORT_BYTES) {
+          Logger.e(
+            `OfflineMediaService: CBZ export rejected, chapter too large (${itemId}, over ${MAX_CBZ_EXPORT_BYTES} bytes of pages)`,
+          );
+          return 'too-large';
+        }
         files.push({ name: `${String(i).padStart(3, '0')}.jpg`, data: blob });
       }
     }
@@ -1113,7 +1124,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         return null;
       }
       const buf = await file.arrayBuffer();
-      const entries = await parseZipEntries(buf);
+      const entries = await parseZipEntries(buf, { maxTotalBytes: MAX_CBZ_IMPORT_DECODED_BYTES });
       if (entries.length === 0) return null;
       const manifestEntry = entries.find((e) => e.name.toLowerCase().endsWith('comicinfo.json'));
       const xmlEntry = entries.find((e) => e.name.toLowerCase().endsWith('comicinfo.xml'));
@@ -1369,6 +1380,16 @@ const MAX_CBZ_TOTAL_BYTES = 250 * 1024 * 1024;
 // per-chapter files, so anything over 80MB has no business on the main path;
 // the import fails fast with the existing snackbar instead of OOMing mid-way.
 export const MAX_CBZ_IMPORT_FILE_BYTES = 80 * 1024 * 1024;
+// The decoded-total cap must match the file cap: a 79MB highly-compressible
+// archive must not be allowed to expand toward the 250MB parseZipEntries
+// default (plus the copies made while staging) and kill the tab. Real
+// chapters (image entries at store/deflate of already-compressed JPEGs)
+// decoded-total ≈ file size, so aligning the caps costs nothing real.
+export const MAX_CBZ_IMPORT_DECODED_BYTES = MAX_CBZ_IMPORT_FILE_BYTES;
+// Export holds every page blob in memory at once (see exportMangaChapterCbz),
+// so cap the retained set well below typical phone tab limits; chapters over
+// this are re-downloaded per-chapter anyway and cannot be one sane file.
+export const MAX_CBZ_EXPORT_BYTES = 250 * 1024 * 1024;
 
 async function inflateDeflateRaw(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array | null> {
   if (typeof DecompressionStream === 'undefined' || maxBytes <= 0) return null;

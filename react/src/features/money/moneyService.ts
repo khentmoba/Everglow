@@ -133,7 +133,6 @@ class MoneyService {
     const subscribe: Source<MoneyEntry[]> = (l) => {
       const MAX_MONTH_LIMIT = 1600;
       let active = true;
-      let limit = 200;
       let capLogged = false;
       let unsub = () => {};
       const listen = () => {
@@ -143,19 +142,16 @@ class MoneyService {
           where('createdAt', '>=', Timestamp.fromDate(new Date(month.getFullYear(), month.getMonth()))),
           where('createdAt', '<', Timestamp.fromDate(new Date(month.getFullYear(), month.getMonth() + 1))),
           orderBy('createdAt', 'desc'),
-          qLimit(limit),
+          qLimit(MAX_MONTH_LIMIT),
         );
         unsub = onSnapshot(
           q,
           (snap) => {
             if (!active) return;
-            if (snap.docs.length === limit && limit < MAX_MONTH_LIMIT) {
-              limit = Math.min(limit * 2, MAX_MONTH_LIMIT);
-              unsub();
-              listen();
-              return;
-            }
-            if (snap.docs.length === limit && limit >= MAX_MONTH_LIMIT && !capLogged) {
+            // One listener at the cap: Firestore bills the docs returned, not
+            // the limit, so starting small and doubling only re-billed every
+            // snapshot on months with >200 transactions (canvas precedent).
+            if (snap.docs.length === MAX_MONTH_LIMIT && !capLogged) {
               capLogged = true;
               Logger.w(`Money: month view capped at ${MAX_MONTH_LIMIT} transactions; totals may be incomplete`);
             }

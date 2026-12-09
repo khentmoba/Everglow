@@ -88,14 +88,23 @@ export class AIMemoryRepository {
   async delete(factId: string): Promise<void> {
     try {
       if (factId === '') {
+        // Legacy docs can carry id:''; look the doc up by the fact text we
+        // hold in memory instead of querying for fact == '' (a silent no-op
+        // that left the fact in place while reporting success).
+        const known = this.factList.find((f) => f.id === '');
+        const lookup = known?.fact ?? '';
+        if (lookup === '') {
+          Logger.e('Failed to delete memory: fact has no id and no text to look up');
+          throw new Error('Could not identify the memory to forget.');
+        }
         const snap = await withGetTimeout(
-          getDocs(query(factsRef(), where('fact', '==', factId), limit(1))),
+          getDocs(query(factsRef(), where('fact', '==', lookup), limit(1))),
           'AI memory lookup',
         );
         for (const d of snap.docs) {
           await deleteDoc(d.ref);
-          this.memories = this.memories.filter((m) => m !== factId);
-          this.factList = this.factList.filter((f) => f.fact !== factId);
+          this.memories = this.memories.filter((m) => m !== lookup);
+          this.factList = this.factList.filter((f) => f.fact !== lookup);
         }
         return;
       }

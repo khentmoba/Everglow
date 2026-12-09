@@ -20,7 +20,13 @@ export async function catalogProxyGet(
   const url = `${CATALOG_PROXY_BASE}?${new URLSearchParams({ base, path: `${path}${q}` }).toString()}`;
   let token: string | undefined;
   try {
-    token = await auth.currentUser?.getIdToken();
+    // Bound token acquisition too: a hung refresh on flaky mobile data must
+    // not delay the fetch (and its timeout) forever — catalogs go anonymous.
+    token =
+      (await Promise.race([
+        auth.currentUser?.getIdToken() ?? Promise.resolve(undefined),
+        new Promise<undefined>((r) => setTimeout(() => r(undefined), 3000)),
+      ])) ?? undefined;
   } catch {
     // Not signed in yet: continue anonymously.
   }
