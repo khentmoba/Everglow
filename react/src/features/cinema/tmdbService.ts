@@ -6,6 +6,7 @@ import { Prefs } from '../../core/system/prefs';
 import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, TmdbImages, type MediaItem } from './cinemaTypes';
+import { monthDay } from '../../shared/utils/text';
 import { agentTmdbResponse } from './tmdbAgentCatalogue';
 
 const TMDB_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyTmdb';
@@ -588,6 +589,7 @@ async function setListMembershipUnlocked(
         genres: item.genres,
         score: item.score ?? null,
         addedAt: fs.serverTimestamp(),
+        monthDay: monthDay(new Date()),
       });
     }
   } else {
@@ -705,7 +707,7 @@ async function saveWatchProgressUnlocked(
     }
   } else {
     const ref = fs.doc(fs.collection(db, 'watch_list'));
-    await fs.setDoc(ref, { ...payload, addedAt: fs.serverTimestamp() });
+    await fs.setDoc(ref, { ...payload, addedAt: fs.serverTimestamp(), monthDay: monthDay(new Date()) });
   }
 }
 
@@ -771,7 +773,11 @@ export async function getWatchListFromThisDay(): Promise<MediaItem[]> {
     const col = fs.collection(db, 'watch_list');
     let snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.where('monthDay', '==', md), fs.limit(200))), 'watchlist on-this-day');
     if (snap.empty) {
-      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('addedAt', 'desc'), fs.limit(500))), 'watchlist on-this-day fallback');
+      // Fallback for pre-monthDay legacy docs only. Bounded tight: the old
+      // 500-doc scan ran on every dashboard mount because the fast-path
+      // field was never written. New writes carry monthDay and the weekly
+      // migration backfills the rest, so this shrinks to a no-op over time.
+      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('addedAt', 'desc'), fs.limit(100))), 'watchlist on-this-day fallback');
     }
     const seen = new Set<string>();
     const out: MediaItem[] = [];
@@ -950,6 +956,7 @@ async function saveToWatchListUnlocked(
       genres: item.genres,
       ...(item.score != null ? { score: item.score } : {}),
       addedAt: fs.serverTimestamp(),
+      monthDay: monthDay(new Date()),
     });
   }
 }
@@ -1119,6 +1126,7 @@ async function updateProgressUnlocked(
         ...data,
         status: status ?? 'watching-self',
         addedAt: fs.serverTimestamp(),
+        monthDay: monthDay(new Date()),
       });
     }
   } catch (e) {
@@ -1168,7 +1176,9 @@ if (typeof window !== 'undefined') {
   });
 }
 
-const WATCHLIST_MIGRATION_MARKER_KEY = 'watchlist_migration_done_at_v1';
+// v2: the monthDay backfill joined the migration in the audit-fix pass, so
+// devices that completed v1 within the last week must run once more.
+const WATCHLIST_MIGRATION_MARKER_KEY = 'watchlist_migration_done_at_v2';
 const WATCHLIST_MIGRATION_TTL_MS = 7 * 24 * 60 * 60_000;
 
 export async function migrateWatchListOwnership(): Promise<number> {
@@ -1201,13 +1211,20 @@ async function runWatchlistMigration(): Promise<number> {
       // The watchlist streams order by addedAt; docs lacking it would be
       // excluded from ordered results entirely, so backfill epoch (sorts last).
       const needsAddedAt = data.addedAt == null;
-      if (!needsUserName && !needsAddedAt) continue;
+      // On This Day's monthDay fast path: backfill from addedAt when the
+      // field is missing (older docs predate writers storing it).
+      const needsMonthDay = !(typeof data.monthDay === 'string' && data.monthDay !== '') && data.addedAt != null;
+      if (!needsUserName && !needsAddedAt && !needsMonthDay) continue;
       const patch: Record<string, unknown> = {};
       if (needsUserName) {
         const status = typeof data.status === 'string' ? data.status : 'to-watch';
         patch.userName = resolveStatusOwner(status) ?? 'khentsgdz';
       }
       if (needsAddedAt) patch.addedAt = fs.Timestamp.fromDate(new Date(0));
+      if (needsMonthDay) {
+        const added = (data.addedAt as Timestamp | undefined)?.toDate();
+        if (added && !Number.isNaN(added.getTime())) patch.monthDay = monthDay(added);
+      }
       try {
         await fs.updateDoc(d.ref, patch);
         migrated++;
