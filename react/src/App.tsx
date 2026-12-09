@@ -261,18 +261,25 @@ function RootLayout() {
     const maybeInit = () => {
       if (AgentMode.demo || !authService.isReady || !authService.isCoupleUser || timer != null) return;
       timer = window.setTimeout(() => {
-        void import('./core/services/notifications').then((m) => {
-          if (!active) return;
-          notifMod = m;
-          m.notificationService.setForegroundHandler((n) => {
-            const label = [n.title, n.body].filter(Boolean).join(' — ');
-            showSnackBar(label, {
-              duration: 4000,
-              action: n.route ? { label: 'View', onPressed: () => navigate(n.route!) } : undefined,
+        void import('./core/services/notifications')
+          .then((m) => {
+            if (!active) return;
+            notifMod = m;
+            m.notificationService.setForegroundHandler((n) => {
+              const label = [n.title, n.body].filter(Boolean).join(' — ');
+              showSnackBar(label, {
+                duration: 4000,
+                action: n.route ? { label: 'View', onPressed: () => navigate(n.route!) } : undefined,
+              });
             });
+            void m.notificationService.initialize();
+          })
+          .catch((e) => {
+            // A failed chunk load must not wedge `timer` non-null forever —
+            // maybeInit would never retry notifications this mount.
+            Logger.e('Notifications chunk failed to load', e);
+            timer = undefined;
           });
-          void m.notificationService.initialize();
-        });
       }, 1500);
     };
     maybeInit();
@@ -293,10 +300,15 @@ function RootLayout() {
     const loadPresence = () =>
       presenceMod
         ? Promise.resolve(presenceMod)
-        : import('./core/services/presence').then((m) => {
-            presenceMod = m;
-            return m;
-          });
+        : import('./core/services/presence')
+            .then((m) => {
+              presenceMod = m;
+              return m;
+            })
+            .catch((e) => {
+              Logger.e('Presence chunk failed to load', e);
+              return null;
+            });
 
     const sync = () => {
       if (AgentMode.demo || !authService.isReady || !authService.isCoupleUser || !authService.uid || !authService.currentUser) {
@@ -314,7 +326,7 @@ function RootLayout() {
       activeUsername = username;
       if (!document.hidden) {
         void loadPresence().then((m) => {
-          if (alive && activeUid === uid && !document.hidden) m.presenceService.startHeartbeat(uid, username);
+          if (m && alive && activeUid === uid && !document.hidden) m.presenceService.startHeartbeat(uid, username);
         });
       }
     };
@@ -324,7 +336,7 @@ function RootLayout() {
       const uid = activeUid;
       const username = activeUsername;
       void loadPresence().then((m) => {
-        if (!alive || activeUid !== uid || authService.uid !== uid) return;
+        if (!m || !alive || activeUid !== uid || authService.uid !== uid) return;
         if (document.hidden) void m.presenceService.setOffline(uid);
         else m.presenceService.startHeartbeat(uid, username);
       });

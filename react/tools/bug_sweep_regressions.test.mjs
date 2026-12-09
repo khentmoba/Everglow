@@ -312,10 +312,13 @@ test('HlsServerPlayer recovers from autoplay blocks without dragging partner bac
   assert.match(page, /useState<'hub' \| 'couple'>\('couple'\)/);
 });
 
-test('Manga reading list query never server-sorts by addedAt, and bookmark creators stamp addedAt', () => {
+test('Manga reading list backfills addedAt before the ordered stream, and bookmark creators stamp addedAt', () => {
   // Regression (#738): orderBy('addedAt') in watchKatanaBookmarks made Firestore
   // drop every katana_bookmarks doc without an addedAt field — exactly the docs
   // saveKatanaReadingProgress creates — so the reading list looked deleted.
+  // The stream now orders server-side only after
+  // migrateKatanaBookmarkAddedAt() backfills missing addedAt (epoch fallback),
+  // and undated docs sort last via the epoch fallback in bookmarkFromDoc.
   const src = read('src/features/manga/katanaService.ts');
   const slice = (startMarker, endMarker) => {
     const start = src.indexOf(startMarker);
@@ -327,10 +330,16 @@ test('Manga reading list query never server-sorts by addedAt, and bookmark creat
   };
 
   const watch = slice('export function watchKatanaBookmarks', 'async function getKatanaBookmark');
-  assert.doesNotMatch(watch, /\.orderBy\(/);
+  assert.match(watch, /migrateKatanaBookmarkAddedAt\(\)/);
+  assert.match(watch, /orderBy\('addedAt', 'desc'\)/);
   assert.match(watch, /where\('userName', '==', userName\)/);
-  // Client-side sort by addedAt stays, so ordering is unchanged.
+  // Client-side sort by addedAt stays as a stable tiebreak.
   assert.match(watch, /\.sort\(\(a, b\) => b\.addedAt\.getTime\(\) - a\.addedAt\.getTime\(\)\)/);
+  // The migration must backfill from lastReadAt, else epoch (sorts last).
+  const migration = src.slice(src.indexOf('async function migrateKatanaBookmarkAddedAt'), src.indexOf('export function watchKatanaBookmarks'));
+  assert.match(migration, /lastReadAt/);
+  assert.match(migration, /katana_bookmarks/);
+  assert.match(migration, /updateDoc\(d\.ref, \{ addedAt:/);
 
   for (const [fn, nextFn] of [
     ['export async function saveKatanaReadingProgress', 'export async function setKatanaLibraryStatus'],

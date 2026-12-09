@@ -586,7 +586,7 @@ function bookFromDoc(data: Record<string, unknown>, id: string): BookItem {
   };
 }
 
-function watchUserBookCol(colName: string, userName: string, demoStore: Map<string, BookItem[]>): Source<BookItem[]> {
+function watchUserBookCol(colName: string, userName: string, demoStore: Map<string, BookItem[]>, max = 500): Source<BookItem[]> {
   if (!userName) {
     return (l) => {
       queueMicrotask(() => l.data([]));
@@ -601,7 +601,7 @@ function watchUserBookCol(colName: string, userName: string, demoStore: Map<stri
   }
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
-    const q = fs.query(fs.collection(db, colName), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(500));
+    const q = fs.query(fs.collection(db, colName), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(max));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, BookItem[]>(
         (next, err) => fs.onSnapshot(q, next, err),
@@ -614,7 +614,9 @@ function watchUserBookCol(colName: string, userName: string, demoStore: Map<stri
 
 export const watchReadList = (u: string) => watchUserBookCol('read_list', u, demoReadlist);
 export const watchBookFavorites = (u: string) => watchUserBookCol('book_favorites', u, demoFavorites);
-export const watchBookDownloads = (u: string) => watchUserBookCol('book_download_history', u, demoDownloads);
+// Download history is append-only and grows without bound; the Books page
+// only shows recent entries, so cap the live stream at 100 instead of 500.
+export const watchBookDownloads = (u: string) => watchUserBookCol('book_download_history', u, demoDownloads, 100);
 
 export interface SyncedReaderState {
   progress: ReaderProgress | null;

@@ -91,6 +91,303 @@ export function hasStreamLimit(src) {
   return hasLimitCall(clean, firestoreLimitNames(clean));
 }
 
+/**
+ * All function/method headers in `cleanSrc` before `upto`, each with its
+ * body span (brace-matched). Grammar covers: `function` declarations,
+ * parenthesised arrows `(...) => {` (incl. `= async (...) => {` and
+ * callback `(x) => {}`), paren-less arrows `x => {}` / `async x => {}`,
+ * and line-anchored methods with modifiers (`static`/`public`/`async`/
+ * `get`/`set`) — `  static name(...): T {`. Return annotations between
+ * `)`/`=>` and `{` are allowed. Dedupe by body brace (earliest header wins).
+ */
+function fnCandidates(cleanSrc, upto) {
+  // Method arm deliberately omits the trailing `{`: depth-2 defaults
+  // (`m(q = query(collection(...)))`) fall through to the forward-balance
+  // rescue below, which requires `{` after the balanced `)`. The arm
+  // pattern is a simple `name(` prefix only — paren balance happens in
+  // code, never in the regex (nested patterns backtrack catastrophically).
+  const fnRe =
+    /(?:function\s+[A-Za-z_$][\w$]*\s*(?:<[^>]*>)?\s*\([^)]*\)|=>|=\s*(?:async\s+)?\((?:[^()]|\([^()]*\))*\)(?:\s*:\s*[\w$<>[\]., ]+?)?\s*=>\s*\{|^[ \t]*(?:(?:public|private|protected|static|async|get|set)\s+)*(?!(?:if|for|while|switch|catch)\b)[A-Za-z_$][\w$]*\s*\(|\(\s*async\s*\(\s*\)\s*=>\s*\{|[ \t;{](?:async\s+)?[A-Za-z_$][\w$]*\s*=>)/gm;
+  const out = [];
+  for (const m of cleanSrc.slice(0, upto).matchAll(fnRe)) {
+    let braceIdx;
+    if (m[0].endsWith('{')) {
+      braceIdx = m.index + m[0].length - 1;
+    } else if (m[0].endsWith('=>')) {
+      // Bare arrow: headerStart is the match start (paren-less `x =>` or
+      // the `=>` of `(...) =>` whose headerStart was already extended by
+      // the `= (...)` arm when present). Only extend back when a `)`
+      // directly precedes `=>` (modulo `: Type`); never cross `;`/`{}`.
+      let headerStart = m.index;
+      {
+        let k = m.index - 1;
+        while (k >= 0 && /\s/.test(cleanSrc[k])) k--;
+        if (cleanSrc[k] === ')') {
+          let depth = 0;
+          for (; k >= 0; k--) {
+            if (cleanSrc[k] === ';' || cleanSrc[k] === '{' || cleanSrc[k] === '}') break;
+            if (cleanSrc[k] === ')') depth++;
+            else if (cleanSrc[k] === '(') {
+              depth--;
+              if (depth === 0) {
+                headerStart = k;
+                break;
+              }
+            }
+          }
+        }
+      }
+      const afterStart = m.index + m[0].length;
+      const bo = cleanSrc.indexOf('{', afterStart);
+      let semi = -1;
+      let pd = 0;
+      for (let k = afterStart; k < cleanSrc.length; k++) {
+        if (cleanSrc[k] === '(') pd++;
+        else if (cleanSrc[k] === ')') pd--;
+        else if (cleanSrc[k] === ';' && pd === 0) {
+          semi = k;
+          break;
+        }
+      }
+      if (bo >= 0 && (semi < 0 || bo < semi) && /^\s*(?::\s*[\w$<>[\]., |&]*)?\s*$/.test(cleanSrc.slice(afterStart, bo))) {
+        braceIdx = bo;
+        m.index = headerStart;
+      } else {
+        out.push({ headerStart, braceIdx: afterStart, bodyEnd: semi >= 0 ? semi : cleanSrc.length, exprBody: true });
+        continue;
+      }
+    } else {
+      // Header spans to its closing `)` — balance parens forward (defaults
+      // like `q = query(collection(db, 'x'))` nest), then allow only
+      // whitespace / `: ReturnType` before the body `{`.
+      const openParen = cleanSrc.indexOf('(', m.index);
+      if (openParen < 0) continue;
+      let d = 0;
+      let k;
+      for (k = openParen; k < cleanSrc.length; k++) {
+        if (cleanSrc[k] === '(') d++;
+        else if (cleanSrc[k] === ')') {
+          d--;
+          if (d === 0) break;
+        }
+      }
+      if (d !== 0) continue;
+      const afterParen = cleanSrc.slice(k + 1, k + 201);
+      const braceOff = afterParen.indexOf('{');
+      if (braceOff < 0) continue;
+      if (!/^\s*(?::\s*[\w$<>[\]., |&]*)?\s*$/.test(afterParen.slice(0, braceOff))) continue;
+      braceIdx = k + 1 + braceOff;
+    }
+    if (braceIdx < 0 || braceIdx >= upto) continue;
+    let depth = 0;
+    let bodyEnd = cleanSrc.length;
+    for (let k = braceIdx; k < cleanSrc.length; k++) {
+      if (cleanSrc[k] === '{') depth++;
+      else if (cleanSrc[k] === '}') {
+        depth--;
+        if (depth === 0) {
+          bodyEnd = k;
+          break;
+        }
+      }
+    }
+    out.push({ headerStart: m.index, braceIdx, bodyEnd });
+  }
+  const byBrace = new Map();
+  for (const c of out) {
+    const prev = byBrace.get(c.braceIdx);
+    if (!prev || c.headerStart < prev.headerStart) byBrace.set(c.braceIdx, c);
+  }
+  return [...byBrace.values()];
+}
+
+/** True when `pos` lies inside `cand`'s header (headerStart .. body brace). */
+function inHeader(cand, pos) {
+  return pos >= cand.headerStart && pos < cand.braceIdx;
+}
+
+/** True when `pos` lies inside `cand`'s body span. */
+function bodyOpenAt(cand, pos) {
+  return pos >= cand.braceIdx && pos < cand.bodyEnd;
+}
+
+/** Candidates whose body contains `pos`, deepest brace last. */
+function containingCandidates(cands, pos) {
+  return cands.filter((c) => bodyOpenAt(c, pos)).sort((a, b) => a.braceIdx - b.braceIdx);
+}
+
+/** Innermost enclosing candidate at `idx` (deepest open brace), or null at top level. */
+function enclosingCandidate(cands, idx) {
+  const inner = containingCandidates(cands, idx);
+  return inner.length ? inner[inner.length - 1] : null;
+}
+
+/**
+ * True when `pos` is inside a candidate body that is NOT the enclosing
+ * candidate or one of its ancestors. Ancestor = body contains the
+ * enclosing body's brace. At top level (enc null), any body excludes.
+ */
+function insideOtherBody(cands, pos, enc) {
+  for (const c of cands) {
+    if (enc !== null && c.braceIdx === enc.braceIdx) continue;
+    if (!bodyOpenAt(c, pos)) continue;
+    if (enc !== null && bodyOpenAt(c, enc.braceIdx)) continue; // ancestor
+    return true;
+  }
+  return false;
+}
+
+/** True when the expression at `idx` is a getDocs(query(...limit...)) one-off read. */
+export function getDocsCallIsBounded(cleanSrc, idx, limitNames) {
+  let i = cleanSrc.indexOf('(', idx);
+  if (i < 0) return false;
+  i++;
+  let depth = 1;
+  let end = i;
+  for (; end < cleanSrc.length; end++) {
+    const c = cleanSrc[end];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') {
+      depth--;
+      if (depth === 0) break;
+    }
+  }
+  const arg = cleanSrc.slice(i, end);
+  // A doc() reference is a single-document read: bounded by definition.
+  if (/^\s*(?:[\w$]+\.)*doc\s*\(/.test(arg)) return true;
+  // A limited collectionGroup read is bounded when the query carries an
+  // explicit limit(); the collectionGroup( check above still requires a
+  // // ci:collection-group waiver so the choice stays visible in review.
+  const isCollGroup = /\bcollectionGroup\s*\(/.test(arg);
+  if (hasLimitCall(arg, limitNames)) return true;
+  // startAfter alone reads the whole tail — only bounded alongside limit().
+  // A `where(...,'in',ids)` query needs an explicit .slice(0, N) cap, as the
+  // onSnapshot guard requires: the id list itself can grow unbounded.
+  const hasInSlice = /\bwhere\s*\(\s*(?:[\w$.]+\s*(?:\([^)]*\))?\s*,\s*)?['"]in['"]/.test(arg) && /\.slice\s*\(\s*0\s*,/.test(arg);
+  if (hasInSlice) return true;
+  // Chunked id var: `const chunk = ids.slice(i, i + 10)` then `where(..,'in',chunk)`
+  // in the same enclosing block (academyService.getQuestionsByIds), and not
+  // inside a different (closed or sibling) function.
+  const cands = fnCandidates(cleanSrc, idx);
+  const enc = enclosingCandidate(cands, idx);
+  // Scan from file top: ancestor/top-level defs vouch, closed-sibling
+  // bodies/headers are excluded by the gates below.
+  const winStart = 0;
+  if (/\bwhere\s*\(\s*(?:[\w$.]+\s*(?:\([^)]*\))?\s*,\s*)?['"]in['"]/.test(arg)) {
+    const chunkVar = arg.match(/['"]in['"]\s*,\s*([A-Za-z_$][\w$]*)/)?.[1];
+    if (chunkVar) {
+      const win = cleanSrc.slice(winStart, idx);
+      const chunkRe = new RegExp(`(?<![\\w$.])(?:const|let|var)\\s+${chunkVar}\\b[^;]*\\.slice\\s*\\(`, 'g');
+      for (const cm of win.matchAll(chunkRe)) {
+        const abs = winStart + cm.index;
+        if (enc !== null && inHeader(enc, abs)) continue;
+        if (cands.some((c) => c.braceIdx !== enc?.braceIdx && inHeader(c, abs))) continue;
+        if (insideOtherBody(cands, abs, enc)) continue;
+        return true;
+      }
+    }
+  }
+  // Indirect single-identifier query (getDocs(q)) — resolve ONLY the latest
+  // definition before the call; an earlier bounded definition must not vouch
+  // for a reassigned unbounded one.
+  const ident = arg.trim().match(/^[A-Za-z_$][\w$]*$/);
+  if (!ident) return false;
+  const name = ident[0];
+  // Latest assignment (decl or plain) before the call wins, scoped to the
+  // enclosing function: an earlier bounded definition must not vouch for a
+  // reassigned unbounded one, and a definition in another function must not
+  // vouch at all.
+  // Search from the outermost ancestor header so nested calls see outer
+  // defs. A DECLARATION counts only outside other functions' bodies/headers;
+  // a plain REASSIGNMENT inside a nested body still updates latest-wins
+  // (closure write), so it counts wherever it appears before the call.
+  const re = new RegExp(`(?<![\\w$.])((?:const|let|var)\\s+)?${name}\\b\\s*=(?![=>])[^;]{0,2000}`, 'g');
+  let latest = null;
+  for (const m of cleanSrc.slice(winStart, idx).matchAll(re)) {
+    const abs = winStart + m.index;
+    const isDecl = m[1] !== undefined;
+    // An assign to `name` in enc's own header shadows outer defs: it becomes
+    // latest (unbounded unless it has its own limit — still never vouches,
+    // matching the pinned top-level default-param rule).
+    if (enc !== null && inHeader(enc, abs)) {
+      latest = m;
+      continue;
+    }
+    // Header exclusion applies to plain assigns too (a sibling default must
+    // not count as a reassignment); body exclusion applies to declarations.
+    // Plain reassignments in nested bodies still count (closure writes).
+    // Ancestor bodies are in scope (insideOtherBody allows them); a decl at
+    // true top level (inside no body) counts too. A match before winStart's
+    // own header span is never inside another candidate's header.
+    if (cands.some((c) => c.braceIdx !== enc?.braceIdx && c.headerStart >= winStart && inHeader(c, abs))) continue;
+    if (isDecl && insideOtherBody(cands, abs, enc)) continue;
+    latest = m;
+  }
+  if (!latest) return false;
+  const def = latest[0];
+  // A latest that is the ENCLOSING function's own default param never
+  // vouches (pinned rule), even though it carries a limit(): header spans
+  // include expr-body arrow headers whose braceIdx is the `=>` position.
+  // Other headers already excluded their matches above.
+  if (enc !== null && inHeader(enc, winStart + latest.index)) return false;
+  if (/\bcollectionGroup\s*\(/.test(def)) return false;
+  if (hasLimitCall(def, limitNames)) return true;
+  if (/\bwhere\s*\(\s*(?:[\w$.]+\s*(?:\([^)]*\))?\s*,\s*)?['"]in['"]/.test(def) && /\.slice\s*\(\s*0\s*,/.test(def)) return true;
+  // Chunked id vars: `const chunk = ids.slice(i, i + 10)` then `where(..,'in',chunk)`.
+  if (/\bwhere\s*\(\s*(?:[\w$.]+\s*(?:\([^)]*\))?\s*,\s*)?['"]in['"]/.test(def)) {
+    const chunkVar = def.match(/['"]in['"]\s*,\s*([A-Za-z_$][\w$]*)/)?.[1];
+    if (chunkVar) {
+      const win = cleanSrc.slice(winStart, winStart + latest.index);
+      const chunkRe = new RegExp(`(?<![\\w$.])(?:const|let|var)\\s+${chunkVar}\\b[^;]*\\.slice\\s*\\(`, 'g');
+      for (const cm of win.matchAll(chunkRe)) {
+        const abs = winStart + cm.index;
+        if (enc !== null && inHeader(enc, abs)) continue;
+        if (cands.some((c) => c.braceIdx !== enc?.braceIdx && inHeader(c, abs))) continue;
+        if (insideOtherBody(cands, abs, enc)) continue;
+        return true;
+      }
+    }
+  }
+  // startAfter counts only alongside limit (already checked above).
+  return false;
+}
+
+/** Every one-off getDocs() must be bounded by limit() (startAfter alone reads the whole tail; 'in' needs a slice cap), matching the onSnapshot guard. */
+export function findUnboundedGetDocs(src) {
+  const clean = blankComments(src);
+  const names = firestoreLimitNames(clean);
+  const violations = [];
+  for (const m of clean.matchAll(/\bgetDocs\s*\(/g)) {
+    let i = clean.indexOf('(', m.index);
+    if (i < 0) continue;
+    i++;
+    let depth = 1;
+    let end = i;
+    for (; end < clean.length; end++) {
+      const c = clean[end];
+      if (c === '(' || c === '[' || c === '{') depth++;
+      else if (c === ')' || c === ']' || c === '}') {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    const arg = clean.slice(i, end);
+    // Indirect reads (getDocs(q), getDocs(mod.query(...))): resolve via
+    // getDocsCallIsBounded, which also accepts identifier definitions.
+    // A bare collection (getDocs(collection(...))) without query() is
+    // unbounded by construction.
+    const isRefOnly = /^\s*(?:[\w$]+\.)*(?:collection|collectionGroup)\s*\(/.test(arg) && !/\bquery\s*\(/.test(arg);
+    if (isRefOnly) {
+      violations.push(lineOfIndex(clean, m.index) + 1);
+      continue;
+    }
+    if (!getDocsCallIsBounded(clean, m.index, names)) {
+      violations.push(lineOfIndex(clean, m.index) + 1);
+    }
+  }
+  return violations;
+}
+
 function waivedNearLine(content, lineIdx, token, before = 3, after = 0) {
   const lines = content.split(/\r?\n/);
   for (let i = Math.max(0, lineIdx - before); i <= Math.min(lines.length - 1, lineIdx + after); i++) {
@@ -235,6 +532,41 @@ function checkFirestoreCollectionsAndLimits() {
         }
         return clean.slice(chosen.index, end);
       };
+      // Why collectionGroup is referenced by the getDocs guard below: a
+      // collectionGroup read has no single-collection limit() equivalent in
+      // scope, so it must never pass the bounded check (0 uses today).
+      for (const m of clean.matchAll(/collectionGroup\s*\(/g)) {
+        const lineIdx = lineOfIndex(src, m.index);
+        if (!waivedNearLine(src, lineIdx, 'ci:collection-group', 8)) {
+          assert.fail(`${file}:${lineIdx + 1}: collectionGroup() is banned (fails closed — add // ci:collection-group with an explicit limit() in the same query only if a cross-collection read is ever truly needed).`);
+        }
+      }
+      for (const m of clean.matchAll(/\bgetDocs\s*\(/g)) {
+        const lineIdx = lineOfIndex(src, m.index);
+        if (waivedNearLine(src, lineIdx, 'ci:unbounded-getdocs', 8)) continue;
+        const argIdx = m.index + m[0].length;
+        let gi = clean.indexOf('(', m.index);
+        if (gi < 0) continue;
+        gi++;
+        let gdepth = 1;
+        let gend = gi;
+        for (; gend < clean.length; gend++) {
+          const c = clean[gend];
+          if (c === '(' || c === '[' || c === '{') gdepth++;
+          else if (c === ')' || c === ']' || c === '}') {
+            gdepth--;
+            if (gdepth === 0) break;
+          }
+        }
+        const garg = clean.slice(gi, gend);
+        // Identifiers (getDocs(q)) resolve through getDocsCallIsBounded;
+        // anything else must literally name a collection/query.
+        if (!/^[A-Za-z_$][\w$]*$/.test(garg.trim()) && !/\b(?:collection|collectionGroup|query)\s*\(/.test(garg)) continue;
+        assert.ok(
+          getDocsCallIsBounded(clean, m.index, names),
+          `${file}:${lineIdx + 1}: one-off getDocs() without limit()/startAfter bounds the whole collection`,
+        );
+      }
       for (const m of clean.matchAll(/onSnapshot\s*\(/g)) {
         const lineIdx = lineOfIndex(src, m.index);
         const waived = waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 8);

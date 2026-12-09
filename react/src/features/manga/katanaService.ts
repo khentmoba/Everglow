@@ -1,6 +1,7 @@
 import type {
   DocumentData,
   DocumentSnapshot,
+  QueryDocumentSnapshot,
   QuerySnapshot,
   Timestamp,
 } from 'firebase/firestore';
@@ -2609,7 +2610,7 @@ function bookmarkFromDoc(data: DocumentData, id: string): KatanaBookmark {
     title: String(data.title ?? ''),
     coverUrl: String(data.coverUrl ?? ''),
     status: String(data.status ?? 'ongoing'),
-    addedAt: ts?.toDate ? ts.toDate() : new Date(),
+    addedAt: ts?.toDate ? ts.toDate() : new Date(0),
     lastReadAt: lastReadTs?.toDate ? lastReadTs.toDate() : undefined,
     lastReadChapterId: String(data.lastReadChapterId ?? ''),
     lastReadPage: Number(data.lastReadPage ?? 0) || 0,
@@ -2699,21 +2700,95 @@ function bookmarkFromDoc(data: DocumentData, id: string): KatanaBookmark {
   };
 }
 
-export function watchKatanaBookmarks(userName: string): Source<KatanaBookmark[]> {
+// One-time backfill of missing addedAt on katana_bookmarks (from lastReadAt,
+// else epoch) so the ordered stream below never excludes reading-progress
+// docs — Firestore drops docs missing the ordered field. Mirrors the
+// watchlist migration gating in tmdbService.ts; runs fire-and-forget from
+// the stream, at most weekly per device.
+const KATANA_BOOKMARK_MIGRATION_MARKER_KEY = 'katana_bookmark_addedat_migration_v1';
+const KATANA_BOOKMARK_MIGRATION_TTL_MS = 7 * 24 * 60 * 60_000;
+let katanaBookmarkMigrationPromise: Promise<number> | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    katanaBookmarkMigrationPromise = null;
+  });
+}
+
+async function migrateKatanaBookmarkAddedAt(): Promise<number> {
+  if (AgentMode.demo) return 0;
+  if (katanaBookmarkMigrationPromise) return katanaBookmarkMigrationPromise;
+  const lastRun = Number(localStorage.getItem(KATANA_BOOKMARK_MIGRATION_MARKER_KEY) ?? 0);
+  if (Number.isFinite(lastRun) && lastRun > 0 && lastRun <= Date.now() && Date.now() - lastRun < KATANA_BOOKMARK_MIGRATION_TTL_MS) return 0;
+  katanaBookmarkMigrationPromise = (async () => {
+    try {
+      const { db, fs: mod } = await loadFirestore();
+      let migrated = 0;
+      let skipped = 0;
+      let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+      for (;;) {
+        const pageQuery = cursor
+          ? mod.query(mod.collection(db, 'katana_bookmarks'), mod.startAfter(cursor), mod.limit(500))
+          : mod.query(mod.collection(db, 'katana_bookmarks'), mod.limit(500));
+        const snap = await withGetTimeout(mod.getDocs(pageQuery), 'katana bookmark addedAt migration scan');
+        if (snap.empty) break;
+        cursor = snap.docs[snap.docs.length - 1];
+        for (const d of snap.docs) {
+          const data = d.data();
+          if (data.addedAt != null) continue;
+          const lastRead = (data.lastReadAt as Timestamp | undefined)?.toDate?.();
+          const added = lastRead && !Number.isNaN(lastRead.getTime()) ? lastRead : new Date(0);
+          try {
+            await mod.updateDoc(d.ref, { addedAt: mod.Timestamp.fromDate(added) });
+            migrated++;
+          } catch (e) {
+            skipped++;
+            Logger.w(`[KatanaBookmarkMigration] skipped doc ${d.id}: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        if (snap.docs.length < 500) break;
+      }
+      if (migrated > 0) Logger.i(`Backfilled addedAt on ${migrated} katana_bookmarks docs.`);
+      if (skipped === 0) {
+        try {
+          localStorage.setItem(KATANA_BOOKMARK_MIGRATION_MARKER_KEY, String(Date.now()));
+        } catch {
+          // Storage blocked; the backfill just re-runs next mount.
+        }
+      }
+      return migrated;
+    } catch (e) {
+      Logger.e('Katana bookmark migration error', e);
+      katanaBookmarkMigrationPromise = null;
+      return 0;
+    }
+  })();
+  return katanaBookmarkMigrationPromise;
+}
+
+export function watchKatanaBookmarks(userName: string, max = 500): Source<KatanaBookmark[]> {
   if (!userName) {
     return (l) => {
       queueMicrotask(() => l.data([]));
       return () => {};
     };
   }
-  if (AgentMode.demo) return (l) => demoChanges.source({ data: (all) => l.data(all[userName] ?? []) });
+  if (AgentMode.demo)
+    return (l) => demoChanges.source({ data: (all) => l.data((all[userName] ?? []).slice(0, max)) });
   return lazySource(async () => {
+    void migrateKatanaBookmarkAddedAt().catch(() => 0);
     const { db, fs: mod } = await loadFirestore();
-    // No server-side addedAt ordering: Firestore excludes docs missing the field, and
-    // reading-progress docs can lack addedAt — they vanished from the reading list
-    // when this was added in #738. The client sort below orders by addedAt anyway,
-    // and a plain equality query needs no composite index.
-    const q = mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.limit(500));
+    // Server-side addedAt ordering keeps the 500 window newest-first instead
+    // of an arbitrary doc-id subset past 500 bookmarks. The migration above
+    // backfills missing addedAt first (Firestore excludes docs missing the
+    // ordered field — that exclusion once hid reading-progress docs, #738);
+    // until it lands, undated docs sort last via the epoch fallback in
+    // bookmarkFromDoc, never first.
+    const q = mod.query(
+      mod.collection(db, 'katana_bookmarks'),
+      mod.where('userName', '==', userName),
+      mod.orderBy('addedAt', 'desc'),
+      mod.limit(max),
+    );
     return withFirestoreTimeout(
       snapshots(
         (next: (s: QuerySnapshot<DocumentData>) => void, error) => mod.onSnapshot(q, next, error),
