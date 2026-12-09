@@ -6,7 +6,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { authService } from '../../core/services/auth';
 import { OfflineIds, offlineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
 import { Logger } from '../../core/system/logger';
-import { useValue } from '../../core/system/store';
+import { useValue, ValueNotifier } from '../../core/system/store';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -86,6 +86,44 @@ const intParam = (v: string | null) => {
   return Number.isFinite(n) ? n : undefined;
 };
 
+/** Episode navigator fed by the playback-position notifier (no page re-render per tick). */
+function LiveEpisodeNavigator({
+  controller,
+  props,
+  isTv,
+  hideForAnime,
+  initiallyExpanded,
+  onSeasonChanged,
+  onEpisodeChanged,
+}: {
+  controller: PlayerController;
+  props: PlayerProps;
+  isTv: boolean;
+  hideForAnime?: boolean;
+  initiallyExpanded?: boolean;
+  onSeasonChanged: (s: number) => void;
+  onEpisodeChanged: (e: number) => void;
+}) {
+  const { position, duration } = useValue(controller.playbackPosition);
+  if (!isTv || (hideForAnime && props.isAnime)) return null;
+  return (
+    <EpisodeNavigator
+      key={`ep-nav-${controller.currentSeason}-${controller.currentEpisode}`}
+      tmdbId={props.tmdbId}
+      initialSeason={controller.currentSeason}
+      initialEpisode={controller.currentEpisode}
+      title={props.title}
+      positionSeconds={position}
+      durationSeconds={duration}
+      allEpisodesWatched={props.allEpisodesWatched}
+      currentEpisodeCompleted={controller.currentEpisodeCompleted}
+      initiallyExpanded={initiallyExpanded}
+      onSeasonChanged={onSeasonChanged}
+      onEpisodeChanged={onEpisodeChanged}
+    />
+  );
+}
+
 /** The `/cinema/video/:id` route: reads the query like cinema_routes.dart. */
 export function VideoPlayerPage() {
   const { id = '0' } = useParams();
@@ -129,6 +167,9 @@ class PlayerController {
   private memoryRevision = 0;
   positionSeconds = 0;
   durationSeconds = 0;
+  // Playback ticks (~1/s from the embed) update this notifier instead of
+  // rerendering the whole screen; only the episode navigator subscribes.
+  readonly playbackPosition = new ValueNotifier<{ position: number; duration: number }>({ position: 0, duration: 0 });
   expectedRuntimeMinutes: number | null = null;
   durationWarning: { actualMinutes: number; expectedMinutes: number; providerId: string } | null = null;
   private durationWarningDismissed = false;
@@ -619,6 +660,7 @@ class PlayerController {
       { type: 'user-picked', provider: provider.id },
     ).state;
     this.durationSeconds = 0;
+    this.playbackPosition.value = { position: this.positionSeconds, duration: 0 };
     this.durationWarning = null;
     this.durationWarningDismissed = false;
     this.setState(() => {
@@ -695,6 +737,7 @@ class PlayerController {
     this.resetUpNextForNewEpisode();
     this.positionSeconds = 0;
     this.durationSeconds = 0;
+    this.playbackPosition.value = { position: 0, duration: 0 };
     this.setState(() => {
       this.currentSeason = season;
       this.currentEpisode = episode;
@@ -729,6 +772,7 @@ class PlayerController {
     this.resetUpNextForNewEpisode();
     this.positionSeconds = 0;
     this.durationSeconds = 0;
+    this.playbackPosition.value = { position: 0, duration: 0 };
     this.setState(() => {
       this.currentSeason = season;
       this.currentEpisode = episode;
@@ -834,10 +878,11 @@ class PlayerController {
     if (!this.mounted) return;
     if (duration > 0 && this.handleMovieDuration(duration)) return;
     if (position !== this.positionSeconds || duration !== this.durationSeconds) {
-      this.setState(() => {
-        this.positionSeconds = position;
-        this.durationSeconds = duration;
-      });
+      this.positionSeconds = position;
+      this.durationSeconds = duration;
+      // Notify only the progress UI (episode navigator); the page tree
+      // itself does not need to reconcile every second of playback.
+      this.playbackPosition.value = { position, duration };
       this.startProgressHeartbeat();
       // No-op once saved; retries here if the first save failed.
       this.saveWatchProgress();
@@ -977,6 +1022,7 @@ class PlayerController {
       this.nextEpisode = null;
       this.positionSeconds = 0;
       this.durationSeconds = 0;
+      this.playbackPosition.value = { position: 0, duration: 0 };
     });
     this.failover = stepFailover(this.failover, { type: 'reset', current: this.selectedProvider.id }).state;
     this.clearLoadTimer();
@@ -1129,6 +1175,7 @@ class PlayerController {
           break;
         case 'loaded-metadata':
           this.durationSeconds = msg.durationSeconds;
+          this.playbackPosition.value = { position: this.positionSeconds, duration: msg.durationSeconds };
           this.handleMovieDuration(this.durationSeconds);
           break;
       }
@@ -1404,17 +1451,11 @@ function VideoPlayerScreen(props: PlayerProps) {
             <div style={{ height: 10 }} />
             <div style={{ width: 40, height: 4, borderRadius: AppRadius.full, background: hairline }} />
           </div>
-          <EpisodeNavigator
-            key={`sheet-ep-${c.currentSeason}-${c.currentEpisode}`}
-            tmdbId={props.tmdbId}
-            initialSeason={c.currentSeason}
-            initialEpisode={c.currentEpisode}
-            title={props.title}
-            positionSeconds={c.positionSeconds}
-            durationSeconds={c.durationSeconds}
-            allEpisodesWatched={props.allEpisodesWatched}
-            currentEpisodeCompleted={c.currentEpisodeCompleted}
-            initiallyExpanded={true}
+          <LiveEpisodeNavigator
+            controller={c}
+            props={props}
+            isTv={isTv}
+            initiallyExpanded
             onSeasonChanged={c.onSeasonChanged}
             onEpisodeChanged={(ep) => {
               close(null);
@@ -1620,21 +1661,14 @@ function VideoPlayerScreen(props: PlayerProps) {
           </div>
         )}
         <div hidden={full}>
-          {isTv && !props.isAnime && (
-            <EpisodeNavigator
-              key={`ep-nav-${c.currentSeason}-${c.currentEpisode}`}
-              tmdbId={props.tmdbId}
-              initialSeason={c.currentSeason}
-              initialEpisode={c.currentEpisode}
-              title={props.title}
-              positionSeconds={c.positionSeconds}
-              durationSeconds={c.durationSeconds}
-              allEpisodesWatched={props.allEpisodesWatched}
-              currentEpisodeCompleted={c.currentEpisodeCompleted}
-              onSeasonChanged={c.onSeasonChanged}
-              onEpisodeChanged={c.onEpisodeChanged}
-            />
-          )}
+          <LiveEpisodeNavigator
+            controller={c}
+            props={props}
+            isTv={isTv}
+            hideForAnime
+            onSeasonChanged={c.onSeasonChanged}
+            onEpisodeChanged={c.onEpisodeChanged}
+          />
           {isTv && <CompactViewingPreferences />}
           {c.durationWarning && (
             <div style={{ padding: '12px 20px 0' }}>
