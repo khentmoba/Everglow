@@ -1,10 +1,10 @@
-import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore';
+import type { Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, lazySource, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, TmdbImages, type MediaItem } from './cinemaTypes';
 import { monthDay } from '../../shared/utils/text';
 import { agentTmdbResponse } from './tmdbAgentCatalogue';
@@ -473,18 +473,61 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
         data: (all) => l.data(all[userName] ?? []),
       });
   }
+  // Shares the watchlistService stream (keyed by user+limit) instead of a
+  // second live subscription with a different shape. The Cinema page uses a
+  // 500 window while dashboard shelves use 60, so on the dashboard both
+  // windows can be live at once. Lazy-imported to avoid a tmdbService <->
+  // dashboard cycle: watchlistService only needs dashboardLive, not this module.
   return lazySource(async () => {
-    // Fire-and-forget: the live listener picks up migrated docs as snapshots arrive.
     void migrateWatchListOwnership().catch(() => 0);
-    const { db, fs } = await loadFirestore();
-    const q = fs.query(fs.collection(db, 'watch_list'), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(500));
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, MediaItem[]>(
-        (next, error) => fs.onSnapshot(q, next, error),
-        (s) => s.docs.map((d) => fromFirestoreDoc(d.data(), d.id)).sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
-      ),
-      { label: `cinema-watchlist-${userName}` },
-    );
+    const { watchUserWatchList } = await import('./watchlistService');
+    const shared = watchUserWatchList(userName, 500);
+    // Adapt the shared WatchMediaItem shape to MediaItem with explicit field
+    // mapping. Detail-only fields (synopsis, genres, scores, backdrop, year)
+    // are not carried by the shared stream; rows only need poster/title/
+    // status/progress, and tap-through fetches full details by tmdbId, so
+    // empty defaults here match docs that never stored those fields.
+    const adapted: Source<MediaItem[]> = (listener) =>
+      shared({
+        data: (items) =>
+          listener.data(
+            items.map((item) => ({
+              id: item.id,
+              tmdbId: item.tmdbId,
+              anilistId: item.anilistId,
+              title: item.title,
+              mediaType: item.mediaType,
+              posterPath: item.posterUrl,
+              backdropPath: item.backdropPath,
+              year: item.year,
+              status: item.status,
+              isAnime: item.isAnime,
+              userName: item.userName,
+              addedAt: item.addedAt,
+              progressUpdatedAt: item.progressUpdatedAt,
+              source: item.source,
+              synopsis: item.synopsis,
+              airingStatus: item.airingStatus,
+              format: item.format,
+              studio: item.studio,
+              genres: item.genres,
+              score: item.score,
+              userRating: item.userRating,
+              ratedAt: item.ratedAt,
+              currentSeason: item.currentSeason,
+              currentEpisode: item.currentEpisode,
+              currentTimestamp: item.currentTimestamp,
+              durationSeconds: item.durationSeconds,
+              episodeCount: item.episodeCount,
+              remindMe: item.remindMe,
+              trailerYoutubeId: item.trailerYoutubeId,
+              originalLanguage: item.originalLanguage,
+            })),
+          ),
+        error: listener.error,
+        done: listener.done,
+      });
+    return adapted;
   });
 }
 

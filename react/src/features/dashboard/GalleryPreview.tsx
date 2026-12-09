@@ -39,8 +39,12 @@ export function GalleryPreview() {
           : photos == null
             ? 'loading photos…'
             : photos.length === 0
-              ? 'no photos yet'
-              : `${photos.length} recent ${photos.length === 1 ? 'memory' : 'memories'}`
+              ? phase === 'error'
+                ? 'could not refresh photos'
+                : 'no photos yet'
+              : phase === 'error'
+                ? 'showing last photos · could not refresh'
+                : `${photos.length} recent ${photos.length === 1 ? 'memory' : 'memories'}`
       }
       trailing={<SectionPillLink label="Album" hue={AppColors.roseQuartz} onTap={() => navigate('/gallery')} />}
       onTap={() => navigate('/gallery')}
@@ -82,13 +86,47 @@ export function GalleryPreview() {
           }}
         >
           <Icon name="add_circle_outline" size={20} color={AppColors.roseQuartz} />
-          <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: withAlpha(AppColors.petalWhite, 0.72) }}>
-            Add the first memory to the album
-          </span>
+          {phase === 'error' ? (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                retry();
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+            >
+              <Icon name="refresh" size={16} color={AppColors.roseQuartz} />
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: withAlpha(AppColors.petalWhite, 0.72) }}>
+                Could not refresh photos — tap to retry.
+              </span>
+            </button>
+          ) : (
+            <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: withAlpha(AppColors.petalWhite, 0.72) }}>
+              Add the first memory to the album
+            </span>
+          )}
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-          {photos.slice(0, 6).map((p) => (
+        <>
+          {phase === 'error' && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                retry();
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}
+            >
+              <Icon name="refresh" size={16} color={AppColors.roseQuartz} />
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 12, color: withAlpha(AppColors.petalWhite, 0.7) }}>
+                Could not refresh — tap to retry.
+              </span>
+            </button>
+          )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+            {photos.slice(0, 6).map((p) => (
             <div
               key={p.id}
               style={{
@@ -108,8 +146,9 @@ export function GalleryPreview() {
                 style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
               />
             </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </>
       )}
     </FeatureSection>
   );

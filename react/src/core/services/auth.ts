@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
+import { timeoutSignal } from '../utils/abortTimeout';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 import { sha256Hex } from '../../shared/utils/text';
@@ -279,7 +280,7 @@ class AuthService {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ passcode }),
-          signal: AbortSignal.timeout(10_000),
+          signal: timeoutSignal(10_000),
         });
         if (resp.status === 401 || resp.status === 400) return null;
         if (resp.status === 429) {
@@ -350,7 +351,7 @@ class AuthService {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: cleanUser, password, confirmPassword }),
-          signal: AbortSignal.timeout(10_000),
+          signal: timeoutSignal(10_000),
         });
         const data = (await resp.json().catch(() => ({}))) as {
           status?: string;
@@ -396,7 +397,7 @@ class AuthService {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ username: cleanUser, password }),
-          signal: AbortSignal.timeout(10_000),
+          signal: timeoutSignal(10_000),
         });
         const data = (await resp.json().catch(() => ({}))) as {
           token?: string;

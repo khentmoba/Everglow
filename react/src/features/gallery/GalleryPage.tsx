@@ -1,5 +1,5 @@
 // Port of lib/features/gallery/presentation/screens/gallery_screen.dart + map/week/viewer/add views.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
@@ -422,11 +422,21 @@ function FloatingAddButton({ onPressed }: { onPressed: () => void }) {
   );
 }
 
-function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; featured?: boolean; onClick: () => void }) {
+const PhotoCard = memo(function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; featured?: boolean; onClick: () => void }) {
   const [hovered, setHovered] = useState(false);
-  // Re-render on token rotation so lazy <img> URLs get a fresh ?t= token
-  // instead of carrying an expired one after the hourly rotation.
-  useMediaToken();
+  // Only cards whose image actually failed re-render on token rotation: the
+  // service worker canonicalizes ?t=, so a healthy <img> keeps working with
+  // its cached bytes. Subscribing in every card repainted the whole grid
+  // (DOM/decode churn) on each hourly rotation.
+  const [imgFailed, setImgFailed] = useState(false);
+  const mediaToken = useMediaToken();
+  const tokenRef = useRef(mediaToken);
+  useEffect(() => {
+    if (tokenRef.current === mediaToken) return;
+    tokenRef.current = mediaToken;
+    if (imgFailed) setImgFailed(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mediaToken]);
   return (
     <button
       type="button"
@@ -456,9 +466,11 @@ function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; f
       }}
     >
       <img
+        key={imgFailed ? mediaToken ?? 'failed' : photo.id}
         src={gridPhotoUrl(photo)}
         alt={photo.caption || 'Memory photo'}
         loading="lazy"
+        onError={() => setImgFailed(true)}
         style={{ position: featured ? 'absolute' : undefined, inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
       />
       <div
@@ -514,7 +526,7 @@ function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; f
       </div>
     </button>
   );
-}
+});
 
 function thumbOf(p: MemoryPhoto): string {
   return displayGalleryUrl(p.thumbUrl && p.thumbUrl.length > 0 ? p.thumbUrl : p.imageUrl, true);

@@ -153,7 +153,21 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
     const start = performance.now();
     let lastDraw = 0;
     let cachedW = 0;
+    let cachedH = 0;
     let bandGrads: CanvasGradient[] = [];
+
+    // Cache the canvas size instead of reading clientWidth every frame
+    // (layout thrash); ResizeObserver keeps it fresh on rotation/resize.
+    const sizeObserver =
+      typeof ResizeObserver !== 'undefined' && canvasRef.current
+        ? new ResizeObserver(() => {
+            const c = canvasRef.current;
+            if (!c) return;
+            cachedW = c.clientWidth;
+            cachedH = c.clientHeight;
+          })
+        : null;
+    if (sizeObserver && canvasRef.current) sizeObserver.observe(canvasRef.current);
     const sparkleSprites = SPARKLES.map((s) => {
       const sprite = document.createElement('canvas');
       const size = 64;
@@ -180,12 +194,17 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
         return;
       }
       raf = requestAnimationFrame(draw);
-      if (now - lastDraw < (window.innerWidth < 600 ? 120 : 84)) return;
+      // One frame budget on every screen: tablets were ticking faster AND
+      // drawing extra petal trails, stacking with the jar/garden/marquee
+      // loops into dashboard scroll stutter and battery drain.
+      if (now - lastDraw < 120) return;
       lastDraw = now;
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const w = canvas.clientWidth;
-      const h = canvas.clientHeight;
+      const w = cachedW || canvas.clientWidth;
+      const h = cachedH || canvas.clientHeight;
+      if (cachedW !== w) cachedW = w;
+      if (cachedH !== h) cachedH = h;
       if (w <= 0 || h <= 0) return;
       const dpr = 1;
       const pw = Math.round(w * dpr);
@@ -248,7 +267,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
         ctx.drawImage(sparkleSprites[si], x - halfDraw, y - halfDraw, halfDraw * 2, halfDraw * 2);
       }
 
-      const maxTrails = w < 600 ? 1 : 3;
+      const maxTrails = 1;
       for (const petal of PETALS) {
         for (let g = 0; g < maxTrails; g++) {
           const dt = g === 0 ? 0 : g === 1 ? 0.006 : 0.013;
@@ -314,6 +333,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(scrollSettleTimer);
+      sizeObserver?.disconnect();
       scroller?.removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVis);
     };

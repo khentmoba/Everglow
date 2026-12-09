@@ -188,7 +188,24 @@ export function SanctuaryPage() {
               const ids = new Set(older.map((m) => m.id));
               const fresh = evicted.filter((m) => !ids.has(m.id));
               if (fresh.length === 0) return older;
-              return [...fresh, ...older].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+              const merged = [...fresh, ...older].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+              // Same DOM bound as manual paging (see loadOlderMessages):
+              // drop from the seam (newest end), never the freshly retained
+              // rows at the oldest end, so backward paging still progresses.
+              const MAX_OLDER = 300;
+              if (merged.length <= MAX_OLDER) return merged;
+              const excess = merged.length - MAX_OLDER;
+              const freshIds = new Set(fresh.map((m) => m.id));
+              let toDrop = excess;
+              const kept: typeof merged = [];
+              for (let i = 0; i < merged.length; i++) {
+                if (toDrop > 0 && !freshIds.has(merged[i].id) && i >= merged.length - excess) {
+                  toDrop--;
+                  continue;
+                }
+                kept.push(merged[i]);
+              }
+              return kept.length === merged.length ? merged.slice(merged.length - MAX_OLDER) : kept;
             });
           }
         }
@@ -299,7 +316,32 @@ export function SanctuaryPage() {
         const ids = new Set(prev.map((m) => m.id));
         const add = fresh.filter((m) => !ids.has(m.id));
         if (add.length === 0) return prev;
-        return [...add, ...prev].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+        const merged = [...add, ...prev].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+        // Bound retained older history WITHOUT discarding the page just
+        // fetched: every loaded page stays mounted as full DOM rows on iOS
+        // Safari (no content-visibility guard there), so unbounded paging
+        // gets jankier with each tap. When over the cap, drop rows from the
+        // seam (newest end of the older set, where the live window overlaps)
+        // instead of the oldest end — backward paging must always progress,
+        // and dropping the fresh page here looped the same refetch forever.
+        const MAX_OLDER = 300;
+        if (merged.length <= MAX_OLDER) return merged;
+        const excess = merged.length - MAX_OLDER;
+        const addIds = new Set(add.map((m) => m.id));
+        let dropped = 0;
+        const kept: typeof merged = [];
+        // Walk newest -> oldest, dropping non-fresh rows first.
+        for (let i = merged.length - 1; i >= 0 && dropped < excess; i--) {
+          if (!addIds.has(merged[i].id)) dropped++;
+        }
+        for (let i = 0; i < merged.length; i++) {
+          if (dropped > 0 && !addIds.has(merged[i].id) && i >= merged.length - excess) {
+            dropped--;
+            continue;
+          }
+          kept.push(merged[i]);
+        }
+        return kept.length === merged.length ? merged.slice(merged.length - MAX_OLDER) : kept;
       });
     } catch (e) {
       if (generation !== olderGenerationRef.current) return;

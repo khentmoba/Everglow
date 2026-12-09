@@ -113,7 +113,11 @@ export function MangaReaderView({
 }) {
   const { currentUser } = useAuth();
   const { width: viewportWidth, height: viewportHeight } = useViewport();
-  const allowBlur = !reduceAmbientMotion(viewportWidth, viewportHeight);
+  // Backdrop blur over scrolling comic pages repaints every scroll frame on
+  // tablets; phones already get solid translucent backgrounds. Keep blur off
+  // for touch widths too (min dimension < 600 is the phone/tablet split the
+  // rest of the app uses) — the solid fallbacks below already define the look.
+  const allowBlur = false && !reduceAmbientMotion(viewportWidth, viewportHeight);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageContentRef = useRef<HTMLDivElement>(null);

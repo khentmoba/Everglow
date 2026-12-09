@@ -103,11 +103,17 @@ export function sharedDashboardSource<T>(key: string, make: () => Source<T>): So
         error: (e) => {
           // Always detach: a post-value error leaves unsub non-null otherwise,
           // so the section could never re-attach and froze on stale data.
+          // Drop the cached value too: otherwise a later subscriber is
+          // instantly re-fed the stale snapshot and retry looks like success.
           detachUnderlying();
+          currentEntry.hasValue = false;
+          currentEntry.lastValue = undefined;
           for (const l of [...currentEntry.listeners]) l.error?.(e);
         },
         done: () => {
           detachUnderlying();
+          currentEntry.hasValue = false;
+          currentEntry.lastValue = undefined;
           for (const l of [...currentEntry.listeners]) l.done?.();
         },
       });
@@ -153,7 +159,10 @@ export function subscribeDashboardSection<T>(opts: {
     },
     error: () => {
       if (!active) return;
-      if (!gotData) opts.onError();
+      // Always surface a dead stream, even after data arrived: swallowing the
+      // error here left sections frozen on stale snapshots with phase 'ready'
+      // and no way to retry until the page was reloaded.
+      opts.onError();
     },
     done: () => {
       if (!active) return;

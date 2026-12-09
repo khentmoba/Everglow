@@ -842,7 +842,10 @@ export function MangaPage() {
     const next = !currentlyEnabled;
     if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       try {
-        await Notification.requestPermission();
+        // This toggle is the explicit tap that may ask for permission; the
+        // service registers the FCM token once granted.
+        const { notificationService } = await import('../../core/services/notifications');
+        await notificationService.requestPermissionFromUser();
       } catch {
         // ignore browser permission errors
       }

@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import './core/utils/abortTimeout';
 import { App } from './App';
 import { AgentMode } from './core/agent/agentMode';
 import { ConnectivityService } from './core/network/connectivity';

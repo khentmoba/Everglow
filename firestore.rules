@@ -629,6 +629,12 @@ service cloud.firestore {
     }
 
     match /community_watch_rooms/{roomId} {
+      // Room docs are readable by app users so the public lobby can list/join
+      // open rooms; password rooms stay discoverable (locked badge) but their
+      // messages subcollection is gated by canAccessCommunityRoomById below,
+      // and password material lives server-only. Hiding password-room docs
+      // here would break list queries (rules cannot filter per-field on
+      // lists), so discovery is intended; access is the gate.
       allow read: if isAppUser();
       allow create: if false;
       allow update: if isAppUser() &&

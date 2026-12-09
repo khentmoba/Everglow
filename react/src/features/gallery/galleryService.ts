@@ -261,7 +261,12 @@ class GalleryService {
     const maxPages = 8;
     const photos: MemoryPhoto[] = [];
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+    // Overall deadline: each page allows a 25s timeout, so without this a
+    // hanging network could spin for minutes before giving up. Return what
+    // was scanned so far instead of throwing away the partial index.
+    const deadline = Date.now() + 8_000;
     for (let page = 0; page < maxPages; page++) {
+      if (Date.now() > deadline) break;
       const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
       const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
         fs.getDocs(cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize))),

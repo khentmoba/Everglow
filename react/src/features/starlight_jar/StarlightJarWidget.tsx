@@ -265,11 +265,18 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
 
   useEffect(() => {
     let alive = true;
-    void starlightService.getStarsFromThisDay().then((n) => {
-      if (!alive) return;
-      writeInstantSnapshot(otdKey, n);
-      if (n.length > 0) setOnThisDay(n);
-    });
+    void starlightService
+      .getStarsFromThisDay()
+      .then((n) => {
+        if (!alive) return;
+        // Only a successful read may pin today's snapshot; failures keep the
+        // previously displayed snapshot (the service now rethrows).
+        writeInstantSnapshot(otdKey, n);
+        if (n.length > 0) setOnThisDay(n);
+      })
+      .catch(() => {
+        // Keep the snapshot already on screen; retry next mount / day roll.
+      });
     return () => {
       alive = false;
     };

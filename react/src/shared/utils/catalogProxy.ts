@@ -4,6 +4,7 @@
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
 import { auth } from '../../core/services/firebaseApp';
+import { timeoutSignal } from '../../core/utils/abortTimeout';
 
 export const CATALOG_PROXY_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyCatalog';
 
@@ -26,7 +27,7 @@ export async function catalogProxyGet(
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   const timeout = NetworkQualityService.timeoutMs(opts.timeoutMs ?? 12000);
-  return fetch(url, { headers, signal: AbortSignal.timeout(timeout) });
+  return fetch(url, { headers, signal: timeoutSignal(timeout) });
 }
 
 /** AniZipService.fetchMappings / fetchMappingsByAnilist. */

@@ -124,8 +124,10 @@ export const starlightService = {
             n.timestamp.getFullYear() !== now.getFullYear(),
         );
     } catch (e) {
+      // Rethrow so callers keep their last good snapshot instead of caching a
+      // failure as "genuinely empty today" (same pattern as chat/gallery).
       Logger.e('Error getting on-this-day stars', e);
-      return [];
+      throw e;
     }
   },
 };

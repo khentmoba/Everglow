@@ -374,6 +374,32 @@ export function TimelineView() {
           </span>
         ) : (
           <>
+            {phase === 'error' && (
+              <button
+                type="button"
+                className="bare-button"
+                onClick={retry}
+                style={{
+                  position: 'absolute',
+                  top: 8,
+                  left: '50%',
+                  transform: 'translateX(-50%)',
+                  zIndex: 2,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '6px 12px',
+                  borderRadius: 999,
+                  background: withAlpha(AppColors.inkDeep, 0.82),
+                  border: `1px solid ${withAlpha(AppColors.auroraRose, 0.35)}`,
+                }}
+              >
+                <Icon name="refresh" size={14} color={AppColors.auroraRose} />
+                <span style={{ ...AppTypography.outfitWhite, fontSize: 11.5, color: AppColors.auroraRose }}>
+                  Could not refresh — tap to retry
+                </span>
+              </button>
+            )}
             <div
               ref={scrollerRef}
               className="no-scrollbar"

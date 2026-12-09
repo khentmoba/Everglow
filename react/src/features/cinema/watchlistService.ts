@@ -22,13 +22,28 @@ export type WatchMediaItem = {
   anilistId?: number;
   title: string;
   posterUrl: string;
+  backdropPath: string;
+  year: string;
+  synopsis: string;
+  airingStatus: string;
+  studio: string;
+  genres: string[];
+  score?: number;
+  userRating?: number;
+  ratedAt?: Date;
   mediaType: string;
   format: string;
   source: string;
   status: string;
   isAnime: boolean;
+  currentSeason?: number;
   currentEpisode?: number;
+  currentTimestamp?: number;
+  durationSeconds?: number;
   episodeCount?: number;
+  remindMe: boolean;
+  trailerYoutubeId?: string;
+  originalLanguage?: string;
   userName: string;
   addedAt: Date;
   progressUpdatedAt?: Date;
@@ -49,11 +64,18 @@ const DEMO_CINEMA: WatchMediaItem[] = [
     tmdbId: 550,
     title: 'Demo Movie Night',
     posterUrl: '/images/demo/poster-1.jpg',
+    backdropPath: '',
+    year: '2026',
+    synopsis: '',
+    airingStatus: '',
+    studio: '',
+    genres: [],
     mediaType: 'movie',
     format: 'MOVIE',
     source: 'tmdb',
     status: 'watching',
     isAnime: false,
+    remindMe: false,
     userName: 'khentsgdz',
     addedAt: new Date(2026, 1, 14),
   },
@@ -62,11 +84,18 @@ const DEMO_CINEMA: WatchMediaItem[] = [
     tmdbId: 27205,
     title: 'Demo Sunset Story',
     posterUrl: '/images/demo/poster-2.jpg',
+    backdropPath: '',
+    year: '2026',
+    synopsis: '',
+    airingStatus: '',
+    studio: '',
+    genres: [],
     mediaType: 'movie',
     format: 'MOVIE',
     source: 'tmdb',
     status: 'watched',
     isAnime: false,
+    remindMe: false,
     userName: 'khentsgdz',
     addedAt: new Date(2026, 1, 16),
   },
@@ -78,6 +107,12 @@ const DEMO_ANIME: WatchMediaItem[] = [
     tmdbId: 21,
     title: 'Demo Anime Adventure',
     posterUrl: '/images/demo/poster-3.jpg',
+    backdropPath: '',
+    year: '2026',
+    synopsis: '',
+    airingStatus: 'RELEASING',
+    studio: '',
+    genres: [],
     mediaType: 'tv',
     format: 'TV',
     source: 'jikan',
@@ -85,6 +120,7 @@ const DEMO_ANIME: WatchMediaItem[] = [
     isAnime: true,
     currentEpisode: 5,
     episodeCount: 12,
+    remindMe: false,
     userName: 'khentsgdz',
     addedAt: new Date(2026, 1, 15),
   },
@@ -93,6 +129,12 @@ const DEMO_ANIME: WatchMediaItem[] = [
     tmdbId: 22,
     title: 'Demo Nebula Courier',
     posterUrl: '/images/demo/poster-2.jpg',
+    backdropPath: '',
+    year: '2026',
+    synopsis: '',
+    airingStatus: 'RELEASING',
+    studio: '',
+    genres: [],
     mediaType: 'tv',
     format: 'TV',
     source: 'jikan',
@@ -100,6 +142,7 @@ const DEMO_ANIME: WatchMediaItem[] = [
     isAnime: true,
     currentEpisode: 2,
     episodeCount: 24,
+    remindMe: false,
     userName: 'khentsgdz',
     addedAt: new Date(2026, 1, 17),
   },
@@ -108,6 +151,12 @@ const DEMO_ANIME: WatchMediaItem[] = [
     tmdbId: 23,
     title: 'Demo Sugar Rush',
     posterUrl: '/images/demo/poster-1.jpg',
+    backdropPath: '',
+    year: '2026',
+    synopsis: '',
+    airingStatus: 'RELEASING',
+    studio: '',
+    genres: [],
     mediaType: 'tv',
     format: 'TV',
     source: 'jikan',
@@ -115,6 +164,7 @@ const DEMO_ANIME: WatchMediaItem[] = [
     isAnime: true,
     currentEpisode: 7,
     episodeCount: 12,
+    remindMe: false,
     userName: 'khentsgdz',
     addedAt: new Date(2026, 1, 19),
   },
@@ -123,6 +173,12 @@ const DEMO_ANIME: WatchMediaItem[] = [
     tmdbId: 16498,
     title: 'Demo Finished Quest',
     posterUrl: '/images/demo/poster-4.jpg',
+    backdropPath: '',
+    year: '2025',
+    synopsis: '',
+    airingStatus: 'FINISHED',
+    studio: '',
+    genres: [],
     mediaType: 'tv',
     format: 'TV',
     source: 'jikan',
@@ -130,6 +186,7 @@ const DEMO_ANIME: WatchMediaItem[] = [
     isAnime: true,
     currentEpisode: 25,
     episodeCount: 25,
+    remindMe: false,
     userName: 'khentsgdz',
     addedAt: new Date(2026, 1, 18),
   },
@@ -153,19 +210,38 @@ function mapWatchSnap(s: QuerySnapshot<DocumentData>): WatchMediaItem[] {
       const source = String(data.source ?? 'tmdb');
       const addedAt = (data.addedAt as Timestamp | undefined)?.toDate() ?? new Date(0);
       const progressUpdatedAt = (data.progressUpdatedAt as Timestamp | undefined)?.toDate();
+      const ratedAt = (data.ratedAt as Timestamp | undefined)?.toDate();
       return {
         id: d.id,
         tmdbId: Number(data.tmdbId ?? 0),
         anilistId: typeof data.anilistId === 'number' ? data.anilistId : undefined,
         title: String(data.title ?? ''),
         posterUrl: String(data.posterUrl ?? data.posterPath ?? ''),
+        backdropPath: String(data.backdropPath ?? ''),
+        year: String(data.year ?? ''),
+        synopsis: String(data.synopsis ?? ''),
+        airingStatus: String(data.airingStatus ?? ''),
+        studio: String(data.studio ?? ''),
+        genres: Array.isArray(data.genres) ? data.genres.map(String) : [],
+        score: typeof data.score === 'number' ? data.score : undefined,
+        userRating: typeof data.userRating === 'number' ? data.userRating : undefined,
+        ratedAt,
         mediaType: String(data.mediaType ?? 'movie'),
         format: String(data.format ?? ''),
         source,
         status: String(data.status ?? ''),
         isAnime: Boolean(data.isAnime) || source === 'jikan',
+        currentSeason: typeof data.currentSeason === 'number' ? data.currentSeason : undefined,
         currentEpisode: typeof data.currentEpisode === 'number' ? data.currentEpisode : undefined,
+        currentTimestamp: typeof data.currentTimestamp === 'number' ? data.currentTimestamp : undefined,
+        durationSeconds: typeof data.durationSeconds === 'number' ? data.durationSeconds : undefined,
         episodeCount: typeof data.episodeCount === 'number' ? data.episodeCount : undefined,
+        remindMe: Boolean(data.remindMe),
+        trailerYoutubeId: typeof data.trailerYoutubeId === 'string' ? data.trailerYoutubeId : undefined,
+        originalLanguage:
+          typeof data.originalLanguage === 'string' && data.originalLanguage.trim()
+            ? data.originalLanguage.trim().toLowerCase()
+            : undefined,
         userName: String(data.userName ?? ''),
         addedAt,
         progressUpdatedAt,
@@ -202,6 +278,9 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
     let active = true;
     let addedItems: WatchMediaItem[] = [];
     let progressItems: WatchMediaItem[] = [];
+    let progressUnsub: (() => void) | null = null;
+    let progressRetryTimer = 0;
+    let progressFailures = 0;
     const emit = () => {
       if (!active) return;
       const byId = new Map<string, WatchMediaItem>();
@@ -220,23 +299,41 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
       },
       (e) => active && l.error?.(e),
     );
-    const unsubProgress = onSnapshot(
-      byProgress,
-      (s) => {
-        progressItems = mapWatchSnap(s);
-        emit();
-      },
-      (e) => {
-        if (!active) return;
-        Logger.e(`watch-list progress arm failed for ${userName} (addedAt arm still live)`, e);
-        progressItems = [];
-        emit();
-      },
-    );
+    // An onSnapshot error is terminal for that listener: without resubscribing,
+    // one progress-arm blip (index building, transient error) silently loses
+    // actively-watched older series until reload. Keep the addedAt arm live,
+    // clear progress items, and retry just this arm with backoff.
+    const subscribeProgress = () => {
+      if (!active) return;
+      progressUnsub?.();
+      progressUnsub = onSnapshot(
+        byProgress,
+        (s) => {
+          progressFailures = 0;
+          progressItems = mapWatchSnap(s);
+          emit();
+        },
+        (e) => {
+          if (!active) return;
+          Logger.e(`watch-list progress arm failed for ${userName} (addedAt arm still live)`, e);
+          progressItems = [];
+          progressUnsub?.();
+          progressUnsub = null;
+          emit();
+          progressFailures += 1;
+          if (progressFailures > 5) return;
+          const backoff = Math.min(30_000, 2_000 * 2 ** (progressFailures - 1));
+          window.clearTimeout(progressRetryTimer);
+          progressRetryTimer = window.setTimeout(subscribeProgress, backoff);
+        },
+      );
+    };
+    subscribeProgress();
     return () => {
       active = false;
+      window.clearTimeout(progressRetryTimer);
+      progressUnsub?.();
       unsubAdded();
-      unsubProgress();
     };
   };
   return withFirestoreTimeout(merged, { label: `watch-list-${userName}` });

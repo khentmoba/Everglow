@@ -1,5 +1,5 @@
 // Port of lib/features/dashboard/presentation/widgets/shelf_widgets.dart.
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useMediaToken } from '../../core/utils/mediaToken';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, letterSpacing, linear } from '../../core/theme/paint';
@@ -163,7 +163,9 @@ export function ShelfHeader({
   );
 }
 
-export function ShelfCard({
+// Memoized: shelf rails re-emit on every watchlist progress heartbeat, and
+// without this every card reconciled on each tick.
+export const ShelfCard = memo(function ShelfCard({
   accent,
   imageUrl,
   fallbackSrc,
@@ -195,7 +197,12 @@ export function ShelfCard({
 }) {
   const a = SHELF_ACCENTS[accent];
   const [hovered, setHovered] = useState(false);
+  // Token rotation must only reset cards whose image actually failed: healthy
+  // covers keep working via the SW-canonicalized cache key, and resetting
+  // every card on each hourly rotation flickered the whole rail.
   const mediaToken = useMediaToken();
+  const prevTokenRef = useRef(mediaToken);
+  const failedRef = useRef(false);
   const baseSrc = resolveTmdbCardUrl(imageUrl);
   const [imgState, setImgState] = useState<{ base: string; step: number; failed: boolean }>({
     base: baseSrc,
@@ -204,7 +211,11 @@ export function ShelfCard({
   });
   // A cover that 401d during token hydration (or exhausted its fallback
   // steps) must recover when the token lands — mirrors MangaUi's reset.
+  // Only failed/stepped cards reset; healthy cards keep their cached image.
   useEffect(() => {
+    if (prevTokenRef.current === mediaToken) return;
+    prevTokenRef.current = mediaToken;
+    if (!failedRef.current) return;
     setImgState((prev) => (prev.failed || prev.step > 0 ? { base: resolveTmdbCardUrl(imageUrl), step: 0, failed: false } : prev));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaToken]);
@@ -248,6 +259,7 @@ export function ShelfCard({
           fetchPriority={priority ? 'high' : 'auto'}
           onError={() => {
             if (deferFallback) return;
+            failedRef.current = true;
             const nextStep = active.step + 1;
             const nextUrl = fallbackSrc && active.step < 5 ? resolveTmdbCardUrl(fallbackSrc(nextStep)) : '';
             if (nextUrl && nextUrl !== src) {
@@ -342,4 +354,4 @@ export function ShelfCard({
       )}
     </button>
   );
-}
+});
