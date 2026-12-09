@@ -645,7 +645,7 @@ async function fetchPublicHls(initialTarget, initialHeaders, timeoutMs = 25_000,
   }
 }
 
-async function readLimitedText(response, maxBytes) {
+async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
   const makeTooLarge = () => {
     const err = new Error('Upstream response exceeded size limit');
     err.code = 'TOO_LARGE';
@@ -658,19 +658,38 @@ async function readLimitedText(response, maxBytes) {
     }
     return text;
   }
+  // fetchPublicHls clears its timeout once headers arrive (correct for
+  // media bodies), but playlist/subtitle reads go through here — a
+  // slow-drip upstream must not hang the request until the platform kills it.
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let total = 0;
   let out = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      throw makeTooLarge();
+  let timedOut = false;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => {});
+  }, deadlineMs);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (timedOut) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw makeTooLarge();
+      }
+      out += decoder.decode(value, { stream: true });
     }
-    out += decoder.decode(value, { stream: true });
+  } finally {
+    clearTimeout(deadline);
+    reader.releaseLock();
+  }
+  if (timedOut) {
+    const err = new Error('Upstream read timed out');
+    err.code = 'READ_TIMEOUT';
+    throw err;
   }
   out += decoder.decode();
   return out;
