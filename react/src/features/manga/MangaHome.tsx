@@ -125,10 +125,16 @@ function FeaturedHero({
   if (!featured) return null;
   const bm = bookmarks.find((b) => b.slug === featured.slug);
   const completed = featured.status === 'completed';
-  const allowBlur = !reduceAmbientMotion({
-    width: typeof window !== 'undefined' ? window.innerWidth : 1024,
-    height: typeof window !== 'undefined' ? window.innerHeight : 800,
-  });
+  // The hero backdrop is a full-bleed blurred image. On tablet-sized
+  // viewports that large-area blur repaints on scroll and hurts more than
+  // it helps, so keep blur to wide short screens only (desktop); tablets
+  // and phones take the brightness-only path.
+  const allowBlur =
+    typeof window !== 'undefined' && window.innerWidth > window.innerHeight * 1.4 &&
+    !reduceAmbientMotion({
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (candidates.length <= 1 || e.touches.length !== 1) return;

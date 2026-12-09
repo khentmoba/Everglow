@@ -444,11 +444,13 @@ export function withFirestoreTimeout<T>(
       if (settled) return;
       // The network just came back: drop any hanging/dead attempt and attach
       // fresh now instead of waiting out the 25s budget or the backoff.
+      // Keep consecutiveFailures: resetting it on every `online` event let a
+      // flapping connection retry forever past the 8-failure cap. The count
+      // resets on sustained data (noteFailure), not on a connectivity blip.
       cancelSub();
       cancelTimers();
       receivedFirst = false;
       firstDataAtMs = null;
-      consecutiveFailures = 0;
       attempt = 0;
       attach(resubscribe());
     };

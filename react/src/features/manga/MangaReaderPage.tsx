@@ -117,7 +117,11 @@ export function MangaReaderView({
   // tablets; phones already get solid translucent backgrounds. Keep blur off
   // for touch widths too (min dimension < 600 is the phone/tablet split the
   // rest of the app uses) — the solid fallbacks below already define the look.
-  const allowBlur = false && !reduceAmbientMotion(viewportWidth, viewportHeight);
+  // Deliberately off: backdrop blur over scrolling comic pages repaints
+  // every scroll frame on tablets (see note above). Flipping this to true
+  // re-enables every blur branch below — don't do it casually.
+  const ENABLE_READER_BLUR = false;
+  const allowBlur = ENABLE_READER_BLUR && !reduceAmbientMotion(viewportWidth, viewportHeight);
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageContentRef = useRef<HTMLDivElement>(null);
@@ -416,6 +420,40 @@ export function MangaReaderView({
       blobs.clear();
     };
   }, [params.slug]);
+
+  // Revoke offline page blob URLs for chapters that leave the rendered
+  // window. Seamless mode keeps a rolling window (active +/- neighbours)
+  // in `segments`; explicit navigation replaces it with one chapter. Blob
+  // URLs for segments no longer rendered must be freed or every page read
+  // in a long session stays pinned in memory until the tab is killed.
+  // Revoking alone is not enough: prefetchedChapterRef would serve the same
+  // (now-dead) URL strings verbatim on the next cache hit, and blob: is
+  // excluded from CDN recovery, so those entries must be purged too and the
+  // next load re-resolves fresh URLs via getMangaPageUrl.
+  useEffect(() => {
+    const rendered = new Set<string>();
+    for (const seg of segments) {
+      for (const url of seg.pages) rendered.add(url);
+    }
+    const stale: string[] = [];
+    for (const url of offlineBlobUrlsRef.current) {
+      if (!rendered.has(url)) stale.push(url);
+    }
+    if (stale.length > 0) {
+      const staleSet = new Set(stale);
+      offlineMedia.revokeBlobUrls(stale);
+      for (const url of stale) offlineBlobUrlsRef.current.delete(url);
+      for (const [key, urls] of prefetchedChapterRef.current) {
+        if (urls.some((u) => staleSet.has(u))) prefetchedChapterRef.current.delete(key);
+      }
+      for (const [src, img] of prefetchedImagesRef.current) {
+        if (staleSet.has(src)) {
+          img.removeAttribute('src');
+          prefetchedImagesRef.current.delete(src);
+        }
+      }
+    }
+  }, [segments]);
 
   const chapterById = useCallback(
     (id: string): KatanaChapter => params.chapters.find((c) => c.id === id) ?? { id, num: '', title: id },

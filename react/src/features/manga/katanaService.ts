@@ -3178,7 +3178,8 @@ async function getKatanaBookmark(slug: string, userName: string): Promise<Katana
       'katana bookmark load',
     );
     return snap.exists() ? bookmarkFromDoc(snap.data(), snap.id) : null;
-  } catch {
+  } catch (e) {
+    Logger.e(`getKatanaBookmark failed for ${userName}|${slug}`, e);
     return null;
   }
 }
