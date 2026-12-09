@@ -1,5 +1,6 @@
 // Port of lib/features/dashboard/presentation/widgets/shelf_widgets.dart.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useMediaToken } from '../../core/utils/mediaToken';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, letterSpacing, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
@@ -194,12 +195,19 @@ export function ShelfCard({
 }) {
   const a = SHELF_ACCENTS[accent];
   const [hovered, setHovered] = useState(false);
+  const mediaToken = useMediaToken();
   const baseSrc = resolveTmdbCardUrl(imageUrl);
   const [imgState, setImgState] = useState<{ base: string; step: number; failed: boolean }>({
     base: baseSrc,
     step: 0,
     failed: false,
   });
+  // A cover that 401d during token hydration (or exhausted its fallback
+  // steps) must recover when the token lands — mirrors MangaUi's reset.
+  useEffect(() => {
+    setImgState((prev) => (prev.failed || prev.step > 0 ? { base: resolveTmdbCardUrl(imageUrl), step: 0, failed: false } : prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mediaToken]);
   const active = imgState.base === baseSrc ? imgState : { base: baseSrc, step: 0, failed: false };
   const src = active.step > 0 && fallbackSrc ? resolveTmdbCardUrl(fallbackSrc(active.step)) : baseSrc;
 
