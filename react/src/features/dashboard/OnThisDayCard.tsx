@@ -42,17 +42,30 @@ const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
     );
   });
 
+type MemoriesResult = { list: OnThisDayMemory[]; complete: boolean };
+
 /** `OnThisDayService.getAllMemories`: gallery, watch list and chat from today's date in past years, newest first. */
-async function getAllMemories(): Promise<OnThisDayMemory[]> {
+async function getAllMemories(): Promise<MemoriesResult> {
   try {
-    // No catch-to-null on the import: a failed chunk load must reject like
-    // any other sub-read failure so the caller keeps its cached snapshot.
     const tmdb = await import('../cinema/tmdbService');
-    const [items, photos, messages] = await Promise.all([
+    // All-settled: one flaky source must not blank the whole card. Only a
+    // total failure rethrows, so the caller keeps its cached snapshot
+    // instead of mistaking failure for a genuine empty result.
+    const settled = await Promise.allSettled([
       tmdb.getWatchListFromThisDay(),
       getPhotosFromThisDay(),
       chatService.getMessagesFromThisDay(),
     ]);
+    const failed = settled.filter((r) => r.status === 'rejected');
+    if (failed.length === settled.length) {
+      throw (failed[0] as PromiseRejectedResult).reason;
+    }
+    for (const r of failed) {
+      Logger.e('On This Day: one source failed, showing the rest', (r as PromiseRejectedResult).reason);
+    }
+    const items = settled[0].status === 'fulfilled' ? settled[0].value : [];
+    const photos = settled[1].status === 'fulfilled' ? settled[1].value : [];
+    const messages = settled[2].status === 'fulfilled' ? settled[2].value : [];
     const isWatchedItem = tmdb.isWatchedItem;
     const all: OnThisDayMemory[] = [
       ...photos.map((p) => ({
@@ -76,7 +89,7 @@ async function getAllMemories(): Promise<OnThisDayMemory[]> {
         subtitle: `${m.sender} said`,
       })),
     ];
-    return all.sort((a, b) => b.date.getTime() - a.date.getTime());
+    return { list: all.sort((a, b) => b.date.getTime() - a.date.getTime()), complete: failed.length === 0 };
   } catch (e) {
     // Rethrow: returning [] here made a failure indistinguishable from a
     // genuine empty result, blanking the card and poisoning today's cache.
@@ -117,13 +130,20 @@ export function OnThisDayCard() {
   useEffect(() => {
     let alive = true;
     const key = todayCacheKey();
+    // A same-day snapshot already on screen does not need a refetch: the
+    // underlying reads are the expensive part (watchlist fallback scan).
+    if (memories.length > 0) return;
     void withTimeout(getAllMemories(), 10_000)
-      .then((list) => {
+      .then((result) => {
         // Timeout (null): keep whatever snapshot is already on screen and
         // write nothing — the underlying reads allow 25s, so a 10s race
         // losing meant good data was overwritten with [].
-        if (!alive || list === null) return;
-        writeInstantSnapshot(key, list);
+        if (!alive || result === null) return;
+        const { list, complete } = result;
+        // Partial results are shown today but never pinned as today's
+        // snapshot: the mount gate treats a non-empty snapshot as complete
+        // and would otherwise hide the failed source until tomorrow.
+        if (complete) writeInstantSnapshot(key, list);
         setMemories(list);
         if (list.length > 0) requestAnimationFrame(() => alive && setRevealed(true));
       })
@@ -133,6 +153,8 @@ export function OnThisDayCard() {
     return () => {
       alive = false;
     };
+    // Mount-only: memories.length is the initial snapshot check.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (memories.length === 0) return null;
