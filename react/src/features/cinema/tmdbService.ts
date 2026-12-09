@@ -475,9 +475,10 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
   }
   // Shares the watchlistService stream (keyed by user+limit) instead of a
   // second live subscription with a different shape. The Cinema page uses a
-  // 500 window while dashboard shelves use 60, so on the dashboard both
-  // windows can be live at once. Lazy-imported to avoid a tmdbService <->
-  // dashboard cycle: watchlistService only needs dashboardLive, not this module.
+  // 500 window while dashboard shelves use 60; the wrong `max` key on the
+  // dashboard would open a second stream, so the page keeps its own window.
+  // Lazy-imported to avoid a tmdbService <-> dashboard cycle: watchlistService
+  // only needs dashboardLive, not this module.
   return lazySource(async () => {
     void migrateWatchListOwnership().catch(() => 0);
     const { watchUserWatchList } = await import('./watchlistService');

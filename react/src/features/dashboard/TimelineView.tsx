@@ -120,6 +120,9 @@ export function TimelineView() {
   const closeModal = useCallback(() => setSelected(null), []);
   useDialogFocus(selected != null, dialogRef, closeModal, restoreFocusRef);
   const [carouselHovered, setCarouselHovered] = useState(false);
+  // True while Clair's finger (or wheel) is on the carousel: the autoplay
+  // interval must not start a fresh glide mid-drag and fight her.
+  const [carouselTouched, setCarouselTouched] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const cardSlotRefs = useRef<(HTMLDivElement | null)[]>([]);
   const slotCentersRef = useRef<number[]>([]);
@@ -281,7 +284,7 @@ export function TimelineView() {
   }, [milestones]);
 
   useEffect(() => {
-    if (reduceAmbient || carouselHovered || selected != null || !carouselInView) return;
+    if (reduceAmbient || carouselHovered || carouselTouched || selected != null || !carouselInView) return;
     if (!milestones || milestones.length <= 1) return;
     let id = 0;
     const start = () => {
@@ -306,7 +309,37 @@ export function TimelineView() {
       stop();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [milestones, reduceAmbient, carouselHovered, selected, carouselInView, glideToCard]);
+  }, [milestones, reduceAmbient, carouselHovered, carouselTouched, selected, carouselInView, glideToCard]);
+
+  // A drag cancels any running glide and pauses autoplay until release, so
+  // the next 5.5s tick can't start a new glide while Clair is holding a card.
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const onDown = () => {
+      cancelGlide();
+      setCarouselTouched(true);
+    };
+    const onUp = () => setCarouselTouched(false);
+    el.addEventListener('touchstart', onDown, { passive: true });
+    el.addEventListener('pointerdown', onDown);
+    // No wheel here: a wheel tick has no release event to clear it (mouse
+    // hover already pauses autoplay), so it would stick touched forever.
+    // Clear on window pointer/touch end — a drag released outside the
+    // scroller must still end the pause.
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('touchend', onUp, { passive: true });
+    window.addEventListener('touchcancel', onUp, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onDown);
+      el.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('touchend', onUp);
+      window.removeEventListener('touchcancel', onUp);
+    };
+  }, [cancelGlide, milestones]);
 
   const handleScroll = () => {
     if (isGlidingRef.current) return;
