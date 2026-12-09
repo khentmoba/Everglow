@@ -171,9 +171,19 @@ function checkFirestoreCollectionsAndLimits() {
 
   for (const file of srcFiles) {
     const src = readFileSync(file, 'utf8');
+    const constStrings = new Map();
+    for (const m of src.matchAll(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*['"`]([^'"`${}]+)['"`]/g)) {
+      constStrings.set(m[1], m[2]);
+    }
     for (const m of src.matchAll(/(?:collection|doc)\(\s*db\s*,\s*['"`]([^'"`${}]+)['"`]/g)) {
       collRefs++;
       assert.ok(ruleCollections.has(m[1]), `${file}: collection "${m[1]}" missing from firestore.rules`);
+    }
+    for (const m of src.matchAll(/(?:collection|doc)\(\s*db\s*,\s*([A-Za-z_$][\w$]*)\s*[,)]/g)) {
+      const name = constStrings.get(m[1]);
+      if (name == null) continue;
+      collRefs++;
+      assert.ok(ruleCollections.has(name), `${file}: collection "${name}" (via ${m[1]}) missing from firestore.rules`);
     }
     const clean = blankComments(src);
     if (clean.includes('onSnapshot(') && (clean.includes('collection(') || clean.includes('collectionGroup('))) {

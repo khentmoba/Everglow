@@ -272,7 +272,7 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
     collection(db, 'watch_list'),
     where('userName', '==', userName),
     orderBy('progressUpdatedAt', 'desc'),
-    limit(max),
+    limit(Math.min(max, 80)),
   );
   const merged: Source<WatchMediaItem[]> = (l) => {
     let active = true;

@@ -147,7 +147,8 @@ class GardenStore {
   private partnerUnsub: (() => void) | null = null;
 
   updateUserId(uid: string | null) {
-    if (this.uid === uid) return;
+    if (this.uid === uid && (this.unsub || this.stats.value) && !this.hasError.value) return;
+    if (this.uid === uid && !this.unsub && !this.stats.value && !this.hasError.value) return;
     this.unsub?.();
     this.unsub = null;
     this.hasError.value = false;
@@ -175,7 +176,8 @@ class GardenStore {
   }
 
   watchPartner(partnerUid: string | null) {
-    if (this.partnerUid === partnerUid && (this.partnerUnsub || this.partnerStats.value)) return;
+    if (this.partnerUid === partnerUid && (this.partnerUnsub || this.partnerStats.value) && !this.hasPartnerError.value) return;
+    if (this.partnerUid === partnerUid && !this.partnerUnsub && !this.partnerStats.value && !this.hasPartnerError.value) return;
     this.partnerUnsub?.();
     this.partnerUnsub = null;
     this.hasPartnerError.value = false;

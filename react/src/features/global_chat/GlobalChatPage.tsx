@@ -341,7 +341,7 @@ export function GlobalChatPage() {
             border: `1px solid ${Derived.border}`,
             color: AppColors.petalWhite,
             outline: 'none',
-            fontSize: 14,
+            fontSize: 16,
             fontFamily: 'inherit',
           }}
         />

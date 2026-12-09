@@ -696,8 +696,11 @@ service cloud.firestore {
       }
     }
 
-    match /config/{docId} {
+    match /config/video_sources {
       allow read: if isRegistered();
+    }
+    match /config/{docId} {
+      allow read, write: if false;
     }
     match /spotify_tokens/{userId} {
       allow read, delete: if isCouple() && ownerOf(userId);

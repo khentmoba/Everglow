@@ -310,7 +310,8 @@ and documented by collection:
 | `sanctuary_messages` | authenticated couple user | authenticated couple user |
 | `watch_party_rooms/{roomId}` | host or partner | host/partner, fixed uid pair |
 | `voice_rooms/{roomId}` | caller or callee | caller/callee, bounded SDP strings |
-| `config/{docId}` | authenticated read | server/admin only |
+| `config/video_sources` | registered read | server/admin only |
+| `config/{other docIds}` | denied (server/admin only) | denied |
 | `users/{uid}/progress/{docId}` | owner only | owner only |
 
 Every query the client makes must be covered by a single-field auto-index or an

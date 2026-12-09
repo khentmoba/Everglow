@@ -15,7 +15,7 @@ import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography, Fonts } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSource, useSourceState } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
@@ -109,7 +109,12 @@ export function CanvasPage() {
   const userId = auth.uid ?? 'unknown';
   const [retry, setRetry] = useState(0);
   const [saved, setSaved] = useState<{ data: DoodleStroke[] | null; error: unknown }>({ data: null, error: null });
-  const live = useSource(() => canvasService.getLiveStrokesStream(), [], [] as DoodleStroke[]);
+  const [liveRetry, setLiveRetry] = useState(0);
+  const { value: live, error: liveError } = useSourceState<DoodleStroke[]>(
+    () => canvasService.getLiveStrokesStream(),
+    [liveRetry],
+    [],
+  );
   const [active, setActive] = useState<DoodleStroke | null>(null);
   const activeRef = useRef<DoodleStroke | null>(null);
   const [tool, setTool] = useState<CanvasTool>('pen');
@@ -555,6 +560,31 @@ export function CanvasPage() {
               >
                 Showing the newest {MAX_STROKES.toLocaleString()} strokes
               </div>
+            )}
+            {liveError != null && (
+              <button
+                type="button"
+                className="bare-button"
+                onClick={() => setLiveRetry((r) => r + 1)}
+                style={{
+                  position: 'absolute',
+                  top: history.length >= MAX_STROKES ? 52 : 10,
+                  right: 12,
+                  padding: '6px 12px',
+                  borderRadius: 999,
+                  background: withAlpha(AppColors.inkDeep, 0.85),
+                  border: `1px solid ${withAlpha(AppColors.softLavender, 0.35)}`,
+                  color: AppColors.petalWhite,
+                  ...AppTypography.outfitMedium,
+                  fontSize: 12,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Icon name="cloud_off" size={14} color={AppColors.softLavender} />
+                Live strokes paused · retry
+              </button>
             )}
             {!isLoading && history.length + othersLive.length === 0 && active == null && (
               <div

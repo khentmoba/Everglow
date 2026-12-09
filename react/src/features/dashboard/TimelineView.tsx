@@ -281,7 +281,7 @@ export function TimelineView() {
   }, [milestones]);
 
   useEffect(() => {
-    if (reduceAmbient || carouselHovered || selected != null) return;
+    if (reduceAmbient || carouselHovered || selected != null || !carouselInView) return;
     if (!milestones || milestones.length <= 1) return;
     let id = 0;
     const start = () => {
@@ -306,7 +306,7 @@ export function TimelineView() {
       stop();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [milestones, reduceAmbient, carouselHovered, selected, glideToCard]);
+  }, [milestones, reduceAmbient, carouselHovered, selected, carouselInView, glideToCard]);
 
   const handleScroll = () => {
     if (isGlidingRef.current) return;
