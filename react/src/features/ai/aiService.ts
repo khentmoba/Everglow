@@ -17,16 +17,29 @@ async function token(): Promise<string> {
   return (await auth.currentUser?.getIdToken()) ?? '';
 }
 
-async function postWithTimeout(body: unknown, ms: number): Promise<Response> {
+/**
+ * POSTs and parses JSON under one deadline spanning headers AND body:
+ * clearing the timer at fetch() resolution would leave `response.json()`
+ * unbounded if the proxy stalls mid-body. Token acquisition is raced
+ * against the same budget — the AbortController alone cannot cancel a hung
+ * getIdToken(), which would otherwise hang the call forever.
+ */
+async function postJsonWithTimeout<T>(body: unknown, ms: number): Promise<{ status: number; data: T }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
   try {
-    return await fetch(AI_PROXY_URL, {
+    const authToken = await Promise.race([
+      token(),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), ms)),
+    ]);
+    const response = await fetch(AI_PROXY_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await token()}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    const data = response.status === 200 ? ((await response.json()) as T) : (undefined as T);
+    return { status: response.status, data };
   } finally {
     clearTimeout(timer);
   }
@@ -48,21 +61,23 @@ export async function companionOperation(operation: string, value?: Record<strin
     }
     return demo;
   }
-  const response = await postWithTimeout({ companionOperation: operation, ...(value ? { value } : {}) }, 20000);
-  if (response.status !== 200) throw new Error('Could not save your Motchi preferences. Try again.');
-  return (await response.json()) as CompanionState;
+  const { status, data } = await postJsonWithTimeout<CompanionState>(
+    { companionOperation: operation, ...(value ? { value } : {}) },
+    20000,
+  );
+  if (status !== 200) throw new Error('Could not save your Motchi preferences. Try again.');
+  return data;
 }
 
 export async function quickAsk(message: string, systemPrompt?: string): Promise<string> {
   if (AgentMode.isActive.value) return '';
-  const response = await postWithTimeout(
+  const { status, data } = await postJsonWithTimeout<{ reply?: unknown }>(
     {
       ...(systemPrompt ? { systemPrompt } : {}),
       messages: [{ role: 'user', content: message }],
     },
     30000,
   );
-  if (response.status !== 200) return '';
-  const data = (await response.json()) as { reply?: unknown };
+  if (status !== 200) return '';
   return typeof data.reply === 'string' ? data.reply.trim() : '';
 }

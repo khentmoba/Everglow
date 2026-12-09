@@ -23,16 +23,17 @@ export function preloadImage(url: string | null | undefined): void {
   const img = new Image();
   img.decoding = 'async';
   if (isCorsMangaProxyUrl(url)) img.crossOrigin = 'anonymous';
-  img.onload = () => {
+  // Warm the HTTP cache for the visible <img>, then release the detached
+  // element so its decoded bitmap can be GC'd instead of duplicating the
+  // bitmap the on-screen <img> already holds (tens of MB on a phone).
+  const release = () => {
     img.onload = null;
     img.onerror = null;
     img.src = '';
+    preloadedImageCache.delete(url);
   };
-  img.onerror = () => {
-    img.onload = null;
-    img.onerror = null;
-    img.src = '';
-  };
+  img.onload = release;
+  img.onerror = release;
   img.src = url;
   setBoundedCache(preloadedImageCache, url, img, PRELOAD_MAX);
 }

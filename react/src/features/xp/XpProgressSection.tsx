@@ -21,24 +21,27 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
     uid ? readInstantSnapshot<UserProgress>(`dash:xp:${uid}`, zero(uid)) : null,
   );
   const [hasError, setHasError] = useState(false);
+  const [gotLiveData, setGotLiveData] = useState(false);
   const [attemptKey, setAttemptKey] = useState(0);
 
   useEffect(() => {
     if (!uid) {
       setProgress(null);
       setHasError(false);
+      setGotLiveData(false);
       return;
     }
     setProgress(readInstantSnapshot<UserProgress>(`dash:xp:${uid}`, zero(uid)));
     setHasError(false);
+    setGotLiveData(false);
     let cancelled = false;
     // watchProgress already retries internally (25s first-event budget ×
     // attempts + backoff + online re-attach via withFirestoreTimeout), so
     // this section must NOT retry again on top: a dead stream would burn the
     // wrapper's full budget three more times before hasError showed.
-    // Terminal error just sets hasError; the seeded zero progress keeps the
-    // ribbon rendering (the hasError card below is unreachable while uid is
-    // set — pre-existing, fix separately if wanted).
+    // Terminal error only sets hasError; the seeded zero progress keeps the
+    // ribbon rendering — unless no live data ever arrived, in which case the
+    // error card below takes over so Clair can retry.
     const unsub = xpService.watchProgress(uid)({
       data: (data) => {
         if (cancelled) return;
@@ -46,6 +49,7 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
           writeInstantSnapshot(`dash:xp:${uid}`, data);
           setProgress(data);
           setHasError(false);
+          setGotLiveData(true);
         }
       },
       error: (e) => {
@@ -61,8 +65,7 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
   }, [uid, attemptKey]);
 
   if (!uid) return null;
-  if (progress) return <XpProgressBar progress={progress} />;
-  if (hasError) {
+  if (hasError && !gotLiveData) {
     return (
       <div
         style={{
@@ -105,5 +108,5 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
       </div>
     );
   }
-  return <XpProgressBar progress={zero(uid)} />;
+  return <XpProgressBar progress={progress ?? zero(uid)} />;
 }

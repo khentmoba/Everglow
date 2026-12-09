@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { formatBytes, formattedSize, offlineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
+import { Logger } from '../../core/system/logger';
 import { withAlpha } from '../../core/theme/colors';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -750,18 +751,27 @@ export function KatanaDownloadsView({
                               title="Export this chapter as a comic file you can keep"
                               aria-label={`Save ${ch.subtitle || ch.title} as a file`}
                               onClick={async () => {
-                                const res = await offlineMedia.exportMangaChapterCbz(ch.id);
-                                if (!res) {
-                                  showSnackBar('Cached pages not available to export yet');
-                                  return;
+                                try {
+                                  const res = await offlineMedia.exportMangaChapterCbz(ch.id);
+                                  if (res === 'too-large') {
+                                    showSnackBar('That chapter is too large to export as one file');
+                                    return;
+                                  }
+                                  if (!res) {
+                                    showSnackBar('Cached pages not available to export yet');
+                                    return;
+                                  }
+                                  const url = URL.createObjectURL(res.blob);
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = res.filename;
+                                  a.click();
+                                  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+                                  showSnackBar(`Exported ${res.filename}`);
+                                } catch (e) {
+                                  Logger.e(`Export failed for downloaded chapter ${ch.id}`, e);
+                                  showSnackBar('Could not export that chapter — try again.');
                                 }
-                                const url = URL.createObjectURL(res.blob);
-                                const a = document.createElement('a');
-                                a.href = url;
-                                a.download = res.filename;
-                                a.click();
-                                window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-                                showSnackBar(`Exported ${res.filename}`);
                               }}
                               style={{
                                 minHeight: 40,

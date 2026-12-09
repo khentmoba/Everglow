@@ -39,7 +39,7 @@ function parseDate(v: unknown): Date | null {
 
 export function memoryFactFromJson(json: Record<string, unknown>, id = ''): MemoryFact {
   return {
-    id: nullableStr(json.id) ?? id,
+    id: nullableStr(json.id) || id,
     fact: nullableStr(json.fact) ?? '',
     category: nullableStr(json.category) ?? 'fact',
     subject: nullableStr(json.subject),

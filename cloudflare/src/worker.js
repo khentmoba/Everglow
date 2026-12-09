@@ -147,6 +147,11 @@ async function loadFirebaseJwks(force = false) {
   } catch (e) {
     if (_jwksKeys && _jwksKeys.size > 0) {
       console.warn('[worker] JWKS refresh failed, using stale cached keys:', e?.message || e);
+      // Short negative TTL: without it every verification with an uncached
+      // token re-attempts the 5s fetch during a JWKS outage (the 45s token
+      // cache only shields repeat tokens), adding latency exactly when the
+      // network is already degraded.
+      _jwksExpiresAt = Date.now() + 60_000;
       return _jwksKeys;
     }
     throw e;
