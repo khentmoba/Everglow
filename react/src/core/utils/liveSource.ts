@@ -2,7 +2,7 @@
 // unsubscribe". Ports lib/core/utils/firestore_stream_utils.dart's
 // withFirestoreTimeout so live data waits, retries and gives up exactly like
 // the Flutter app.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
 
@@ -463,9 +463,17 @@ export function withFirestoreTimeout<T>(
   };
 }
 
-/** `StreamBuilder`: latest value (or `initial`) from a source; resubscribes when `key` changes. */
-export function useSource<T>(make: () => Source<T> | null, key: unknown[], initial: T): T {
+/**
+ * `StreamBuilder`: latest value (or `initial`) from a source; resubscribes when `key` changes.
+ * `onError` fires once per subscription when the stream dies for good
+ * (`withFirestoreTimeout` has already retried by then), so the screen can
+ * tell "failed to load" from "nothing here". Screens that need a real error
+ * state should prefer `useSourceState`/`useDashboardSection`.
+ */
+export function useSource<T>(make: () => Source<T> | null, key: unknown[], initial: T, onError?: (e: unknown) => void): T {
   const [value, setValue] = useState<T>(initial);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   useEffect(() => {
     const source = make();
     if (!source) {
@@ -475,7 +483,10 @@ export function useSource<T>(make: () => Source<T> | null, key: unknown[], initi
     setValue(initial);
     return source({
       data: setValue,
-      error: (e) => Logger.e('useSource stream error', e),
+      error: (e) => {
+        Logger.e('useSource stream error', e);
+        onErrorRef.current?.(e);
+      },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, key);
@@ -492,10 +503,13 @@ export function useInstantSource<T>(
   make: () => Source<T> | null,
   key: unknown[],
   fallback: T,
+  onError?: (e: unknown) => void,
 ): T {
   const [value, setValue] = useState<T>(() =>
     cacheKey ? readInstantSnapshot<T>(cacheKey, fallback) : fallback,
   );
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   useEffect(() => {
     const initial = cacheKey ? readInstantSnapshot<T>(cacheKey, fallback) : fallback;
     const source = make();
@@ -511,7 +525,10 @@ export function useInstantSource<T>(
         if (cacheKey) writeInstantSnapshot(cacheKey, v);
         setValue(v);
       },
-      error: (e) => Logger.e('useInstantSource stream error', e),
+      error: (e) => {
+        Logger.e('useInstantSource stream error', e);
+        onErrorRef.current?.(e);
+      },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey, ...key]);
