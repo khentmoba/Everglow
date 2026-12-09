@@ -257,9 +257,12 @@ class CalendarService {
     if (AgentMode.isActive.value) return just(this.ensureDemo().find((e) => e.id === id) ?? null);
     return lazySource(async () => {
       const { db, fs } = await loadFirestore();
-      return snapshots<DocumentSnapshot<DocumentData>, CalendarEvent | null>(
-        (next, error) => fs.onSnapshot(fs.doc(db, 'calendar_events', id), next, error),
-        (d) => (d.exists() ? mapEvent(d) : null),
+      return withFirestoreTimeout(
+        snapshots<DocumentSnapshot<DocumentData>, CalendarEvent | null>(
+          (next, error) => fs.onSnapshot(fs.doc(db, 'calendar_events', id), next, error),
+          (d) => (d.exists() ? mapEvent(d) : null),
+        ),
+        { label: 'calendar-event' },
       );
     });
   }

@@ -88,18 +88,62 @@ function depsStale(dir) {
   return statSync(lock).mtimeMs > statSync(marker).mtimeMs;
 }
 
-function runStepAsync(label, cmd, cmdArgs) {
+// Per-step timeouts: a hung step (stuck Chrome, stalled npm ci, deadlocked
+// test) must fail the gate with the step label instead of hanging
+// verify_all forever and orphaning processes that hold ports/profiles.
+// Generous defaults (10 min) so a slow CI box never trips them; the browser
+// steps get a longer budget since they launch Chrome.
+export const STEP_TIMEOUT_MS = 10 * 60 * 1000;
+export const BROWSER_STEP_TIMEOUT_MS = 15 * 60 * 1000;
+export const TOOL_TEST_TIMEOUT_MS = 5 * 60 * 1000;
+
+export function killStepTree(child) {
+  if (!child || child.exitCode != null || child.signalCode != null) return;
+  if (process.platform === 'win32' && child.pid) {
+    // child.kill() on Windows only kills the direct process; taskkill /T
+    // takes the whole tree (npm -> node -> chrome) down with it. If taskkill
+    // fails or exits non-zero, still fall through to child.kill() below so
+    // at least the direct child dies.
+    try {
+      const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      if (res.status === 0) return;
+    } catch {
+      // fall through to child.kill()
+    }
+  }
+  try {
+    child.kill('SIGKILL');
+  } catch {
+    // already gone
+  }
+}
+
+export function runStepAsync(label, cmd, cmdArgs, timeoutMs = STEP_TIMEOUT_MS) {
   const start = Date.now();
   return new Promise((resolveStep) => {
+    let settled = false;
+    const finish = (status, output) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveStep({ label, status, ms: Date.now() - start, output });
+    };
     const child = spawn(cmd, cmdArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = [];
     child.stdout.on('data', (d) => chunks.push(d));
     child.stderr.on('data', (d) => chunks.push(d));
+    const timer = setTimeout(() => {
+      const secs = Math.round(timeoutMs / 1000);
+      const partial = Buffer.concat(chunks).toString('utf8');
+      killStepTree(child);
+      finish(1, `${partial}\n[verify_all] step "${label}" timed out after ${secs}s and was killed`);
+    }, timeoutMs);
+    timer.unref?.();
     child.on('error', (err) => {
-      resolveStep({ label, status: 1, ms: Date.now() - start, output: String(err.message || err) });
+      finish(1, String(err.message || err));
     });
     child.on('close', (code) => {
-      resolveStep({ label, status: code ?? 1, ms: Date.now() - start, output: Buffer.concat(chunks).toString('utf8') });
+      finish(code ?? 1, Buffer.concat(chunks).toString('utf8'));
     });
   });
 }
@@ -129,7 +173,13 @@ async function main() {
   if (args.has('--tool-tests')) {
     const res = spawnSync(process.execPath, ['--test', '--test-reporter=dot', ...toolUnitTests], {
       stdio: 'inherit',
+      timeout: TOOL_TEST_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
     });
+    if (res.error && res.error.code === 'ETIMEDOUT') {
+      console.error(`\n[verify_all] tool unit tests timed out after ${TOOL_TEST_TIMEOUT_MS / 1000}s`);
+      process.exit(1);
+    }
     process.exit(res.status ?? 1);
   }
 
@@ -208,7 +258,7 @@ async function main() {
       ['agent smoke', process.execPath, ['tool/agent_smoke.mjs', 'react/dist']],
     ];
     for (const [label, cmd, cmdArgs] of browserSteps) {
-      const res = await runStepAsync(label, cmd, cmdArgs);
+      const res = await runStepAsync(label, cmd, cmdArgs, BROWSER_STEP_TIMEOUT_MS);
       printStepResult(res);
       if (res.status !== 0) {
         console.error(`\n[verify_all] FAILED at: ${res.label}`);

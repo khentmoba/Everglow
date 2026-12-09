@@ -26,6 +26,15 @@ import { anniversaryDayDiff, displayGalleryUrl, galleryService, gridPhotoUrl, ty
 
 type TabIdx = 0 | 1 | 2;
 
+// content-visibility:auto cards unlock at their real height when scrolled
+// near; without CSS scroll anchoring that expansion shifts the reading
+// position, so browsers lacking overflow-anchor (e.g. iOS Safari) skip the
+// guard entirely. Same feature check as SanctuaryPage.
+const supportsOverflowAnchor =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('overflow-anchor', 'auto');
+
 export function GalleryPage() {
   const { width } = useViewport();
   const cols = width >= AppBreakpoint.tablet ? 6 : width >= AppBreakpoint.mobile ? 5 : 3;
@@ -80,8 +89,10 @@ export function GalleryPage() {
         // page's loadOlderMessages avoids the same trap). `o` is newest-first
         // and always <= MAX_OLDER here, and pages are 40 photos, so keeping
         // the oldest (MAX_OLDER - fresh.length) entries of `o` plus the fresh
-        // page is exactly the seam drop.
-        const MAX_OLDER = 400;
+        // page is exactly the seam drop. iOS Safari has no content-visibility
+        // guard, so every retained row stays a live DOM node there; cap lower
+        // on those browsers.
+        const MAX_OLDER = supportsOverflowAnchor ? 400 : 200;
         if (o.length + fresh.length <= MAX_OLDER) return [...o, ...fresh];
         return [...o.slice(0, Math.max(0, MAX_OLDER - fresh.length)), ...fresh];
       });

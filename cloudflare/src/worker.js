@@ -125,18 +125,32 @@ async function loadFirebaseJwks(force = false) {
   // Bound the fetch: a hung JWKS endpoint must not hang token verification
   // until the client's own timeout. AbortSignal.timeout is supported on
   // Workers; the try/catch in verifyFirebaseIdToken turns this into false.
-  const res = await fetch(FIREBASE_JWKS_URL, {
-    cf: { cacheTtl: force ? 0 : 3600 },
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!res.ok) throw new Error(`jwks ${res.status}`);
-  const body = await res.json();
-  const keys = new Map();
-  for (const jwk of body.keys || []) keys.set(jwk.kid, jwk);
-  _jwksKeys = keys;
-  const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get('cache-control') || '')?.[1]);
-  _jwksExpiresAt = Date.now() + (Number.isFinite(maxAge) && maxAge > 0 ? maxAge * 1000 : 3600_000);
-  return keys;
+  // On any fetch failure, fall back to the stale cached keys when we have
+  // them: a blip on Google's JWKS endpoint must not reject every valid token
+  // in this isolate. Signature verification itself is unchanged, so stale
+  // keys can only ever verify with slightly-old Google keys — the same
+  // tolerance the 45s token cache already accepts. Only a cold isolate with
+  // no cached copy at all still fails closed.
+  try {
+    const res = await fetch(FIREBASE_JWKS_URL, {
+      cf: { cacheTtl: force ? 0 : 3600 },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`jwks ${res.status}`);
+    const body = await res.json();
+    const keys = new Map();
+    for (const jwk of body.keys || []) keys.set(jwk.kid, jwk);
+    _jwksKeys = keys;
+    const maxAge = Number(/max-age=(\d+)/.exec(res.headers.get('cache-control') || '')?.[1]);
+    _jwksExpiresAt = Date.now() + (Number.isFinite(maxAge) && maxAge > 0 ? maxAge * 1000 : 3600_000);
+    return keys;
+  } catch (e) {
+    if (_jwksKeys && _jwksKeys.size > 0) {
+      console.warn('[worker] JWKS refresh failed, using stale cached keys:', e?.message || e);
+      return _jwksKeys;
+    }
+    throw e;
+  }
 }
 
 async function verifyFirebaseIdToken(token) {

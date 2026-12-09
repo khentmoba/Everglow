@@ -191,7 +191,7 @@ class GalleryService {
       // instead of silently dropping everything past the first chunk.
       const chunks: string[][] = [];
       for (let i = 0; i < ids.length; i += 20) chunks.push(ids.slice(0 + i, i + 20));
-      return (l) => {
+      const subscribe: Source<MemoryPhoto[]> = (l) => {
         let live = true;
         const unsubs: Array<() => void> = [];
         const byId = new Map<string, MemoryPhoto>();
@@ -225,6 +225,7 @@ class GalleryService {
           unsubs.length = 0;
         };
       };
+      return withFirestoreTimeout(subscribe, { label: 'gallery-by-ids', resubscribe: () => subscribe });
     });
   }
 
