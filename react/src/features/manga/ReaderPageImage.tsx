@@ -358,6 +358,17 @@ const ReaderPageImageImpl = function ReaderPageImage({
     retryCount > 0 && baseResolved && !baseResolved.startsWith('blob:') && !baseResolved.startsWith('data:')
       ? `${baseResolved}${baseResolved.includes('?') ? '&' : '?'}_r=${retryCount}`
       : baseResolved;
+  // Evicted offline page: src='' placeholder kept by the reader so page
+  // indices stay aligned. Render the retry tile in place instead of an
+  // <img src=""> (which resolves to the page URL and spams an error).
+  const isMissingPage = !src;
+
+  // Report the evicted page to the parent once so its failed-page tracking
+  // (and retry-all) includes it. The reset effect below would otherwise park
+  // status at 'loading' forever for src=''.
+  useEffect(() => {
+    if (isMissingPage) callbacksRef.current.onErrorChange?.(true);
+  }, [isMissingPage, pageNumber]);
 
   // Catch cached/data-URL images that finish decoding before React attaches or flushes the reset effect.
   useEffect(() => {
@@ -635,7 +646,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
 
   return (
     <div
-      style={wrapperStyle}
+      style={{ ...wrapperStyle, contentVisibility: isWebtoon ? 'auto' : undefined }}
       onTouchStart={startLongPress}
       onTouchMove={() => {
         touchMoved.current = true;
@@ -649,7 +660,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
         onLongPress(resolved, pageNumber);
       }}
     >
-      {status === 'loading' && (
+      {status === 'loading' && !isMissingPage && (
         <div
           className="anx-shimmer"
           aria-label={`Loading page ${pageNumber}`}
@@ -681,7 +692,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
         </div>
       )}
 
-      {status === 'error' ? (
+      {isMissingPage || status === 'error' ? (
         <div
           onClick={(e) => e.stopPropagation()}
           style={{
@@ -700,10 +711,15 @@ const ReaderPageImageImpl = function ReaderPageImage({
           }}
         >
           <Icon name="broken_image" size={32} color={KatanaColors.accentSoft} />
-          <div style={{ ...KatanaType.title, fontSize: 14 }}>Page {pageNumber} failed to load</div>
-          <div style={{ ...KatanaType.small, maxWidth: 260 }}>
-            All image mirrors timed out. Tap below to retry or switch servers in settings.
+          <div style={{ ...KatanaType.title, fontSize: 14 }}>
+            {isMissingPage ? `Page ${pageNumber} isn't downloaded` : `Page ${pageNumber} failed to load`}
           </div>
+          <div style={{ ...KatanaType.small, maxWidth: 260 }}>
+            {isMissingPage
+              ? 'This page was evicted from the offline cache. Re-download the chapter to restore it.'
+              : 'All image mirrors timed out. Tap below to retry or switch servers in settings.'}
+          </div>
+          {!isMissingPage && (
           <button
             type="button"
             className="bare-button player-focusable"
@@ -725,6 +741,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
             <Icon name="refresh" size={18} color="#FFFFFF" />
             Retry Page {pageNumber}
           </button>
+          )}
         </div>
       ) : (
         <img

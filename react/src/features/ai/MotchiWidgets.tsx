@@ -864,7 +864,7 @@ export function ErrorBanner({ lastSentMessage, onRetry }: { lastSentMessage: str
     >
       <Icon name="error_outline" size={18} color={AppColors.deepRose} />
       <span style={{ flex: 1, ...AppTypography.bodySmall, color: Derived.textMedium }}>
-        {tooLarge ? ai.lastError : 'Motchi got distracted. Try again?'}
+        {tooLarge || ai.lastError.includes('couldn\'t save') ? ai.lastError : 'Motchi got distracted. Try again?'}
       </span>
       <button
         type="button"

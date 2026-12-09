@@ -1,5 +1,5 @@
 // Port of lib/features/ai/data/services/motchi_today_service.dart.
-import { collection, doc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, orderBy, query, where, type QuerySnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
@@ -23,27 +23,58 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
   if (AgentMode.demo) {
     return { date: now, moods: [], activities: [], watchlist: [], starlight: [], memories: [] };
   }
+  // Per-leg settle: one slow leg (e.g. the 300-doc memories read timing out)
+  // must not discard the other four. Each failed leg falls back to empty.
+  const leg = async <T>(p: Promise<T>, label: string, fallback: T): Promise<T> => {
+    try {
+      return await p;
+    } catch (e) {
+      Logger.w(`[MotchiTodayService] ${label} failed, using empty: ${e}`);
+      return fallback;
+    }
+  };
+  const emptySnap = { docs: [] } as unknown as QuerySnapshot;
   try {
     const [moods, activity, cinema, stars, memories] = await Promise.all([
-      withGetTimeout(
-        getDocs(query(collection(db, 'moods'), where('date', '==', isoDay(now)), limit(10))),
-        'today recap moods',
+      leg(
+        withGetTimeout(
+          getDocs(query(collection(db, 'moods'), where('date', '==', isoDay(now)), limit(10))),
+          'today recap moods',
+        ),
+        'moods',
+        emptySnap,
       ),
-      withGetTimeout(
-        getDocs(query(collection(db, 'recent_activity'), orderBy('timestamp', 'desc'), limit(5))),
-        'today recap activity',
+      leg(
+        withGetTimeout(
+          getDocs(query(collection(db, 'recent_activity'), orderBy('timestamp', 'desc'), limit(5))),
+          'today recap activity',
+        ),
+        'activity',
+        emptySnap,
       ),
-      withGetTimeout(
-        getDocs(query(collection(db, 'watch_list'), where('userName', 'in', ['khentsgdz', 'clairjassen']), limit(5))),
-        'today recap watchlist',
+      leg(
+        withGetTimeout(
+          getDocs(query(collection(db, 'watch_list'), where('userName', 'in', ['khentsgdz', 'clairjassen']), limit(5))),
+          'today recap watchlist',
+        ),
+        'watchlist',
+        emptySnap,
       ),
-      withGetTimeout(
-        getDocs(query(collection(db, 'starlight_jar'), orderBy('timestamp', 'desc'), limit(3))),
-        'today recap starlight',
+      leg(
+        withGetTimeout(
+          getDocs(query(collection(db, 'starlight_jar'), orderBy('timestamp', 'desc'), limit(3))),
+          'today recap starlight',
+        ),
+        'starlight',
+        emptySnap,
       ),
-      withGetTimeout(
-        getDocs(query(collection(doc(db, 'ai_memories', 'shared'), 'facts'), orderBy('createdAt', 'desc'), limit(300))),
-        'today recap memories',
+      leg(
+        withGetTimeout(
+          getDocs(query(collection(doc(db, 'ai_memories', 'shared'), 'facts'), orderBy('createdAt', 'desc'), limit(300))),
+          'today recap memories',
+        ),
+        'memories',
+        emptySnap,
       ),
     ]);
     return {

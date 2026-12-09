@@ -53,7 +53,7 @@ function proxiedScanlationImage(url: string, referer?: string): string {
   return withMediaToken(`${PROXY_SCANLATION}?${qs.toString()}`);
 }
 
-async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''): Promise<string[]> {
+async function tryMangaDex(title: string, chapterNum: string, directMangaId = '', signal?: AbortSignal): Promise<string[]> {
   if ((!title && !directMangaId) || !chapterNum) return [];
   try {
     const headers = await authHeaders();
@@ -62,7 +62,7 @@ async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''
       const searchPath = `/manga?title=${encodeURIComponent(title)}&limit=3&contentRating[]=safe&contentRating[]=suggestive`;
       const searchResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(searchPath)}`, {
         headers,
-        signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)),
+        signal: combinedSignal(signal, 9000),
       });
       if (!searchResp.ok) return [];
       const searchJson = (await searchResp.json()) as { data?: Array<{ id?: string }> };
@@ -73,7 +73,7 @@ async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''
     const feedPath = `/manga/${mangaId}/feed?translatedLanguage[]=en&chapter=${encodeURIComponent(chapterNum)}&limit=5`;
     const feedResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(feedPath)}`, {
       headers,
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)),
+      signal: combinedSignal(signal, 9000),
     });
     if (!feedResp.ok) return [];
     const feedJson = (await feedResp.json()) as { data?: Array<{ id?: string }> };
@@ -82,7 +82,7 @@ async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''
 
     const atHomeResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(`/at-home/server/${chId}`)}`, {
       headers,
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)),
+      signal: combinedSignal(signal, 9000),
     });
     if (!atHomeResp.ok) return [];
     const atHome = (await atHomeResp.json()) as {
@@ -108,6 +108,7 @@ async function tryComick(
   chapterNum: string,
   directHid = '',
   directChapterHid = '',
+  signal?: AbortSignal,
 ): Promise<string[]> {
   if (!directChapterHid && ((!title && !directHid) || !chapterNum)) return [];
   try {
@@ -118,7 +119,7 @@ async function tryComick(
       if (!hid) {
         const searchResp = await fetch(
           `${PROXY_COMICK}?path=${encodeURIComponent(`/v1.0/search?q=${encodeURIComponent(title)}&limit=3`)}`,
-          { headers, signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)) },
+          { headers, signal: combinedSignal(signal, 9000) },
         );
         if (!searchResp.ok) return [];
         const searchJson = (await searchResp.json()) as Array<{ hid?: string }>;
@@ -128,7 +129,7 @@ async function tryComick(
 
       const chResp = await fetch(
         `${PROXY_COMICK}?path=${encodeURIComponent(`/comic/${hid}/chapters?lang=en&chap=${encodeURIComponent(chapterNum)}&limit=5`)}`,
-        { headers, signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)) },
+        { headers, signal: combinedSignal(signal, 9000) },
       );
       if (!chResp.ok) return [];
       const chJson = (await chResp.json()) as { chapters?: Array<{ hid?: string }> };
@@ -138,7 +139,7 @@ async function tryComick(
 
     const detailResp = await fetch(`${PROXY_COMICK}?path=${encodeURIComponent(`/chapter/${chHid}`)}`, {
       headers,
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)),
+      signal: combinedSignal(signal, 9000),
     });
     if (!detailResp.ok) return [];
     const detail = (await detailResp.json()) as { chapter?: { md_images?: Array<{ b2key?: string }> } };
@@ -152,7 +153,7 @@ async function tryComick(
   }
 }
 
-async function tryBato(title: string, chapterNum: string, directSeriesId = ''): Promise<string[]> {
+async function tryBato(title: string, chapterNum: string, directSeriesId = '', signal?: AbortSignal): Promise<string[]> {
   if ((!title && !directSeriesId) || !chapterNum) return [];
   try {
     const headers = await authHeaders('text/html');
@@ -161,7 +162,7 @@ async function tryBato(title: string, chapterNum: string, directSeriesId = ''): 
       const searchUrl = `https://bato.to/search?q=${encodeURIComponent(title)}`;
       const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(searchUrl)}`, {
         headers,
-        signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(8000)),
+        signal: combinedSignal(signal, 8000),
       });
       if (!resp.ok) return [];
       const html = await resp.text();
@@ -171,7 +172,7 @@ async function tryBato(title: string, chapterNum: string, directSeriesId = ''): 
     }
     const seriesResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${seriesPath}`)}`, {
       headers,
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(8000)),
+      signal: combinedSignal(signal, 8000),
     });
     if (!seriesResp.ok) return [];
     const seriesHtml = await seriesResp.text();
@@ -180,7 +181,7 @@ async function tryBato(title: string, chapterNum: string, directSeriesId = ''): 
     if (!chMatch) return [];
     const pageResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${chMatch[1]}`)}`, {
       headers,
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(8000)),
+      signal: combinedSignal(signal, 8000),
     });
     if (!pageResp.ok) return [];
     const pageHtml = await pageResp.text();
@@ -210,17 +211,19 @@ function escapeRegExp(value: string): string {
 }
 
 function raceFirstNonEmpty<T>(
-  tasks: Array<() => Promise<T | null>>,
+  tasks: Array<(signal: AbortSignal) => Promise<T | null>>,
 ): Promise<T | null> {
   if (tasks.length === 0) return Promise.resolve(null);
   return new Promise((resolve) => {
     let remaining = tasks.length;
     let settled = false;
+    const controller = new AbortController();
     for (const run of tasks) {
-      void run()
+      void run(controller.signal)
         .then((val) => {
           if (!settled && val != null) {
             settled = true;
+            controller.abort();
             resolve(val);
             return;
           }
@@ -235,7 +238,33 @@ function raceFirstNonEmpty<T>(
   });
 }
 
-async function tryScanlation(title: string, chapterNum: string): Promise<string[]> {
+function combinedSignal(external: AbortSignal | undefined, ms: number): AbortSignal {
+  if (!external) return AbortSignal.timeout(NetworkQualityService.timeoutMs(ms));
+  const controller = new AbortController();
+  const timer = AbortSignal.timeout(NetworkQualityService.timeoutMs(ms));
+  const onAbort = () => controller.abort();
+  if (external.aborted || timer.aborted) controller.abort();
+  else {
+    external.addEventListener('abort', onAbort, { once: true });
+    timer.addEventListener('abort', onAbort, { once: true });
+  }
+  return controller.signal;
+}
+
+function linkSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal {
+  if (!a) return b ?? AbortSignal.timeout(NetworkQualityService.timeoutMs(9000));
+  if (!b) return a;
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (a.aborted || b.aborted) controller.abort();
+  else {
+    a.addEventListener('abort', onAbort, { once: true });
+    b.addEventListener('abort', onAbort, { once: true });
+  }
+  return controller.signal;
+}
+
+async function tryScanlation(title: string, chapterNum: string, signal?: AbortSignal): Promise<string[]> {
   if (!title || !chapterNum) return [];
   const slug = title
     .toLowerCase()
@@ -245,12 +274,16 @@ async function tryScanlation(title: string, chapterNum: string): Promise<string[
   const headers = await authHeaders('text/html');
   const chRe = new RegExp(`href="(https?:\\/\\/[^"]*?(?:chapter|ch)[-_]${escapeRegExp(chapterNum)}(?:[^0-9"][^"]*)?)"`, 'i');
   const winner = await raceFirstNonEmpty(
-    SCANLATION_SITES.map((site) => async () => {
+    SCANLATION_SITES.map((site) => async (raceSignal: AbortSignal) => {
+      // Link the outer race signal (tryScanlation arg) with the inner race's
+      // signal so either abort reaches the per-site fetches, at the original
+      // 7000ms budget.
+      const effective = combinedSignal(linkSignals(signal, raceSignal), 7000);
       try {
         const seriesUrl = `${site.baseUrl}${site.seriesPath}${slug}/`;
         const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(seriesUrl)}`, {
           headers,
-          signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(7000)),
+          signal: effective,
         });
         if (!resp.ok) return null;
         const html = await resp.text();
@@ -258,7 +291,7 @@ async function tryScanlation(title: string, chapterNum: string): Promise<string[
         if (!chMatch) return null;
         const chResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(chMatch[1])}`, {
           headers,
-          signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(7000)),
+          signal: effective,
         });
         if (!chResp.ok) return null;
         const chHtml = await chResp.text();
@@ -303,21 +336,21 @@ export async function fetchFallbackChapterPages(slugOrTitle: string, chapterId: 
     return { pages: [], source: '' };
   }
 
-  const mdProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+  const mdProvider: { name: FallbackChapterResult['source']; fn: (signal?: AbortSignal) => Promise<string[]> } = {
     name: 'MangaDex',
-    fn: () => tryMangaDex(title, chapterNum, directMdId),
+    fn: (signal) => tryMangaDex(title, chapterNum, directMdId, signal),
   };
-  const ckProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+  const ckProvider: { name: FallbackChapterResult['source']; fn: (signal?: AbortSignal) => Promise<string[]> } = {
     name: 'ComicK',
-    fn: () => tryComick(title, chapterNum, directCkHid, directCkChapterHid),
+    fn: (signal) => tryComick(title, chapterNum, directCkHid, directCkChapterHid, signal),
   };
-  const btProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+  const btProvider: { name: FallbackChapterResult['source']; fn: (signal?: AbortSignal) => Promise<string[]> } = {
     name: 'Bato',
-    fn: () => tryBato(title, chapterNum, directBtId),
+    fn: (signal) => tryBato(title, chapterNum, directBtId, signal),
   };
-  const scanProvider: { name: FallbackChapterResult['source']; fn: () => Promise<string[]> } = {
+  const scanProvider: { name: FallbackChapterResult['source']; fn: (signal?: AbortSignal) => Promise<string[]> } = {
     name: 'Scanlation',
-    fn: () => tryScanlation(title, chapterNum),
+    fn: (signal) => tryScanlation(title, chapterNum, signal),
   };
 
   const hasDirect = Boolean(directMdId || directCkHid || directCkChapterHid || directBtId);
@@ -334,8 +367,8 @@ export async function fetchFallbackChapterPages(slugOrTitle: string, chapterId: 
     }
     const secondary = [mdProvider, ckProvider, btProvider].filter((p) => p !== primaryProvider);
     const raceHit = await raceFirstNonEmpty(
-      secondary.map((p) => async () => {
-        const pages = await p.fn();
+      secondary.map((p) => async (signal: AbortSignal) => {
+        const pages = await p.fn(signal);
         return pages.length > 0 ? { pages, source: p.name } : null;
       }),
     );
@@ -347,8 +380,8 @@ export async function fetchFallbackChapterPages(slugOrTitle: string, chapterId: 
 
   // Generic fallback: race MangaDex, ComicK, and Bato in parallel instead of waiting 9s+ per provider sequentially.
   const raceHit = await raceFirstNonEmpty(
-    [mdProvider, ckProvider, btProvider].map((p) => async () => {
-      const pages = await p.fn();
+    [mdProvider, ckProvider, btProvider].map((p) => async (signal: AbortSignal) => {
+      const pages = await p.fn(signal);
       return pages.length > 0 ? { pages, source: p.name } : null;
     }),
   );

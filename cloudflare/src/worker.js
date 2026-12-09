@@ -695,7 +695,7 @@ async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
   return out;
 }
 
-async function readBytesOrPassthrough(response, maxBytes) {
+async function readBytesOrPassthrough(response, maxBytes, deadlineMs = 25_000) {
   if (!response.body || typeof response.body.getReader !== 'function') {
     const bytes = new Uint8Array(await response.arrayBuffer());
     return { bytes, stream: null };
@@ -703,41 +703,60 @@ async function readBytesOrPassthrough(response, maxBytes) {
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value || !value.byteLength) continue;
-    total += value.byteLength;
-    chunks.push(value);
-    if (total > maxBytes) {
-      let idx = 0;
-      const stream = new ReadableStream({
-        async pull(controller) {
-          if (idx < chunks.length) {
-            controller.enqueue(chunks[idx++]);
-            return;
-          }
-          const next = await reader.read();
-          if (next.done) {
-            controller.close();
-            return;
-          }
-          if (next.value && next.value.byteLength) controller.enqueue(next.value);
-        },
-        cancel(reason) {
-          return reader.cancel(reason);
-        },
-      });
-      return { bytes: null, stream };
+  // Same slow-drip guard as readLimitedText: the TS-audio-filter read below
+  // 8MB must not hang until the platform kills the request. The deadline
+  // cancels the reader and surfaces READ_TIMEOUT (mapped to 502 by callers).
+  let timedOut = false;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => {});
+  }, deadlineMs);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (timedOut) break;
+      if (!value || !value.byteLength) continue;
+      total += value.byteLength;
+      chunks.push(value);
+      if (total > maxBytes) {
+        let idx = 0;
+        clearTimeout(deadline);
+        const stream = new ReadableStream({
+          async pull(controller) {
+            if (idx < chunks.length) {
+              controller.enqueue(chunks[idx++]);
+              return;
+            }
+            const next = await reader.read();
+            if (next.done) {
+              controller.close();
+              return;
+            }
+            if (next.value && next.value.byteLength) controller.enqueue(next.value);
+          },
+          cancel(reason) {
+            return reader.cancel(reason);
+          },
+        });
+        return { bytes: null, stream };
+      }
     }
+    if (timedOut) {
+      const err = new Error('Upstream read timed out');
+      err.code = 'READ_TIMEOUT';
+      throw err;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { bytes: out, stream: null };
+  } finally {
+    clearTimeout(deadline);
   }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { bytes: out, stream: null };
 }
 
 const DISALLOWED_MEDIA_CT_RE =
