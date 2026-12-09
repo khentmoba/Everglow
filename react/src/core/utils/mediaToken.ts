@@ -6,6 +6,13 @@ import { useSyncExternalStore } from 'react';
 let cachedToken: string | null = null;
 const listeners = new Set<() => void>();
 
+// Clear on logout even if signOut fails: auth.ts logs and continues, and
+// onIdTokenChanged may never fire — the cached token would otherwise keep
+// attaching to media-proxy URLs until the forced reload.
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => setCachedMediaToken(null));
+}
+
 export function setCachedMediaToken(token: string | null): void {
   const next = token && token.length > 0 ? token : null;
   if (next === cachedToken) return;

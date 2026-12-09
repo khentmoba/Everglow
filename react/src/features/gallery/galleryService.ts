@@ -297,11 +297,27 @@ class GalleryService {
     const deadline = Date.now() + 8_000;
     for (let page = 0; page < maxPages; page++) {
       if (Date.now() > deadline) break;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
       const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
-      const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
-        fs.getDocs(cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize))),
-        'gallery search scan page',
-      );
+      const pageQuery = cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize));
+      // Race the page read against the remaining deadline: withGetTimeout's
+      // 25s floor would otherwise let one hanging page blow the 8s budget
+      // and throw away the partial index.
+      let snap: QuerySnapshot<DocumentData> | null = null;
+      try {
+        snap = (await Promise.race([
+          withGetTimeout(fs.getDocs(pageQuery), 'gallery search scan page'),
+          new Promise<null>((resolve) => {
+            window.setTimeout(() => resolve(null), remaining);
+          }),
+        ])) as QuerySnapshot<DocumentData> | null;
+      } catch (e) {
+        if (photos.length === 0) throw e;
+        Logger.e('Gallery search scan page failed, returning partial index', e);
+        break;
+      }
+      if (!snap) break;
       photos.push(...snap.docs.map(mapDoc));
       cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
       if (!cursor) break;

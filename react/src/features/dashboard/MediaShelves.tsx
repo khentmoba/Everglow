@@ -5,8 +5,9 @@ import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
-import { useInstantSource } from '../../core/utils/liveSource';
+import { just } from '../../core/utils/liveSource';
 import { useMediaToken } from '../../core/utils/mediaToken';
+import { Icon } from '../../shared/widgets/Icon';
 import { EverglowMarquee } from '../../shared/widgets/EverglowMarquee';
 import { formatWatchElapsed, watchActivityDate } from '../cinema/watchElapsed';
 import {
@@ -22,7 +23,7 @@ import {
   watchKatanaBookmarks,
   type KatanaBookmark,
 } from '../manga/katanaService';
-import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
+import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { SHELF_ACCENTS, ShelfCard, ShelfHeader, type ShelfAccentKey, type ShelfOwner } from './ShelfWidgets';
 
 const isSeriesCompleted = (m: WatchMediaItem) => {
@@ -81,14 +82,19 @@ function ShelfRow({
   accent,
   label,
   emptyMessage,
+  phase,
+  retry,
   children,
 }: {
   accent: ShelfAccentKey;
   label?: string;
   emptyMessage: string;
+  phase?: 'loading' | 'ready' | 'error';
+  retry?: () => void;
   children: ReactNode[];
 }) {
   const a = SHELF_ACCENTS[accent];
+  const failedNoData = phase === 'error' && children.length === 0;
   return (
     <div style={{ paddingTop: 14 }}>
       {label && (
@@ -96,8 +102,53 @@ function ShelfRow({
           {label}
         </div>
       )}
-      {children.length > 0 ? (
-        <EverglowMarquee height={194}>{children.slice(0, 16)}</EverglowMarquee>
+      {failedNoData ? (
+        <button
+          type="button"
+          className="bare-button"
+          onClick={retry}
+          style={{
+            width: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '14px 16px',
+            borderRadius: 14,
+            border: `1px dashed ${withAlpha(a.color, 0.25)}`,
+            textAlign: 'left',
+          }}
+        >
+          <Icon name="refresh" size={18} color={a.color} />
+          <span style={{ ...AppTypography.handwrittenBody, fontSize: 17, color: withAlpha(AppColors.petalWhite, 0.55) }}>
+            Could not load — tap to retry.
+          </span>
+        </button>
+      ) : children.length > 0 ? (
+        <>
+          {phase === 'error' && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={retry}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '6px 10px',
+                marginBottom: 8,
+                borderRadius: 999,
+                background: withAlpha(AppColors.inkDeep, 0.82),
+                border: `1px solid ${withAlpha(a.color, 0.35)}`,
+              }}
+            >
+              <Icon name="refresh" size={14} color={a.color} />
+              <span style={{ ...AppTypography.handwrittenBody, fontSize: 14, lineHeight: 1, color: withAlpha(AppColors.petalWhite, 0.75) }}>
+                Could not refresh all — tap to retry
+              </span>
+            </button>
+          )}
+          <EverglowMarquee height={194}>{children.slice(0, 16)}</EverglowMarquee>
+        </>
       ) : (
         <div
           style={{
@@ -121,6 +172,10 @@ type WatchListsValue = {
   partner: string;
   mine: WatchMediaItem[];
   theirs: WatchMediaItem[];
+  minePhase: 'loading' | 'ready' | 'error';
+  theirsPhase: 'loading' | 'ready' | 'error';
+  retryMine: () => void;
+  retryTheirs: () => void;
 };
 
 const WatchListsContext = createContext<WatchListsValue | null>(null);
@@ -133,11 +188,36 @@ const WatchListsContext = createContext<WatchListsValue | null>(null);
 // docs older than that ride the Cinema page's 500-doc stream instead.
 const DASHBOARD_WATCHLIST_LIMIT = 60;
 
+// Dashboard shelves render at most 16 cards per row and the preview counts
+// reading+finished; 60 recent bookmarks/user keeps every visible row's
+// cards reachable (the Manga page keeps the full 500 stream).
+const DASHBOARD_MANGA_LIMIT = 60;
+
 export function WatchListsProvider({ children }: { children: ReactNode }) {
   const { me, partner } = useCouple();
-  const mine = useInstantSource(me ? `dash:wl:${me}` : null, () => watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT), [me], []);
-  const theirs = useInstantSource(partner ? `dash:wl:${partner}` : null, () => watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT), [partner], []);
-  const value = useMemo<WatchListsValue>(() => ({ me, partner, mine, theirs }), [me, partner, mine, theirs]);
+  const mineSection = useDashboardSection<WatchMediaItem[]>(
+    DASHBOARD_SNAPSHOT_KEYS.watchlist(me || 'none', DASHBOARD_WATCHLIST_LIMIT),
+    () => (me ? watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT) : just([])),
+    [],
+  );
+  const theirsSection = useDashboardSection<WatchMediaItem[]>(
+    DASHBOARD_SNAPSHOT_KEYS.watchlist(partner || 'none', DASHBOARD_WATCHLIST_LIMIT),
+    () => (partner ? watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT) : just([])),
+    [],
+  );
+  const value = useMemo<WatchListsValue>(
+    () => ({
+      me,
+      partner,
+      mine: mineSection.data,
+      theirs: theirsSection.data,
+      minePhase: mineSection.phase,
+      theirsPhase: theirsSection.phase,
+      retryMine: mineSection.retry,
+      retryTheirs: theirsSection.retry,
+    }),
+    [me, partner, mineSection.data, theirsSection.data, mineSection.phase, theirsSection.phase, mineSection.retry, theirsSection.retry],
+  );
   return (
     <WatchListsContext.Provider value={value}>
       {children}
@@ -148,9 +228,28 @@ export function WatchListsProvider({ children }: { children: ReactNode }) {
 function useRawWatchLists(): WatchListsValue {
   const shared = useContext(WatchListsContext);
   const { me, partner } = useCouple();
-  const ownMine = useInstantSource(!shared && me ? `dash:wl:${me}` : null, () => (shared ? null : watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : me], []);
-  const ownTheirs = useInstantSource(!shared && partner ? `dash:wl:${partner}` : null, () => (shared ? null : watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT)), [shared ? null : partner], []);
-  return shared ?? { me, partner, mine: ownMine, theirs: ownTheirs };
+  const ownMine = useDashboardSection<WatchMediaItem[]>(
+    DASHBOARD_SNAPSHOT_KEYS.watchlist(me || 'none', DASHBOARD_WATCHLIST_LIMIT),
+    () => (me ? watchUserWatchList(me, DASHBOARD_WATCHLIST_LIMIT) : just([])),
+    [],
+  );
+  const ownTheirs = useDashboardSection<WatchMediaItem[]>(
+    DASHBOARD_SNAPSHOT_KEYS.watchlist(partner || 'none', DASHBOARD_WATCHLIST_LIMIT),
+    () => (partner ? watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT) : just([])),
+    [],
+  );
+  return (
+    shared ?? {
+      me,
+      partner,
+      mine: ownMine.data,
+      theirs: ownTheirs.data,
+      minePhase: ownMine.phase,
+      theirsPhase: ownTheirs.phase,
+      retryMine: ownMine.retry,
+      retryTheirs: ownTheirs.retry,
+    }
+  );
 }
 
 function useWatchLists() {
@@ -210,7 +309,7 @@ const byRecentWatchActivity = (a: WatchMediaItem, b: WatchMediaItem) =>
 
 export function CurrentlyWatchingPreview() {
   const navigate = useNavigate();
-  const { me, partner, mine, theirs } = useRawWatchLists();
+  const { me, partner, mine, theirs, minePhase, theirsPhase, retryMine, retryTheirs } = useRawWatchLists();
   const myWatching = mine.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity);
   const partnerWatching = partner ? theirs.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity) : [];
   const open = () => navigate('/cinema');
@@ -218,11 +317,23 @@ export function CurrentlyWatchingPreview() {
   return (
     <div data-shelf="watching-now" style={{ padding: '0 24px' }}>
       <ShelfHeader accent="cinema" title="Watching Now" itemCount={count} tagline="on our screens right now" onViewAll={open} />
-      <ShelfRow accent="cinema" label={partner ? personName(me) || 'Mine' : undefined} emptyMessage="Nothing playing right now.">
+      <ShelfRow
+        accent="cinema"
+        label={partner ? personName(me) || 'Mine' : undefined}
+        emptyMessage="Nothing playing right now."
+        phase={minePhase}
+        retry={retryMine}
+      >
         {ownerWatchingCards(myWatching, open)}
       </ShelfRow>
       {partner && (
-        <ShelfRow accent="cinema" label={personName(partner) || 'Partner'} emptyMessage="Nothing playing right now.">
+        <ShelfRow
+          accent="cinema"
+          label={personName(partner) || 'Partner'}
+          emptyMessage="Nothing playing right now."
+          phase={theirsPhase}
+          retry={retryTheirs}
+        >
           {ownerWatchingCards(partnerWatching, open)}
         </ShelfRow>
       )}
@@ -232,11 +343,17 @@ export function CurrentlyWatchingPreview() {
 
 export function CinemaPreview() {
   const navigate = useNavigate();
+  const { minePhase, theirsPhase, retryMine, retryTheirs } = useRawWatchLists();
   const watched = useWatchLists()((m) => isCinema(m) && isWatched(m));
+  const failed = minePhase === 'error' || theirsPhase === 'error';
+  const retry = () => {
+    if (minePhase === 'error') retryMine();
+    if (theirsPhase === 'error') retryTheirs();
+  };
   return (
     <div data-shelf="cinema-vault" style={{ padding: '0 24px' }}>
       <ShelfHeader accent="cinema" title="Cinema Vault" itemCount={watched.length} tagline="every film we've finished" onViewAll={() => navigate('/cinema')} />
-      <ShelfRow accent="cinema" emptyMessage="No watched titles yet.">
+      <ShelfRow accent="cinema" emptyMessage="No watched titles yet." phase={failed ? 'error' : undefined} retry={retry}>
         {watchCards(watched, 'cinema', () => navigate('/cinema'))}
       </ShelfRow>
     </div>
@@ -245,17 +362,23 @@ export function CinemaPreview() {
 
 export function AnimePreview() {
   const navigate = useNavigate();
+  const { minePhase, theirsPhase, retryMine, retryTheirs } = useRawWatchLists();
   const lists = useWatchLists();
   const watching = lists((m) => isAnime(m) && isWatching(m));
   const done = lists((m) => isAnime(m) && isWatched(m));
   const open = () => navigate('/anime');
+  const failed = minePhase === 'error' || theirsPhase === 'error';
+  const retry = () => {
+    if (minePhase === 'error') retryMine();
+    if (theirsPhase === 'error') retryTheirs();
+  };
   return (
     <div style={{ padding: '0 24px' }}>
       <ShelfHeader accent="anime" title="Anime Realm" itemCount={watching.length + done.length} tagline="episodes and endings" onViewAll={open} />
-      <ShelfRow accent="anime" label="watching now" emptyMessage="No anime playing right now.">
+      <ShelfRow accent="anime" label="watching now" emptyMessage="No anime playing right now." phase={failed ? 'error' : undefined} retry={retry}>
         {watchCards(watching, 'anime', open, true)}
       </ShelfRow>
-      <ShelfRow accent="anime" label="finished" emptyMessage="No finished anime yet.">
+      <ShelfRow accent="anime" label="finished" emptyMessage="No finished anime yet." phase={failed ? 'error' : undefined} retry={retry}>
         {watchCards(done, 'anime', open)}
       </ShelfRow>
     </div>
@@ -265,7 +388,7 @@ export function AnimePreview() {
 export function BooksPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
-  const items = useInstantSource<OurBooksItem[]>(DASHBOARD_SNAPSHOT_KEYS.ourBooks, () => watchOurBooks(24), [], []);
+  const { data: items, phase, retry } = useDashboardSection<OurBooksItem[]>(DASHBOARD_SNAPSHOT_KEYS.ourBooks, () => watchOurBooks(24), []);
   const shelf = mergeByOwner(
     [
       { user: me, items: items.filter((b) => b.addedBy === me) },
@@ -277,7 +400,7 @@ export function BooksPreview() {
   return (
     <div style={{ padding: '0 24px' }}>
       <ShelfHeader accent="books" title="Our Books" itemCount={items.length} tagline="pages we picked for each other" onViewAll={() => navigate('/books')} />
-      <ShelfRow accent="books" emptyMessage="No books added yet.">
+      <ShelfRow accent="books" emptyMessage="No books added yet." phase={phase} retry={retry}>
         {[
           ...shelf.map((s) => (
             <ShelfCard key={s.key} accent="books" imageUrl={s.item.coverUrl} title={s.item.title} owners={owners(s)} onTap={() => navigate('/books')} />
@@ -304,8 +427,23 @@ export function MangaPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
   const mediaToken = useMediaToken();
-  const mine = useInstantSource<KatanaBookmark[]>(me ? `dash:manga:${me}` : null, () => watchKatanaBookmarks(me), [me], []);
-  const theirs = useInstantSource<KatanaBookmark[]>(partner ? `dash:manga:${partner}` : null, () => watchKatanaBookmarks(partner), [partner], []);
+  const mineSection = useDashboardSection<KatanaBookmark[]>(
+    DASHBOARD_SNAPSHOT_KEYS.manga(me || 'none', DASHBOARD_MANGA_LIMIT),
+    () => (me ? watchKatanaBookmarks(me, DASHBOARD_MANGA_LIMIT) : just([])),
+    [],
+  );
+  const theirsSection = useDashboardSection<KatanaBookmark[]>(
+    DASHBOARD_SNAPSHOT_KEYS.manga(partner || 'none', DASHBOARD_MANGA_LIMIT),
+    () => (partner ? watchKatanaBookmarks(partner, DASHBOARD_MANGA_LIMIT) : just([])),
+    [],
+  );
+  const mine = mineSection.data;
+  const theirs = theirsSection.data;
+  const mangaFailed = mineSection.phase === 'error' || theirsSection.phase === 'error';
+  const mangaRetry = () => {
+    if (mineSection.phase === 'error') mineSection.retry();
+    if (theirsSection.phase === 'error') theirsSection.retry();
+  };
   const reading = (b: KatanaBookmark) => b.finishedAt == null && b.lastReadChapterId !== '';
   const finished = (b: KatanaBookmark) => b.finishedAt != null;
   const slug = (b: KatanaBookmark) => b.slug;
@@ -333,7 +471,13 @@ export function MangaPreview() {
         tagline="where each of us is reading"
         onViewAll={open}
       />
-      <ShelfRow accent="manga" label="reading now" emptyMessage="Nothing on the reading shelf yet.">
+      <ShelfRow
+        accent="manga"
+        label="reading now"
+        emptyMessage="Nothing on the reading shelf yet."
+        phase={mangaFailed ? 'error' : undefined}
+        retry={mangaRetry}
+      >
         {readingShelf.map((s, idx) => (
           <ShelfCard
             key={s.key}
@@ -353,7 +497,13 @@ export function MangaPreview() {
           />
         ))}
       </ShelfRow>
-      <ShelfRow accent="manga" label="finished reading" emptyMessage="Read a finished series to the last page and it lands here.">
+      <ShelfRow
+        accent="manga"
+        label="finished reading"
+        emptyMessage="Read a finished series to the last page and it lands here."
+        phase={mangaFailed ? 'error' : undefined}
+        retry={mangaRetry}
+      >
         {finishedShelf.map((s, idx) => (
           <ShelfCard
             key={s.key}

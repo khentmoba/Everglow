@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findMechanicalViolations, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
+import { findMechanicalViolations, findUnboundedGetDocs, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
 
 test('functions APP_VERSION must carry the app version', () => {
   assert.equal(functionsVersionMatches("const APP_VERSION = '6.3.0+1';", '6.3.0'), true);
@@ -13,6 +13,71 @@ test('stream limit check accepts plain, aliased, and limitToLast calls', () => {
   assert.equal(hasStreamLimit("import { limit as fbLimit } from 'firebase/firestore';\nquery(col, fbLimit(50))"), true);
   assert.equal(hasStreamLimit('query(col, limitToLast(20))'), true);
   assert.equal(hasStreamLimit('query(col, orderBy("t"))'), false);
+});
+
+test('unbounded getDocs guard flags collection-wide one-off reads only', () => {
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(collection(db, 'x')));"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(collection(db, 'x'), limit(50)));"), []);
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10)); await getDocs(q);"), []);
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x')); await getDocs(q);"), [1]);
+  // startAfter WITHOUT limit reads the whole tail — must flag.
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(collection(db, 'x'), startAfter(cursor)));"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(collection(db, 'x'), startAfter(cursor), limit(250)));"), []);
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(collectionGroup(db, 'x')));"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(doc(db, 'x', 'y')));"), [1]);
+  // 'in' without a slice cap must flag; with .slice(0, N) it passes.
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(collection(db, 'x'), where(documentId(), 'in', ids)));"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("await getDocs(query(collection(db, 'x'), where(documentId(), 'in', ids.slice(0, 10))));"), []);
+  // A reassigned unbounded definition must flag even if an earlier one was bounded.
+  assert.deepEqual(findUnboundedGetDocs("let q = query(collection(db, 'x'), limit(10)); q = query(collection(db, 'x')); await getDocs(q);"), [1]);
+  // Comparisons and property writes are not assignments: bounded code must not false-flag.
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10)); if (q === null) {} await getDocs(q);"), []);
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10)); obj.q = other; await getDocs(q);"), []);
+  // A definition in another function (or a bare parameter) must not vouch.
+  assert.deepEqual(findUnboundedGetDocs("function a(){ return query(collection(db, 'x'), limit(10)); } function b(q){ return getDocs(q); }"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("function a(){ const q = query(collection(db, 'x'), limit(10)); } function b(){ const q2 = query(collection(db, 'x')); return getDocs(q2); }"), [1]);
+  // Brace-aware scoping: plain blocks and helper functions between def and
+  // call must not reset the enclosing function.
+  assert.deepEqual(findUnboundedGetDocs("function f(){ const q = query(collection(db, 'x'), limit(10)); if (a) { if (b) {} await getDocs(q); } }"), []);
+  assert.deepEqual(findUnboundedGetDocs("function f(){ const q = query(collection(db, 'x'), limit(10)); if (a) {} if (b) {} await getDocs(q); }"), []);
+  assert.deepEqual(findUnboundedGetDocs("function f(){ const q = query(collection(db, 'x'), limit(10)); function inner(){} await getDocs(q); }"), []);
+  assert.deepEqual(findUnboundedGetDocs("function f(){ const q = query(collection(db, 'x'), limit(10)); const inner = () => {}; await getDocs(q); }"), []);
+  // A forEach arrow param is not an assignment of the outer query var.
+  assert.deepEqual(findUnboundedGetDocs("function f(){ const q = query(collection(db, 'x'), limit(10)); arr.forEach(q => use(q)); await getDocs(q); }"), []);
+  // A closed function must not vouch for a later top-level call.
+  assert.deepEqual(findUnboundedGetDocs("function a(){ const q = query(collection(db, 'x'), limit(10)); } await getDocs(q);"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("function a(){ const chunk = ids.slice(i, i + 10); } await getDocs(query(collection(db, 'x'), where(documentId(), 'in', chunk)));"), [1]);
+  // A default parameter is not a vouched definition either.
+  assert.deepEqual(findUnboundedGetDocs("function h(q = query(collection(db, 'x'), limit(10))) { return getDocs(q); }"), [1]);
+  // R4: callback paren arrows, paren-less arrows, modifier methods.
+  assert.deepEqual(findUnboundedGetDocs("arr.forEach((x) => { const q = query(collection(db, 'x'), limit(10)); }); arr.forEach((y) => getDocs(q));"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("const h = x => { const q = query(collection(db, 'x'), limit(10)); }; await getDocs(q);"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("class C {\n  static f() { const q = query(collection(db, 'x'), limit(10)); }\n  g() { return getDocs(q); }\n}"), [3]);
+  assert.deepEqual(findUnboundedGetDocs("const h = (q = query(collection(db, 'x'), limit(10))) => getDocs(q);"), [1]);
+  // R5: nested calls see outer bounded defs.
+  assert.deepEqual(findUnboundedGetDocs("function f(){ const q = query(collection(db, 'x'), limit(10)); function g(){ return getDocs(q); } }"), []);
+  assert.deepEqual(findUnboundedGetDocs("function f(){ const chunk = ids.slice(i, i + 10); function g(){ return getDocs(query(collection(db, 'x'), where(documentId(), 'in', chunk))); } }"), []);
+  // R6: plain reassignment in a nested body beats the outer bounded def.
+  assert.deepEqual(findUnboundedGetDocs("let q = query(collection(db, 'x'), limit(10)); function g(){ q = query(collection(db, 'x')); } await getDocs(q);"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("let q = query(collection(db, 'x'), limit(10)); const g = () => { q = query(collection(db, 'x')); }; await getDocs(q);"), [1]);
+  // R5: module-level defs vouch inside functions (and deeper nesting).
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10)); function g(){ return getDocs(q); }"), []);
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10)); function f(){ function g(){ return getDocs(q); } }"), []);
+  assert.deepEqual(findUnboundedGetDocs("const chunk = ids.slice(i, i + 10); function g(){ return getDocs(query(collection(db, 'x'), where(documentId(), 'in', chunk))); }"), []);
+  // R8a: enclosing default param shadows — never vouches, even nested.
+  assert.deepEqual(findUnboundedGetDocs("function f(){ function g(q = query(collection(db, 'x'), limit(10))) { return getDocs(q); } }"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10)); function g(q = query(collection(db, 'x'))) {} await getDocs(q);"), []);
+  // R8b: sibling-header plain default is not a reassignment (outer def stands).
+  assert.deepEqual(findUnboundedGetDocs("let q = query(collection(db, 'x'), limit(10)); function h(q2 = query(collection(db, 'x'))) {} await getDocs(q);"), []);
+  // R10: long expr-body arrow scopes its default correctly.
+  const longExpr = 'const h = (q = query(collection(db, \'x\'), limit(10))) => getDocs(q) && ' + 'x'.repeat(300) + ';';
+  assert.deepEqual(findUnboundedGetDocs(longExpr), [1]);
+  // R11: paren-less arrow header must not reach back across statements.
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10)); if (q = query(collection(db, 'x'))) {} const h = x => {}; await getDocs(q);"), [1]);
+  assert.deepEqual(findUnboundedGetDocs("if (q = query(collection(db, 'x'), limit(10))) {} const h = x => { return getDocs(q); };"), []);
+  // R12: depth-2 defaults in methods keep their candidate (forward balance).
+  assert.deepEqual(findUnboundedGetDocs("class C {\n  m(q = query(collection(db, 'x'), limit(10))) { return getDocs(q); }\n}"), [2]);
+  assert.deepEqual(findUnboundedGetDocs("const q = query(collection(db, 'x'), limit(10));\nclass C {\n  m(q2 = query(collection(db, 'x'))) {}\n}\nawait getDocs(q);"), []);
 });
 
 test('mechanical guards flag banned rules, proxy, React, and Playwright patterns', () => {

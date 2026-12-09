@@ -16,6 +16,8 @@ export const DASHBOARD_SNAPSHOT_KEYS = {
   milestones: 'dash:milestones:12',
   journal: 'dash:journal:12',
   ourBooks: 'dash:our-books:24',
+  watchlist: (userName: string, max: number) => `dash:wl:${userName}:${max}`,
+  manga: (userName: string, max: number) => `dash:manga:${userName}:${max}`,
 } as const;
 
 export type DashboardSectionPhase = 'loading' | 'ready' | 'error';

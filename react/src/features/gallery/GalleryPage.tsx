@@ -74,9 +74,16 @@ export function GalleryPage() {
         const seen = new Set<string>([...livePhotos.current.map((p) => p.id), ...o.map((p) => p.id)]);
         const fresh = page.items.filter((p) => !seen.has(p.id));
         if (fresh.length === 0) return o;
-        const merged = [...o, ...fresh];
+        // Over the DOM cap, drop from the seam (newest end of the older set,
+        // where the live window overlaps) — never the just-fetched page, or
+        // the cursor still advances past photos nobody can reach (the chat
+        // page's loadOlderMessages avoids the same trap). `o` is newest-first
+        // and always <= MAX_OLDER here, and pages are 40 photos, so keeping
+        // the oldest (MAX_OLDER - fresh.length) entries of `o` plus the fresh
+        // page is exactly the seam drop.
         const MAX_OLDER = 400;
-        return merged.length > MAX_OLDER ? merged.slice(0, MAX_OLDER) : merged;
+        if (o.length + fresh.length <= MAX_OLDER) return [...o, ...fresh];
+        return [...o.slice(0, Math.max(0, MAX_OLDER - fresh.length)), ...fresh];
       });
       olderCursorRef.current = page.nextCursor;
       setOlderDone(!page.hasMore);
