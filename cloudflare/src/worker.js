@@ -122,7 +122,13 @@ function base64UrlBytes(seg) {
 
 async function loadFirebaseJwks(force = false) {
   if (!force && _jwksKeys && Date.now() < _jwksExpiresAt) return _jwksKeys;
-  const res = await fetch(FIREBASE_JWKS_URL, { cf: { cacheTtl: force ? 0 : 3600 } });
+  // Bound the fetch: a hung JWKS endpoint must not hang token verification
+  // until the client's own timeout. AbortSignal.timeout is supported on
+  // Workers; the try/catch in verifyFirebaseIdToken turns this into false.
+  const res = await fetch(FIREBASE_JWKS_URL, {
+    cf: { cacheTtl: force ? 0 : 3600 },
+    signal: AbortSignal.timeout(5000),
+  });
   if (!res.ok) throw new Error(`jwks ${res.status}`);
   const body = await res.json();
   const keys = new Map();

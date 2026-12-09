@@ -193,25 +193,47 @@ function mergedEventsSource(
     let recurringDocs: DocumentSnapshot<DocumentData>[] = [];
     let datedReady = false;
     let recurringReady = false;
+    let recurringCapLogged = false;
     const emit = () => {
       if (!live || !datedReady || !recurringReady) return;
       const byId = new Map<string, DocumentSnapshot<DocumentData>>();
       for (const d of [...datedDocs, ...recurringDocs]) byId.set(d.id, d);
       listener.data(transform(expandDocs([...byId.values()], start, end)));
     };
-    const onError = (e: unknown) => {
-      if (live) listener.error?.(e);
+    // One side failing must not blank a month the other side can show: fail
+    // the whole source only before either side has anything; afterwards mark
+    // the failed side emit-ready (keeping its last docs, empty if none
+    // arrived yet) so the healthy side keeps rendering.
+    const onError = (isDated: boolean) => (e: unknown) => {
+      if (!live) return;
+      const otherReady = isDated ? recurringReady : datedReady;
+      if (otherReady) {
+        if (isDated) datedReady = true;
+        else recurringReady = true;
+      }
+      if (datedReady || recurringReady) {
+        Logger.e('Calendar: one query stream failed; keeping the other side', e);
+        emit();
+      } else {
+        listener.error?.(e);
+      }
     };
     const unsubDated = fs.onSnapshot(datedQuery, (snap) => {
       datedDocs = snap.docs;
       datedReady = true;
       emit();
-    }, onError);
+    }, onError(true));
     const unsubRecurring = fs.onSnapshot(recurringQuery, (snap) => {
       recurringDocs = snap.docs;
+      // At the limit the query silently drops the rest; name it in the log
+      // (once per subscription) rather than letting events vanish silently.
+      if (snap.docs.length >= 100 && !recurringCapLogged) {
+        recurringCapLogged = true;
+        Logger.w('Calendar: recurring query hit its 100-event cap; older recurring events may be missing');
+      }
       recurringReady = true;
       emit();
-    }, onError);
+    }, onError(false));
     return () => {
       live = false;
       unsubDated();

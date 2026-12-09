@@ -187,14 +187,44 @@ class GalleryService {
     if (AgentMode.isActive.value) return just(AgentFixtures.demoPhotos().filter((p) => ids.includes(p.id)));
     return lazySource(async () => {
       const { db, fs } = await loadFirestore();
-      const q = fs.query(fs.collection(db, COLLECTION), fs.where(fs.documentId(), 'in', ids.slice(0, 20)));
-      return snapshots<QuerySnapshot<DocumentData>, MemoryPhoto[]>(
-        (next, error) => fs.onSnapshot(q, next, error),
-        (snap) => {
-          const photos = new Map(snap.docs.map((d) => [d.id, mapDoc(d)]));
-          return ids.flatMap((id) => (photos.has(id) ? [photos.get(id)!] : []));
-        },
-      );
+      // Firestore 'in' caps at 30 ids: chunk like academyService.getQuestionsByIds
+      // instead of silently dropping everything past the first chunk.
+      const chunks: string[][] = [];
+      for (let i = 0; i < ids.length; i += 20) chunks.push(ids.slice(0 + i, i + 20));
+      return (l) => {
+        let live = true;
+        const unsubs: Array<() => void> = [];
+        const byId = new Map<string, MemoryPhoto>();
+        const emit = () => {
+          if (live) l.data(ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])));
+        };
+        for (const chunk of chunks) {
+          // ci:unbounded-stream — bounded by the documentId 'in' chunk (max 20 ids).
+          const q = fs.query(fs.collection(db, COLLECTION), fs.where(fs.documentId(), 'in', chunk));
+          unsubs.push(
+            fs.onSnapshot(
+              q,
+              (snap) => {
+                // Rebuild this chunk's slice so deleted/link-removed photos
+                // leave the merged map (the single-query version rebuilt
+                // the whole map per snapshot).
+                const present = new Set(snap.docs.map((d) => d.id));
+                for (const id of chunk) if (!present.has(id)) byId.delete(id);
+                for (const d of snap.docs) byId.set(d.id, mapDoc(d));
+                emit();
+              },
+              (e) => {
+                if (live) l.error?.(e);
+              },
+            ),
+          );
+        }
+        return () => {
+          live = false;
+          for (const u of unsubs) u();
+          unsubs.length = 0;
+        };
+      };
     });
   }
 

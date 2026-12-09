@@ -47,6 +47,7 @@ let activeSessionId: string | null = null;
 let sessionGen = 0;
 let doodlingUid: string | null = null;
 let doodleIdleTimer = 0;
+let visibilityHandler: (() => void) | null = null;
 
 function clearTimers() {
   clearInterval(heartbeatTimer);
@@ -54,6 +55,10 @@ function clearTimers() {
   clearTimeout(doodleIdleTimer);
   doodleIdleTimer = 0;
   doodlingUid = null;
+  if (visibilityHandler && typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', visibilityHandler);
+    visibilityHandler = null;
+  }
 }
 
 async function createSession(uid: string, username: string, gen: number): Promise<void> {
@@ -179,6 +184,18 @@ export const presenceService = {
       void presenceService.setOnline(currentUid, currentUsername ?? '');
       void touchSession();
     }, HEARTBEAT_INTERVAL_MS);
+
+    // The interval skips hidden tabs, so after a long hide the partner's
+    // dot stays stale-offline until the next tick. Refresh the moment the
+    // tab becomes visible again (removed in clearTimers).
+    if (typeof document !== 'undefined') {
+      visibilityHandler = () => {
+        if (document.visibilityState !== 'visible' || !currentUid) return;
+        void presenceService.setOnline(currentUid, currentUsername ?? '');
+        void touchSession();
+      };
+      document.addEventListener('visibilitychange', visibilityHandler);
+    }
   },
 
   async stopHeartbeat(): Promise<void> {
