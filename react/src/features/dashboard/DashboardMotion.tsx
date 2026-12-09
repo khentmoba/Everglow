@@ -194,9 +194,11 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
         return;
       }
       raf = requestAnimationFrame(draw);
-      // One frame budget on every screen: tablets were ticking faster AND
-      // drawing extra petal trails, stacking with the jar/garden/marquee
-      // loops into dashboard scroll stutter and battery drain.
+      // One frame budget on every screen that animates: tablets were
+      // ticking faster AND drawing extra petal trails, stacking with the
+      // jar/garden/marquee loops into dashboard scroll stutter and battery
+      // drain. Phones (min dimension <600) skip ambient motion entirely
+      // via reduceAmbientMotion, so no compact budget is reachable here.
       if (now - lastDraw < 120) return;
       lastDraw = now;
       const canvas = canvasRef.current;

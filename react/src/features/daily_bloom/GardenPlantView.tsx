@@ -235,6 +235,9 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
         raf = 0;
         return;
       }
+      // ~24fps cap: plenty for a 3s ease-in-out sway. Phones draw one
+      // static frame — reduceAmbientMotion is always true below 600px
+      // min dimension, so no compact budget is reachable here.
       if (!reduceAmbient && lastDraw && now - lastDraw < 42) {
         raf = requestAnimationFrame(render);
         return;
