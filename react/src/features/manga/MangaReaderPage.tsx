@@ -1347,7 +1347,14 @@ export function MangaReaderView({
       if (eagerDecode && typeof img.decode === 'function') {
         void img.decode().catch(() => {});
       }
-      setLruEntry(prefetchedImagesRef.current, resolved, img, MAX_PREFETCH_CACHE);
+      // Retain decoded bitmaps only briefly for the page being turned to.
+      // Holding ~36 full-page rasters in JS memory on a phone causes jank;
+      // evicted entries release their bitmap by clearing src, and the HTTP/
+      // service-worker image cache (which canonicalizes manga proxy URLs,
+      // stripping ?t=) retains the bytes for later pages at no JS cost.
+      setLruEntry(prefetchedImagesRef.current, resolved, img, MAX_PREFETCH_CACHE, (evicted) => {
+        evicted.removeAttribute('src');
+      });
     };
     for (let k = 0; k < indices.length; k++) {
       const idx = indices[k];
@@ -1579,9 +1586,7 @@ export function MangaReaderView({
     isWebtoon,
     isHorizontalStrip,
     settings.seamlessNextChapter,
-    settings.skipReadChapters,
     params.chapters,
-    readIds,
     chapterNavOpts,
     loadChapterPages,
     server,
@@ -1709,9 +1714,7 @@ export function MangaReaderView({
     isWebtoon,
     chapterNavOpts,
     settings.seamlessNextChapter,
-    settings.skipReadChapters,
     params.chapters,
-    readIds,
     loadChapterPages,
     server,
     chapterId,

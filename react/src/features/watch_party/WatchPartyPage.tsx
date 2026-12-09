@@ -233,7 +233,7 @@ export function CommunityWatchPartyHub() {
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const openHubRoom = (roomId: string) => {
-    navigate(`/watch-party?room=${encodeURIComponent(roomId)}&scope=hub`);
+    void navigate(`/watch-party?room=${encodeURIComponent(roomId)}&scope=hub`);
   };
 
   const handleCreate = async () => {
@@ -740,7 +740,7 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
       });
       setCreateOpen(false);
       setNewRoomName('');
-      openRoom(room.id);
+      void openRoom(room.id);
     } catch {
       showSnackBar('Could not create the room. Try again.');
     }
@@ -750,7 +750,7 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
     if (!isRoomLive(room)) {
       await updateWatchPartyRoom(room.id, { active: true, state: 'paused', updatedBy: myUid });
     }
-    openRoom(room.id);
+    void openRoom(room.id);
   };
 
   return (
@@ -1194,13 +1194,21 @@ function WatchPartyRoomView({
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.state !== 'playing') return;
       if (clock.isAnchorStale(currentRoom)) return;
-      void patchRoomQuiet({
+      void (isHub ? updateCommunityWatchPartyRoom(roomId, {
         currentTime: clock.expectedPosition(currentRoom),
         updatedBy: myUid,
+      }) : updateWatchPartyRoom(roomId, {
+        currentTime: clock.expectedPosition(currentRoom),
+        updatedBy: myUid,
+      })).catch((e) => {
+        Logger.e('WatchParty room patch failed', e);
+        showSnackBar('Could not sync with your partner — check connection');
       });
     }, 10_000);
     return () => window.clearInterval(id);
-  }, [room?.id, room?.hostUid, room?.state, myUid, isHub, clock]);
+    // room is read via roomRef inside the interval; deps gate interval lifetime.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room?.id, room?.hostUid, room?.state, myUid, isHub, clock, roomId]);
 
   // Tab-close cleanup: pause room if host leaves the browser tab.
   useEffect(() => {
@@ -1211,10 +1219,17 @@ function WatchPartyRoomView({
       fired = true;
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.state !== 'playing') return;
-      void patchRoomQuiet({
+      void (isHub ? updateCommunityWatchPartyRoom(roomId, {
         state: 'paused',
         currentTime: clock.expectedPosition(currentRoom),
         updatedBy: myUid,
+      }) : updateWatchPartyRoom(roomId, {
+        state: 'paused',
+        currentTime: clock.expectedPosition(currentRoom),
+        updatedBy: myUid,
+      })).catch((e) => {
+        Logger.e('WatchParty room patch failed', e);
+        showSnackBar('Could not sync with your partner — check connection');
       });
     };
     window.addEventListener('pagehide', onUnload);
@@ -1223,7 +1238,9 @@ function WatchPartyRoomView({
       window.removeEventListener('pagehide', onUnload);
       window.removeEventListener('beforeunload', onUnload);
     };
-  }, [room?.id, room?.hostUid, myUid, isHub, clock]);
+    // room is read via roomRef inside the handler; deps gate listener lifetime.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room?.id, room?.hostUid, myUid, isHub, clock, roomId]);
 
   // CineSrc postMessage bridge for embed playback sync.
   const isEmbedMode = Boolean(room && room.serverType !== 'hls');
@@ -1253,24 +1270,44 @@ function WatchPartyRoomView({
       }
       if (Date.now() < suppressEmbedEventsUntil.current) return;
       if (ev.name === 'play' && currentRoom.state !== 'playing') {
-        void patchRoomQuiet({
+        void (isHub ? updateCommunityWatchPartyRoom(roomId, {
           state: 'playing',
           currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
           updatedBy: myUid,
+        }) : updateWatchPartyRoom(roomId, {
+          state: 'playing',
+          currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
+          updatedBy: myUid,
+        })).catch((e) => {
+          Logger.e('WatchParty room patch failed', e);
+          showSnackBar('Could not sync with your partner — check connection');
         });
       } else if (ev.name === 'pause' && currentRoom.state === 'playing') {
-        void patchRoomQuiet({
+        void (isHub ? updateCommunityWatchPartyRoom(roomId, {
           state: 'paused',
           currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
           updatedBy: myUid,
+        }) : updateWatchPartyRoom(roomId, {
+          state: 'paused',
+          currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
+          updatedBy: myUid,
+        })).catch((e) => {
+          Logger.e('WatchParty room patch failed', e);
+          showSnackBar('Could not sync with your partner — check connection');
         });
       } else if ((ev.name === 'seeked' || ev.name === 'timeupdate') && ev.currentTime != null) {
         lastEmbedTimeRef.current = ev.currentTime;
         if (clock.isAnchorStale(currentRoom)) return;
         if (isUserSeek(clock.expectedPosition(currentRoom), ev.currentTime, 2.5)) {
-          void patchRoomQuiet({
+          void (isHub ? updateCommunityWatchPartyRoom(roomId, {
             currentTime: ev.currentTime,
             updatedBy: myUid,
+          }) : updateWatchPartyRoom(roomId, {
+            currentTime: ev.currentTime,
+            updatedBy: myUid,
+          })).catch((e) => {
+            Logger.e('WatchParty room patch failed', e);
+            showSnackBar('Could not sync with your partner — check connection');
           });
         }
       }
@@ -1281,8 +1318,9 @@ function WatchPartyRoomView({
 
   // Push remote play/pause/seek state into the CineSrc embed iframe.
   useEffect(() => {
-    if (!room || room.serverType === 'hls') return;
-    if (room.updatedBy === myUid) return;
+    const currentRoom = roomRef.current;
+    if (!currentRoom || currentRoom.serverType === 'hls') return;
+    if (currentRoom.updatedBy === myUid) return;
     const frame = iframeRef.current;
     const win = frame?.contentWindow;
     if (!frame || !win) return;
@@ -1292,14 +1330,14 @@ function WatchPartyRoomView({
     } catch {
       return;
     }
-    if (clock.isAnchorStale(room)) return;
-    const expected = clock.expectedPosition(room);
+    if (clock.isAnchorStale(currentRoom)) return;
+    const expected = clock.expectedPosition(currentRoom);
     const guestTime = lastEmbedTimeRef.current;
     const driftOk = guestTime != null && Math.abs(guestTime - expected) <= 2.5;
     suppressEmbedEventsUntil.current = Date.now() + 900;
     try {
       if (!driftOk) win.postMessage(cinesrcCommand('seek', [expected]), targetOrigin);
-      win.postMessage(cinesrcCommand(room.state === 'playing' ? 'play' : 'pause'), targetOrigin);
+      win.postMessage(cinesrcCommand(currentRoom.state === 'playing' ? 'play' : 'pause'), targetOrigin);
     } catch {
       // Cross-origin frame not ready yet.
     }

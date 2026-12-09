@@ -19,7 +19,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
-import type { MediaRef, WatchPartyChatMessage, WatchPartyRoom } from './watchPartyService';
+import { stripPatchMediaTokens, type MediaRef, type WatchPartyChatMessage, type WatchPartyRoom } from './watchPartyService';
 
 export interface CommunityWatchPartyRoom extends WatchPartyRoom {
   isCommunity: true;
@@ -374,7 +374,7 @@ export async function updateCommunityWatchPartyRoom(
   patch: Record<string, unknown>,
 ): Promise<void> {
   const safePatch: Record<string, unknown> = {
-    ...patch,
+    ...stripPatchMediaTokens(patch),
     serverHost: 'everglow',
     serverName: 'Everglow Server',
   };

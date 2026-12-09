@@ -35,7 +35,13 @@ const _PC_DELAY_FREE_IP_FAILS = 3;
 const _PC_MAX_IP_DELAY_MS = 250;
 const _PC_DELAY_FREE_GLOBAL_FAILS = 20;
 const _PC_DELAY_PER_GLOBAL_FAIL_MS = 50;
-const _PC_MAX_GLOBAL_DELAY_MS = 250;
+// Tiered global-delay caps (see _pcLockoutAttempt): normal volume stays at
+// 250ms; sustained attack volume against the 10k keyspace (any of the four
+// profile codes matches) escalates to seconds per attempt.
+const _PC_GLOBAL_DELAY_TIER1_FAILS = 500;
+const _PC_GLOBAL_DELAY_TIER1_CAP_MS = 2000;
+const _PC_GLOBAL_DELAY_TIER2_FAILS = 5000;
+const _PC_GLOBAL_DELAY_TIER2_CAP_MS = 10000;
 
 function _sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
@@ -52,13 +58,16 @@ const _sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Only the per-IP counter can lock anyone out. The old global counter let
 // rotating IPs lock out every correct passcode for 30 minutes (repeatable
-// unauthenticated login DoS); the global counter now only grows a modest
-// progressive delay on failures, which slows distributed guessing without
-// ever blocking a correct passcode. The delay is capped at 250ms because
-// cappedHttps is one-request-per-instance: a longer sleep would let a few
-// requests per second hold every instance. globalRef is kept for signature
-// compatibility with existing callers and stored counters. Success never
-// resets the global counter (a pending account must not be able to).
+// unauthenticated login DoS); the global counter now only grows a delay on
+// failures, which slows distributed guessing without ever blocking a
+// correct passcode. The delay cap tiers with global volume: a flat 250ms
+// made 10k-code exhaustion a few hours of distributed traffic, while
+// multi-second holds at normal volume would let a handful of requests pin
+// every instance (cappedHttps is one-request-per-instance). Only attack
+// volumes — thousands of failures a day, never normal use — reach the
+// seconds-long tiers. globalRef is kept for signature compatibility with
+// existing callers and stored counters. Success never resets the global
+// counter (a pending account must not be able to).
 async function _pcLockoutAttempt(db, ipRef, globalRef, accepted) {
   return await db.runTransaction(async (transaction) => {
     const now = Date.now();
@@ -111,9 +120,12 @@ async function _pcLockoutAttempt(db, ipRef, globalRef, accepted) {
     const ipDelay = ipFails > _PC_DELAY_FREE_IP_FAILS
       ? Math.min(_PC_MAX_IP_DELAY_MS, (ipFails - _PC_DELAY_FREE_IP_FAILS) * _PC_DELAY_PER_IP_FAIL_MS)
       : 0;
+    let globalCap = 250;
+    if (globalFails >= _PC_GLOBAL_DELAY_TIER2_FAILS) globalCap = _PC_GLOBAL_DELAY_TIER2_CAP_MS;
+    else if (globalFails >= _PC_GLOBAL_DELAY_TIER1_FAILS) globalCap = _PC_GLOBAL_DELAY_TIER1_CAP_MS;
     const globalDelay = globalFails > _PC_DELAY_FREE_GLOBAL_FAILS
       ? Math.min(
-        _PC_MAX_GLOBAL_DELAY_MS,
+        globalCap,
         (globalFails - _PC_DELAY_FREE_GLOBAL_FAILS) * _PC_DELAY_PER_GLOBAL_FAIL_MS,
       )
       : 0;

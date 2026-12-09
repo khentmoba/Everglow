@@ -59,19 +59,23 @@ function clearTimers() {
 async function createSession(uid: string, username: string, gen: number): Promise<void> {
   try {
     const { db, fs } = await loadFirestore();
-    const ref = await fs.addDoc(fs.collection(db, 'presence_sessions'), {
+    // Deterministic per-user doc id: restarts and crash-killed tabs
+    // overwrite the same session doc instead of leaking a new orphan
+    // `presence_sessions` doc on every login (nothing reads the collection).
+    const sid = uid;
+    const ref = fs.doc(db, 'presence_sessions', sid);
+    await fs.setDoc(ref, {
       uid,
       username,
       startedAt: fs.serverTimestamp(),
       lastSeenAt: fs.serverTimestamp(),
       endedAt: null,
       isActive: true,
-      createdAt: fs.serverTimestamp(),
       updatedAt: fs.serverTimestamp(),
     });
     if (gen !== sessionGen) {
       await fs.setDoc(
-        fs.doc(db, 'presence_sessions', ref.id),
+        fs.doc(db, 'presence_sessions', sid),
         {
           endedAt: fs.serverTimestamp(),
           isActive: false,
@@ -82,7 +86,7 @@ async function createSession(uid: string, username: string, gen: number): Promis
       ).catch((err) => Logger.e('PresenceService stale session close failed', err));
       return;
     }
-    activeSessionId = ref.id;
+    activeSessionId = sid;
   } catch (e) {
     Logger.e('PresenceService _createSession failed', e);
     if (gen === sessionGen) activeSessionId = null;

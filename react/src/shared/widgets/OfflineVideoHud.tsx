@@ -1592,6 +1592,8 @@ function GestureZone({
     };
     el.addEventListener('dblclick', onDblClick);
     return () => el.removeEventListener('dblclick', onDblClick);
+    // lastPointerType is a ref read inside the handler; intentionally omitted.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locked, onToggleFullscreen]);
 
   return (

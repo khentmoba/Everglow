@@ -433,6 +433,14 @@
         { "fieldPath": "anilistId", "order": "ASCENDING" },
         { "fieldPath": "userName", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "watch_list",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "monthDay", "order": "ASCENDING" },
+        { "fieldPath": "addedAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [

@@ -15,8 +15,8 @@ export function usePlayZoneBack() {
   const navigate = useNavigate();
   return () => {
     const idx = (window.history.state as { idx?: number } | null)?.idx;
-    if (idx) navigate(-1);
-    else navigate('/play-zone', { replace: true });
+    if (idx) void navigate(-1);
+    else void navigate('/play-zone', { replace: true });
   };
 }
 

@@ -15,6 +15,10 @@ const CACHE_KEY = 'letterbox_notes_cache_v1';
 
 class LetterboxService {
   cachedNotes: HiddenNote[] = [];
+  // Length of the persisted cache. A small preview must not shrink it;
+  // a full-window emission (limit >= persisted length) may, which is how
+  // server-side deletions reach the disk cache and the unread badge.
+  private diskCacheLength = 0;
 
   constructor() {
     const raw = Prefs.getString(CACHE_KEY);
@@ -28,6 +32,7 @@ class LetterboxService {
           isRead: boolean;
         }>;
         this.cachedNotes = list.map((n) => ({ ...n, unlockDate: new Date(n.unlockDate) }));
+        this.diskCacheLength = this.cachedNotes.length;
       } catch {
         // ignore corrupt cache
       }
@@ -35,12 +40,14 @@ class LetterboxService {
     if (typeof window !== 'undefined') {
       window.addEventListener('everglow:logout', () => {
         this.cachedNotes = [];
+        this.diskCacheLength = 0;
       });
     }
   }
 
   private saveCache(notes: HiddenNote[]) {
     this.cachedNotes = notes;
+    this.diskCacheLength = notes.length;
     try {
       Prefs.set(CACHE_KEY, JSON.stringify(notes.map((n) => ({ ...n, unlockDate: n.unlockDate.toISOString() }))));
     } catch {
@@ -71,7 +78,17 @@ class LetterboxService {
                 isRead: Boolean(data.isRead),
               };
             });
-            if (out.length >= this.cachedNotes.length) this.saveCache(out);
+            // Deleted notes must leave the badge: a full-window emission
+            // (this query's limit covers the whole persisted cache) always
+            // replaces the disk cache, deletions included. A small preview
+            // (dashboard, limit 10) never shrinks the 200-note disk cache
+            // written by notesAll. In-memory state always updates.
+            const fullWindow = max >= this.diskCacheLength;
+            if (fullWindow) {
+              this.saveCache(out);
+            } else {
+              this.cachedNotes = out;
+            }
             return out;
           },
         ),

@@ -14,6 +14,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { sharedDashboardSource } from '../dashboard/dashboardLive';
 
 export type WatchMediaItem = {
   id: string;
@@ -178,6 +179,12 @@ export function watchUserWatchList(userName: string, max = 500): Source<WatchMed
   if (AgentMode.demo) {
     return just([...DEMO_CINEMA, ...DEMO_ANIME].map((item) => ({ ...item, userName })));
   }
+  // One shared stream per (user, window): the dashboard shelves and the
+  // Cinema page previously opened a fresh pair of onSnapshot arms each.
+  return sharedDashboardSource(`wl:${userName}:${max}`, () => watchUserWatchListUnshared(userName, max));
+}
+
+function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMediaItem[]> {
   // Two bounded arms merged client-side: newest by addedAt, plus newest by
   // progressUpdatedAt — otherwise a long-added, actively-watched series
   // falls outside the addedAt window and vanishes from the dashboard.
