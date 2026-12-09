@@ -1783,7 +1783,6 @@ export function MangaReaderView({
     chapterNavOpts,
     loadChapterPages,
     server,
-    chapterId,
   ]);
 
   // Smooth rAF auto-scroll for webtoon & continuous horizontal strip modes
@@ -1927,7 +1926,6 @@ export function MangaReaderView({
     params.chapters,
     loadChapterPages,
     server,
-    chapterId,
   ]);
 
   // rAF-throttled O(1) webtoon & horizontal-strip scroll handler (measures ONLY the single active page!)
