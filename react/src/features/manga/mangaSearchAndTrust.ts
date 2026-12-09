@@ -1,5 +1,8 @@
 import { extractChapterNumber, type KatanaBookmark, type KatanaManga } from './katanaService';
+import { fuzzyTitleScore, normalizeSearchText, tokenizeQuery } from './mangaFuzzySearch';
 import { inferSeriesReadingFormat } from './readerSpread';
+
+export { fuzzyTitleScore, normalizeSearchText, tokenSimilarity } from './mangaFuzzySearch';
 
 export interface OfficialPublisherLink {
   id: string;
@@ -112,26 +115,31 @@ const SOURCE_PREFERENCE_BONUS: Record<NonNullable<KatanaManga['source']>, number
   bato: SOURCE_TRUST_META.bato.searchPreferenceBonus,
 };
 
+/**
+ * Canonical-title key for dedupe: diacritic-folded, article-stripped.
+ * Kept here (not in mangaFuzzySearch) because rankAndMergeMultiSourceCatalog
+ * keys on it; delegates the folding to normalizeSearchText.
+ */
 export function normalizeCanonicalTitle(raw: string): string {
-  return raw
-    .toLowerCase()
-    .replace(/\b(the|a|an)\b/g, ' ')
-    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]+/g, '')
-    .trim();
+  return normalizeSearchText(raw).replace(/\b(the|a|an)\b/g, ' ').replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]+/g, '');
 }
 
-function tokenizeQuery(raw: string): string[] {
-  return raw
-    .toLowerCase()
-    .split(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf\uac00-\ud7af]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 2);
-}
 
 /**
- * Scores a catalog item by explainable signals: query match accuracy, metadata completeness
- * (linked tracker IDs, alt titles, author/genre presence, chapter count), reader rating/popularity,
- * and a small catalog search preference tie-breaker.
+ * Fuzzy title-match bonus band (points). Deliberately capped at 280 — below the weakest
+ * exact band (+310 alt-includes) — so exact ordering is never overtaken by a typo match:
+ * `One Piece` on query `One Pice` (+310+520=830) still beats `One Punch Man` (~+240).
+ * Within the fuzzy band: `sulu`->Solo Leveling ~+245, `solo levelling` ~+250,
+ * `One Pice`->One Piece ~+240. A no-match still earns 0.
+ */
+const FUZZY_MATCH_BONUS_CAP = 280;
+const FUZZY_MATCH_MIN = 0.55;
+
+/**
+ * Scores a catalog item by explainable signals: exact query bands (unchanged),
+ * a capped typo-tolerant fuzzy bonus (`fuzzyTitleScore`), metadata completeness
+ * (linked tracker IDs, alt titles, author/genre presence, chapter count), reader
+ * rating/popularity, and a small catalog search preference tie-breaker.
  */
 export function computeMangaSearchRelevance(
   item: KatanaManga,
@@ -191,6 +199,13 @@ export function computeMangaSearchRelevance(
       if (titleHits === tokens.length) score += 320;
       score += Math.round((titleHits / tokens.length) * 200);
       score += Math.round((metaHits / tokens.length) * 70);
+    }
+
+    // Typo-tolerant / multilingual title match, capped below every exact band so
+    // exact ordering is preserved (exact >> fuzzy). Best across title + altNames.
+    const fuzzyScore = fuzzyTitleScore(query, item.title, item.altNames ?? []);
+    if (fuzzyScore >= FUZZY_MATCH_MIN) {
+      score += Math.min(FUZZY_MATCH_BONUS_CAP, Math.round(fuzzyScore * FUZZY_MATCH_BONUS_CAP));
     }
 
     // Penalize overly long peripheral titles when query is short

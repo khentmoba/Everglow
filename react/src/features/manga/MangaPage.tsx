@@ -289,7 +289,18 @@ export function MangaPage() {
   const languageFilter = searchParams.get('lang') || 'all';
   const authorFilter = searchParams.get('author') || '';
   const rawSource = searchParams.get('src') as KatanaCatalogSource | null;
-  const catalogSource: KatanaCatalogSource = rawSource && VALID_SOURCES.has(rawSource) ? rawSource : 'mangakatana';
+  // Default-all search fan-out: an explicit ?src= pick always wins, but a
+  // title search with no pick now queries every source merged via
+  // rankAndMergeMultiSourceCatalog instead of Katana only. Author/theme
+  // searches stay Katana-only: the other sources' search endpoints are
+  // title-only and would merge junk into an author search. Directory/browse
+  // without a query keeps the previous Katana default.
+  const catalogSource: KatanaCatalogSource =
+    rawSource && VALID_SOURCES.has(rawSource)
+      ? rawSource
+      : catalogMode === 'search' && searchQuery.trim().length > 0 && searchBy === 'm_name'
+        ? 'all'
+        : 'mangakatana';
 
   const updateMangaUrl = useCallback(
     (patch: Record<string, string | null | undefined>, opts?: { replace?: boolean; clearAll?: boolean }) => {
@@ -435,7 +446,10 @@ export function MangaPage() {
   const [chapterWindow, setChapterWindow] = useState(40);
   const setCatalogSource = useCallback(
     (nextSource: KatanaCatalogSource) => {
-      updateMangaUrl({ src: nextSource === 'mangakatana' ? null : nextSource, page: '1' }, { replace: true });
+      // Persist every pick explicitly, including Katana: the param is now the
+      // only thing distinguishing an explicit Katana pick from the default-all
+      // search fan-out, so dropping it would silently re-enable all sources.
+      updateMangaUrl({ src: nextSource, page: '1' }, { replace: true });
     },
     [updateMangaUrl],
   );
@@ -2393,7 +2407,13 @@ export function MangaPage() {
         onSelectNav={handleNav}
         onSubmitSearch={(q, by) => {
           setFilterOpen(false);
-          updateMangaUrl({ tab: 'directory', mode: 'search', q, by: by === 'm_name' ? null : by }, { clearAll: true });
+          // Fresh search defaults to the all-sources fan-out: no ?src=
+          // pick means every source is queried and merged. Picking a single
+          // source afterwards still works via the source tabs (explicit ?src=).
+          updateMangaUrl(
+            { tab: 'directory', mode: 'search', q, by: by === 'm_name' ? null : by, src: null },
+            { clearAll: true },
+          );
         }}
         onSelectManga={openDetail}
         onSelectGenre={handleSelectGenre}
