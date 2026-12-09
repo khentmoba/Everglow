@@ -1323,6 +1323,17 @@ export function MangaReaderView({
       pendingScrollAnchorRef.current = null;
       lastScrollTopRef.current = container.scrollTop;
       lastScrollLeftRef.current = container.scrollLeft;
+      // Same drop-safety as the settled release below: entries dropped
+      // while this anchor was pending do not refire on their own.
+      const droppedObserver = pageObserverRef.current;
+      if (droppedObserver) {
+        window.requestAnimationFrame(() => {
+          for (const node of pageElMapRef.current.values()) {
+            droppedObserver.unobserve(node);
+            droppedObserver.observe(node);
+          }
+        });
+      }
       return;
     }
     // Keep correcting on EVERY layout pass until the anchor settles back
@@ -1331,6 +1342,16 @@ export function MangaReaderView({
     anchor.corrections += 1;
     if (anchor.corrections > 60) {
       pendingScrollAnchorRef.current = null;
+      // Same drop-safety as the settled release below.
+      const exhaustedObserver = pageObserverRef.current;
+      if (exhaustedObserver) {
+        window.requestAnimationFrame(() => {
+          for (const node of pageElMapRef.current.values()) {
+            exhaustedObserver.unobserve(node);
+            exhaustedObserver.observe(node);
+          }
+        });
+      }
       return;
     }
     if (correction > 1 || correction < -1) {
@@ -1387,6 +1408,98 @@ export function MangaReaderView({
     }
   }, [segments, loading, chapterId, stageScrollKey, aspectLayoutTick, isHorizontalStrip, isRtl]);
 
+  // Stamp page identity (chapter/page/progress) for the page the probe line
+  // is on. Shared by the IntersectionObserver and the scroll handler: both
+  // must agree that identity is ALWAYS the probe-containing page — never the
+  // nearest batch neighbor — because a wrong stamp poisons the settle
+  // anchor's page (activeKeyRef) and persists wrong resume progress.
+  const stampActiveIdentity = useCallback(
+    (chId: string, pIdx: number) => {
+      const nextKey = `${chId}:${pIdx}`;
+      if (activeKeyRef.current === nextKey) return;
+      activeKeyRef.current = nextKey;
+      const seg = segmentsRef.current.find((s) => s.chapter.id === chId);
+      const total = seg?.pages.length ?? 0;
+      if (chId !== chapterId) {
+        // Only mark previous chapter finished when moving FORWARD (smaller index in newest-first list)
+        const oldPos = params.chapters.findIndex((c) => c.id === chapterId);
+        const newPos = params.chapters.findIndex((c) => c.id === chId);
+        if (oldPos >= 0 && newPos >= 0 && newPos < oldPos) {
+          markChapterFinished(chapterId);
+        }
+        setChapterId(chId);
+        flashToast(chapterDisplayTitle(chapterById(chId)));
+      }
+      setPageIdx(pIdx);
+      // Match the scroll-handler definition (35% probe) so saved anchors
+      // round-trip through scrollToWebtoonPage's inverse instead of
+      // landing ~0.35 viewport heights early near page boundaries.
+      const node = pageElMapRef.current.get(nextKey);
+      const container = scrollRef.current;
+      let ratio = 0;
+      if (isWebtoon && node && node.offsetHeight > 0 && container) {
+        const cRect = container.getBoundingClientRect();
+        ratio = Math.max(
+          0,
+          Math.min(0.95, (cRect.top + cRect.height * 0.35 - node.getBoundingClientRect().top) / node.offsetHeight),
+        );
+      }
+      if (total > 0) persistProgress(chId, pIdx + 1, total, ratio);
+    },
+    [chapterId, markChapterFinished, flashToast, chapterById, params.chapters, persistProgress, isWebtoon],
+  );
+
+  // Resolve the page containing the probe line by walking document-order
+  // neighbors from the tracked page (bounded — a callback/frame during
+  // normal scrolling is never more than a few pages from the probe).
+  // Returns the tracked page itself when it still contains the probe, null
+  // when nothing nearby contains it (probe in a gap/footer, fast fling) —
+  // callers keep the current identity in that case rather than guessing.
+  const resolveProbePage = useCallback((): { chId: string; pIdx: number } | null => {
+    const container = scrollRef.current;
+    const segs = segmentsRef.current;
+    if (!container || segs.length === 0) return null;
+    const rootRect = container.getBoundingClientRect();
+    const probePos = isHorizontalStrip ? rootRect.left + rootRect.width * 0.5 : rootRect.top + rootRect.height * 0.35;
+    const contains = (key: string) => {
+      const node = pageElMapRef.current.get(key);
+      if (!node) return false;
+      const r = node.getBoundingClientRect();
+      return isHorizontalStrip ? probePos >= r.left && probePos <= r.right : probePos >= r.top && probePos <= r.bottom;
+    };
+    const parseKey = (key: string): { chId: string; pIdx: number } | null => {
+      const colon = key.lastIndexOf(':');
+      if (colon <= 0) return null;
+      const pIdx = Number(key.slice(colon + 1));
+      return Number.isInteger(pIdx) ? { chId: key.slice(0, colon), pIdx } : null;
+    };
+    const active = parseKey(activeKeyRef.current);
+    if (!active) return null;
+    if (contains(activeKeyRef.current)) return active;
+    const stepKey = (chId: string, idx: number, dir: 1 | -1): string | null => {
+      const si = segs.findIndex((s) => s.chapter.id === chId);
+      if (si < 0) return null;
+      if (dir > 0) {
+        if (idx + 1 < segs[si].pages.length) return `${chId}:${idx + 1}`;
+        return si + 1 < segs.length ? `${segs[si + 1].chapter.id}:0` : null;
+      }
+      if (idx - 1 >= 0) return `${chId}:${idx - 1}`;
+      return si - 1 >= 0 ? `${segs[si - 1].chapter.id}:${segs[si - 1].pages.length - 1}` : null;
+    };
+    for (const dir of [1, -1] as const) {
+      let cur = active;
+      for (let i = 0; i < 4; i++) {
+        const nextKey = stepKey(cur.chId, cur.pIdx, dir);
+        if (!nextKey) break;
+        if (contains(nextKey)) return parseKey(nextKey);
+        const parsed = parseKey(nextKey);
+        if (!parsed) break;
+        cur = parsed;
+      }
+    }
+    return null;
+  }, [isHorizontalStrip]);
+
   // O(1) IntersectionObserver to track the active page in webtoon & continuous horizontal strip modes
   useEffect(() => {
     if ((!isWebtoon && !isHorizontalStrip) || loading || !scrollRef.current || segments.length === 0) return;
@@ -1417,56 +1530,35 @@ export function MangaReaderView({
         const probePos = isHorizontalStrip
           ? rootRect.left + rootRect.width * 0.5
           : rootRect.top + rootRect.height * 0.35;
-        let bestEntry: IntersectionObserverEntry | null = null;
-        let bestDist = Infinity;
+        // Identity must come from the page the probe line is actually ON.
+        // A callback batch only contains pages whose intersection status
+        // changed, so during a slow drag the true page is often absent from
+        // the batch and the old nearest-center fallback stamped the entering
+        // neighbor instead — identity ran a page (or a chapter) ahead of the
+        // pixels, poisoned the settle anchor's page, and persisted wrong
+        // progress ("teleports to the next chapter, same page"). Stamp only
+        // a batch page whose rect contains the probe; when the batch has
+        // none (slow drag), resolve from the tracked page's neighbors.
+        let resolved: { chId: string; pIdx: number } | null = null;
+        let bestContainDist = Infinity;
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
           const el = entry.target as HTMLElement;
           if (!el.dataset.chapterId || !Number.isInteger(Number(el.dataset.pageIdx))) continue;
           const rect = entry.boundingClientRect;
+          const lo = isHorizontalStrip ? rect.left : rect.top;
+          const hi = isHorizontalStrip ? rect.right : rect.bottom;
+          if (probePos < lo || probePos > hi) continue;
           const center = isHorizontalStrip ? rect.left + rect.width * 0.5 : rect.top + rect.height * 0.5;
           const dist = Math.abs(center - probePos);
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestEntry = entry;
+          if (dist < bestContainDist) {
+            bestContainDist = dist;
+            resolved = { chId: el.dataset.chapterId, pIdx: Number(el.dataset.pageIdx) };
           }
         }
-        if (!bestEntry) return;
-
-        const el = bestEntry.target as HTMLElement;
-        const chId = el.dataset.chapterId!;
-        const pIdx = Number(el.dataset.pageIdx);
-        const nextKey = `${chId}:${pIdx}`;
-        if (activeKeyRef.current === nextKey) return;
-        activeKeyRef.current = nextKey;
-
-        const seg = segments.find((s) => s.chapter.id === chId);
-        const total = seg?.pages.length ?? pages.length;
-
-        if (chId !== chapterId) {
-          // Only mark previous chapter finished when moving FORWARD (smaller index in newest-first list)
-          const oldPos = params.chapters.findIndex((c) => c.id === chapterId);
-          const newPos = params.chapters.findIndex((c) => c.id === chId);
-          if (oldPos >= 0 && newPos >= 0 && newPos < oldPos) {
-            markChapterFinished(chapterId);
-          }
-          setChapterId(chId);
-          flashToast(chapterDisplayTitle(chapterById(chId)));
-        }
-
-        setPageIdx(pIdx);
-        const node = pageElMapRef.current.get(`${chId}:${pIdx}`);
-        // Match the scroll-handler definition (35% probe) so saved anchors
-        // round-trip through scrollToWebtoonPage's inverse instead of
-        // landing ~0.35 viewport heights early near page boundaries.
-        const ratio =
-          isWebtoon && node && node.offsetHeight > 0
-            ? Math.max(
-                0,
-                Math.min(0.95, (rootRect.top + rootRect.height * 0.35 - node.getBoundingClientRect().top) / node.offsetHeight),
-              )
-            : 0;
-        persistProgress(chId, pIdx + 1, total, ratio);
+        if (!resolved) resolved = resolveProbePage();
+        if (!resolved) return;
+        stampActiveIdentity(resolved.chId, resolved.pIdx);
       },
       {
         root,
@@ -1487,7 +1579,7 @@ export function MangaReaderView({
       observer.disconnect();
       if (pageObserverRef.current === observer) pageObserverRef.current = null;
     };
-  }, [isWebtoon, isHorizontalStrip, loading, segments, chapterId, pages.length, markChapterFinished, flashToast, chapterById, persistProgress, params.chapters, stageScrollKey]);
+  }, [isWebtoon, isHorizontalStrip, loading, segments, chapterId, pages.length, persistProgress, stageScrollKey, stampActiveIdentity, resolveProbePage]);
 
   // Persist progress in paged/spread modes
   useEffect(() => {
@@ -1725,15 +1817,17 @@ export function MangaReaderView({
         // long seamless binge does not mount hundreds of pages forever.
         // Anchor the active page first so the scroll position survives.
         // Use the LIVE chapter (the reader may have crossed the boundary
-        // while this fetch was in flight) and skip the manual anchor when
-        // the browser's own scroll anchoring will own the correction —
-        // doing both overshoots by the evicted height.
+        // while this fetch was in flight). The manual anchor is captured
+        // on every trim, even where native overflow anchoring exists: when
+        // the browser already compensated, the layout effect measures
+        // drift ≈ 0 and the pass is a no-op — but while the anchor is
+        // pending the IntersectionObserver is frozen, so an eviction-frame
+        // identity stamp (wrong page/chapter persisted from unsettled
+        // frames) cannot slip through on janky phone PWA frames.
         const currentSegs = segmentsRef.current;
         const activeChapterNow = chapterIdRef.current;
         const activePosNow = currentSegs.findIndex((s) => s.chapter.id === activeChapterNow);
-        const nativeAnchoring =
-          typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
-        if (activePosNow > 1 && !nativeAnchoring && !segmentsRef.current.some((s) => s.chapter.id === following.id)) {
+        if (activePosNow > 1 && !segmentsRef.current.some((s) => s.chapter.id === following.id)) {
           // Earliest anchor wins, same as the settle capture site: if a
           // settle anchor (with its settleDelta prediction) is already
           // pending, keep it. Its pre-trim baseline already measures the
@@ -1882,9 +1976,10 @@ export function MangaReaderView({
       const prevPages = await loadChapterPages(preceding.id, server);
       if (navEpochRef.current !== myEpoch) return;
       if (prevPages.length > 0) {
-        const nativeAnchoring =
-          typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
-        if (!nativeAnchoring && !segmentsRef.current.some((s) => s.chapter.id === preceding.id)) {
+        // Anchor always captured on prepend too (see append): a no-op
+        // correction where native anchoring already compensated, and an
+        // IntersectionObserver freeze while the seam settles.
+        if (!segmentsRef.current.some((s) => s.chapter.id === preceding.id)) {
           // Earliest anchor wins (see append): keep a pending settle
           // anchor and its prediction instead of clobbering it.
           if (!pendingScrollAnchorRef.current) {
@@ -1957,6 +2052,14 @@ export function MangaReaderView({
         if (anchorX && anchorX.beforeLeft != null && !programmaticScrollRef.current && deltaLeft !== 0) {
           anchorX.beforeLeft -= deltaLeft;
         }
+        // Identity tracks the probe page from the scroll frame itself, so
+        // it can never park on the wrong page after a slow drag (the
+        // observer's band events alone resolve ~45px late, and never while
+        // parked). Frozen mid-anchor/programmatic scroll, like the observer.
+        if (!programmaticScrollRef.current && !pendingScrollAnchorRef.current && !pendingResetTopRef.current) {
+          const resolved = resolveProbePage();
+          if (resolved) stampActiveIdentity(resolved.chId, resolved.pIdx);
+        }
         const remainingX = container.scrollWidth - (Math.abs(container.scrollLeft) + container.clientWidth);
         if (remainingX < container.clientWidth * 1.4) {
           void appendNextChapterSegment();
@@ -1996,6 +2099,15 @@ export function MangaReaderView({
       const anchorY = pendingScrollAnchorRef.current;
       if (anchorY && !programmaticScrollRef.current && delta !== 0) {
         anchorY.beforeTop -= delta;
+      }
+
+      // Identity tracks the probe page from the scroll frame itself, so it
+      // can never park on the wrong page after a slow drag (the observer's
+      // band events alone resolve ~45px late, and never while parked).
+      // Frozen mid-anchor/programmatic scroll, like the observer.
+      if (!programmaticScrollRef.current && !pendingScrollAnchorRef.current && !pendingResetTopRef.current) {
+        const resolved = resolveProbePage();
+        if (resolved) stampActiveIdentity(resolved.chId, resolved.pIdx);
       }
 
       // O(1) reading-line offsetRatio measurement on ONLY the active page
@@ -2042,6 +2154,8 @@ export function MangaReaderView({
     persistProgress,
     appendNextChapterSegment,
     prependPrevChapterSegment,
+    resolveProbePage,
+    stampActiveIdentity,
   ]);
 
   const computeZoomStartPan = useCallback(
@@ -2762,7 +2876,16 @@ export function MangaReaderView({
           const sorted = [...measured].sort((a, b) => a - b);
           const median = sorted[Math.floor(sorted.length / 2)];
           setLiveMedianAspect(median);
-          if (median > 0 && median < 0.56) {
+          // Persist the series format from metadata/keyboard only — never
+          // from the live median. A mid-chapter mode flip (paged→webtoon)
+          // remounts the scroll stage at top while the HUD keeps claiming
+          // the old page: exactly the "teleports" readers report. The one
+          // exception is a metadata-labeled webtoon series whose first
+          // pages prove tall (median < 0.56): locking it in at the FIRST
+          // settle, before the reader advances, is stable for the chapter.
+          const isFirstSettle = measured.length === 1;
+          const metadataWebtoon = params.seriesFormat === 'webtoon';
+          if (isFirstSettle && metadataWebtoon && median > 0 && median < 0.56) {
             savePersistedSeriesFormat(params.slug, 'webtoon');
             setPersistedFormat('webtoon');
           } else if (measured.length >= 2 && !loadPersistedSeriesFormat(params.slug)) {
