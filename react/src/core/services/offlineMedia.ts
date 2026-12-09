@@ -365,6 +365,20 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     if (Object.keys(items).length === 0 && AgentMode.demo) {
       for (const item of demoItems()) items[item.id] = item;
     }
+    // Restore incremental playback positions saved without the full registry.
+    try {
+      const rawPositions = Prefs.getString('everglow_offline_media_positions_v1');
+      if (rawPositions) {
+        const positions = JSON.parse(rawPositions) as Record<string, number | null>;
+        for (const [id, pos] of Object.entries(positions)) {
+          if (typeof pos === 'number' && items[id]) {
+            items[id] = { ...items[id], lastPositionSeconds: pos };
+          }
+        }
+      }
+    } catch (e) {
+      Logger.e('OfflineMediaService: could not load stored playback positions', e);
+    }
     this.value = items;
     if (typeof caches !== 'undefined') {
       queueMicrotask(() => {
@@ -373,9 +387,14 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     }
     if (autoResumeIds.length > 0 && !AgentMode.demo && typeof navigator !== 'undefined' && navigator.onLine !== false) {
       queueMicrotask(() => {
-        for (const id of autoResumeIds) {
-          void this.resumeDownload(id);
-        }
+        // Resume one chapter at a time: each chapter download fans out page
+        // workers, and resuming every paused chapter at once saturates the
+        // connection and battery on load.
+        void (async () => {
+          for (const id of autoResumeIds) {
+            await this.resumeDownload(id);
+          }
+        })();
       });
     }
   }
@@ -483,7 +502,38 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     if (existing && isCompleted(existing)) return;
     const estimated =
       args.estimatedBytes && args.estimatedBytes > 0 ? args.estimatedBytes : args.type === 'movie' ? 1400 * MB : 350 * MB;
-    const url = args.sourceUrl || DEMO_SOURCE;
+    // Never substitute the demo file outside demo mode: cinema/anime play
+    // through embed providers, so there is no direct file URL to fetch, and
+    // downloading Big Buck Bunny under the title's name is wrong content plus
+    // wasted storage. Demo fixtures keep DEMO_SOURCE via demoItems(). A
+    // legacy registry item persisted with DEMO_SOURCE before this guard must
+    // not be fetched on resume either, so treat that stored URL as absent.
+    const rawUrl = !AgentMode.demo && args.sourceUrl === DEMO_SOURCE ? '' : args.sourceUrl;
+    const url = rawUrl || (AgentMode.demo ? DEMO_SOURCE : '');
+    if (!url) {
+      const failed: OfflineMediaItem = {
+        id: args.id,
+        type: args.type,
+        mediaId: args.mediaId,
+        title: args.title,
+        subtitle: args.subtitle ?? '',
+        season: args.season,
+        episode: args.episode,
+        coverUrl: args.coverUrl ?? '',
+        status: 'failed',
+        progress: 0,
+        totalBytes: estimated,
+        downloadedBytes: 0,
+        downloadedAt: new Date().toISOString(),
+        durationSeconds: args.durationSeconds,
+        pageUrls: [],
+        blobKey: args.id,
+      };
+      this.put(failed);
+      this.save();
+      Logger.e(`Offline download unavailable for ${args.id}: no direct source URL`);
+      return;
+    }
     const initial: OfflineMediaItem = {
       id: args.id,
       type: args.type,
@@ -500,6 +550,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       downloadedBytes: Math.round(estimated * 0.05),
       downloadedAt: new Date().toISOString(),
       durationSeconds: args.durationSeconds,
+      // Carry the resume point across restarts; dropping it here would null
+      // it in the positions key on the next incremental save.
+      lastPositionSeconds: existing?.lastPositionSeconds,
       pageUrls: [],
       blobKey: args.id,
     };
@@ -594,6 +647,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       downloadedBytes:
         existing && existing.downloadedBytes > 0 ? existing.downloadedBytes : Math.round(estimated * priorProgress),
       downloadedAt: existing?.downloadedAt || new Date().toISOString(),
+      lastPositionSeconds: existing?.lastPositionSeconds,
       pageUrls: args.pageUrls,
       downloadedPages: priorPages,
       blobKey: id,
@@ -836,19 +890,33 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       if (immediate && this.positionDirty) {
         this.positionDirty = false;
         this.lastPositionSave = Date.now();
-        this.save();
+        this.savePlaybackPositions();
       }
       return;
     }
+    item.lastPositionSeconds = positionSeconds;
     const now = Date.now();
     if (immediate || now - this.lastPositionSave >= 10000) {
       this.positionDirty = false;
-      this.put({ ...item, lastPositionSeconds: positionSeconds });
       this.lastPositionSave = now;
-      this.save();
+      this.value = { ...this.value };
+      this.savePlaybackPositions();
     } else {
-      item.lastPositionSeconds = positionSeconds;
       this.positionDirty = true;
+    }
+  }
+
+  /** Positions-only save: the full registry save stringifies every item's pageUrls every 10s. */
+  private savePlaybackPositions() {
+    if (AgentMode.demo) return;
+    try {
+      const positions: Record<string, number | null> = {};
+      for (const item of Object.values(this.value)) {
+        positions[item.id] = item.lastPositionSeconds ?? null;
+      }
+      Prefs.set('everglow_offline_media_positions_v1', JSON.stringify(positions));
+    } catch (e) {
+      Logger.e('OfflineMediaService: could not persist playback positions', e);
     }
   }
 

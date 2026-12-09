@@ -7,7 +7,7 @@ import { OfflineIds, offlineMedia, useOfflineMedia, type OfflineMediaItem } from
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { KatanaFonts as Fonts } from './katanaTokens';
-import { useSource } from '../../core/utils/liveSource';
+import { useSource, useSourceState } from '../../core/utils/liveSource';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -942,7 +942,11 @@ export function MangaPage() {
     });
     if (libraryCategory === name) setLibraryCategory('all');
   };
-  const bookmarks = useSource(() => watchKatanaBookmarks(userName), [userName], []);
+  // useSourceState (not useSource): a dead bookmarks stream must not silently
+  // empty the library; the retry key re-subscribes on demand.
+  const [bookmarksRetryKey, setBookmarksRetryKey] = useState(0);
+  const bookmarksState = useSourceState(() => watchKatanaBookmarks(userName), [userName, bookmarksRetryKey], []);
+  const bookmarks = bookmarksState.value;
 
   // Check alert-enabled series against latest home catalog updates and keep bookmark latestChapterNum fresh.
   useEffect(() => {
@@ -2421,6 +2425,14 @@ export function MangaPage() {
 
       {isHome ? (
         <div ref={homeScrollRef} style={{ flex: 1, overflowY: 'auto' }}>
+          {bookmarksState.error != null && (
+            <div style={{ maxWidth: 1380, margin: '12px auto 0', padding: '0 16px' }}>
+              <KatanaErrorBanner
+                message="Your library couldn't load just now. Saved series may be missing."
+                onRetry={() => setBookmarksRetryKey((k) => k + 1)}
+              />
+            </div>
+          )}
           <MangaHome
             width={width}
             userName={userName}
@@ -2463,6 +2475,12 @@ export function MangaPage() {
             }}
           >
             <div style={{ maxWidth: 1380, margin: '0 auto' }}>
+            {bookmarksState.error != null && (
+              <KatanaErrorBanner
+                message="Your library couldn't load just now. Saved series may be missing."
+                onRetry={() => setBookmarksRetryKey((k) => k + 1)}
+              />
+            )}
             {detailSlug ? (
               detailLoading ? (
                 <KatanaSkeletonList count={3} />

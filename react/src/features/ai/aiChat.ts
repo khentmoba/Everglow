@@ -285,6 +285,7 @@ async function streamSse(
     }
   };
 
+  const startedAtMs = Date.now();
   const timer = setTimeout(() => {
     fail(new TimeoutError('AI request timed out'));
     signal.abort();
@@ -294,7 +295,14 @@ async function streamSse(
   };
   signal.signal.addEventListener('abort', onAbort, { once: true });
   try {
-    const token = await idToken();
+    // Race token acquisition against the remaining timeout budget (same
+    // pattern as summarize()): a hung getIdToken() ignores the AbortSignal,
+    // so without this the stream call never reaches fetch.
+    const remainingMs = Math.max(0, timeoutMs - (Date.now() - startedAtMs));
+    const token = await Promise.race([
+      idToken(),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new TimeoutError('AI request timed out')), remainingMs)),
+    ]);
     if (!isCurrent() || signal.signal.aborted) throw new Error('Reply stopped');
     const response = await fetch(AI_PROXY_URL, {
       method: 'POST',
@@ -451,9 +459,17 @@ class ConversationRepository {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
+      // Race token acquisition against the same budget: the AbortController
+      // cannot cancel a hung getIdToken(), so awaiting it inside the fetch
+      // body would leave this call hanging forever on flaky mobile data.
+      // Same pattern as aiService.ts postJsonWithTimeout.
+      const token = await Promise.race([
+        idToken(),
+        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), 30000)),
+      ]);
       const response = await fetch(AI_PROXY_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await idToken()}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ systemPrompt, messages: [{ role: 'user', content }] }),
         signal: controller.signal,
       });

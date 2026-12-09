@@ -3,7 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { Logger } from '../../core/system/logger';
-import { useSource } from '../../core/utils/liveSource';
+import { useSource, useSourceState } from '../../core/utils/liveSource';
+import { withAlpha } from '../../core/theme/colors';
+import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { catalogKeyOf, resumeSecondsOf, type MediaItem } from '../cinema/cinemaTypes';
 import { isCurrentlyWatchingItem, isWatchedItem } from '../cinema/tmdbService';
@@ -77,7 +79,11 @@ export function AnimePage() {
     playlists: [],
   });
 
-  const library = useSource(() => watchAnimeWatchlist(userName), [userName], []);
+  // useSourceState (not useSource): a dead library stream must not silently
+  // empty My List / Continue Watching; the retry key re-subscribes on demand.
+  const [libraryRetryKey, setLibraryRetryKey] = useState(0);
+  const libraryState = useSourceState(() => watchAnimeWatchlist(userName), [userName, libraryRetryKey], []);
+  const library = libraryState.value;
 
   const history: AnimexHistoryEntry[] = useMemo(() => {
     const sorted = [...library]
@@ -288,6 +294,43 @@ export function AnimePage() {
           ref={scrollerRef}
           style={{ position: 'absolute', inset: 0, overflowY: 'auto', visibility: hasDetail ? 'hidden' : undefined }}
         >
+          {libraryState.error != null && (
+            <div
+              role="alert"
+              style={{
+                margin: '12px 16px 0',
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: AnimeXTokens.surface,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <Icon name="cloud_off" variant="outlined" size={20} color={AnimeXTokens.textPrimary} />
+              <span style={{ color: AnimeXTokens.textPrimary, flex: 1 }}>
+                Your list couldn’t load. My List and Continue Watching may be missing.
+              </span>
+              <button
+                type="button"
+                className="bare-button"
+                onClick={() => setLibraryRetryKey((k) => k + 1)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  background: withAlpha(AnimeXTokens.textPrimary, 0.12),
+                  color: AnimeXTokens.textPrimary,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  flexShrink: 0,
+                }}
+              >
+                <Icon name="refresh" size={15} color={AnimeXTokens.textPrimary} />
+                Retry
+              </button>
+            </div>
+          )}
           {page === 'home' ? (
             <AnimeXHomePage nav={navActions} />
           ) : (
