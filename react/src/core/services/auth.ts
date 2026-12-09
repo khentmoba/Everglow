@@ -109,37 +109,46 @@ class AuthService {
         .then(async ({ auth, onAuthStateChanged, onIdTokenChanged, signOut }) => {
           if (!this.authListenerAttached) {
             this.authListenerAttached = true;
-            onIdTokenChanged(auth, (user) => {
-              if (user) {
-                void user.getIdToken().then((token) => setCachedMediaToken(token)).catch(() => setCachedMediaToken(null));
-              } else {
-                setCachedMediaToken(null);
-              }
-            });
-            onAuthStateChanged(auth, (user) => {
-              this.user = user;
-              this.hasResolvedAuthState = true;
-              this.hasSyncedUserDoc = false;
-              if (user && this.currentUser != null) {
-                if (user.isAnonymous && this.isCoupleUser) {
-                  Logger.e(`[AuthService] clearing anonymous session for couple user ${this.currentUser} — real login required`);
-                  void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
-                  void signOut(auth);
+            try {
+              onIdTokenChanged(auth, (user) => {
+                if (user) {
+                  void user.getIdToken().then((token) => setCachedMediaToken(token)).catch(() => setCachedMediaToken(null));
                 } else {
-                  void this.syncUserDoc();
+                  setCachedMediaToken(null);
                 }
-              } else if (Prefs.getString('fcm_device_token')) {
-                void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
-              }
-              this.notify();
-            });
+              });
+              onAuthStateChanged(auth, (user) => {
+                this.user = user;
+                this.hasResolvedAuthState = true;
+                this.hasSyncedUserDoc = false;
+                if (user && this.currentUser != null) {
+                  if (user.isAnonymous && this.isCoupleUser) {
+                    Logger.e(`[AuthService] clearing anonymous session for couple user ${this.currentUser} — real login required`);
+                    void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
+                    void signOut(auth);
+                  } else {
+                    void this.syncUserDoc();
+                  }
+                } else if (Prefs.getString('fcm_device_token')) {
+                  void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
+                }
+                this.notify();
+              });
+            } catch (e) {
+              this.authListenerAttached = false;
+              throw e;
+            }
           }
           await auth.authStateReady().catch(() => {});
           this.user = auth.currentUser;
           this.hasResolvedAuthState = true;
           this.notify();
         })
-        .catch(() => {
+        .catch((e) => {
+          Logger.e('[AuthService] Firebase Auth init failed; next ensureFirebaseAuth() call will retry', e);
+          if (!this.authListenerAttached) {
+            this.authReadyPromise = null;
+          }
           this.hasResolvedAuthState = true;
           this.notify();
         });
@@ -712,7 +721,7 @@ class AuthService {
     await this.saveSession(null, null);
     AgentMode.clearPersistedState();
     const { OfflinePhotos } = await import('../../features/gallery/offlinePhotos');
-    await OfflinePhotos.clear();
+    await OfflinePhotos.clear().catch((e) => Logger.e('Logout: could not clear offline photos', e));
     const { offlineMedia } = await import('./offlineMedia');
     await offlineMedia.clearAll().catch((e) => Logger.e('Logout: could not clear offline downloads', e));
     if (typeof caches !== 'undefined') {

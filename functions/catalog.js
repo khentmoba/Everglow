@@ -15,34 +15,55 @@ const {
 const COUPLE_USERS = new Set(['khentsgdz', 'clairjassen']);
 const CATALOG_MAX_BYTES = 2 * 1024 * 1024;
 const CATALOG_MAX_CACHE_BYTES = 256 * 1024;
+const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const SANDBOX_CSP = "default-src 'none'; sandbox";
 const _inFlight = new Map();
 
-async function fetchCatalogSingleflight(cacheKey, upstream, shouldCache) {
+function sendCatalogResponse(res, entry, maxAgeSeconds = Math.floor(CATALOG_CACHE_TTL_MS / 1000)) {
+  res.status(entry.status);
+  res.set('Content-Type', entry.contentType);
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', SANDBOX_CSP);
+  res.set('Cache-Control', entry.status === 200 ? `private, max-age=${maxAgeSeconds}` : 'private, no-store');
+  res.send(entry.body);
+}
+
+async function fetchCatalogEntry(cacheKey, fetcher, shouldCache) {
+  const cached = _getExternalCache(cacheKey, CATALOG_CACHE_TTL_MS);
+  if (cached) return { entry: cached, cacheHit: true };
   let task = _inFlight.get(cacheKey);
   if (!task) {
     task = (async () => {
-      const response = await fetch(upstream, { signal: AbortSignal.timeout(12000) });
-      const body = await readLimitedText(response.body, CATALOG_MAX_BYTES);
-      const rawCt = (response.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
-      const contentType =
-        rawCt === 'application/json' || rawCt === 'text/plain'
-          ? `${rawCt}; charset=utf-8`
-          : 'application/json; charset=utf-8';
-      const entry = { status: response.status, contentType, body };
-      if (shouldCache(entry) && Buffer.byteLength(body, 'utf8') <= CATALOG_MAX_CACHE_BYTES) {
+      const entry = await fetcher();
+      if (shouldCache(entry) && Buffer.byteLength(entry.body, 'utf8') <= CATALOG_MAX_CACHE_BYTES) {
         _setExternalCache(cacheKey, entry);
       }
       return entry;
     })();
     _inFlight.set(cacheKey, task);
     try {
-      return await task;
+      const entry = await task;
+      return { entry, cacheHit: false };
     } finally {
       if (_inFlight.get(cacheKey) === task) _inFlight.delete(cacheKey);
     }
   }
-  return await task;
+  const entry = await task;
+  return { entry, cacheHit: false };
+}
+
+async function fetchCatalogSingleflight(cacheKey, upstream, shouldCache) {
+  const { entry } = await fetchCatalogEntry(cacheKey, async () => {
+    const response = await fetch(upstream, { signal: AbortSignal.timeout(12000) });
+    const body = await readLimitedText(response.body, CATALOG_MAX_BYTES);
+    const rawCt = (response.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
+    const contentType =
+      rawCt === 'application/json' || rawCt === 'text/plain'
+        ? `${rawCt}; charset=utf-8`
+        : 'application/json; charset=utf-8';
+    return { status: response.status, contentType, body };
+  }, shouldCache);
+  return entry;
 }
 const {
   buildLastfmUpstream,
@@ -194,4 +215,6 @@ module.exports = {
   proxyLastfm,
   lastfmCacheTtlMs,
   externalCacheKey,
+  fetchCatalogEntry,
+  sendCatalogResponse,
 };

@@ -73,14 +73,16 @@ function DeferredLowerZones({
     };
   }, [mounted, forceMount]);
 
+  const placeholderHeight = width >= AppBreakpoint.mobile ? 1840 : 2583;
+
   return (
     <div ref={hostRef}>
       {mounted ? (
-        <Suspense fallback={<div style={{ minHeight: 1840 }} />}>
+        <Suspense fallback={<div style={{ minHeight: placeholderHeight }} />}>
           <LazyDashboardLowerZones width={width} registerZone={registerZone} />
         </Suspense>
       ) : (
-        <div style={{ minHeight: 1840 }} aria-hidden />
+        <div style={{ minHeight: placeholderHeight }} aria-hidden />
       )}
     </div>
   );

@@ -333,6 +333,16 @@ export function findMechanicalViolations({
       }
     }
     const joinedContent = content.replace(/\s+/g, ' ');
+    const wildcardVars = [...joinedContent.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*['"`]\*['"`]/g)].map((m) => m[1]);
+    const pmRe = wildcardVars.length
+      ? new RegExp(`postMessage\\s*\\([\\s\\S]*?(?:['"\`]\\*['"\`]|\\b(?:${wildcardVars.join('|')})\\b)`)
+      : /postMessage\s*\([\s\S]*?['"`]\*['"`]/;
+    for (const m of content.matchAll(new RegExp(pmRe.source, 'g'))) {
+      if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:postmessage-wildcard', 3)) {
+        errors.push(`${path}: banned postMessage(..., '*') (use explicit origin or // ci:postmessage-wildcard near the call).`);
+        break;
+      }
+    }
     for (const m of joinedContent.matchAll(/console\.(?:warn|log|error)\s*\(([^;]{0,300})/g)) {
       const args = m[1];
       if (!/\[spotify/i.test(args)) continue;

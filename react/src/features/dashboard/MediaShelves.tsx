@@ -125,11 +125,13 @@ type WatchListsValue = {
 
 const WatchListsContext = createContext<WatchListsValue | null>(null);
 
-// Generous vs the 16 cards a shelf actually renders. The audit flagged the
-// old 60/user window as silently hiding older watched titles once a library
-// grows past it; 200/user keeps older titles reachable at modest cost
-// (one shared pair of listeners per user, see watchlistService).
-const DASHBOARD_WATCHLIST_LIMIT = 200;
+// The shelves render at most 16 cards per row, but four rows read this
+// merged window (Watching Now, Cinema Vault, Anime Realm, Currently
+// Watching), each filtered differently. The old 200/user window (400/user
+// across the two arms below) kept older titles reachable at real read
+// cost; 60/user keeps every visible row's 16 recent cards reachable while
+// docs older than that ride the Cinema page's 500-doc stream instead.
+const DASHBOARD_WATCHLIST_LIMIT = 60;
 
 export function WatchListsProvider({ children }: { children: ReactNode }) {
   const { me, partner } = useCouple();

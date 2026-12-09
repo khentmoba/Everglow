@@ -252,6 +252,12 @@ test('guards catch split hosts, variable postMessage targets, and exported cache
     }).length,
     2,
   );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [{ path: 'functions/hls_player.js', content: "window.parent.postMessage(data, '*');" }],
+    }).length,
+    1,
+  );
 });
 
 test('audit guards flag resurrecting bookmarks, client reader timestamps, blocking migration, logged token bodies, and missing logout clear', () => {

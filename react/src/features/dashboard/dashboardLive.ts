@@ -1,7 +1,7 @@
 // Unified live-section subscription, deduplication, and snapshot-key owner for Dashboard previews.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
-import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+import { clearOnLogout } from '../../core/utils/boundedCache';
 import {
   readInstantSnapshot,
   writeInstantSnapshot,
@@ -32,6 +32,7 @@ type SharedEntry<T> = {
   unsub: (() => void) | null;
 };
 
+// ci:unbounded-cache bounded by the listener-aware eviction loop in sharedDashboardSource (never evicts live entries)
 const sharedStreamCache = new Map<string, SharedEntry<unknown>>();
 
 function teardownAllSharedStreams(): void {
@@ -60,15 +61,24 @@ export function sharedDashboardSource<T>(key: string, make: () => Source<T>): So
       entry = { listeners: new Set(), hasValue: false, lastValue: undefined, unsub: null };
       // Bounded like setBoundedCache, but an evicted entry's underlying
       // subscription must be torn down or it leaks for the whole session.
+      // Never evict an entry with live listeners: its widgets would silently
+      // stop receiving updates. Allow temporary overflow instead; the entry
+      // unregisters itself when its last listener leaves (below).
       while (sharedStreamCache.size >= 24) {
-        const oldest = sharedStreamCache.keys().next().value;
-        if (oldest === undefined) break;
-        const evicted = sharedStreamCache.get(oldest);
-        sharedStreamCache.delete(oldest);
+        let evictedKey: string | undefined;
+        for (const key of sharedStreamCache.keys()) {
+          if (sharedStreamCache.get(key)?.listeners.size === 0) {
+            evictedKey = key;
+            break;
+          }
+        }
+        if (evictedKey === undefined) break;
+        const evicted = sharedStreamCache.get(evictedKey);
+        sharedStreamCache.delete(evictedKey);
         evicted?.unsub?.();
         if (evicted) evicted.unsub = null;
       }
-      setBoundedCache(sharedStreamCache, key, entry as SharedEntry<unknown>, 24);
+      sharedStreamCache.set(key, entry as SharedEntry<unknown>);
     }
     entry.listeners.add(listener);
     if (entry.hasValue) {

@@ -109,12 +109,26 @@ const cleanupGallery = httpRoute(
 
   const db = admin.firestore();
   const bucket = admin.storage().bucket();
-  const snap = await db.collection('gallery').limit(2000).get();
-
-  const result = await deleteGalleryDocs(snap.docs, (path) =>
-    bucket.file(path).delete({ ignoreNotFound: true }),
-  );
-  res.json(result);
+  const pageSize = 2000;
+  let lastDoc = null;
+  let deleted = 0;
+  let failed = 0;
+  let hasMore;
+  for (;;) {
+    const query = lastDoc ? db.collection('gallery').startAfter(lastDoc).limit(pageSize) : db.collection('gallery').limit(pageSize);
+    const snap = await query.get();
+    hasMore = false;
+    if (snap.empty) break;
+    const result = await deleteGalleryDocs(snap.docs, (path) =>
+      bucket.file(path).delete({ ignoreNotFound: true }),
+    );
+    deleted += result.deleted;
+    failed += result.failed;
+    hasMore = snap.docs.length === pageSize;
+    if (!hasMore) break;
+    lastDoc = snap.docs[snap.docs.length - 1];
+  }
+  res.json({ deleted, failed, hasMore });
 });
 
 /**

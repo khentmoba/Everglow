@@ -7,7 +7,7 @@ import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography, Fonts } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSource, useSourceState } from '../../core/utils/liveSource';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
 import { EverglowPillNav } from '../../shared/widgets/EverglowPillNav';
@@ -344,9 +344,15 @@ export function BooksPage() {
     booksView.segment = 0;
     booksView.scroll = 0;
   }, [userName]);
-  const readlist = useSource(() => watchReadList(userName), [userName], []);
-  const favorites = useSource(() => watchBookFavorites(userName), [userName], []);
-  const downloads = useSource(() => watchBookDownloads(userName), [userName], []);
+  // useSourceState (not useSource): a dead library stream must not silently
+  // look like an empty shelf; the retry key re-subscribes on demand.
+  const [libraryRetryKey, setLibraryRetryKey] = useState(0);
+  const readlistState = useSourceState(() => watchReadList(userName), [userName, libraryRetryKey], []);
+  const readlist = readlistState.value;
+  const favoritesState = useSourceState(() => watchBookFavorites(userName), [userName, libraryRetryKey], []);
+  const favorites = favoritesState.value;
+  const downloadsState = useSourceState(() => watchBookDownloads(userName), [userName, libraryRetryKey], []);
+  const downloads = downloadsState.value;
 
   const toReadList = readlist.filter((b) => b.status === 'to-read');
   const readHistoryList = readlist.filter((b) => isBookRead(b.status));
@@ -514,11 +520,13 @@ export function BooksPage() {
   const popularRail = dedupe(popular);
   const recentRail = dedupe(recent);
   const showSkeleton = loadingHome && popular.length === 0 && recent.length === 0;
-  const remoteProgress = useSource(
+  const [progressRetryKey, setProgressRetryKey] = useState(0);
+  const remoteProgressState = useSourceState(
     () => watchAllReaderProgress(20, isCoupleUser ? undefined : userName),
-    [isCoupleUser, userName],
+    [isCoupleUser, userName, progressRetryKey],
     [] as ReaderProgress[],
   );
+  const remoteProgress = remoteProgressState.value;
   const progressMap = new Map<string, ReaderProgress>();
   for (const p of listProgress()) progressMap.set(p.workKey, p);
   for (const p of remoteProgress) progressMap.set(p.workKey, p);
@@ -548,6 +556,18 @@ export function BooksPage() {
   }, [tab]);
 
   useDialogFocus(advOpen, advPanelRef, () => setAdvOpen(false), advTriggerRef);
+  const libraryError = librarySegment === 0 || librarySegment === 1
+    ? (readlistState.error != null ? 'Your shelves couldn’t load just now.' : null)
+    : librarySegment === 2
+      ? (favoritesState.error != null ? 'Your loved books couldn’t load just now.' : null)
+      : (downloadsState.error != null ? 'Your downloads couldn’t load just now.' : null);
+  const libraryLoading = librarySegment === 0
+    ? readlistState.loading
+    : librarySegment === 1
+      ? readlistState.loading
+      : librarySegment === 2
+        ? favoritesState.loading
+        : downloadsState.loading;
   const libraryList =
     librarySegment === 0 ? toReadList : librarySegment === 1 ? readHistoryList : librarySegment === 2 ? favorites : downloads;
 
@@ -644,6 +664,13 @@ export function BooksPage() {
           {resumeList.slice(0, 1).map((p) => (
             <ContinueReading key={p.workKey} progress={p} onOpen={() => openReader(progressToBookItem(p))} />
           ))}
+          {remoteProgressState.error != null && (
+            <div style={{ margin: '14px 20px 0', padding: 14, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.35)}`, display: 'flex', alignItems: 'center', gap: 12 }}>
+              <Icon name="cloud_off" size={20} color={AppColors.error} />
+              <div style={{ flex: 1, fontSize: 13, color: AppColors.petalWhite }}>Your reading progress couldn’t sync just now.</div>
+              <button type="button" className="bare-button" onClick={() => setProgressRetryKey((k) => k + 1)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 12, background: withAlpha(AppColors.error, 0.2), color: AppColors.petalWhite, fontWeight: 700, fontSize: 12 }}>Try again</button>
+            </div>
+          )}
           {resumeList.length > 1 && (
             <button type="button" className="bare-button" onClick={() => { setLibrarySegment(1); setTab(2); }} style={{ display: 'block', width: 'calc(100% - 40px)', margin: '8px 20px 0', textAlign: 'left', fontSize: 12, fontWeight: 700, color: AppColors.warmAmber }}>
               {resumeList.length} books in progress — see your shelf →
@@ -1277,7 +1304,15 @@ export function BooksPage() {
               })}
             </div>
 
-            {libraryList.length === 0 ? (
+            {libraryError ? (
+              <div role="alert" style={{ margin: '14px 0', padding: 14, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.35)}`, display: 'flex', alignItems: 'center', gap: 12 }}>
+                <Icon name="cloud_off" size={20} color={AppColors.error} />
+                <div style={{ flex: 1, fontSize: 13, color: AppColors.petalWhite }}>{libraryError}</div>
+                <button type="button" className="bare-button" onClick={() => setLibraryRetryKey((k) => k + 1)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 12, background: withAlpha(AppColors.error, 0.2), color: AppColors.petalWhite, fontWeight: 700, fontSize: 12 }}>Try again</button>
+              </div>
+            ) : libraryLoading ? (
+              <div style={{ padding: '160px 20px 40px', textAlign: 'center', fontSize: 13, color: BookColors.muted }}>Loading your shelf…</div>
+            ) : libraryList.length === 0 ? (
               <div style={{ padding: '160px 20px 40px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
                 <div
                   style={{

@@ -2,13 +2,12 @@
 
 const common = require('./common.js');
 const {
-  httpRoute, _getExternalCache, _setExternalCache,
+  httpRoute,
 } = common;
+const { fetchCatalogEntry, sendCatalogResponse } = require('./catalog.js');
 const { safeUrlPath } = require('./media_proxy_core.js');
 
-const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
 const CATALOG_MAX_BYTES = 2 * 1024 * 1024;
-const CATALOG_MAX_CACHE_BYTES = 256 * 1024;
 
 const _catalogBases = {
   openlibrary: 'https://openlibrary.org/',
@@ -88,48 +87,56 @@ const proxyCatalog = httpRoute(
 
   const noStore = _catalogNoStoreBases.has(String(req.query.base || '').toLowerCase());
   const cacheKey = `catalog:proxy:${targetUrl.toString()}`;
-  if (!noStore) {
-    const cached = _getExternalCache(cacheKey, CATALOG_CACHE_TTL_MS);
-    if (cached) {
-      res.status(cached.status);
-      res.set('Content-Type', cached.contentType);
+  try {
+    if (noStore) {
+      const upstream = await common.fetchPublicUrl(targetUrl.toString(), {
+        headers: {
+          'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+          'Accept': 'application/json',
+        },
+        signal: AbortSignal.timeout(20000),
+        httpsOnly: true,
+        isAllowedUrl: (u) =>
+          u.protocol === 'https:' &&
+          (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
+      });
+      const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
+      const rawCt = (upstream.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
+      const contentType =
+        rawCt === 'application/json' || rawCt === 'text/plain'
+          ? `${rawCt}; charset=utf-8`
+          : 'text/plain; charset=utf-8';
+      res.status(upstream.status);
+      res.set('Content-Type', contentType);
       res.set('X-Content-Type-Options', 'nosniff');
       res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-      res.set('Cache-Control', 'public, max-age=300');
-      res.set('X-Cache', 'HIT');
-      res.send(cached.body);
+      res.set('Cache-Control', 'private, no-store');
+      res.set('X-Cache', 'MISS');
+      res.send(body);
       return;
     }
-  }
-
-  try {
-    const upstream = await common.fetchPublicUrl(targetUrl.toString(), {
-      headers: {
-        'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
-        'Accept': 'application/json',
-      },
-      signal: AbortSignal.timeout(20000),
-      httpsOnly: true,
-      isAllowedUrl: (u) =>
-        u.protocol === 'https:' &&
-        (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
-    });
-    const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
-    const rawCt = (upstream.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
-    const contentType =
-      rawCt === 'application/json' || rawCt === 'text/plain'
-        ? `${rawCt}; charset=utf-8`
-        : 'text/plain; charset=utf-8';
-    if (!noStore && upstream.status === 200 && Buffer.byteLength(body, 'utf8') <= CATALOG_MAX_CACHE_BYTES) {
-      _setExternalCache(cacheKey, { status: 200, contentType, body });
-    }
-    res.status(upstream.status);
-    res.set('Content-Type', contentType);
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.set('Cache-Control', (noStore || upstream.status !== 200) ? 'private, no-store' : 'public, max-age=300');
-    res.set('X-Cache', 'MISS');
-    res.send(body);
+    const { entry, cacheHit } = await fetchCatalogEntry(cacheKey, async () => {
+      const upstream = await common.fetchPublicUrl(targetUrl.toString(), {
+        headers: {
+          'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+          'Accept': 'application/json',
+        },
+        signal: AbortSignal.timeout(20000),
+        httpsOnly: true,
+        isAllowedUrl: (u) =>
+          u.protocol === 'https:' &&
+          (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
+      });
+      const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
+      const rawCt = (upstream.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
+      const contentType =
+        rawCt === 'application/json' || rawCt === 'text/plain'
+          ? `${rawCt}; charset=utf-8`
+          : 'text/plain; charset=utf-8';
+      return { status: upstream.status, contentType, body };
+    }, (entry) => entry.status === 200);
+    res.set('X-Cache', cacheHit ? 'HIT' : 'MISS');
+    sendCatalogResponse(res, entry);
   } catch (e) {
     console.warn(`proxyCatalog failed (${safeUrlPath(targetUrl)}):`, e.message);
     res.status(502).json({ error: 'Upstream fetch failed' });
