@@ -83,8 +83,11 @@ export const starlightService = {
     }
   },
 
-  async getRandomStarNote(): Promise<StarNote | null> {
+  async getRandomStarNote(notes?: StarNote[]): Promise<StarNote | null> {
     if (demo()) return AgentFixtures.demoStars()[0];
+    if (notes && notes.length > 0) {
+      return notes[Math.floor(Math.random() * notes.length)];
+    }
     try {
       const snapshot = await withGetTimeout(
         getDocs(query(collection(db, COLLECTION), orderBy('timestamp', 'desc'), limit(20))),

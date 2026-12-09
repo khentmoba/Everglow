@@ -223,7 +223,7 @@ export function NoteDisplayDialog({ note, close }: { note: StarNote; close: () =
     const start = performance.now();
     let raf = 0;
     const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / 400);
+      const t = Math.min(1, (now - start) / 220);
       setScale(Curves.easeOutBack(t));
       if (t < 1) raf = requestAnimationFrame(tick);
     };

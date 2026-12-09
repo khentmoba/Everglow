@@ -282,6 +282,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const idleT = useRef(0);
   const drop = useRef<{ start: [number, number]; end: [number, number]; v: number } | null>(null);
   const float = useRef<number | null>(null);
+  const floatGen = useRef(0);
   const [jarInView, setJarInView] = useState(true);
   const draw = useCallback(() => {
     const el = canvas.current;
@@ -373,17 +374,19 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   }, [idle, compact, draw]);
 
   const busy = useRef(false);
-  const shaking = useRef(false);
 
   const showNote = async (note: StarNote) => {
     await showDialog<null>((close) => <NoteDisplayDialog note={note} close={() => close(null)} />, {
       barrierDismissible: false,
       insetPadding: '0',
     });
+    floatGen.current++;
     if (float.current != null) {
+      const gen = floatGen.current;
       await run(
-        500,
+        220,
         (v) => {
+          if (floatGen.current !== gen) return;
           float.current = v;
           draw();
         },
@@ -395,45 +398,48 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     draw();
   };
 
-  const floatAndReveal = async (note: StarNote) => {
-    await run(500, (v) => {
+  const startFloatIn = () => {
+    const gen = ++floatGen.current;
+    void run(280, (v) => {
+      if (floatGen.current !== gen) return;
       float.current = v;
       draw();
     });
-    await showNote(note);
   };
 
   const emptyJar = () =>
     showSnackBar('No stars in the jar yet — drop one first!', { background: AppColors.velvet, duration: 2000 });
 
   const onJarTap = async () => {
-    if (busy.current || shaking.current) return;
+    if (busy.current) return;
     busy.current = true;
     try {
+      const note = await starlightService.getRandomStarNote(filtered.length > 0 ? filtered : notes);
+      if (!note) {
+        emptyJar();
+        return;
+      }
       setTapScale(0.95);
-      shaking.current = true;
-      await run(600, (v) => setShake(shakeAt(v)));
-      shaking.current = false;
-      setTapScale(1);
-      const note = await starlightService.getRandomStarNote();
-      if (note) await floatAndReveal(note);
-      else emptyJar();
+      void run(600, (v) => setShake(shakeAt(v))).finally(() => setTapScale(1));
+      startFloatIn();
+      await showNote(note);
     } finally {
       busy.current = false;
     }
   };
 
   const surprise = async () => {
-    if (busy.current || shaking.current) return;
-    const note = await starlightService.getRandomStarNote();
-    if (!note) {
-      emptyJar();
-      return;
-    }
+    if (busy.current) return;
     busy.current = true;
     try {
+      const note = await starlightService.getRandomStarNote(filtered.length > 0 ? filtered : notes);
+      if (!note) {
+        emptyJar();
+        return;
+      }
       setConfetti((c) => c + 1);
-      await floatAndReveal(note);
+      startFloatIn();
+      await showNote(note);
     } finally {
       busy.current = false;
     }
