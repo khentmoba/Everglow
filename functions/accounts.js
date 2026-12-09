@@ -82,13 +82,8 @@ function _roomUnlockRef(db, roomId, uid) {
 }
 
 async function _roomUnlockIsLocked(db, roomId, uid) {
-  try {
-    const snap = await _roomUnlockRef(db, roomId, uid).get();
-    return Boolean(snap?.exists && Number((snap.data() || {}).lockedUntil || 0) > Date.now());
-  } catch (e) {
-    console.warn('[unlockRoom] lockout check failed (failing open):', e.message);
-    return false;
-  }
+  const snap = await _roomUnlockRef(db, roomId, uid).get();
+  return Boolean(snap?.exists && Number((snap.data() || {}).lockedUntil || 0) > Date.now());
 }
 
 async function _roomUnlockRecord(db, roomId, uid, accepted) {
@@ -663,8 +658,14 @@ const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
         caller === 'khentsgdz' ||
         caller === 'clairjassen';
       if (!isBypass) {
-        if (await _roomUnlockIsLocked(db, roomId, decoded.uid)) {
-          res.status(429).json({ error: 'Too many incorrect attempts — try again later.' });
+        try {
+          if (await _roomUnlockIsLocked(db, roomId, decoded.uid)) {
+            res.status(429).json({ error: 'Too many incorrect attempts — try again later.' });
+            return;
+          }
+        } catch (e) {
+          console.error('[communityWatchPartyAccess] unlockRoom lockout check failed:', e.message);
+          res.status(503).json({ error: 'Watch party unlock temporarily unavailable' });
           return;
         }
         const secretSnap = await db.collection('community_watch_room_secrets').doc(roomId).get();

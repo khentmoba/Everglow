@@ -6,17 +6,23 @@ const { getAdmin, getDb } = require('./common.js');
 const { allowsPush, pushReservation } = require('./motchi_agent.js');
 
 async function sendFCMToUser(uid, payload) {
+  let ref = null;
+  let reservation = null;
   try {
     const db = getDb();
-    const ref = db.collection('fcm_tokens').doc(uid);
+    ref = db.collection('fcm_tokens').doc(uid);
     const type = payload.data?.type || 'nudge';
     const devices = await ref.collection('devices').limit(50).get();
     if (!devices.docs.length) return true;
+    const withToken = devices.docs.filter((device) => Boolean(device.data()?.token));
+    if (!withToken.length) return true;
     if (payload.motchi && !type.startsWith('reminder')) {
       const allowed = await db.runTransaction(async (tx) => {
         const doc = await tx.get(ref);
         if (!allowsPush(doc.exists ? doc.data()?.motchi : undefined, type)) return false;
-        tx.set(ref, { motchi: pushReservation(type) }, { merge: true });
+        const next = pushReservation(type);
+        reservation = doc.exists ? (doc.data()?.motchi || {}) : {};
+        tx.set(ref, { motchi: next }, { merge: true });
         return true;
       });
       if (!allowed) return true;
@@ -24,7 +30,7 @@ async function sendFCMToUser(uid, payload) {
 
     const messaging = getAdmin().messaging();
     let delivered = true;
-    await Promise.all(devices.docs.map(async (device) => {
+    await Promise.all(withToken.map(async (device) => {
       const token = device.data()?.token;
       if (!token) return;
       try {
@@ -46,9 +52,23 @@ async function sendFCMToUser(uid, payload) {
         }
       }
     }));
+    if (!delivered && reservation !== null) {
+      try {
+        await ref.set({ motchi: reservation }, { merge: true });
+      } catch (restoreError) {
+        console.warn(`FCM throttle restore for ${uid} failed:`, restoreError.message);
+      }
+    }
     return delivered;
   } catch (e) {
     console.warn(`FCM send to ${uid} failed:`, e.message);
+    if (reservation !== null && ref) {
+      try {
+        await ref.set({ motchi: reservation }, { merge: true });
+      } catch (restoreError) {
+        console.warn(`FCM throttle restore for ${uid} failed:`, restoreError.message);
+      }
+    }
     return false;
   }
 }

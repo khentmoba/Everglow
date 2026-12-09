@@ -890,6 +890,8 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'origin==="https://everglow-1c6db.firebaseapp.com"||' +
     '/^https:\\/\\/everglow-1c6db--[a-z0-9-]+\\.web\\.app$/.test(origin)||' +
     '/^https?:\\/\\/(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]+)?$/.test(origin);}' +
+    'var learnedParentOrigin=null;' +
+    'function parentOrigin(){if(learnedParentOrigin)return learnedParentOrigin;try{var r=document.referrer||"";var o=r?new URL(r).origin:"";if(o&&trustedParent(o))return o;}catch(e){}return "https://everglow-1c6db.web.app";}' +
     'function nativeBridge(){return window.parent===window&&window.EverglowPlayer&&' +
     'window.location.origin.indexOf("https://")===0&&' +
     'window.location.pathname==="/proxyAnime";}' +
@@ -897,6 +899,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'window.addEventListener("message",function(e){' +
     'if(e.source!==window.parent||(!trustedParent(e.origin)&&' +
     '!(nativeBridge()&&e.origin===window.location.origin))){return;}' +
+    'if(trustedParent(e.origin))learnedParentOrigin=e.origin;' +
     'var d=e.data;if(!d||typeof d!=="object"){return;}' +
     'if(d.type==="animex-seek"&&typeof d.seconds==="number"&&Number.isFinite(d.seconds)&&d.seconds>=0){' +
     'pendingSeek=d.seconds;applySeek();return;}' +
@@ -925,7 +928,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'btnEps.addEventListener("click",function(){post({type:"animex-action",action:"episodes"});});' +
     'if(btnCc&&btnCc.parentNode===crt)crt.insertBefore(btnEps,btnCc);else crt.appendChild(btnEps);}}' +
     'syncMediaSession();updateChapters();updateUi();}});' +
-    'function post(data){try{window.parent.postMessage(data,"*");}catch(e){}' +
+    'function post(data){try{window.parent.postMessage(data,parentOrigin());}catch(e){}' +
     'try{if(nativeBridge()){window.EverglowPlayer.postMessage(' +
     'typeof data==="string"?data:JSON.stringify(data));}}catch(e){}}' +
     'var lastProgress=null;' +

@@ -333,7 +333,16 @@ class GalleryService {
       // Scan the capped paginated index (newest first) and collect located
       // photos, instead of filtering only the newest `max` photos: once the
       // album passes that count, older pinned memories dropped off the map.
-      const all = await this.readAllPhotos();
+      // Reuse the cached search index instead of paying a fresh sequential
+      // scan (8 pages x 250 docs) on every first Map mount of the page.
+      const index = (this.searchIndex ??= this.readAllPhotos());
+      let all: MemoryPhoto[];
+      try {
+        all = await index;
+      } catch (e) {
+        if (this.searchIndex === index) this.searchIndex = null;
+        throw e;
+      }
       return all.filter((p) => p.latitude != null && p.longitude != null).slice(0, max);
     } catch (e) {
       Logger.e('Gallery getPhotosWithLocation failed', e);

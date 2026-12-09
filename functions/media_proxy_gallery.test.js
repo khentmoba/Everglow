@@ -153,6 +153,7 @@ test('cleanupGallery deletes Storage objects and sets private no-store headers',
               ref: { delete: async () => { deletedDocs.push('doc1'); } },
             }],
           }),
+          startAfter: () => ({ limit: () => ({ get: async () => ({ docs: [], empty: true }) }) }),
         }),
       };
     },
@@ -180,7 +181,7 @@ test('cleanupGallery deletes Storage objects and sets private no-store headers',
   assert.equal(res.headers['Vary'], 'Origin, Authorization');
   assert.deepEqual(deletedFiles, [{ objectPath: 'gallery/demo.jpg', opts: { ignoreNotFound: true } }]);
   assert.deepEqual(deletedDocs, ['doc1']);
-  assert.deepEqual(res.body, { deleted: 1, failed: 0 });
+  assert.deepEqual(res.body, { deleted: 1, failed: 0, hasMore: false });
 });
 
 test('deleteGalleryPhoto sets private no-store headers', async () => {
