@@ -1,8 +1,9 @@
 // Everglow Dashboard — intimate night-sanctuary home for Khent & Clair.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { loadNamedModule } from '../../core/router/routeChunks';
 import { useAuth } from '../../core/services/auth';
+import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppBreakpoint, AppRadius, AppSpacing, responsive } from '../../core/theme/layout';
@@ -28,6 +29,69 @@ import { BreathingEmblem, DashboardAmbience, PulseHeart, ShimmerTitle } from './
 const LazyDashboardLowerZones = lazy(() =>
   loadNamedModule(() => import('./DashboardLowerZones'), 'DashboardLowerZones'),
 );
+
+/**
+ * A failed lower-zones chunk (deploy window, flaky network) used to bubble
+ * to the root RouteErrorBoundary and blank Clair's whole home screen, even
+ * though only the below-fold zones were affected. Contain it here: the
+ * error block reuses the placeholder height so scroll position holds, and
+ * retry reloads the page — React.lazy caches a rejected chunk for the
+ * session, so resetting hasError alone would just rethrow instantly.
+ */
+class LowerZonesBoundary extends Component<
+  { children: ReactNode; height: number },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error) {
+    Logger.e('[Dashboard] lower zones failed to load', error);
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    return (
+      <div
+        role="alert"
+        style={{
+          minHeight: this.props.height,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 12,
+          padding: 24,
+          textAlign: 'center',
+        }}
+      >
+        <div style={{ fontSize: 16, fontWeight: 700, color: AppColors.petalWhite }}>
+          The lower garden didn't load
+        </div>
+        <div style={{ fontSize: 13.5, color: withAlpha(AppColors.petalWhite, 0.78), maxWidth: 300 }}>
+          Your home screen above is fine — this is just the part below.
+        </div>
+        <button
+          type="button"
+          className="bare-button"
+          onClick={() => window.location.reload()}
+          style={{
+            padding: '9px 16px',
+            borderRadius: 12,
+            background: AppColors.deepRose,
+            color: AppColors.petalWhite,
+            fontWeight: 600,
+          }}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+}
 
 /**
  * The lower zones pull in Firestore, the jukebox, the manga shelf and the
@@ -82,9 +146,11 @@ function DeferredLowerZones({
   return (
     <div ref={hostRef}>
       {mounted ? (
-        <Suspense fallback={<div style={{ minHeight: placeholderHeight }} />}>
-          <LazyDashboardLowerZones width={width} registerZone={registerZone} />
-        </Suspense>
+        <LowerZonesBoundary height={placeholderHeight}>
+          <Suspense fallback={<div style={{ minHeight: placeholderHeight }} />}>
+            <LazyDashboardLowerZones width={width} registerZone={registerZone} />
+          </Suspense>
+        </LowerZonesBoundary>
       ) : (
         <div style={{ minHeight: placeholderHeight }} aria-hidden />
       )}
