@@ -884,3 +884,140 @@ test('Webtoon slider jump to page 1-5 lands accurately without smooth-scroll dri
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
+
+// Regression for the chapter-seam teleport: late-resizing pages (real
+// image loads landing with a taller true aspect than the guessed reserve)
+// above — and of — the reading page near a chapter's end must not move the
+// reading position. Settles are driven through the real <img> load path
+// (swapping src to a tall-aspect SVG data URI), not raw DOM height forcing,
+// because only the load path fires onDimensions like production.
+test('Late page settles near chapter end do not teleport the reading page', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    // Emulate a browser WITHOUT native scroll anchoring (the app gates its
+    // manual anchor on CSS.supports, so stub that, not just the element).
+    await page.addInitScript(() => {
+      const orig = CSS.supports.bind(CSS);
+      try {
+        CSS.supports = (prop, value) =>
+          prop === 'overflow-anchor' ? false : value === undefined ? orig(prop) : orig(prop, value);
+      } catch {
+        /* non-writable: fall back to element-level disable below */
+      }
+    });
+
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+
+    // Belt-and-braces if the CSS.supports stub could not be installed.
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) scroller.style.overflowAnchor = 'none';
+    });
+    // Move past the cold-open resume so the manual anchor path is armed.
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(400);
+
+    const tallSvg = (w, h) =>
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#888888"/></svg>`,
+      )}`;
+    const readState = () =>
+      page.evaluate(() => {
+        const el = document.querySelector('[data-chapter-id="c42"][data-page-idx="4"]');
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        const rect = el?.getBoundingClientRect();
+        const cRect = scroller?.getBoundingClientRect();
+        const probeY = cRect ? cRect.top + cRect.height * 0.35 : 0;
+        return {
+          top: rect ? rect.top : -99999,
+          height: el ? el.offsetHeight : 0,
+          probeRatio: rect && rect.height > 0 ? (probeY - rect.top) / rect.height : -1,
+          live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+          scrollTop: scroller ? Math.round(scroller.scrollTop) : -1,
+        };
+      });
+    const settlePage = async (idx, w, h) => {
+      await page.evaluate(
+        ({ key, uri }) => {
+          window.__readerSetPageSrc?.(key, uri);
+        },
+        { key: `c42:${idx}`, uri: tallSvg(w, h) },
+      );
+      await page.waitForTimeout(700);
+    };
+
+    // Land on page 5 of 6 (near the end) and record the reading position.
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-chapter-id="c42"][data-page-idx="4"]');
+      if (el) el.scrollIntoView({ block: 'start' });
+    });
+    await page.waitForTimeout(400);
+    const before = await readState();
+    assert.match(before.live, /Chapter 42.*5 \/ 6/, `Expected to be reading Chapter 42 page 5/6, got: ${before.live}`);
+
+    // Two sequential settles ABOVE the reading line (taller true aspect).
+    await settlePage(0, 200, 1000);
+    const afterFirst = await readState();
+    const drift1 = Math.abs(afterFirst.top - before.top);
+    assert.ok(drift1 <= 4, `Reading page teleported by ${drift1}px after page 1 settle (scrollTop ${before.scrollTop} -> ${afterFirst.scrollTop})`);
+    assert.match(afterFirst.live, /Chapter 42.*5 \/ 6/, `Expected still Chapter 42 page 5/6 after first settle, got: ${afterFirst.live}`);
+
+    await settlePage(2, 200, 1000);
+    const afterSecond = await readState();
+    const drift2 = Math.abs(afterSecond.top - before.top);
+    assert.ok(drift2 <= 4, `Reading page teleported by ${drift2}px after page 3 settle (scrollTop ${before.scrollTop} -> ${afterSecond.scrollTop})`);
+    assert.match(afterSecond.live, /Chapter 42.*5 \/ 6/, `Expected still Chapter 42 page 5/6 after second settle, got: ${afterSecond.live}`);
+
+    // SELF settle: the active page itself grows taller. Its top stays, but
+    // the reading-line fraction within it must be preserved (otherwise the
+    // tracked page flips — the "teleports to a different page" symptom).
+    await settlePage(4, 200, 1400);
+    const afterSelf = await readState();
+    assert.ok(afterSelf.height > before.height * 1.5, `Expected active page to actually grow (${before.height} -> ${afterSelf.height})`);
+    const ratioDrift = Math.abs(afterSelf.probeRatio - before.probeRatio);
+    assert.ok(
+      ratioDrift <= 0.03,
+      `Reading-line fraction teleported by ${ratioDrift.toFixed(3)} after active-page settle (ratio ${before.probeRatio.toFixed(3)} -> ${afterSelf.probeRatio.toFixed(3)})`,
+    );
+    assert.match(afterSelf.live, /Chapter 42.*5 \/ 6/, `Expected still Chapter 42 page 5/6 after self settle, got: ${afterSelf.live}`);
+
+    // Manual scroll while a settle anchor is pending must not be fought:
+    // the user wheels down during an above-anchor settle, and the reader
+    // must stay where the user put it (rebase sign: baseline moves with
+    // the scroll, so the anchor corrects layout shift only). Snapshot
+    // right before the wheel so only the wheel delta counts, not the
+    // intervening settle corrections.
+    await page.evaluate((uri) => {
+      window.__readerSetPageSrc?.('c42:1', uri);
+    }, tallSvg(200, 1000));
+    await page.waitForTimeout(120);
+    const preWheel = await readState();
+    await page.mouse.wheel(0, 350);
+    await page.waitForTimeout(900);
+    const afterManual = await readState();
+    const wheelDrift = afterManual.scrollTop - preWheel.scrollTop;
+    assert.ok(
+      wheelDrift > 250,
+      `Expected manual wheel scroll to move the reader forward during a pending settle (scrollTop ${preWheel.scrollTop} -> ${afterManual.scrollTop})`,
+    );
+    assert.match(afterManual.live, /Chapter 42.*5 \/ 6/, `Expected still Chapter 42 page 5/6 after manual scroll during settle, got: ${afterManual.live}`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
