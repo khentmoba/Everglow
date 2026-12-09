@@ -73,7 +73,9 @@ export function HlsServerPlayer({
     trySyncPlay(v);
   };
 
-  const mediaKey = `${room.isAnime ? 'a' : 'c'}:${room.mediaType}:${room.tmdbId}:${room.malId ?? ''}:${room.season ?? 1}:${room.episode ?? 1}`;
+  // Includes server fields: a host switching server/type mid-room must
+  // re-resolve the stream for the partner, not keep the old source.
+  const mediaKey = `${room.isAnime ? 'a' : 'c'}:${room.mediaType}:${room.tmdbId}:${room.malId ?? ''}:${room.season ?? 1}:${room.episode ?? 1}:${room.serverType ?? ''}:${room.serverHost ?? ''}:${room.serverName ?? ''}:${room.title ?? ''}`;
 
   useEffect(() => {
     let alive = true;
@@ -98,6 +100,8 @@ export function HlsServerPlayer({
       alive = false;
       ctrl.abort();
     };
+    // room is read through mediaKey (now including server fields above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaKey]);
 
   useEffect(() => {
@@ -183,13 +187,14 @@ export function HlsServerPlayer({
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !stream) return;
-    const expected = clock.expectedPosition(room);
-    if (!clock.isAnchorStale(room) && Math.abs(v.currentTime - expected) > 2.2) {
+    const currentRoom = roomRef.current;
+    const expected = clock.expectedPosition(currentRoom);
+    if (!clock.isAnchorStale(currentRoom) && Math.abs(v.currentTime - expected) > 2.2) {
       syncSeek(v, expected);
     }
-    if (room.state === 'playing' && v.paused) {
+    if (currentRoom.state === 'playing' && v.paused) {
       trySyncPlay(v);
-    } else if (room.state !== 'playing') {
+    } else if (currentRoom.state !== 'playing') {
       needsTapToSyncRef.current = false;
       setNeedsTapToSync(false);
       if (!v.paused) {

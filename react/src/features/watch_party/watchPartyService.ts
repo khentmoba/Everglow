@@ -386,14 +386,15 @@ export async function createWatchPartyRoom(opts: {
 }
 
 export async function updateWatchPartyRoom(roomId: string, patch: Record<string, unknown>): Promise<void> {
-  const updatesPosition = patch.state != null || patch.currentTime != null;
+  const clean = stripPatchMediaTokens(patch);
+  const updatesPosition = clean.state != null || clean.currentTime != null;
   if (AgentMode.demo) {
     const cur = demoRooms.get(roomId);
     if (cur) {
       const now = new Date();
       demoRooms.set(roomId, {
         ...cur,
-        ...patch,
+        ...clean,
         updatedAt: now,
         ...(updatesPosition ? { positionAt: now } : {}),
       } as WatchPartyRoom);
@@ -402,10 +403,34 @@ export async function updateWatchPartyRoom(roomId: string, patch: Record<string,
     return;
   }
   await updateDoc(doc(db, 'watch_party_rooms', roomId), {
-    ...patch,
+    ...clean,
     updatedAt: serverTimestamp(),
     ...(updatesPosition ? { positionAt: serverTimestamp() } : {}),
   });
+}
+
+/**
+ * Strips bearer media tokens from any patch before it reaches Firestore:
+ * room docs are readable by the partner (and, for community rooms, every
+ * profile), so a token-bearing proxy URL must never be persisted. Tokens
+ * are re-attached at fetch time via withMediaToken.
+ */
+export function stripPatchMediaTokens(patch: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...patch };
+  for (const key of ['streamUrl', 'subtitleUrl']) {
+    const v = out[key];
+    if (typeof v === 'string' && v.includes('t=')) {
+      try {
+        const u = new URL(v, window.location.href);
+        u.searchParams.delete('t');
+        u.searchParams.delete('_r');
+        out[key] = u.toString();
+      } catch {
+        out[key] = '';
+      }
+    }
+  }
+  return out;
 }
 
 /** `WatchPartyService.updateMedia`: swap the room to a new title, paused at 0 on the Everglow server. */

@@ -96,7 +96,7 @@ export function IncomingWatchPartyBanner() {
         className="bare-button"
         onClick={() => {
           setDismissedIds((prev) => ({ ...prev, [livePartnerRoom.id]: Date.now() }));
-          navigate(`/watch-party?room=${encodeURIComponent(livePartnerRoom.id)}`);
+          void navigate(`/watch-party?room=${encodeURIComponent(livePartnerRoom.id)}`);
         }}
         style={{
           padding: '7px 12px',
