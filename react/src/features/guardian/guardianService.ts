@@ -112,7 +112,7 @@ class GuardianService {
 
   async seedMessages(): Promise<void> {
     try {
-      const resp = await fetch('/data/guardian_messages_seed.json');
+      const resp = await fetch('/data/guardian_messages_seed.json', { signal: AbortSignal.timeout(15_000) });
       if (!resp.ok) return;
       const data = (await resp.json()) as Array<{ content?: unknown; category?: unknown }>;
       if (!Array.isArray(data) || data.length === 0) return;

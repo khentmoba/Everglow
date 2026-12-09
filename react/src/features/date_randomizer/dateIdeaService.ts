@@ -63,7 +63,7 @@ class DateIdeaService {
       // seeding) since the load that found the collection empty.
       const existing = await withGetTimeout(getDocs(query(collection(db, 'date_ideas'), limit(1))), 'date ideas seed check');
       if (!existing.empty) return;
-      const resp = await fetch('/data/date_ideas_seed.json');
+      const resp = await fetch('/data/date_ideas_seed.json', { signal: AbortSignal.timeout(15_000) });
       if (!resp.ok) return;
       const data = (await resp.json()) as Array<{ title?: unknown }>;
       if (!Array.isArray(data) || data.length === 0) return;

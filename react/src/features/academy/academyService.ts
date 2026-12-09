@@ -152,7 +152,7 @@ const matchesRef = () => collection(db, 'active_matches');
 
 async function loadDemoQuestions(category: string, max: number): Promise<AcademyQuestion[]> {
   try {
-    const data = (await (await fetch('/data/academy_questions_seed.json')).json()) as Array<Record<string, unknown>>;
+    const data = (await (await fetch('/data/academy_questions_seed.json', { signal: AbortSignal.timeout(15_000) })).json()) as Array<Record<string, unknown>>;
     const mapped = data
       .filter((q) => !category || q.category === category)
       .map((q, i) => questionFromMap(q, `demo_${category}_${i}`));
@@ -203,7 +203,7 @@ export const academyService = {
 
   async seedQuestions(): Promise<void> {
     try {
-      const data = (await (await fetch('/data/academy_questions_seed.json')).json()) as Array<Record<string, unknown>>;
+      const data = (await (await fetch('/data/academy_questions_seed.json', { signal: AbortSignal.timeout(15_000) })).json()) as Array<Record<string, unknown>>;
       const prepared = await Promise.all(
         data.map(async (q) => {
           const questionText = str(q.questionText);
