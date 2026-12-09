@@ -731,8 +731,13 @@ test('verifyFirebaseIdToken falls back to stale cached JWKS keys when the refres
     throw new Error(`unexpected fetch ${url}`);
   };
   const b64url = (input) => Buffer.from(input).toString('base64url');
+  const sign = async (payload) => {
+    const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'stale-kid' }))}.${b64url(JSON.stringify(payload))}`;
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
+    return `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
+  };
   const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'stale-kid' }))}.${b64url(JSON.stringify({
+  const basePayload = {
     iss: 'https://securetoken.google.com/everglow-1c6db',
     aud: 'everglow-1c6db',
     sub: 'smoke-user',
@@ -740,23 +745,27 @@ test('verifyFirebaseIdToken falls back to stale cached JWKS keys when the refres
     exp: now + 3600,
     username: 'khentsgdz',
     firebase: { sign_in_provider: 'custom' },
-  }))}`;
-  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
-  const token = `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
-  // Prime the JWKS cache (also covers the token cache for this exact token).
+  };
+  const token = await sign(basePayload);
+  // Second, distinct valid token (same kid/key, different payload): it is
+  // never in the verified-token cache, so its verification must go through
+  // JWKS + signature — the only path where the stale fallback matters.
+  const token2 = await sign({ ...basePayload, sub: 'smoke-user-2', iat: now - 9 });
+  // Prime the JWKS cache (also caches `token` in the 45s token cache).
   assert.equal(await verifyFirebaseIdToken(token), true, 'first verification primes the JWKS cache');
-  // Expire the JWKS cache entry (max-age=1s) without touching the 45s token
-  // cache window semantics: jump Date.now forward past the JWKS expiry. The
-  // token itself is still unexpired (exp = now+3600). The next verify must
-  // attempt a refresh, see it fail, and fall back to the stale keys instead
-  // of rejecting a perfectly valid token.
+  // Jump past BOTH the 1s JWKS max-age and the 45s token-cache TTL. The
+  // tokens themselves stay unexpired (exp = now+3600), so verifying token2
+  // must attempt a JWKS refresh, see it fail, and fall back to the stale
+  // keys instead of rejecting a perfectly valid token. Without the worker
+  // fallback this assertion fails (loadFirebaseJwks throws -> false).
   const baseNow = Date.now();
-  Date.now = () => baseNow + 2000;
+  Date.now = () => baseNow + 46_000;
   try {
-    const tampered = `${unsigned}.${Buffer.from(new Uint8Array(32).fill(7)).toString('base64url')}`;
+    const callsBefore = jwksCalls;
+    assert.equal(await verifyFirebaseIdToken(token2), true, 'valid token2 still verifies against stale cached keys');
+    assert.ok(jwksCalls > callsBefore, `expected a JWKS refresh attempt, got ${jwksCalls} fetches total`);
+    const tampered = `${token2.split('.').slice(0, 2).join('.')}.${b64url('forged')}`;
     assert.equal(await verifyFirebaseIdToken(tampered), false, 'stale keys must still reject a bad signature');
-    assert.equal(await verifyFirebaseIdToken(token), true, 'valid token still verifies against stale cached keys');
-    assert.ok(jwksCalls >= 2, `expected refresh attempts, got ${jwksCalls} JWKS fetches`);
   } finally {
     Date.now = realNow;
   }

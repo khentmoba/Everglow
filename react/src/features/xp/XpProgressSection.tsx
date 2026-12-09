@@ -36,7 +36,9 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
     // attempts + backoff + online re-attach via withFirestoreTimeout), so
     // this section must NOT retry again on top: a dead stream would burn the
     // wrapper's full budget three more times before hasError showed.
-    // Terminal error -> hasError (+ manual Retry below) only.
+    // Terminal error just sets hasError; the seeded zero progress keeps the
+    // ribbon rendering (the hasError card below is unreachable while uid is
+    // set — pre-existing, fix separately if wanted).
     const unsub = xpService.watchProgress(uid)({
       data: (data) => {
         if (cancelled) return;
