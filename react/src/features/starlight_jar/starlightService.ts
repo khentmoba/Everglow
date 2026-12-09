@@ -111,7 +111,7 @@ export const starlightService = {
       );
       if (snapshot.empty) {
         snapshot = await withGetTimeout(
-          getDocs(query(collection(db, COLLECTION), orderBy('timestamp', 'desc'), limit(200))),
+          getDocs(query(collection(db, COLLECTION), orderBy('timestamp', 'desc'), limit(50))),
           'starlight on-this-day fallback',
         );
       }

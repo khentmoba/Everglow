@@ -640,7 +640,9 @@ export async function getPhotosFromThisDay(): Promise<MemoryPhoto[]> {
       'gallery on-this-day',
     );
     if (snap.empty) {
-      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('uploadedAt', 'desc'), fs.limit(200))), 'gallery on-this-day fallback');
+      // Fallback only for legacy docs without monthDay: newest-50 is a
+      // bounded hint, not an exhaustive search.
+      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('uploadedAt', 'desc'), fs.limit(50))), 'gallery on-this-day fallback');
     }
     return snap.docs
       .map(mapDoc)
