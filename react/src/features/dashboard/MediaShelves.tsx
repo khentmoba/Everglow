@@ -125,7 +125,11 @@ type WatchListsValue = {
 
 const WatchListsContext = createContext<WatchListsValue | null>(null);
 
-const DASHBOARD_WATCHLIST_LIMIT = 60;
+// Generous vs the 16 cards a shelf actually renders. The audit flagged the
+// old 60/user window as silently hiding older watched titles once a library
+// grows past it; 200/user keeps older titles reachable at modest cost
+// (one shared pair of listeners per user, see watchlistService).
+const DASHBOARD_WATCHLIST_LIMIT = 200;
 
 export function WatchListsProvider({ children }: { children: ReactNode }) {
   const { me, partner } = useCouple();
