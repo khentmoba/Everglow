@@ -121,7 +121,10 @@ class ChatService {
         'chat on-this-day',
       );
       if (snap.empty) {
-        snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('timestamp', 'desc'), fs.limit(200))), 'chat on-this-day fallback');
+        // Fallback only for legacy docs without monthDay: the newest-50 scan
+        // is a bounded hint, not an exhaustive search (On This Day runs once
+        // per day, but every doc read lands on Clair's mobile data).
+        snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('timestamp', 'desc'), fs.limit(50))), 'chat on-this-day fallback');
       }
       return snap.docs
         .map((d) => fromDoc(d.id, d.data()))

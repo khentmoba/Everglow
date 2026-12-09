@@ -836,7 +836,7 @@ export async function getWatchListFromThisDay(): Promise<MediaItem[]> {
       // 500-doc scan ran on every dashboard mount because the fast-path
       // field was never written. New writes carry monthDay and the weekly
       // migration backfills the rest, so this shrinks to a no-op over time.
-      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('addedAt', 'desc'), fs.limit(100))), 'watchlist on-this-day fallback');
+      snap = await withGetTimeout(fs.getDocs(fs.query(col, fs.orderBy('addedAt', 'desc'), fs.limit(50))), 'watchlist on-this-day fallback');
     }
     const seen = new Set<string>();
     const out: MediaItem[] = [];

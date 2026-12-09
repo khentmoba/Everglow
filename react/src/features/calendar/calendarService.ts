@@ -194,50 +194,102 @@ function mergedEventsSource(
     let datedReady = false;
     let recurringReady = false;
     let recurringCapLogged = false;
+    let unsubDated: (() => void) | null = null;
+    let unsubRecurring: (() => void) | null = null;
+    let datedRetryTimer = 0;
+    let recurringRetryTimer = 0;
+    let datedFailures = 0;
+    let recurringFailures = 0;
     const emit = () => {
       if (!live || !datedReady || !recurringReady) return;
       const byId = new Map<string, DocumentSnapshot<DocumentData>>();
       for (const d of [...datedDocs, ...recurringDocs]) byId.set(d.id, d);
       listener.data(transform(expandDocs([...byId.values()], start, end)));
     };
-    // One side failing must not blank a month the other side can show: fail
-    // the whole source only before either side has anything; afterwards mark
-    // the failed side emit-ready (keeping its last docs, empty if none
-    // arrived yet) so the healthy side keeps rendering.
+    // An onSnapshot error is terminal for that listener: without resubscribing
+    // one arm's blip (transient network, index building) silently drops that
+    // side's events until the 90s idle watchdog fires. Keep the healthy side
+    // emitting meanwhile and retry just the failed arm with backoff (same
+    // pattern as watchlistService's progress arm). Both arms failing before
+    // either has data still fails the whole source.
+    const scheduleRetry = (isDated: boolean) => {
+      const failures = isDated ? ++datedFailures : ++recurringFailures;
+      if (failures > 5) return;
+      const timer = window.setTimeout(() => {
+        if (isDated) subscribeDated();
+        else subscribeRecurring();
+      }, Math.min(30_000, 2_000 * 2 ** (failures - 1)));
+      if (isDated) datedRetryTimer = timer;
+      else recurringRetryTimer = timer;
+    };
     const onError = (isDated: boolean) => (e: unknown) => {
       if (!live) return;
+      Logger.e(
+        isDated
+          ? 'Calendar: dated query stream failed; retrying that arm, recurring side stays live'
+          : 'Calendar: recurring query stream failed; retrying that arm, dated side stays live',
+        e,
+      );
+      if (isDated) {
+        unsubDated?.();
+        unsubDated = null;
+      } else {
+        unsubRecurring?.();
+        unsubRecurring = null;
+      }
       const otherReady = isDated ? recurringReady : datedReady;
       if (otherReady) {
+        // Mark the failed side emit-ready so the healthy side keeps rendering.
         if (isDated) datedReady = true;
         else recurringReady = true;
-      }
-      if (datedReady || recurringReady) {
-        Logger.e('Calendar: one query stream failed; keeping the other side', e);
+        emit();
+      } else if (datedReady || recurringReady) {
         emit();
       } else {
+        // Neither side has data yet: fail the whole source and let
+        // withFirestoreTimeout retry it (whole-source reattach). Per-arm
+        // retry below only applies once a side has data — before that,
+        // listener.error triggers the wrapper's cancelSub, which would
+        // clear any arm timer we scheduled here anyway.
         listener.error?.(e);
+        return;
       }
+      scheduleRetry(isDated);
     };
-    const unsubDated = fs.onSnapshot(datedQuery, (snap) => {
-      datedDocs = snap.docs;
-      datedReady = true;
-      emit();
-    }, onError(true));
-    const unsubRecurring = fs.onSnapshot(recurringQuery, (snap) => {
-      recurringDocs = snap.docs;
-      // At the limit the query silently drops the rest; name it in the log
-      // (once per subscription) rather than letting events vanish silently.
-      if (snap.docs.length >= 100 && !recurringCapLogged) {
-        recurringCapLogged = true;
-        Logger.w('Calendar: recurring query hit its 100-event cap; older recurring events may be missing');
-      }
-      recurringReady = true;
-      emit();
-    }, onError(false));
+    const subscribeDated = () => {
+      if (!live) return;
+      unsubDated?.();
+      unsubDated = fs.onSnapshot(datedQuery, (snap) => {
+        datedFailures = 0;
+        datedDocs = snap.docs;
+        datedReady = true;
+        emit();
+      }, onError(true));
+    };
+    const subscribeRecurring = () => {
+      if (!live) return;
+      unsubRecurring?.();
+      unsubRecurring = fs.onSnapshot(recurringQuery, (snap) => {
+        recurringFailures = 0;
+        recurringDocs = snap.docs;
+        // At the limit the query silently drops the rest; name it in the log
+        // (once per subscription) rather than letting events vanish silently.
+        if (snap.docs.length >= 100 && !recurringCapLogged) {
+          recurringCapLogged = true;
+          Logger.w('Calendar: recurring query hit its 100-event cap; older recurring events may be missing');
+        }
+        recurringReady = true;
+        emit();
+      }, onError(false));
+    };
+    subscribeDated();
+    subscribeRecurring();
     return () => {
       live = false;
-      unsubDated();
-      unsubRecurring();
+      window.clearTimeout(datedRetryTimer);
+      window.clearTimeout(recurringRetryTimer);
+      unsubDated?.();
+      unsubRecurring?.();
     };
   };
 }

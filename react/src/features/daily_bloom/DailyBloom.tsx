@@ -42,6 +42,13 @@ export function DailyBloom() {
   useEffect(() => {
     gardenStore.updateUserId(auth.uid);
     gardenStore.watchPartner(auth.partnerUid);
+    return () => {
+      // Scoped teardown only (no stopAll mid-session): leaving the
+      // dashboard must not leave both listeners running, but an
+      // uid/partnerUid change must not null her plant mid-session either.
+      gardenStore.stopOwn();
+      gardenStore.stopWatchingPartner();
+    };
   }, [auth.uid, auth.partnerUid]);
 
   // dashboard_screen.dart `_syncGarden`: count today's visit 1.5s after the uid arrives.

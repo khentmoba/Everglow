@@ -2,7 +2,7 @@
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { AgentMode } from './core/agent/agentMode';
-import { LazyPages } from './core/router/routeChunks';
+import { LazyPages, loadNamedModule } from './core/router/routeChunks';
 import { agentJumpLocation, cinemaOnlyRedirect, sanitizeInternalPath, startupLandingRedirect } from './core/router/routeHelpers';
 import { RouteMemory } from './core/router/routeMemory';
 import { authService, useAuth } from './core/services/auth';
@@ -97,22 +97,30 @@ class RouteErrorBoundary extends Component<
   }
 }
 
+// App-level lazy slots go through loadNamedModule so a deploy-window chunk
+// 404 triggers the same reload-once recovery as routed pages, and failures
+// are logged instead of swallowed silently. If the reload-once is already
+// spent the slot degrades to null for this session (React.lazy caches the
+// result) — acceptable for non-critical slots, and now visible in logs.
 const LazyAgentHudOverlay = lazy(() =>
-  import('./core/agent/AgentHud')
-    .then((m) => ({ default: m.AgentHudOverlay }))
-    .catch(() => ({ default: () => null })),
+  loadNamedModule(() => import('./core/agent/AgentHud'), 'AgentHudOverlay').catch((e) => {
+    Logger.e('Agent HUD chunk failed to load', e);
+    return { default: () => null };
+  }),
 );
 
 const LazyIncomingWatchPartyBanner = lazy(() =>
-  import('./features/watch_party/IncomingWatchPartyBanner')
-    .then((m) => ({ default: m.IncomingWatchPartyBanner }))
-    .catch(() => ({ default: () => null })),
+  loadNamedModule(() => import('./features/watch_party/IncomingWatchPartyBanner'), 'IncomingWatchPartyBanner').catch((e) => {
+    Logger.e('Incoming watch party banner chunk failed to load', e);
+    return { default: () => null };
+  }),
 );
 
 const LazyWelcomeGiftGate = lazy(() =>
-  import('./features/entry/WelcomeGiftGate')
-    .then((m) => ({ default: m.WelcomeGiftGate }))
-    .catch(() => ({ default: () => null })),
+  loadNamedModule(() => import('./features/entry/WelcomeGiftGate'), 'WelcomeGiftGate').catch((e) => {
+    Logger.e('Welcome gift gate chunk failed to load', e);
+    return { default: () => null };
+  }),
 );
 
 function IncomingWatchPartySlot() {

@@ -525,7 +525,7 @@ class JournalService {
       const entries = snap.docs.map(fromDoc).filter((e) => e.createdAt.getFullYear() !== now.getFullYear());
       if (entries.length > 0) return entries;
       const fallback = await withGetTimeout(
-        getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), limit(200))),
+        getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), limit(50))),
         'journal on-this-day fallback',
       );
       return fallback.docs

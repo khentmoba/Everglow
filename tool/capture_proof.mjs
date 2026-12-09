@@ -27,7 +27,7 @@ Options:
   --dist <dir>         Built web dist directory (default: react/dist)
   --selector <css>     Optional CSS selector to wait for before capturing
   --wait <ms>          Extra settle wait after mount in ms (default: 1200)
-  --full-page          Capture full scrollable page height
+  --full-page          Capture full scroll height (inner scroll containers included)
   --no-agent           Do not auto-append agent=1&hud=0 or block passcode-screen captures
   --allow-duplicates   Allow byte-identical screenshots within a --pack run
   --skip-dist-check    Skip react/tools/check_dist.mjs freshness check
@@ -192,13 +192,58 @@ async function captureOne(cdp, port, shot) {
     }
   }
 
-  const img = await cdp.send('Page.captureScreenshot', {
-    format: 'png',
-    captureBeyondViewport: shot.fullPage,
-  });
+  // --full-page: captureBeyondViewport expands the DOCUMENT canvas, which
+  // misses pages that scroll an inner container (the dashboard's fixed
+  // root + overflowY:auto scroller), and clipping to the container's
+  // scrollHeight only paints the visible viewport. The reliable way to
+  // show the whole page there is to grow the emulated viewport to the
+  // content height so every zone paints (and lazy zones mount), then take
+  // a plain viewport shot at that height.
+  let grewViewport = false;
+  let grownHeight = 0;
+  if (shot.fullPage) {
+    const layout = await cdp.eval(`(() => {
+      const doc = document.scrollingElement || document.documentElement;
+      const docScrollable = doc.scrollHeight > window.innerHeight * 1.05 && doc.clientHeight <= window.innerHeight;
+      const candidates = [...document.querySelectorAll('*')].filter((el) => {
+        if (!(el instanceof HTMLElement)) return false;
+        const oy = getComputedStyle(el).overflowY;
+        return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight * 1.05;
+      });
+      const container = candidates.find((el) => getComputedStyle(el).position !== 'fixed') ?? candidates[0] ?? null;
+      return {
+        mode: container && container.scrollHeight > doc.scrollHeight ? 'container' : docScrollable ? 'document' : 'viewport',
+        containerHeight: container?.scrollHeight ?? 0,
+      };
+    })()`);
+    if (layout.mode === 'container' && layout.containerHeight > 0) {
+      grownHeight = Math.min(Math.max(layout.containerHeight, vp.height), 16384);
+      await cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: vp.width,
+        height: grownHeight,
+        deviceScaleFactor: vp.deviceScaleFactor,
+        mobile: vp.mobile,
+      });
+      // Rewind the container and let the newly-revealed zones mount/paint.
+      await cdp.eval(`(() => {
+        const candidates = [...document.querySelectorAll('*')].filter((el) => {
+          if (!(el instanceof HTMLElement)) return false;
+          const oy = getComputedStyle(el).overflowY;
+          return (oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight * 1.05;
+        });
+        const target = candidates.find((el) => el.scrollHeight === ${JSON.stringify(layout.containerHeight)}) ?? candidates[0];
+        if (target) target.scrollTop = 0;
+      })()`);
+      await sleep(Math.max(shot.wait, 1200));
+      grewViewport = true;
+    }
+  }
+  const img = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: shot.fullPage && !grewViewport });
   const pngBuf = Buffer.from(img.result.data, 'base64');
   const sha256 = createHash('sha256').update(pngBuf).digest('hex');
-  return { result: { out: shot.out, route: shot.route, viewport: vp, sha256 }, pngBuf };
+  // Report the grown viewport in metadata so the log/pack-meta match the PNG.
+  const resultViewport = grewViewport ? { ...vp, height: grownHeight } : vp;
+  return { result: { out: shot.out, route: shot.route, viewport: resultViewport, sha256 }, pngBuf };
 }
 
 async function capture(opts) {

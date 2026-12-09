@@ -204,12 +204,26 @@ class GardenStore {
     });
   }
 
+  stopOwn() {
+    this.unsub?.();
+    this.unsub = null;
+    this.uid = null;
+    this.hasError.value = false;
+    this.stats.value = null;
+  }
+
   stopWatchingPartner() {
     this.partnerUnsub?.();
     this.partnerUnsub = null;
     this.partnerUid = null;
     this.hasPartnerError.value = false;
     this.partnerStats.value = null;
+  }
+
+  /** Tear down both doc listeners and clear state (logout). */
+  stopAll() {
+    this.stopOwn();
+    this.stopWatchingPartner();
   }
 
   /** `GardenProvider.recordInteraction`: the daily visit that grows the plant. */
@@ -283,3 +297,13 @@ class GardenStore {
 }
 
 export const gardenStore = new GardenStore();
+if (typeof window !== 'undefined') {
+  // Logout clears every instant snapshot (liveSource) and then awaits token
+  // revocation; a garden emission landing in that window would re-persist
+  // couple stats into localStorage after the clear. Tear both listeners
+  // down on logout so no write can land after the clear (mirrors
+  // galleryService's everglow:logout handler).
+  window.addEventListener('everglow:logout', () => {
+    gardenStore.stopAll();
+  });
+}
