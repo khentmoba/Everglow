@@ -699,6 +699,69 @@ test('verifyFirebaseIdToken refetches the JWKS on an unknown kid', async (t) => 
   assert.ok(jwksCalls >= 2, `expected at least two JWKS fetches, got ${jwksCalls} (first=${first})`);
 });
 
+test('verifyFirebaseIdToken falls back to stale cached JWKS keys when the refresh fails (B1)', async (t) => {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify'],
+  );
+  const jwk = await crypto.subtle.exportKey('jwk', publicKey);
+  jwk.kid = 'stale-kid';
+  jwk.alg = 'RS256';
+  jwk.use = 'sig';
+  const realFetch = globalThis.fetch;
+  const realNow = Date.now;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    Date.now = realNow;
+  });
+  let jwksCalls = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+      jwksCalls++;
+      // First load primes the cache with a short max-age; every later fetch
+      // simulates a Google JWKS blip (network error).
+      if (jwksCalls === 1) {
+        return new Response(JSON.stringify({ keys: [jwk] }), {
+          headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=1' },
+        });
+      }
+      throw new Error('jwks endpoint unreachable');
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const b64url = (input) => Buffer.from(input).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'stale-kid' }))}.${b64url(JSON.stringify({
+    iss: 'https://securetoken.google.com/everglow-1c6db',
+    aud: 'everglow-1c6db',
+    sub: 'smoke-user',
+    iat: now - 10,
+    exp: now + 3600,
+    username: 'khentsgdz',
+    firebase: { sign_in_provider: 'custom' },
+  }))}`;
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
+  const token = `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
+  // Prime the JWKS cache (also covers the token cache for this exact token).
+  assert.equal(await verifyFirebaseIdToken(token), true, 'first verification primes the JWKS cache');
+  // Expire the JWKS cache entry (max-age=1s) without touching the 45s token
+  // cache window semantics: jump Date.now forward past the JWKS expiry. The
+  // token itself is still unexpired (exp = now+3600). The next verify must
+  // attempt a refresh, see it fail, and fall back to the stale keys instead
+  // of rejecting a perfectly valid token.
+  const baseNow = Date.now();
+  Date.now = () => baseNow + 2000;
+  try {
+    const tampered = `${unsigned}.${Buffer.from(new Uint8Array(32).fill(7)).toString('base64url')}`;
+    assert.equal(await verifyFirebaseIdToken(tampered), false, 'stale keys must still reject a bad signature');
+    assert.equal(await verifyFirebaseIdToken(token), true, 'valid token still verifies against stale cached keys');
+    assert.ok(jwksCalls >= 2, `expected refresh attempts, got ${jwksCalls} JWKS fetches`);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test('handleProxyAnime rejects missing and invalid tokens with 401', async () => {
   const url = `${HOST}/proxyAnime?source=cinema&type=movie&tmdbId=603&format=json`;
   const noToken = await handleProxyAnime(new Request(url), { CDN_STAMP_KEY: KEY });

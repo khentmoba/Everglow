@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listToolUnitTests, selectScopes } from './verify_all.mjs';
+import {
+  BROWSER_STEP_TIMEOUT_MS,
+  listToolUnitTests,
+  runStepAsync,
+  selectScopes,
+  STEP_TIMEOUT_MS,
+  TOOL_TEST_TIMEOUT_MS,
+} from './verify_all.mjs';
 import { checkDist, computeSourceFingerprint } from '../../react/tools/check_dist.mjs';
 
 test('listToolUnitTests discovers tool and tool/ci tests and excludes browser-only agent_smoke.test.mjs', () => {
@@ -23,6 +30,21 @@ test('selectScopes skips untouched backend packages and enables all on tool/ci, 
   assert.deepEqual(selectScopes(['tool/ci/verify_all.mjs']), { functions: true, cloudflare: true });
   assert.deepEqual(selectScopes(['infra/new.tf']), { functions: true, cloudflare: true });
   assert.deepEqual(selectScopes(null), { functions: true, cloudflare: true });
+});
+
+test('runStepAsync kills a hung step instead of hanging forever (B3)', async () => {
+  const started = Date.now();
+  const res = await runStepAsync(
+    'hung-step',
+    process.execPath,
+    ['-e', 'setInterval(() => {}, 1000)'],
+    400,
+  );
+  const elapsed = Date.now() - started;
+  assert.equal(res.status, 1, 'timed-out step must fail');
+  assert.match(res.output, /timed out after/);
+  assert.ok(elapsed < 5000, `step should be killed promptly, took ${elapsed}ms`);
+  assert.ok(STEP_TIMEOUT_MS >= 60_000 && BROWSER_STEP_TIMEOUT_MS >= STEP_TIMEOUT_MS && TOOL_TEST_TIMEOUT_MS >= 60_000);
 });
 
 test('checkDist uses source fingerprint across react/src, config, assets, and web while ignoring env/dotfiles', () => {

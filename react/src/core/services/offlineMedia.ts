@@ -86,7 +86,11 @@ function fromJson(json: Record<string, unknown>): OfflineMediaItem {
     chapterId: str(json.chapterId),
     coverUrl: str(json.coverUrl) ?? '',
     sourceUrl: str(json.sourceUrl),
-    status: STATUSES.includes(status) ? status : 'completed',
+    // Unknown/missing status = corrupt or foreign registry entry. Defaulting
+    // it to 'completed' made a phantom item look like a finished download
+    // (and playback then failed in Cache Storage); 'failed' surfaces it for
+    // a re-download instead.
+    status: STATUSES.includes(status) ? status : 'failed',
     progress: typeof json.progress === 'number' ? json.progress : 1,
     totalBytes: int(json.totalBytes) ?? 0,
     downloadedBytes: int(json.downloadedBytes) ?? 0,
@@ -1103,6 +1107,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
   async importMangaChapterCbz(file: File): Promise<OfflineMediaItem | null> {
     this.init();
     try {
+      if (file.size > MAX_CBZ_IMPORT_FILE_BYTES) return null;
       const buf = await file.arrayBuffer();
       const entries = await parseZipEntries(buf);
       if (entries.length === 0) return null;
@@ -1354,6 +1359,12 @@ function parseComicInfoXml(xml: string): {
 const MAX_CBZ_ENTRIES = 500;
 const MAX_CBZ_ENTRY_BYTES = 25 * 1024 * 1024;
 const MAX_CBZ_TOTAL_BYTES = 250 * 1024 * 1024;
+// Phone-safe CBZ import cap. importMangaChapterCbz holds the whole file as an
+// ArrayBuffer plus every decoded entry in memory at once, so a 250MB archive
+// means ~500MB live on a phone that may have only a few GB total. Chapters are
+// per-chapter files, so anything over 80MB has no business on the main path;
+// the import fails fast with the existing snackbar instead of OOMing mid-way.
+export const MAX_CBZ_IMPORT_FILE_BYTES = 80 * 1024 * 1024;
 
 async function inflateDeflateRaw(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array | null> {
   if (typeof DecompressionStream === 'undefined' || maxBytes <= 0) return null;

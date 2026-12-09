@@ -32,39 +32,29 @@ export function XpProgressSection({ uid }: { uid: string | null }) {
     setProgress(readInstantSnapshot<UserProgress>(`dash:xp:${uid}`, zero(uid)));
     setHasError(false);
     let cancelled = false;
-    let retries = 0;
-    let retryTimer = 0;
-    let unsub: (() => void) | null = null;
-
-    const subscribe = () => {
-      unsub?.();
-      unsub = xpService.watchProgress(uid)({
-        data: (data) => {
-          if (cancelled) return;
-          retries = 0;
-          if (data) {
-            writeInstantSnapshot(`dash:xp:${uid}`, data);
-            setProgress(data);
-            setHasError(false);
-          }
-        },
-        error: (e) => {
-          if (cancelled) return;
-          Logger.e('[XpProgressSection] watchProgress error (bg retry)', e);
-          if (retries < 3) {
-            retries++;
-            retryTimer = window.setTimeout(subscribe, (1 + retries) * 1000);
-          } else {
-            setHasError(true);
-          }
-        },
-      });
-    };
-    subscribe();
+    // watchProgress already retries internally (25s first-event budget ×
+    // attempts + backoff + online re-attach via withFirestoreTimeout), so
+    // this section must NOT retry again on top: a dead stream would burn the
+    // wrapper's full budget three more times before hasError showed.
+    // Terminal error -> hasError (+ manual Retry below) only.
+    const unsub = xpService.watchProgress(uid)({
+      data: (data) => {
+        if (cancelled) return;
+        if (data) {
+          writeInstantSnapshot(`dash:xp:${uid}`, data);
+          setProgress(data);
+          setHasError(false);
+        }
+      },
+      error: (e) => {
+        if (cancelled) return;
+        Logger.e('[XpProgressSection] watchProgress error', e);
+        setHasError(true);
+      },
+    });
     return () => {
       cancelled = true;
-      clearTimeout(retryTimer);
-      unsub?.();
+      unsub();
     };
   }, [uid, attemptKey]);
 

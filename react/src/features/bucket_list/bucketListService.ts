@@ -73,9 +73,12 @@ class BucketListService {
     if (AgentMode.isActive.value) return just(AgentFixtures.demoBucketList().find((i) => i.id === id) ?? null);
     return lazySource(async () => {
       const { db, fs } = await loadFirestore();
-      return snapshots<DocumentSnapshot<DocumentData>, BucketItem | null>(
-        (next, error) => fs.onSnapshot(fs.doc(db, 'bucket_list', id), next, error),
-        (d) => (d.exists() ? mapItem(d) : null),
+      return withFirestoreTimeout(
+        snapshots<DocumentSnapshot<DocumentData>, BucketItem | null>(
+          (next, error) => fs.onSnapshot(fs.doc(db, 'bucket_list', id), next, error),
+          (d) => (d.exists() ? mapItem(d) : null),
+        ),
+        { label: 'bucket-item' },
       );
     });
   }

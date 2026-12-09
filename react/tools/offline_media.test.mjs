@@ -27,7 +27,7 @@ export async function load(url, context, nextLoad) {
     return {
       format: 'module',
       shortCircuit: true,
-      source: 'const map = new Map(); export const Prefs = { getString: (k) => map.get(k) ?? null, set: (k, v) => map.set(k, v) };',
+      source: 'globalThis.__mockPrefsMap ??= new Map(); const map = globalThis.__mockPrefsMap; export const Prefs = { getString: (k) => map.get(k) ?? null, set: (k, v) => map.set(k, v) };',
     };
   }
   if (url === 'mock:store') {
@@ -58,7 +58,7 @@ if (typeof globalThis.window === 'undefined') {
   };
 }
 
-const { defaultMangaPageProxy, parseZipEntries, offlineMedia, OfflineIds } = await import(
+const { defaultMangaPageProxy, parseZipEntries, offlineMedia, OfflineIds, MAX_CBZ_IMPORT_FILE_BYTES } = await import(
   '../src/core/services/offlineMedia.ts'
 );
 
@@ -318,6 +318,90 @@ test('startDownloadMedia marks timed-out downloads as failed instead of stuck do
     const next = { ...offlineMedia.value };
     delete next[id];
     offlineMedia.value = next;
+  }
+});
+
+test('fromJson defaults unknown status to failed, not completed (B5)', async () => {
+  // Drive the real init() path: seed the persisted registry with one corrupt
+  // entry (unknown status string) and one good entry, then assert the corrupt
+  // one is NOT upgraded to a fake "completed" download.
+  globalThis.__mockPrefsMap ??= new Map();
+  const Prefs = { set: (k, v) => globalThis.__mockPrefsMap.set(k, v) };
+  const prevValue = offlineMedia.value;
+  const prevInit = offlineMedia.initialized;
+  const seed = [
+    {
+      id: 'corrupt-status-item',
+      type: 'movie',
+      mediaId: '999',
+      title: 'Corrupt',
+      subtitle: '',
+      coverUrl: '',
+      status: 'mystery-state',
+      progress: 1,
+      totalBytes: 100,
+      downloadedBytes: 100,
+      downloadedAt: new Date().toISOString(),
+      pageUrls: [],
+    },
+    {
+      id: 'good-item',
+      type: 'movie',
+      mediaId: '550',
+      title: 'Good',
+      subtitle: '',
+      coverUrl: '',
+      status: 'completed',
+      progress: 1,
+      totalBytes: 100,
+      downloadedBytes: 100,
+      downloadedAt: new Date().toISOString(),
+      pageUrls: [],
+    },
+  ];
+  try {
+    if (Prefs?.set) Prefs.set('everglow_offline_media_items_v1', JSON.stringify(seed));
+    offlineMedia.initialized = false;
+    offlineMedia.value = {};
+    offlineMedia.init();
+    const corrupt = offlineMedia.getItem('corrupt-status-item');
+    assert.ok(corrupt, 'corrupt entry loaded');
+    assert.equal(corrupt.status, 'failed', 'unknown status must default to failed, not completed');
+    assert.equal(offlineMedia.isDownloaded('corrupt-status-item'), false);
+    const good = offlineMedia.getItem('good-item');
+    assert.ok(good);
+    assert.equal(good.status, 'completed');
+  } finally {
+    offlineMedia.value = prevValue;
+    offlineMedia.initialized = prevInit;
+  }
+});
+
+test('importMangaChapterCbz rejects oversized files before reading them (B6)', async () => {
+  const origCaches = globalThis.caches;
+  globalThis.caches = {
+    open: async () => ({
+      match: async () => undefined,
+      put: async () => {},
+      delete: async () => true,
+    }),
+  };
+  let reads = 0;
+  const huge = {
+    name: 'huge-ch1.cbz',
+    size: MAX_CBZ_IMPORT_FILE_BYTES + 1,
+    arrayBuffer: async () => {
+      reads++;
+      return new ArrayBuffer(8);
+    },
+  };
+  try {
+    const result = await offlineMedia.importMangaChapterCbz(huge);
+    assert.equal(result, null);
+    assert.equal(reads, 0, 'oversized CBZ must be rejected before file.arrayBuffer()');
+    assert.ok(MAX_CBZ_IMPORT_FILE_BYTES <= 80 * 1024 * 1024, 'phone-safe cap');
+  } finally {
+    globalThis.caches = origCaches;
   }
 });
 

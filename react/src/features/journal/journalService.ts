@@ -268,9 +268,12 @@ class JournalService {
         };
       };
     }
-    return snapshots<DocumentSnapshot<DocumentData>, JournalEntry | null>(
-      (next, error) => onSnapshot(doc(db, COLLECTION, initial.id), next, error),
-      (d) => (d.exists() ? fromDoc(d) : null),
+    return withFirestoreTimeout(
+      snapshots<DocumentSnapshot<DocumentData>, JournalEntry | null>(
+        (next, error) => onSnapshot(doc(db, COLLECTION, initial.id), next, error),
+        (d) => (d.exists() ? fromDoc(d) : null),
+      ),
+      { label: 'journal-entry' },
     );
   }
 
