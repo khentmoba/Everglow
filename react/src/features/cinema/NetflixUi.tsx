@@ -1,5 +1,5 @@
 // Port of lib/features/cinema/presentation/widgets/netflix/*.dart.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import { Logger } from '../../core/system/logger';
@@ -447,7 +447,9 @@ function NetflixHoverPreview({
   );
 }
 
-export function NetflixPosterCard({
+// Memoized: rails re-render on every watchlist progress heartbeat; without
+// this every visible poster reconciled on each tick.
+export const NetflixPosterCard = memo(function NetflixPosterCard({
   item,
   onTap,
   onPlay,
@@ -808,7 +810,7 @@ export function NetflixPosterCard({
       <div style={{ position: 'absolute', right: 0, top: 0, bottom: 0 }}>{posterBox}</div>
     </div>
   );
-}
+});
 
 // Outfit Black digit advances (units per em 1000).
 const outfitBlackDigit: Record<string, number> = {

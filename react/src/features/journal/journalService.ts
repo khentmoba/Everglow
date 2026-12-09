@@ -410,10 +410,34 @@ class JournalService {
     return withFirestoreTimeout(subscribe(), { resubscribe: subscribe, label: 'journal-all', maxAttempts: 3 });
   }
 
+  /**
+   * First older page after the live first page. Cursors on the boundary
+   * document (not a bare timestamp) so same-millisecond neighbours are not
+   * skipped. The boundary timestamp only narrows the lookup; startAfter with
+   * the document snapshot is what anchors the page.
+   *
+   * Callers that hold the boundary document should prefer fetchPage(cursor).
+   */
   async fetchOlderThan(date: Date, max = 20): Promise<JournalPage> {
     if (isDemo()) return { items: [], nextCursor: null };
+    // Narrow to the boundary millisecond window first, then page from the
+    // last doc in it. Entries sharing the millisecond are included via the
+    // [date, date] window ordered by doc id, then deduped by the caller.
+    const boundaryTs = Timestamp.fromDate(date);
+    const windowSnap = await withGetTimeout(
+      getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), where('createdAt', '==', boundaryTs), limit(50))),
+      'journal older boundary',
+    );
+    const boundary = windowSnap.docs[windowSnap.docs.length - 1];
+    if (!boundary) {
+      const snap = await withGetTimeout(
+        getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), startAfter(boundaryTs), limit(max))),
+        'journal older entries',
+      );
+      return { items: snap.docs.map(fromDoc), nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] };
+    }
     const snap = await withGetTimeout(
-      getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), startAfter(Timestamp.fromDate(date)), limit(max))),
+      getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), startAfter(boundary), limit(max))),
       'journal older entries',
     );
     return { items: snap.docs.map(fromDoc), nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] };
@@ -470,11 +494,14 @@ class JournalService {
     if (q === '') return [];
     const out: JournalEntry[] = [];
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-    // Bounded scan: at most 10 pages (800 docs), newest first via fetchPage.
-    // A superseded search (term changed / screen left) stops paging instead
-    // of downloading the rest of the collection for a result nobody sees.
+    // Bounded scan: at most 10 pages (800 docs), newest first via fetchPage,
+    // with an overall wall-clock deadline. A superseded search (term changed
+    // / screen left) stops paging instead of downloading the rest of the
+    // collection for a result nobody sees; the deadline stops a hanging
+    // network from turning each 25s page into minutes of spinner.
+    const deadline = Date.now() + 8_000;
     for (let pageCount = 0; pageCount < 10; pageCount++) {
-      if (opts?.isStale?.()) return [];
+      if (opts?.isStale?.() || Date.now() > deadline) return out;
       const page: JournalPage = await this.fetchPage(cursor, 80);
       if (opts?.isStale?.()) return [];
       out.push(...page.items.filter(this.matches(q)));

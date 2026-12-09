@@ -1,5 +1,5 @@
 // Port of lib/features/journal/presentation/screens/journal_screen.dart.
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { authService, useAuth } from '../../core/services/auth';
 import { useBoxSize } from '../../core/system/useBoxSize';
@@ -18,6 +18,7 @@ import { Icon } from '../../shared/widgets/Icon';
 import { showAddJournalEntryDialog } from './AddJournalEntryDialog';
 import { AuthorDot, showJournalDetailSheet } from './JournalDetailSheet';
 import { JournalEntryCard } from './JournalEntryCard';
+import { Logger } from '../../core/system/logger';
 import { JOURNAL_CATEGORIES, journalService, preview, type JournalCategory, type JournalEntry } from './journalService';
 import { journalCategoryColor, journalDayKey, journalMonthLabel, journalNumberFormat } from './journalUi';
 
@@ -170,7 +171,11 @@ export function JournalPage() {
                   ) : entries.length === 0 ? (
                     noMatch
                   ) : (
-                    <PaginatedJournalList firstPage={entries} isFiltered={isFiltered} />
+                    <PaginatedJournalList
+                      key={isFiltered ? 'filtered' : `${filters.category}|${filters.author}|${filters.pinnedOnly}|${filters.lockedOnly}`}
+                      firstPage={entries}
+                      isFiltered={isFiltered}
+                    />
                   )}
                 </div>
               </Fill>
@@ -843,28 +848,43 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
   const scrollRef = useRememberedScroll<HTMLDivElement>('journal:entries:paged');
   const canPage = !isFiltered && firstPage.length >= FIRST_PAGE_SIZE && !exhausted;
 
+  // Older pages were fetched unfiltered, so they must never render under a
+  // filter (the parent also keys this list by filter signature; this guard
+  // covers the same render where a stale closure could leak through).
+  const entries = isFiltered ? firstPage : [...firstPage, ...older];
+
+  // A filter change (or a fresh first page from the live stream) invalidates
+  // the cursor: reset here as a second line of defence behind the parent key.
+  const firstPageTailId = firstPage.length > 0 ? firstPage[firstPage.length - 1].id : '';
+  const filterKeyRef = useRef(`${firstPageTailId}|${isFiltered}`);
+  useEffect(() => {
+    filterKeyRef.current = `${firstPageTailId}|${isFiltered}`;
+  }, [firstPageTailId, isFiltered]);
+
   const loadMore = async () => {
     if (loadingMore || !canPage) return;
     setLoadingMore(true);
     setError(false);
+    const requestFilterKey = filterKeyRef.current;
     try {
       const isFirst = cursor == null && older.length === 0;
       const page =
         isFirst && firstPage.length > 0
           ? await journalService.fetchOlderThan(firstPage[firstPage.length - 1].createdAt, 20)
           : await journalService.fetchPage(cursor, 20);
+      if (filterKeyRef.current !== requestFilterKey) return;
       const seen = new Set([...firstPage, ...older].map((e) => e.id));
       setOlder([...older, ...page.items.filter((e) => !seen.has(e.id))]);
       setCursor(page.nextCursor);
       setExhausted(page.nextCursor == null);
-    } catch {
+    } catch (e) {
+      if (filterKeyRef.current !== requestFilterKey) return;
+      Logger.e('Journal: loading older entries failed', e);
       setError(true);
     } finally {
       setLoadingMore(false);
     }
   };
-
-  const entries = [...firstPage, ...older];
   const headerFor = (idx: number): 'pinned' | 'month' | null => {
     const e = entries[idx];
     if (idx === 0) return e.isPinned ? 'pinned' : 'month';

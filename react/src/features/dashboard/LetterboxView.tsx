@@ -29,14 +29,18 @@ export function LetterboxView() {
     loading && notes.length === 0
       ? 'fetching letters…'
       : notes.length === 0
-        ? 'no letters yet'
-        : sealed > 0 && unread > 0
-          ? `${sealed} sealed · ${unread} unread`
-          : sealed > 0
-            ? `${sealed} sealed ${sealed === 1 ? 'letter' : 'letters'}`
-            : unread > 0
-              ? `${unread} waiting to be read`
-              : `${notes.length} ${notes.length === 1 ? 'letter' : 'letters'} · all read`;
+        ? hasError
+          ? 'could not refresh letters'
+          : 'no letters yet'
+        : hasError
+          ? 'showing saved letters · could not refresh'
+          : sealed > 0 && unread > 0
+            ? `${sealed} sealed · ${unread} unread`
+            : sealed > 0
+              ? `${sealed} sealed ${sealed === 1 ? 'letter' : 'letters'}`
+              : unread > 0
+                ? `${unread} waiting to be read`
+                : `${notes.length} ${notes.length === 1 ? 'letter' : 'letters'} · all read`;
 
   const handleTap = (note: HiddenNote) => {
     if (!isNoteUnlocked(note)) {
@@ -84,13 +88,31 @@ export function LetterboxView() {
           <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5 }}>Could not load letters — tap to retry</span>
         </button>
       ) : (
-        <div className="no-scrollbar" style={{ overflowX: 'auto', scrollSnapType: 'x proximity' }}>
-          <div style={{ display: 'flex', gap: 10, width: 'max-content' }}>
-            {notes.map((n) => (
-              <NoteCard key={n.id} note={n} onTap={() => handleTap(n)} />
-            ))}
+        <>
+          {hasError && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                retry();
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}
+            >
+              <Icon name="refresh" size={16} color={AppColors.blushGold} />
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 12, color: withAlpha(AppColors.petalWhite, 0.7) }}>
+                Could not refresh — tap to retry.
+              </span>
+            </button>
+          )}
+          <div className="no-scrollbar" style={{ overflowX: 'auto', scrollSnapType: 'x proximity' }}>
+            <div style={{ display: 'flex', gap: 10, width: 'max-content' }}>
+              {notes.map((n) => (
+                <NoteCard key={n.id} note={n} onTap={() => handleTap(n)} />
+              ))}
+            </div>
           </div>
-        </div>
+        </>
       )}
     </FeatureSection>
   );

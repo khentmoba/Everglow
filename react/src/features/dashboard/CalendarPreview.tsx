@@ -31,8 +31,12 @@ export function CalendarPreview() {
           : events == null
             ? 'loading dates…'
             : events.length === 0
-              ? 'nothing on the calendar'
-              : `next ${events.length} ${events.length === 1 ? 'date' : 'dates'}`
+              ? phase === 'error'
+                ? 'could not refresh dates'
+                : 'nothing on the calendar'
+              : phase === 'error'
+                ? 'showing saved dates · could not refresh'
+                : `next ${events.length} ${events.length === 1 ? 'date' : 'dates'}`
       }
       trailing={<SectionPillLink label="Open" hue={AppColors.warmAmber} onTap={() => navigate('/calendar')} />}
       onTap={() => navigate('/calendar')}
@@ -61,6 +65,23 @@ export function CalendarPreview() {
         </div>
       ) : events.length === 0 ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {phase === 'error' && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                retry();
+              }}
+              aria-label="Retry loading dates"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+            >
+              <Icon name="refresh" size={16} color={AppColors.warmAmber} />
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 11.5, color: withAlpha(AppColors.petalWhite, 0.7) }}>
+                Retry
+              </span>
+            </button>
+          )}
           <div
             style={{
               width: 40,
@@ -87,8 +108,25 @@ export function CalendarPreview() {
           <Icon name="add_circle_outline" size={20} color={AppColors.warmAmber} />
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {events.slice(0, 3).map((ev) => {
+        <>
+          {phase === 'error' && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={(e) => {
+                e.stopPropagation();
+                retry();
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}
+            >
+              <Icon name="refresh" size={16} color={AppColors.warmAmber} />
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 12, color: withAlpha(AppColors.petalWhite, 0.7) }}>
+                Could not refresh — tap to retry.
+              </span>
+            </button>
+          )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {events.slice(0, 3).map((ev) => {
             const dayDiff = Math.max(0, Math.floor((ev.date.getTime() - Date.now()) / 86_400_000));
             const timeLabel = dayDiff === 0 ? 'Today' : dayDiff === 1 ? 'Tomorrow' : `In ${dayDiff}d`;
             const isSoon = dayDiff <= 1;
@@ -155,8 +193,9 @@ export function CalendarPreview() {
                 </span>
               </div>
             );
-          })}
-        </div>
+            })}
+          </div>
+        </>
       )}
     </FeatureSection>
   );

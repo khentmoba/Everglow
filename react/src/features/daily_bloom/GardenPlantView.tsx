@@ -215,6 +215,20 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
     let raf = 0;
     let inView = true;
     let lastDraw = 0;
+    // Cache canvas size via ResizeObserver instead of reading clientWidth
+    // every animation frame (layout thrash on the dashboard).
+    let cachedW = 0;
+    let cachedH = 0;
+    const sizeObserver =
+      typeof ResizeObserver !== 'undefined' && canvasRef.current
+        ? new ResizeObserver(() => {
+            const c = canvasRef.current;
+            if (!c) return;
+            cachedW = c.clientWidth;
+            cachedH = c.clientHeight;
+          })
+        : null;
+    if (sizeObserver && canvasRef.current) sizeObserver.observe(canvasRef.current);
     const start = performance.now();
     const render = (now: number) => {
       if (!reduceAmbient && (document.hidden || !inView)) {
@@ -228,8 +242,10 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
       lastDraw = now;
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const w = canvas.clientWidth || 190;
-      const h = canvas.clientHeight || 190;
+      const w = cachedW || canvas.clientWidth || 190;
+      const h = cachedH || canvas.clientHeight || 190;
+      if (cachedW !== w) cachedW = w;
+      if (cachedH !== h) cachedH = h;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr);
@@ -271,6 +287,7 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
     document.addEventListener('visibilitychange', syncLoop);
     return () => {
       cancelAnimationFrame(raf);
+      sizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', syncLoop);
       observer?.disconnect();
     };

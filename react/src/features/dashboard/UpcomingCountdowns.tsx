@@ -32,7 +32,7 @@ export function UpcomingCountdowns() {
 
   const link = <SectionPillLink label="Calendar" hue={AppColors.warmAmber} onTap={() => navigate('/calendar')} />;
 
-  if (!loading && (hasError || events == null)) {
+  if (!loading && ((hasError && events == null) || events == null)) {
     return (
       <FeatureSection
         icon="event"
@@ -89,12 +89,32 @@ export function UpcomingCountdowns() {
       title="Coming Up"
       subtitle={
         upcoming.length === 0
-          ? 'no plans in the next 60 days'
-          : `${upcoming.length} ${upcoming.length === 1 ? 'date' : 'dates'} on the horizon`
+          ? hasError
+            ? 'could not refresh dates · tap to retry'
+            : 'no plans in the next 60 days'
+          : hasError
+            ? 'showing saved dates · tap to retry'
+            : `${upcoming.length} ${upcoming.length === 1 ? 'date' : 'dates'} on the horizon`
       }
       trailing={link}
       onTap={() => navigate('/calendar')}
     >
+      {hasError && (
+        <button
+          type="button"
+          className="bare-button"
+          onClick={(e) => {
+            e.stopPropagation();
+            retry();
+          }}
+          style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: upcoming.length === 0 ? 0 : 10 }}
+        >
+          <Icon name="refresh" size={16} color={AppColors.warmAmber} />
+          <span style={{ ...AppTypography.outfitWhite, fontSize: 12, color: withAlpha(AppColors.petalWhite, 0.7) }}>
+            Could not refresh — tap to retry.
+          </span>
+        </button>
+      )}
       {upcoming.length === 0 ? (
         <EmptyDatesCta />
       ) : (

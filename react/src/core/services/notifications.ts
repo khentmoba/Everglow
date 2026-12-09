@@ -153,17 +153,17 @@ class NotificationService {
         Logger.e('FCM listener setup failed', e);
       }
     }
+    // Never request permission here: initialize() runs ~1.5s after load with
+    // no user gesture, so browsers may auto-deny the prompt and Clair loses
+    // push permanently with no in-app explanation. Permission is only asked
+    // from explicit taps (Manga alerts toggle); syncAuthSession registers
+    // the token once permission is already granted.
     try {
-      if (typeof Notification !== 'undefined') {
-        if (Notification.permission === 'granted') {
-          this.permissionGranted = true;
-        } else if (Notification.permission === 'default') {
-          const perm = await Notification.requestPermission();
-          this.permissionGranted = perm === 'granted';
-        }
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        this.permissionGranted = true;
       }
     } catch (e) {
-      Logger.e('FCM requestPermission failed', e);
+      Logger.e('FCM permission check failed', e);
       return;
     }
     if (this.permissionGranted && this.activeIdentity != null) {
@@ -285,6 +285,30 @@ class NotificationService {
       this.registeredIdentity = null;
       this.registeredToken = null;
     }
+  }
+
+  /**
+   * Ask for notification permission from an explicit user tap, then register
+   * the token. Returns the resulting permission ('granted' | 'denied' |
+   * 'default' | 'unsupported'). Never call this automatically on load.
+   */
+  async requestPermissionFromUser(): Promise<NotificationPermission | 'unsupported'> {
+    let permission: NotificationPermission | 'unsupported' = 'unsupported';
+    try {
+      if (typeof Notification !== 'undefined') {
+        permission = Notification.permission;
+        if (permission === 'default') {
+          permission = await Notification.requestPermission();
+        }
+        this.permissionGranted = permission === 'granted';
+      }
+    } catch (e) {
+      Logger.e('FCM requestPermissionFromUser failed', e);
+    }
+    if (this.permissionGranted && this.activeIdentity != null) {
+      await this.syncAuthSession(true);
+    }
+    return permission;
   }
 
   async syncAuthSession(enabled: boolean): Promise<void> {

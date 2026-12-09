@@ -10,6 +10,11 @@ import { orZero } from '../../core/theme/motion';
 import { Align, boxShadow, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
+
+/** True when today's key already holds a completed snapshot (even an empty one). */
+function hasTodaySnapshot(key: string): boolean {
+  return readInstantSnapshot<OnThisDayMemory[] | null>(key, null) !== null;
+}
 import { Icon } from '../../shared/widgets/Icon';
 import { chatService } from '../chat/chatService';
 import { TmdbImages } from '../cinema/cinemaTypes';
@@ -130,9 +135,11 @@ export function OnThisDayCard() {
   useEffect(() => {
     let alive = true;
     const key = todayCacheKey();
-    // A same-day snapshot already on screen does not need a refetch: the
-    // underlying reads are the expensive part (watchlist fallback scan).
-    if (memories.length > 0) return;
+    // A completed same-day snapshot (including a genuinely empty one) does not
+    // need a refetch: the underlying reads are the expensive part (watchlist
+    // fallback scan). Gate on presence, not length, so empty days are not
+    // rescanned on every dashboard visit.
+    if (hasTodaySnapshot(key)) return;
     void withTimeout(getAllMemories(), 10_000)
       .then((result) => {
         // Timeout (null): keep whatever snapshot is already on screen and
