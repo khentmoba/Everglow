@@ -9,6 +9,11 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { ConnectivityService } from '../../core/network/connectivity';
 import { FCM_TOKEN_STORAGE_KEY } from '../../core/services/notifications';
 import { fetchFallbackChapterPages } from './mangaFallbackProviders';
+import {
+  fuzzyTitleScore,
+  normalizeSearchText as normalizeSearchTextShared,
+  rankAndMergeMultiSourceCatalog,
+} from './mangaSearchAndTrust';
 import { getDemoChapterPages } from './readerDemo';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
@@ -376,6 +381,47 @@ function extractCover(block: string): string {
   if (!m) return '';
   const url = m[1].startsWith('//') ? `https:${m[1]}` : m[1];
   return proxyKatanaImageUrl(url);
+}
+
+/**
+ * Search-only text folding (never shown to the user): lowercases, strips
+ * combining marks left by NFD decomposition and other diacritics (é → e),
+ * keeps Japanese / Korean / Chinese letters, turns punctuation and `-`/`_`
+ * separators into spaces, and collapses whitespace. Casing-only or
+ * diacritic-only differences ("pokemon" vs "Pokémon", "solo-leveling" vs
+ * "solo leveling") then compare equal.
+ */
+export function normalizeSearchText(raw: string): string {
+  return normalizeSearchTextShared(raw);
+}
+
+/** Strip diacritics only (keeps punctuation), for folded contains checks. */
+export function stripSearchDiacritics(raw: string): string {
+  return raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+const MANGA_SEARCH_STOPWORDS = new Set([
+  'the', 'a', 'an', 'of', 'to', 'in', 'on', 'no', 'wa', 'ga', 'to', 'na', 'ore', 'dake',
+]);
+
+/** Significant tokens of a user query, in order, for the bounded Katana retry. */
+export function significantSearchTokens(raw: string): string[] {
+  return normalizeSearchText(raw)
+    .split(' ')
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !MANGA_SEARCH_STOPWORDS.has(t));
+}
+
+/** First ~3 significant tokens — the one bounded Katana search retry query. */
+export function simplifiedKatanaQuery(raw: string): string {
+  return significantSearchTokens(raw).slice(0, 3).join(' ');
+}
+
+/** Unwraps a pasted `/manga/<slug>` URL (or bare slug) into a plain title-ish query. */
+export function unwrapKatanaQuerySlug(rawQuery: string): string {
+  const trimmed = rawQuery.trim();
+  const urlSlugMatch = /\/manga\/([a-z0-9._-]+)/i.exec(trimmed);
+  return urlSlugMatch ? urlSlugMatch[1].replace(/[-_.]+/g, ' ') : trimmed;
 }
 
 /** Every `<div class="cls" ...>` block (balanced on nested divs) in [start, end). */
@@ -1406,20 +1452,33 @@ export function prefetchKatanaChapterPages(slug: string, chapterId: string, pref
  * search dropdown populates in <1ms while the live network query is in flight.
  */
 export function searchLocalMangaCache(queryText: string, limit = 8): KatanaManga[] {
-  const q = queryText.trim().toLowerCase();
+  const q = normalizeSearchText(queryText);
   if (q.length < 2) return [];
   const seen = new Set<string>();
   const scored: Array<{ manga: KatanaManga; score: number }> = [];
   const consider = (m: KatanaManga) => {
     if (!m || !m.slug || seen.has(m.slug)) return;
     seen.add(m.slug);
-    const title = m.title.toLowerCase();
+    // Folded (lowercase + diacritic/punct-stripped) comparison only, so
+    // "pokemon" finds "Pokémon" and "solo leveling" finds slug "solo-leveling"
+    // instantly from the warm cache.
+    const title = normalizeSearchText(m.title);
+    const slugNorm = normalizeSearchText(m.slug);
     let score = 0;
-    if (title === q) score = 100;
-    else if (title.startsWith(q)) score = 80;
-    else if (title.includes(q)) score = 60;
-    else if (m.altNames?.some((a) => a.toLowerCase().includes(q))) score = 45;
-    else if (m.authors?.some((a) => a.toLowerCase().includes(q))) score = 35;
+    if (title === q || slugNorm === q) score = 100;
+    else if (title.startsWith(q) || slugNorm.startsWith(q)) score = 80;
+    else if (title.includes(q) || slugNorm.includes(q)) score = 60;
+    else if (m.altNames?.some((a) => normalizeSearchText(a).includes(q))) score = 45;
+    else if (m.authors?.some((a) => normalizeSearchText(a).includes(q))) score = 35;
+    if (score === 0) {
+      // Typo-tolerant fallback (SULU -> Solo Leveling): the same fuzzy scorer
+      // used for ranking, applied to title + altNames + slug words.
+      const fuzzy = fuzzyTitleScore(queryText, m.title, [
+        ...(m.altNames ?? []),
+        m.slug.replace(/[-_]+/g, ' '),
+      ]);
+      if (fuzzy >= 0.55) score = Math.round(fuzzy * 55);
+    }
     if (score > 0) scored.push({ manga: m, score });
   };
   const home = homeMemoryCache?.data ?? loadHomeCache();
@@ -1622,8 +1681,7 @@ export async function fetchKatanaCatalog(opts: {
       url = `${BASE_URL}/author/${opts.key ?? ''}${pagePath}`;
       break;
     case 'search': {
-      const urlSlugMatch = /\/manga\/([a-z0-9._-]+)/i.exec(opts.query ?? '');
-      const effectiveQuery = urlSlugMatch ? urlSlugMatch[1].replace(/[-_.]+/g, ' ') : (opts.query ?? '');
+      const effectiveQuery = unwrapKatanaQuerySlug(opts.query ?? '');
       const upstreamSearchBy = opts.searchBy === 'author' ? 'author' : 'm_name';
       const params = new URLSearchParams({ search: effectiveQuery, search_by: upstreamSearchBy });
       url = `${BASE_URL}${pagePath}?${params.toString()}`;
@@ -1648,24 +1706,77 @@ export async function fetchKatanaCatalog(opts: {
     const trimmed = rawQuery.trim();
     const urlSlugMatch = /\/manga\/([a-z0-9._-]+)/i.exec(trimmed);
     if (urlSlugMatch && m.slug.toLowerCase() === urlSlugMatch[1].toLowerCase()) return true;
-    const q = (urlSlugMatch ? urlSlugMatch[1].replace(/[-_.]+/g, ' ') : trimmed).toLowerCase();
-    if (!q) return true;
+    const qRaw = (urlSlugMatch ? urlSlugMatch[1].replace(/[-_.]+/g, ' ') : trimmed).toLowerCase();
+    // Genuinely empty query matches everything (browse); a whitespace-only
+    // hand-made link (?q=%20%20) must not dump the whole pool as results.
+    if (!qRaw) return trimmed.length === 0;
+    // Folded forms: slug separators and diacritics must not hide a hit
+    // ("solo leveling" vs slug "solo-leveling", "pokemon" vs "Pokémon").
+    // Derive from qRaw (slug unwrapped) so pasted /manga/<slug> URLs don't
+    // feed URL junk into the token/fuzzy fallbacks below.
+    const qNorm = normalizeSearchText(qRaw);
+    // Punctuation/emoji-only queries fold to '' — without this guard every
+    // includes('') check below vacuously matches the whole pool.
+    if (!qNorm) return false;
+    const titleNorm = normalizeSearchText(m.title);
+    const slugNorm = normalizeSearchText(m.slug);
+    const altNorms = (m.altNames ?? []).map(normalizeSearchText);
     if (searchBy === 'author') {
-      return m.authors.some((a) => a.toLowerCase().includes(q));
+      const authorNorms = (m.authors ?? []).map(normalizeSearchText);
+      return authorNorms.some((a) => a.includes(qNorm)) || m.authors.some((a) => a.toLowerCase().includes(qRaw));
     }
     if (searchBy === 'alt_theme') {
+      const qDiacriticFolded = stripSearchDiacritics(qRaw);
+      const metaNorm = normalizeSearchText(
+        [...(m.genres ?? []).flatMap((g) => [g.name, g.slug]), m.summary ?? '', ...(m.authors ?? [])].join(' '),
+      );
+      if (
+        titleNorm.includes(qNorm) ||
+        altNorms.some((a) => a.includes(qNorm)) ||
+        metaNorm.includes(qNorm) ||
+        m.title.toLowerCase().includes(qRaw) ||
+        (m.altNames ?? []).some((a) => stripSearchDiacritics(a).includes(qDiacriticFolded)) ||
+        (m.genres ?? []).some((g) => g.name.toLowerCase().includes(qRaw) || g.slug.toLowerCase().includes(qRaw.replace(/ /g, '-'))) ||
+        (m.summary ?? '').toLowerCase().includes(qRaw) ||
+        m.authors.some((a) => a.toLowerCase().includes(qRaw)) ||
+        slugNorm.includes(qNorm)
+      ) {
+        return true;
+      }
+      // Same typo fallback as the m_name path below: the live empty-search
+      // rescue dispatches through this branch, so it must fuzzy-match too.
       return (
-        m.title.toLowerCase().includes(q) ||
-        m.altNames.some((a) => a.toLowerCase().includes(q)) ||
-        m.genres.some((g) => g.name.toLowerCase().includes(q) || g.slug.toLowerCase().includes(q)) ||
-        (m.summary ?? '').toLowerCase().includes(q) ||
-        m.authors.some((a) => a.toLowerCase().includes(q))
+        fuzzyTitleScore(qRaw, m.title, [
+          ...(m.altNames ?? []),
+          m.slug.replace(/[-_]+/g, ' '),
+        ]) >= 0.55
       );
     }
+    const matches = (normHaystack: string, contains: string): boolean => contains.length > 0 && normHaystack.includes(contains);
+    if (
+      matches(titleNorm, qNorm) ||
+      matches(slugNorm, qNorm) ||
+      altNorms.some((a) => matches(a, qNorm)) ||
+      m.title.toLowerCase().includes(qRaw) ||
+      m.slug.toLowerCase().includes(qRaw)
+    ) {
+      return true;
+    }
+    // Token fallback: every significant query token appears somewhere in the
+    // folded title/slug/alt names, in any order ("leveling solo").
+    const tokens = qNorm.split(' ').filter(Boolean);
+    if (tokens.length > 1) {
+      const haystack = [titleNorm, slugNorm, ...altNorms].join(' ');
+      if (tokens.every((tok) => haystack.includes(tok))) return true;
+    }
+    // Typo fallback: servers return no candidates for misspelled queries
+    // (SULU, One Pice), so a fuzzy title match against the cached pool is
+    // the only local rescue. Kept last so exact behaviour is unchanged.
     return (
-      m.title.toLowerCase().includes(q) ||
-      m.altNames.some((a) => a.toLowerCase().includes(q)) ||
-      m.slug.toLowerCase().includes(q)
+      fuzzyTitleScore(qRaw, m.title, [
+        ...(m.altNames ?? []),
+        m.slug.replace(/[-_]+/g, ' '),
+      ]) >= 0.55
     );
   };
   const html = await fetchHtml(url);
@@ -1752,6 +1863,28 @@ export async function fetchKatanaCatalog(opts: {
         })()
       : blocksOfClass(html, 'item');
   let parsedItems = applyClientFilters(items(blocks));
+  // Bounded Katana retry: when upstream search returns nothing, retry
+  // once with the simplified query (first ~3 significant tokens) before
+  // giving up. The retry goes through fetchHtml's own URL cache, so repeat
+  // queries stay cheap, and it never recurses into fetchKatanaCatalog.
+  if (opts.mode === 'search' && opts.query && parsedItems.length === 0) {
+    const simplified = simplifiedKatanaQuery(opts.query);
+    const retryQuery = simplified && normalizeSearchText(simplified) !== normalizeSearchText(opts.query) ? simplified : '';
+    if (retryQuery) {
+      const retryParams = new URLSearchParams({
+        search: retryQuery,
+        search_by: opts.searchBy === 'author' ? 'author' : 'm_name',
+      });
+      const retryHtml = await fetchHtml(`${BASE_URL}${pagePath}?${retryParams.toString()}`);
+      if (retryHtml) {
+        const retryStart = retryHtml.indexOf('Search results');
+        const retryEnd = retryStart >= 0 ? retryHtml.indexOf('widget-title', retryStart + 20) : -1;
+        const retryBlocks = retryStart >= 0 ? blocksOfClass(retryHtml, 'item', retryStart, retryEnd) : [];
+        const retryItems = applyClientFilters(items(retryBlocks));
+        if (retryItems.length > 0) parsedItems = retryItems;
+      }
+    }
+  }
   if (opts.mode === 'search' && opts.query && parsedItems.length === 0) {
     const cached = loadHomeCache();
     if (cached) {
@@ -1867,10 +2000,242 @@ export async function fetchKatanaByType(type: string, page = 1): Promise<KatanaP
   return work;
 }
 
+const ANILIST_GRAPHQL_ENDPOINT = 'https://graphql.anilist.co';
+const MANGA_TITLE_HINTS_QUERY = `
+query ($search: String, $perPage: Int) {
+  Page(page: 1, perPage: $perPage) {
+    media(search: $search, type: MANGA, sort: SEARCH_MATCH) {
+      title { romaji english native }
+      synonyms
+    }
+  }
+}
+`;
+const TITLE_HINTS_CACHE_TTL_MS = 60_000;
+const titleHintsCache = new Map<string, { savedAt: number; hints: string[] }>();
+const titleHintsInFlight = new Map<string, Promise<string[]>>();
+clearOnLogout(titleHintsCache);
+clearOnLogout(titleHintsInFlight);
+
+/**
+ * Cross-language title hints: given any user query, asks AniList for the
+ * matching manga entries and returns their romaji/english/native names plus
+ * synonyms — e.g. 'Shingeki no Kyojin' → ['Shingeki no Kyojin', 'Attack on
+ * Titan', '進撃の巨人', …], 'Ore dake Level Up na Ken' → Korean romanization +
+ * 'Solo Leveling'. The caller can feed these to local ranking and to the
+ * catalog servers so a romaji query finds the English-titled entry.
+ *
+ * 60s in-memory cache keyed by the normalized query, 6s timeout, deduped,
+ * silent-empty on any failure (never throws). Direct GraphQL POST to
+ * graphql.anilist.co, same as animeService's postAniList — the proxyCatalog
+ * allow-list has no AniList base, so there is no proxy route to reuse.
+ */
+export async function resolveMangaTitleHints(query: string): Promise<string[]> {
+  const clean = query.trim();
+  if (clean.length < 2 || AgentMode.demo) return [];
+  const cacheKey = normalizeSearchText(clean);
+  if (!cacheKey) return [];
+  const hit = titleHintsCache.get(cacheKey);
+  if (hit && Date.now() - hit.savedAt <= TITLE_HINTS_CACHE_TTL_MS) return hit.hints;
+  const pending = titleHintsInFlight.get(cacheKey);
+  if (pending) return pending;
+  const work = (async (): Promise<string[]> => {
+    try {
+      const resp = await fetch(ANILIST_GRAPHQL_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          query: MANGA_TITLE_HINTS_QUERY,
+          variables: { search: clean, perPage: 5 },
+        }),
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!resp.ok) {
+        Logger.e(`KatanaService: resolveMangaTitleHints failed (HTTP ${resp.status}) for "${clean}"`);
+        return [];
+      }
+      const json = (await resp.json()) as {
+        data?: {
+          Page?: {
+            media?: Array<{
+              title?: { romaji?: string | null; english?: string | null; native?: string | null };
+              synonyms?: Array<string | null> | null;
+            }>;
+          };
+        };
+        errors?: unknown;
+      };
+      if (json.errors) {
+        Logger.e(`KatanaService: resolveMangaTitleHints GraphQL errors for "${clean}"`, json.errors);
+        return [];
+      }
+      const seen = new Set<string>();
+      const hints: string[] = [];
+      const pushHint = (raw?: string | null) => {
+        const hint = (raw ?? '').trim();
+        if (!hint) return;
+        const key = normalizeSearchText(hint);
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        hints.push(hint);
+      };
+      for (const media of json.data?.Page?.media ?? []) {
+        pushHint(media.title?.romaji);
+        pushHint(media.title?.english);
+        pushHint(media.title?.native);
+        for (const synonym of media.synonyms ?? []) pushHint(synonym);
+      }
+      if (hints.length > 0) {
+        setBoundedCache(titleHintsCache, cacheKey, { savedAt: Date.now(), hints }, 48);
+      }
+      return hints;
+    } catch (err) {
+      Logger.e(`KatanaService: resolveMangaTitleHints failed for "${clean}"`, err);
+      return [];
+    }
+  })();
+  titleHintsInFlight.set(cacheKey, work);
+  try {
+    return await work;
+  } finally {
+    if (titleHintsInFlight.get(cacheKey) === work) titleHintsInFlight.delete(cacheKey);
+  }
+}
+
+/**
+ * Search suggestions fan out to Katana + MangaDex + ComicK in parallel,
+ * each single-page and cache-backed by the existing catalog caches.
+ * Merged and ranked with rankAndMergeMultiSourceCatalog (dedupe by canonical
+ * title/tracker), then capped at 8. Author search stays Katana-only: the
+ * other sources' search endpoints match titles, not authors.
+ * AniList title hints are merged in only when the merged result is
+ * empty or thin, so suggestion latency stays bounded by the fastest sources.
+ */
 export async function fetchKatanaSuggestions(queryText: string, searchBy = 'm_name'): Promise<KatanaManga[]> {
-  if (queryText.trim().length < 2) return [];
-  const res = await fetchKatanaCatalog({ mode: 'search', query: queryText.trim(), searchBy });
-  return res.items.slice(0, 8);
+  const clean = queryText.trim();
+  if (clean.length < 2) return [];
+  const pageOpts = { query: clean, page: 1 };
+  const [katanaRes, mangadexRes, comickRes] = await Promise.allSettled([
+    fetchKatanaCatalog({ mode: 'search', query: clean, searchBy }),
+    searchBy === 'author'
+      ? Promise.resolve(null)
+      : searchMangaDexCatalog(pageOpts),
+    searchBy === 'author' ? Promise.resolve(null) : searchComickCatalog(pageOpts),
+  ]);
+  const itemsOf = (settled: PromiseSettledResult<KatanaPageResult | null>): KatanaManga[] =>
+    settled.status === 'fulfilled' && settled.value ? settled.value.items : [];
+  let merged = rankAndMergeMultiSourceCatalog({
+    query: clean,
+    orderBy: 'popular',
+    katanaItems: itemsOf(katanaRes),
+    mangadexItems: itemsOf(mangadexRes),
+    comickItems: itemsOf(comickRes),
+    batoItems: [],
+  });
+  // Title-hint widening: only pay for the extra lookups when the three
+  // catalogs came back empty or very thin — the common case stays fast.
+  // Two hint sources, cheapest first: ComicK's own top titles (the only
+  // probed source with server-side typo tolerance — `solo levelling` and
+  // `One Pice` resolve there) and AniList synonyms/native names. ComicK
+  // items are already in hand from comickRes, so feeding their titles
+  // onward to Katana/MangaDex costs no extra request.
+  if (searchBy === 'm_name' && merged.length <= 2) {
+    const anilistHints = await resolveMangaTitleHints(clean).catch(() => [] as string[]);
+    const comickTitles = itemsOf(comickRes)
+      .slice(0, 3)
+      .map((m) => m.title.trim())
+      .filter(Boolean);
+    const seenHints = new Set<string>();
+    const extraHints = [...comickTitles, ...anilistHints].filter((hint) => {
+      const key = normalizeSearchText(hint);
+      if (!key || key === normalizeSearchText(clean) || seenHints.has(key)) return false;
+      seenHints.add(key);
+      return true;
+    });
+    const widenedHints = extraHints.slice(0, 4);
+    if (widenedHints.length > 0) {
+      const legs: Array<Promise<KatanaPageResult | null>> = [];
+      for (const hint of widenedHints) {
+        legs.push(fetchKatanaCatalog({ mode: 'search', query: hint, searchBy }));
+        legs.push(searchMangaDexCatalog({ query: hint, page: 1 }));
+        legs.push(searchComickCatalog({ query: hint, page: 1 }));
+      }
+      const settledLegs = await Promise.allSettled(legs);
+      const hintItems: KatanaManga[] = [];
+      const seenSlugs = new Set<string>();
+      for (const settled of settledLegs) {
+        if (settled.status !== 'fulfilled' || !settled.value) continue;
+        for (const item of settled.value.items) {
+          if (seenSlugs.has(item.slug)) continue;
+          seenSlugs.add(item.slug);
+          hintItems.push(item);
+        }
+      }
+      if (hintItems.length > 0) {
+        merged = rankAndMergeMultiSourceCatalog({
+          query: clean,
+          orderBy: 'popular',
+          katanaItems: [
+            ...itemsOf(katanaRes),
+            ...hintItems.filter((m) => (m.source ?? 'mangakatana') === 'mangakatana'),
+          ],
+          mangadexItems: [
+            ...itemsOf(mangadexRes),
+            ...hintItems.filter((m) => m.source === 'mangadex'),
+          ],
+          comickItems: [
+            ...itemsOf(comickRes),
+            ...hintItems.filter((m) => m.source === 'comick'),
+          ],
+          batoItems: [],
+        });
+      }
+    }
+  }
+  // Token-widening rescue: a typo'd query with no server tolerance left
+  // (SULU returns zero hits everywhere, including ComicK). Re-query with
+  // the longest significant tokens (skipping a token that IS the whole
+  // query — that was already asked and came back empty for the same
+  // reason), then let the fuzzy ranker pick the real match out of nearby
+  // candidates: "one pice" -> "one" fetches One Piece candidates the
+  // ranker scores against the typo'd full query. Bounded: <=3 extra
+  // queries x 2 sources, only when the merged result is completely empty.
+  if (merged.length === 0 && searchBy === 'm_name') {
+    const wholeQuery = normalizeSearchText(clean);
+    const widenTokens = significantSearchTokens(clean)
+      .filter((t) => t.length >= 3 && t !== wholeQuery)
+      .sort((a, b) => b.length - a.length)
+      .slice(0, 3);
+    if (widenTokens.length > 0) {
+      const legs: Array<Promise<KatanaPageResult | null>> = [];
+      for (const tok of widenTokens) {
+        legs.push(searchMangaDexCatalog({ query: tok, page: 1 }));
+        legs.push(searchComickCatalog({ query: tok, page: 1 }));
+      }
+      const settledLegs = await Promise.allSettled(legs);
+      const rescued: KatanaManga[] = [];
+      const seenSlugs = new Set<string>();
+      for (const settled of settledLegs) {
+        if (settled.status !== 'fulfilled' || !settled.value) continue;
+        for (const item of settled.value.items) {
+          if (seenSlugs.has(item.slug)) continue;
+          seenSlugs.add(item.slug);
+          rescued.push(item);
+        }
+      }
+      if (rescued.length > 0) {
+        merged = rankAndMergeMultiSourceCatalog({
+          query: clean,
+          orderBy: 'popular',
+          katanaItems: [],
+          mangadexItems: rescued.filter((m) => m.source === 'mangadex'),
+          comickItems: rescued.filter((m) => m.source === 'comick'),
+          batoItems: [],
+        });
+      }
+    }
+  }
+  return merged.slice(0, 8);
 }
 
 async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | null> {
@@ -5000,11 +5365,14 @@ export async function searchMangaDexCatalog(
         params.push(`publicationDemographic[]=${mdDemo}`);
       }
     }
+    // A text query must rank by relevance first: 'latest' (the UI default
+    // orderBy) otherwise buries the canonical entry under doujinshi and
+    // freshly-uploaded junk. Explicit az/new/rating still win over relevance.
     if (opts.orderBy === 'az') params.push('order[title]=asc');
     else if (opts.orderBy === 'new') params.push('order[createdAt]=desc');
     else if (opts.orderBy === 'rating') params.push('order[rating]=desc');
-    else if (opts.orderBy === 'latest') params.push('order[latestUploadedChapter]=desc');
     else if (q) params.push('order[relevance]=desc');
+    else if (opts.orderBy === 'latest') params.push('order[latestUploadedChapter]=desc');
     else params.push('order[followedCount]=desc');
 
     const mdPath = `/manga?${params.join('&')}`;
@@ -5073,7 +5441,10 @@ export async function searchMangaDexCatalog(
         recentChapters: [],
         authors,
         artists: [],
-        altNames: (attrs.altTitles ?? []).flatMap((o) => Object.values(o)).slice(0, 4),
+        // Keep up to 12 alt titles across ALL languages: Japanese/romaji
+        // entries (ja, ja-ro) often sit past the first 4 and are exactly
+        // what a Japanese-name search needs to match locally.
+        altNames: (attrs.altTitles ?? []).flatMap((o) => Object.values(o)).slice(0, 12),
         chapters: [],
         source: 'mangadex',
         externalLinks: {
