@@ -289,12 +289,14 @@ const ReaderPageImageImpl = function ReaderPageImage({
   const [aspect, setAspect] = useState<number | undefined>(knownAspect);
   const [cropInsets, setCropInsets] = useState<CropInsets | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
+  const dimsReportedRef = useRef(false);
   const longPressTimer = useRef<number | null>(null);
   const touchMoved = useRef(false);
 
   useEffect(() => {
     setStep(0);
     setCropInsets(null);
+    dimsReportedRef.current = false;
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
       rememberLoadedReaderUrl(img.currentSrc || resolveReaderImageUrl(src, 0));
@@ -304,7 +306,10 @@ const ReaderPageImageImpl = function ReaderPageImage({
       callbacksRef.current.onCdnStepResolved?.(0);
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
-      callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
+      if (!dimsReportedRef.current) {
+        dimsReportedRef.current = true;
+        callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
+      }
       return;
     }
     if (loadedReaderUrls.has(stripMediaToken(resolveReaderImageUrl(src, 0))) && reloadToken === 0) {
@@ -315,9 +320,14 @@ const ReaderPageImageImpl = function ReaderPageImage({
       // guessed aspect still reserves space. When the image actually
       // decodes, report its natural dims so the parent can re-anchor for
       // the height change instead of silently teleporting the reader.
+      // Guard with a once-flag shared with handleLoad: the native load
+      // listener and React's synthetic onLoad fire for the same load, and
+      // a second above-anchor report would fold the settle delta twice.
       const probe = () => {
+        if (dimsReportedRef.current) return;
         const current = imgRef.current;
         if (current && current.complete && current.naturalWidth > 0 && current.naturalHeight > 0) {
+          dimsReportedRef.current = true;
           setHasNaturalDims(true);
           const ratio = current.naturalWidth / current.naturalHeight;
           setAspect(ratio);
@@ -352,7 +362,9 @@ const ReaderPageImageImpl = function ReaderPageImage({
   // Catch cached/data-URL images that finish decoding before React attaches or flushes the reset effect.
   useEffect(() => {
     const img = imgRef.current;
+    if (dimsReportedRef.current) return;
     if ((status === 'loading' || !hasNaturalDims) && img && img.complete && img.naturalWidth > 0) {
+      dimsReportedRef.current = true;
       rememberLoadedReaderUrl(resolved);
       setStatus('loaded');
       setHasNaturalDims(true);
@@ -458,7 +470,10 @@ const ReaderPageImageImpl = function ReaderPageImage({
       setHasNaturalDims(true);
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
-      callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
+      if (!dimsReportedRef.current) {
+        dimsReportedRef.current = true;
+        callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
+      }
     }
   };
 

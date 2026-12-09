@@ -255,6 +255,24 @@ export function MangaReaderView({
   const chapterAspectsRef = useRef<Record<number, number>>({});
   const aspectSaveTimerRef = useRef(0);
   const [pageReloadTokens, setPageReloadTokens] = useState<Record<string, number>>({});
+  // Test-only page source overrides (agent=1 harness): remounts a page with
+  // a replacement source so settles drive through the real React load path
+  // instead of raw DOM src mutation, which the once-report guard correctly
+  // ignores now that every report path is deduped.
+  const [pageSrcOverrides, setPageSrcOverrides] = useState<Record<string, string>>({});
+  useEffect(() => {
+    // Agent surfaces are never active on the live site (agentMode.ts): only
+    // the ?agent=1 demo harness may install the override hook.
+    if (!AgentMode.demo) return;
+    const w = window as unknown as { __readerSetPageSrc?: (key: string, src: string) => void };
+    w.__readerSetPageSrc = (key, src) => {
+      setPageSrcOverrides((prev) => ({ ...prev, [key]: src }));
+      setPageReloadTokens((prev) => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+    };
+    return () => {
+      delete w.__readerSetPageSrc;
+    };
+  }, []);
 
   // Chrome, sheets, toast, hints & auto-scroll
   const [showUi, setShowUi] = useState(true);
@@ -320,6 +338,7 @@ export function MangaReaderView({
 
   // Scroll tracking, O(1) IntersectionObserver, exact-line resume, virtualization & prefetch refs
   const pageElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pageObserverRef = useRef<IntersectionObserver | null>(null);
   const segmentElMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
   const activeKeyRef = useRef<string>(`${params.chapterId}:${Math.max(0, (params.initialPage ?? 1) - 1)}`);
   const initialAnchor = useMemo(() => loadResumeAnchor(params.slug, params.chapterId), [params.slug, params.chapterId]);
@@ -361,6 +380,7 @@ export function MangaReaderView({
     beforeHeight: number;
     beforeRatio: number;
     settleDelta: number;
+    foldedSettleKeys: Set<string>;
     navEpoch: number;
     corrections: number;
   } | null>(null);
@@ -1228,13 +1248,16 @@ export function MangaReaderView({
     // is measured, so the anchor corrects layout shift only and never
     // fights manual scrolling. (The scroll handler rebases live too; this
     // covers scrolling that lands before that handler's rAF runs.)
+    // Sign: scrolling forward by delta moves the anchor's viewport rect
+    // backward by delta (rect.top/left decrease), so the baseline must
+    // decrease by the same amount for drift to stay ~0.
     if (!programmaticScrollRef.current) {
       const deltaTop = container.scrollTop - lastScrollTopRef.current;
       const deltaLeft = container.scrollLeft - lastScrollLeftRef.current;
       if (horizontal) {
-        anchor.beforeLeft = (anchor.beforeLeft ?? 0) + deltaLeft;
+        anchor.beforeLeft = (anchor.beforeLeft ?? 0) - deltaLeft;
       } else if (deltaTop !== 0) {
-        anchor.beforeTop += deltaTop;
+        anchor.beforeTop -= deltaTop;
       }
       lastScrollTopRef.current = container.scrollTop;
       lastScrollLeftRef.current = container.scrollLeft;
@@ -1345,6 +1368,19 @@ export function MangaReaderView({
     pendingScrollAnchorRef.current = null;
     lastScrollTopRef.current = container.scrollTop;
     lastScrollLeftRef.current = container.scrollLeft;
+    // Entries the observer dropped while this anchor was pending do not
+    // refire on their own. Re-observing the tracked pages forces a fresh
+    // callback so a seam crossing that settled during the pending window
+    // still updates page identity instead of staying stale until scroll.
+    const observer = pageObserverRef.current;
+    if (observer) {
+      window.requestAnimationFrame(() => {
+        for (const node of pageElMapRef.current.values()) {
+          observer.unobserve(node);
+          observer.observe(node);
+        }
+      });
+    }
   }, [segments, loading, chapterId, stageScrollKey, aspectLayoutTick, isHorizontalStrip, isRtl]);
 
   // O(1) IntersectionObserver to track the active page in webtoon & continuous horizontal strip modes
@@ -1435,13 +1471,18 @@ export function MangaReaderView({
       },
     );
 
+    pageObserverRef.current = observer;
+
     for (const seg of segments) {
       for (let i = 0; i < seg.pages.length; i++) {
         const node = pageElMapRef.current.get(`${seg.chapter.id}:${i}`);
         if (node) observer.observe(node);
       }
     }
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (pageObserverRef.current === observer) pageObserverRef.current = null;
+    };
   }, [isWebtoon, isHorizontalStrip, loading, segments, chapterId, pages.length, markChapterFinished, flashToast, chapterById, persistProgress, params.chapters, stageScrollKey]);
 
   // Persist progress in paged/spread modes
@@ -1689,24 +1730,33 @@ export function MangaReaderView({
         const nativeAnchoring =
           typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
         if (activePosNow > 1 && !nativeAnchoring && !segmentsRef.current.some((s) => s.chapter.id === following.id)) {
-          const anchorKey = pageElMapRef.current.has(activeKeyRef.current)
-            ? activeKeyRef.current
-            : `${currentSegs[activePosNow].chapter.id}:0`;
-          const anchorEl = pageElMapRef.current.get(anchorKey);
-          if (anchorEl) {
-            const rect = anchorEl.getBoundingClientRect();
-            const containerRect = scrollRef.current?.getBoundingClientRect();
-            const probeY = containerRect ? containerRect.top + containerRect.height * 0.35 : rect.top;
-            pendingScrollAnchorRef.current = {
-              key: anchorKey,
-              beforeTop: rect.top,
-              beforeLeft: rect.left,
-              beforeHeight: anchorEl.offsetHeight,
-              beforeRatio: rect.height > 0 ? Math.min(1, Math.max(0, (probeY - rect.top) / rect.height)) : 0,
-              settleDelta: 0,
-              navEpoch: myEpoch,
-              corrections: 0,
-            };
+          // Earliest anchor wins, same as the settle capture site: if a
+          // settle anchor (with its settleDelta prediction) is already
+          // pending, keep it. Its pre-trim baseline already measures the
+          // trim plus any later growth as drift, and burst settles fold
+          // into it. Overwriting here would drop the prediction and lose
+          // growth that lands after the trim anchor's confirming pass.
+          if (!pendingScrollAnchorRef.current) {
+            const anchorKey = pageElMapRef.current.has(activeKeyRef.current)
+              ? activeKeyRef.current
+              : `${currentSegs[activePosNow].chapter.id}:0`;
+            const anchorEl = pageElMapRef.current.get(anchorKey);
+            if (anchorEl) {
+              const rect = anchorEl.getBoundingClientRect();
+              const containerRect = scrollRef.current?.getBoundingClientRect();
+              const probeY = containerRect ? containerRect.top + containerRect.height * 0.35 : rect.top;
+              pendingScrollAnchorRef.current = {
+                key: anchorKey,
+                beforeTop: rect.top,
+                beforeLeft: rect.left,
+                beforeHeight: anchorEl.offsetHeight,
+                beforeRatio: rect.height > 0 ? Math.min(1, Math.max(0, (probeY - rect.top) / rect.height)) : 0,
+                settleDelta: 0,
+                foldedSettleKeys: new Set(),
+                navEpoch: myEpoch,
+                corrections: 0,
+              };
+            }
           }
         }
         if (segmentsRef.current.some((s) => s.chapter.id === following.id)) return;
@@ -1832,22 +1882,27 @@ export function MangaReaderView({
         const nativeAnchoring =
           typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
         if (!nativeAnchoring && !segmentsRef.current.some((s) => s.chapter.id === preceding.id)) {
-          const fallbackKey = `${firstSeg.chapter.id}:0`;
-          const anchorKey = pageElMapRef.current.has(activeKeyRef.current) ? activeKeyRef.current : fallbackKey;
-          const anchorEl = pageElMapRef.current.get(anchorKey);
-          if (anchorEl) {
-            const rect = anchorEl.getBoundingClientRect();
-            const containerRect = scrollRef.current?.getBoundingClientRect();
-            const probeY = containerRect ? containerRect.top + containerRect.height * 0.35 : rect.top;
-            pendingScrollAnchorRef.current = {
-              key: anchorKey,
-              beforeTop: rect.top,
-              beforeHeight: anchorEl.offsetHeight,
-              beforeRatio: rect.height > 0 ? Math.min(1, Math.max(0, (probeY - rect.top) / rect.height)) : 0,
-              settleDelta: 0,
-              navEpoch: myEpoch,
-              corrections: 0,
-            };
+          // Earliest anchor wins (see append): keep a pending settle
+          // anchor and its prediction instead of clobbering it.
+          if (!pendingScrollAnchorRef.current) {
+            const fallbackKey = `${firstSeg.chapter.id}:0`;
+            const anchorKey = pageElMapRef.current.has(activeKeyRef.current) ? activeKeyRef.current : fallbackKey;
+            const anchorEl = pageElMapRef.current.get(anchorKey);
+            if (anchorEl) {
+              const rect = anchorEl.getBoundingClientRect();
+              const containerRect = scrollRef.current?.getBoundingClientRect();
+              const probeY = containerRect ? containerRect.top + containerRect.height * 0.35 : rect.top;
+              pendingScrollAnchorRef.current = {
+                key: anchorKey,
+                beforeTop: rect.top,
+                beforeHeight: anchorEl.offsetHeight,
+                beforeRatio: rect.height > 0 ? Math.min(1, Math.max(0, (probeY - rect.top) / rect.height)) : 0,
+                settleDelta: 0,
+                foldedSettleKeys: new Set(),
+                navEpoch: myEpoch,
+                corrections: 0,
+              };
+            }
           }
         }
         if (segmentsRef.current.some((s) => s.chapter.id === preceding.id)) return;
@@ -1893,10 +1948,12 @@ export function MangaReaderView({
           userScrolledRef.current = true;
         }
         // Manual scrolling during an unsettled anchor rebases its baseline
-        // so it never fights the user's hand.
+        // so it never fights the user's hand. Scrolling forward by delta
+        // moves viewport rects backward by delta, so subtract (same sign
+        // in RTL here: scrollLeft grows as content moves left).
         const anchorX = pendingScrollAnchorRef.current;
         if (anchorX && anchorX.beforeLeft != null && !programmaticScrollRef.current && deltaLeft !== 0) {
-          anchorX.beforeLeft += deltaLeft;
+          anchorX.beforeLeft -= deltaLeft;
         }
         const remainingX = container.scrollWidth - (Math.abs(container.scrollLeft) + container.clientWidth);
         if (remainingX < container.clientWidth * 1.4) {
@@ -1933,9 +1990,10 @@ export function MangaReaderView({
 
       // Manual scrolling during an unsettled anchor rebases its baseline so
       // the anchor corrects layout shift, never the user's own scrolling.
+      // Scrolling down by delta moves viewport rects up by delta, so subtract.
       const anchorY = pendingScrollAnchorRef.current;
       if (anchorY && !programmaticScrollRef.current && delta !== 0) {
-        anchorY.beforeTop += delta;
+        anchorY.beforeTop -= delta;
       }
 
       // O(1) reading-line offsetRatio measurement on ONLY the active page
@@ -2798,15 +2856,26 @@ export function MangaReaderView({
                 navEpoch: navEpochRef.current,
                 corrections: 0,
                 settleDelta: isSelf ? 0 : settleDelta,
+                // Seed the capture's own settle so a duplicate report of
+                // the same load (already-complete branch + catch-up flush)
+                // folds into the burst seat as a no-op instead of doubling.
+                foldedSettleKeys: new Set([`${segChapterId}:${idx}:${w}x${h}`]),
               };
             } else if (!isSelf) {
               // Burst seat: a settle above the anchor lands while an anchor
               // is already pending (e.g. the append-trim anchor). Fold its
               // expected delta into the pending anchor so the confirming
               // pass corrects the cumulative shift instead of releasing on
-              // a pre-growth measurement.
-              pendingScrollAnchorRef.current.settleDelta =
-                (pendingScrollAnchorRef.current.settleDelta ?? 0) + settleDelta;
+              // a pre-growth measurement. Dedupe by page: one settle can
+              // report twice (probe listener + synthetic load handler),
+              // and folding the same delta twice would overshoot by it.
+              const foldKey = `${segChapterId}:${idx}:${w}x${h}`;
+              const pending = pendingScrollAnchorRef.current;
+              if (!pending.foldedSettleKeys) pending.foldedSettleKeys = new Set();
+              if (!pending.foldedSettleKeys.has(foldKey)) {
+                pending.foldedSettleKeys.add(foldKey);
+                pending.settleDelta = (pending.settleDelta ?? 0) + settleDelta;
+              }
             }
             setAspectLayoutTick((t) => t + 1);
           }
@@ -3176,7 +3245,7 @@ export function MangaReaderView({
                       }}
                     >
                       <ReaderPageImage
-                        src={url}
+                        src={pageSrcOverrides[key] ?? url}
                         pageNumber={idx + 1}
                         fitMode={settings.fitMode}
                         isWebtoon
