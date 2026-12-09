@@ -33,7 +33,11 @@ export function GardenPage() {
     gardenStore.updateUserId(auth.uid);
     gardenStore.watchPartner(auth.partnerUid);
   }, [auth.uid, auth.partnerUid]);
-  useEffect(() => () => gardenStore.stopWatchingPartner(), []);
+  useEffect(() => () => {
+    // Both listeners: leaving /garden must not leak either arm.
+    gardenStore.stopOwn();
+    gardenStore.stopWatchingPartner();
+  }, []);
 
   const myName = auth.currentUser === 'khentsgdz' ? 'Khent' : 'Clair';
   const partnerName = auth.partnerName || (auth.currentUser === 'khentsgdz' ? 'Clair' : 'Khent');
