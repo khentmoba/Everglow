@@ -146,7 +146,10 @@ test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline m
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
-    await page.goto(`${baseUrl}/dashboard?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    // lowend=0: CI runners report <=4 hardwareConcurrency, which the jar's
+    // low-end gate (correctly) treats as a slow device. Force a normal
+    // device so this test proves the jar animates on a regular phone.
+    await page.goto(`${baseUrl}/dashboard?agent=1&hud=0&lowend=0`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('text=Quick Access', { timeout: 10_000 });
     await page.waitForTimeout(300);
 
@@ -156,9 +159,9 @@ test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline m
       'mood check-in must not auto-open on Dashboard mount',
     );
 
-    await page.goto(`${baseUrl}/sanctuary?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseUrl}/sanctuary?agent=1&hud=0&lowend=0`, { waitUntil: 'domcontentloaded' });
     await page.waitForTimeout(250);
-    await page.goto(`${baseUrl}/dashboard?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${baseUrl}/dashboard?agent=1&hud=0&lowend=0`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('text=Quick Access', { timeout: 10_000 });
     await page.waitForTimeout(300);
 
@@ -189,6 +192,7 @@ test('Dashboard mood check-in stays manual, emoji font guards COLRv1, timeline m
     await page.waitForURL(/\/sanctuary/, { timeout: 5_000 });
     await page.waitForFunction(() => !document.body.innerText.includes('How is your heart today?'), null, { timeout: 5_000 });
     await page.goBack();
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('lowend') === '0', null, { timeout: 5_000 });
     await page.waitForSelector('text=Quick Access', { timeout: 10_000 });
     await page.waitForTimeout(300);
     assert.equal(
