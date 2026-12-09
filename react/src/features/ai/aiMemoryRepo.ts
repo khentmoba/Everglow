@@ -30,6 +30,7 @@ export class AIMemoryRepository {
   private memories: string[] = [];
   private factList: MemoryFact[] = [];
   private loaded = false;
+  private loadPromise: Promise<void> | null = null;
 
   get all(): string[] {
     return [...this.memories];
@@ -47,17 +48,27 @@ export class AIMemoryRepository {
       this.loaded = true;
       return;
     }
-    try {
-      const snap = await withGetTimeout(
-        getDocs(query(factsRef(), orderBy('createdAt', 'desc'), limit(150))),
-        'AI memories load',
-      );
-      this.memories = snap.docs.map((d) => d.data().fact).filter((f): f is string => typeof f === 'string' && f !== '');
-      this.factList = snap.docs.map((d) => memoryFactFromJson({ ...d.data() }, d.id)).filter((f) => f.fact !== '');
-      this.loaded = true;
-    } catch (e) {
-      Logger.e(`Failed to load memories: ${e}`, e);
-    }
+    // Share one in-flight read: concurrent Motchi callers must not each
+    // issue the 150-doc query while a load is pending. A failure leaves
+    // loaded=false (existing contract) so the next call after the promise
+    // settles retries the read — recovery over lockout.
+    if (this.loadPromise) return this.loadPromise;
+    this.loadPromise = (async () => {
+      try {
+        const snap = await withGetTimeout(
+          getDocs(query(factsRef(), orderBy('createdAt', 'desc'), limit(150))),
+          'AI memories load',
+        );
+        this.memories = snap.docs.map((d) => d.data().fact).filter((f): f is string => typeof f === 'string' && f !== '');
+        this.factList = snap.docs.map((d) => memoryFactFromJson({ ...d.data() }, d.id)).filter((f) => f.fact !== '');
+        this.loaded = true;
+      } catch (e) {
+        Logger.e(`Failed to load memories: ${e}`, e);
+      } finally {
+        this.loadPromise = null;
+      }
+    })();
+    return this.loadPromise;
   }
 
   private get uid(): string {
@@ -187,5 +198,6 @@ export class AIMemoryRepository {
     this.memories = [];
     this.factList = [];
     this.loaded = false;
+    this.loadPromise = null;
   }
 }
