@@ -134,6 +134,7 @@ class MoneyService {
       const MAX_MONTH_LIMIT = 1600;
       let active = true;
       let limit = 200;
+      let capLogged = false;
       let unsub = () => {};
       const listen = () => {
         if (!active) return;
@@ -153,6 +154,10 @@ class MoneyService {
               unsub();
               listen();
               return;
+            }
+            if (snap.docs.length === limit && limit >= MAX_MONTH_LIMIT && !capLogged) {
+              capLogged = true;
+              Logger.w(`Money: month view capped at ${MAX_MONTH_LIMIT} transactions; totals may be incomplete`);
             }
             const out: MoneyEntry[] = [];
             for (const d of snap.docs) {

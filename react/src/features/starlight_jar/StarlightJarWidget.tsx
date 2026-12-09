@@ -30,8 +30,8 @@ const CONFETTI_COLORS = [
   AppColors.roseQuartz,
   AppColors.softLavender,
   AppColors.petalWhite,
-  '#FFF176',
-  '#80DEEA',
+  AppColors.auroraGold,
+  AppColors.auroraTeal,
 ];
 const STAR_COLORS = [
   AppColors.auroraGold,
@@ -248,9 +248,25 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const [shake, setShake] = useState(0);
   const [confetti, setConfetti] = useState(0);
 
-  const pending = optimistic.filter(
-    (o) => !serverNotes.some((s) => s.content === o.content && s.author.toLowerCase() === o.author.toLowerCase()),
-  );
+  // Count-based dedupe: drop one optimistic entry per matching server note,
+  // so two identical stars ("thank you ❤️" twice) don't both vanish the
+  // moment the first server copy lands.
+  const pending = (() => {
+    const remaining = new Map<string, number>();
+    for (const s of serverNotes) {
+      const key = `${s.content} ${s.author.toLowerCase()}`;
+      remaining.set(key, (remaining.get(key) ?? 0) + 1);
+    }
+    return optimistic.filter((o) => {
+      const key = `${o.content} ${o.author.toLowerCase()}`;
+      const left = remaining.get(key) ?? 0;
+      if (left > 0) {
+        remaining.set(key, left - 1);
+        return false;
+      }
+      return true;
+    });
+  })();
   const notes = useMemo(() => [...pending, ...serverNotes], [optimistic, serverNotes]); // eslint-disable-line react-hooks/exhaustive-deps
   const query = search.trim().toLowerCase();
   const filtered = useMemo(
