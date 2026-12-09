@@ -333,6 +333,8 @@ export function MangaReaderView({
   const programmaticScrollTimerRef = useRef(0);
   const scrollRafRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef(0);
+  const lastScrollLeftRef = useRef(0);
+  const autoScrollingRef = useRef(false);
   const scrollDownAccumRef = useRef(0);
   const showUiRef = useRef(showUi);
   showUiRef.current = showUi;
@@ -340,6 +342,7 @@ export function MangaReaderView({
   chapterIdRef.current = chapterId;
   const pageIdxRef = useRef(pageIdx);
   pageIdxRef.current = pageIdx;
+  autoScrollingRef.current = autoScrolling;
   const saveTimerRef = useRef(0);
   const toastTimerRef = useRef(0);
   const idleTimerRef = useRef(0);
@@ -351,7 +354,16 @@ export function MangaReaderView({
   segmentsRef.current = segments;
   const explicitNavRef = useRef(false);
   const navEpochRef = useRef(0);
-  const pendingScrollAnchorRef = useRef<{ key: string; beforeTop: number; beforeLeft?: number; navEpoch: number } | null>(null);
+  const pendingScrollAnchorRef = useRef<{
+    key: string;
+    beforeTop: number;
+    beforeLeft?: number;
+    beforeHeight: number;
+    beforeRatio: number;
+    settleDelta: number;
+    navEpoch: number;
+    corrections: number;
+  } | null>(null);
   const pendingResetTopRef = useRef<{ chapterId: string; navEpoch: number } | null>(null);
   const [stageScrollKey, setStageScrollKey] = useState(0);
   const [aspectLayoutTick, setAspectLayoutTick] = useState(0);
@@ -1159,7 +1171,11 @@ export function MangaReaderView({
     const clamped = Math.min(pages.length - 1, Math.max(0, resume.pageIdx));
     const tryAlign = () => {
       if (userScrolledRef.current) return;
-      scrollToWebtoonPage(chapterId, clamped, resume.offsetRatio, 'auto');
+      // Clear the resume once it lands so a late image-load re-anchor can
+      // never yank the reader back to the opening position mid-chapter.
+      if (scrollToWebtoonPage(chapterId, clamped, resume.offsetRatio, 'auto')) {
+        pendingResumeRef.current = null;
+      }
     };
     const raf = window.requestAnimationFrame(tryAlign);
     const t1 = window.setTimeout(tryAlign, 200);
@@ -1195,36 +1211,140 @@ export function MangaReaderView({
 
     const anchor = pendingScrollAnchorRef.current;
     if (!anchor) return;
-    pendingScrollAnchorRef.current = null;
-    if (anchor.navEpoch !== navEpochRef.current) return;
+    if (anchor.navEpoch !== navEpochRef.current) {
+      pendingScrollAnchorRef.current = null;
+      return;
+    }
     const anchorEl = pageElMapRef.current.get(anchor.key);
     if (!anchorEl) {
+      // Anchor page was evicted by a trim: consume the stale anchor rather
+      // than replaying its capture on a later unrelated commit.
+      pendingScrollAnchorRef.current = null;
       lastScrollTopRef.current = container.scrollTop;
       return;
     }
-    if (isHorizontalStrip && anchor.beforeLeft != null) {
-      const driftLeft = anchorEl.getBoundingClientRect().left - anchor.beforeLeft;
-      if (Math.abs(driftLeft) > 1) {
-        programmaticScrollRef.current = true;
-        container.scrollLeft += isRtl ? -driftLeft : driftLeft;
-        window.requestAnimationFrame(() => {
-          programmaticScrollRef.current = false;
-        });
+    const horizontal = isHorizontalStrip && anchor.beforeLeft != null;
+    // Rebase-style anchor: user scrolling shifts the baseline BEFORE drift
+    // is measured, so the anchor corrects layout shift only and never
+    // fights manual scrolling. (The scroll handler rebases live too; this
+    // covers scrolling that lands before that handler's rAF runs.)
+    if (!programmaticScrollRef.current) {
+      const deltaTop = container.scrollTop - lastScrollTopRef.current;
+      const deltaLeft = container.scrollLeft - lastScrollLeftRef.current;
+      if (horizontal) {
+        anchor.beforeLeft = (anchor.beforeLeft ?? 0) + deltaLeft;
+      } else if (deltaTop !== 0) {
+        anchor.beforeTop += deltaTop;
       }
+      lastScrollTopRef.current = container.scrollTop;
+      lastScrollLeftRef.current = container.scrollLeft;
+    }
+    const drift = horizontal
+      ? isRtl
+        ? (anchor.beforeLeft ?? 0) - anchorEl.getBoundingClientRect().left
+        : anchorEl.getBoundingClientRect().left - (anchor.beforeLeft ?? 0)
+      : anchorEl.getBoundingClientRect().top - anchor.beforeTop;
+    // Two settle shapes, two different corrections:
+    // (a) A page ABOVE the anchor changed height: the anchor's top moved by
+    //     exactly that delta, so plain drift already measures it. But the
+    //     anchor is captured in handlePageDimensions BEFORE ReaderPageImage
+    //     commits the new aspect — on the first pass the change may not
+    //     have landed yet and drift reads ~0. settleDelta is the predicted
+    //     signed delta (natural height at current column width minus
+    //     current height; negative when the page lands SHORTER than its
+    //     guess). Use whichever of drift/settleDelta is farther from zero:
+    //     landed => drift wins, unlanded => the prediction wins. Never
+    //     additive — that would double-count once the change lands. The
+    //     prediction is consumed by whichever pass first applies or
+    //     observes it, so the confirming pass measures the real residual
+    //     drift instead of re-applying the same predicted delta.
+    // (b) The anchor page ITSELF changed height: its top did not move, but
+    //     the reading-line fraction within it did. Add the probe-fraction
+    //     term (beforeRatio × height delta) so the line stays at the same
+    //     fraction of the page. settleDelta is only recorded for the
+    //     above-anchor case (see capture site), so no prediction applies.
+    const pendingSettle = horizontal ? 0 : anchor.settleDelta;
+    const anchorHeightDelta = horizontal ? 0 : anchorEl.offsetHeight - anchor.beforeHeight;
+    const aboveCorrection = Math.abs(drift) >= Math.abs(pendingSettle) ? drift : pendingSettle;
+    const correction = horizontal ? drift : aboveCorrection + anchor.beforeRatio * anchorHeightDelta;
+    // A predicted settle that has not landed in layout yet must keep the
+    // anchor alive for a confirming pass (see release path below). The
+    // prediction is consumed by whichever pass first applies or observes
+    // it — EXCEPT it must survive a pass that only schedules the confirming
+    // bump without applying anything (correction within tolerance), so the
+    // confirming pass still sees it if the growth lands late.
+    const awaitingLandedSettle =
+      !horizontal && Math.abs(pendingSettle) > 1 && Math.abs(drift) < Math.abs(pendingSettle) - 1;
+    const consumingPrediction =
+      Math.abs(correction) > 1 && Math.abs(aboveCorrection) >= Math.abs(pendingSettle) - 1;
+    // Consume the prediction only in the pass that actually applies it, or
+    // once the predicted change has been observed in layout (drift caught
+    // up to it). A pass with correction within tolerance that is merely
+    // scheduling a confirming bump must keep it — otherwise the eventual
+    // growth lands with no prediction left to correct it.
+    // NOTE: awaitingLandedSettle is computed from THIS pass's drift. On a
+    // confirming pass after the growth landed, drift already reflects the
+    // full delta, so awaiting is false and the prediction is consumed here
+    // (drift wins) rather than being re-applied.
+    if (pendingSettle !== 0 && (consumingPrediction || !awaitingLandedSettle)) anchor.settleDelta = 0;
+    // Never apply an absurd correction: protects against a stale anchor
+    // firing long after its capture. Sized generously because a legitimate
+    // whole-chapter eviction above the viewport can legitimately be
+    // ~100k+ px on long chapters. The anchor is consumed either way.
+    const maxDrift = 250000;
+    if (!Number.isFinite(correction) || Math.abs(correction) > maxDrift) {
+      pendingScrollAnchorRef.current = null;
+      lastScrollTopRef.current = container.scrollTop;
+      lastScrollLeftRef.current = container.scrollLeft;
       return;
     }
-    const drift = anchorEl.getBoundingClientRect().top - anchor.beforeTop;
-    if (Math.abs(drift) > 1) {
-      const nextTop = Math.max(0, container.scrollTop + drift);
+    // Keep correcting on EVERY layout pass until the anchor settles back
+    // within 1px of its (rebasing) baseline; the pass budget is only a
+    // failsafe against oscillation, generous enough for settle bursts.
+    anchor.corrections += 1;
+    if (anchor.corrections > 60) {
+      pendingScrollAnchorRef.current = null;
+      return;
+    }
+    if (correction > 1 || correction < -1) {
       programmaticScrollRef.current = true;
-      container.scrollTop = nextTop;
-      lastScrollTopRef.current = nextTop;
+      if (horizontal) {
+        // drift is already signed for the scrollLeft delta in both LTR and RTL models
+        container.scrollLeft += correction;
+        lastScrollLeftRef.current = container.scrollLeft;
+      } else {
+        const nextTop = Math.max(0, container.scrollTop + correction);
+        container.scrollTop = nextTop;
+        lastScrollTopRef.current = nextTop;
+      }
       window.requestAnimationFrame(() => {
         programmaticScrollRef.current = false;
       });
-    } else {
-      lastScrollTopRef.current = container.scrollTop;
+      // Confirm-release on the next frame: without a following pass the
+      // anchor would linger (and keep the IntersectionObserver frozen)
+      // until some unrelated render happens. One confirming bump lets the
+      // effect measure drift≈0 and release promptly; it re-corrects if a
+      // late settle landed in between.
+      window.requestAnimationFrame(() => {
+        setAspectLayoutTick((t) => t + 1);
+      });
+      // Keep the original baseline: the next pass re-measures against it, so
+      // late-settling pages above the anchor keep being compensated.
+      return;
     }
+    // Settled within tolerance — release the anchor. Exception: a predicted
+    // settle that has not landed in layout yet must never release on this
+    // pass — schedule a confirming pass instead so the eventual growth is
+    // still corrected.
+    if (awaitingLandedSettle) {
+      window.requestAnimationFrame(() => {
+        setAspectLayoutTick((t) => t + 1);
+      });
+      return;
+    }
+    pendingScrollAnchorRef.current = null;
+    lastScrollTopRef.current = container.scrollTop;
+    lastScrollLeftRef.current = container.scrollLeft;
   }, [segments, loading, chapterId, stageScrollKey, aspectLayoutTick, isHorizontalStrip, isRtl]);
 
   // O(1) IntersectionObserver to track the active page in webtoon & continuous horizontal strip modes
@@ -1236,6 +1356,9 @@ export function MangaReaderView({
     const observer = new IntersectionObserver(
       (entries) => {
         if (pendingResetTopRef.current) return;
+        // Anchor is mid-correction (seamless trim/settle): don't stamp page
+        // identity or chapter flips from these unsettled frames.
+        if (pendingScrollAnchorRef.current) return;
         const atStartOfFirstSegment =
           segments.length > 0 &&
           segments[0].chapter.id === chapterId &&
@@ -1293,9 +1416,15 @@ export function MangaReaderView({
 
         setPageIdx(pIdx);
         const node = pageElMapRef.current.get(`${chId}:${pIdx}`);
+        // Match the scroll-handler definition (35% probe) so saved anchors
+        // round-trip through scrollToWebtoonPage's inverse instead of
+        // landing ~0.35 viewport heights early near page boundaries.
         const ratio =
           isWebtoon && node && node.offsetHeight > 0
-            ? Math.max(0, Math.min(0.95, (root.scrollTop - node.offsetTop) / node.offsetHeight))
+            ? Math.max(
+                0,
+                Math.min(0.95, (rootRect.top + rootRect.height * 0.35 - node.getBoundingClientRect().top) / node.offsetHeight),
+              )
             : 0;
         persistProgress(chId, pIdx + 1, total, ratio);
       },
@@ -1550,27 +1679,41 @@ export function MangaReaderView({
         // chapter, and the one just appended — drop everything older so a
         // long seamless binge does not mount hundreds of pages forever.
         // Anchor the active page first so the scroll position survives.
+        // Use the LIVE chapter (the reader may have crossed the boundary
+        // while this fetch was in flight) and skip the manual anchor when
+        // the browser's own scroll anchoring will own the correction —
+        // doing both overshoots by the evicted height.
         const currentSegs = segmentsRef.current;
-        const activePosNow = currentSegs.findIndex((s) => s.chapter.id === chapterId);
-        if (activePosNow > 1) {
+        const activeChapterNow = chapterIdRef.current;
+        const activePosNow = currentSegs.findIndex((s) => s.chapter.id === activeChapterNow);
+        const nativeAnchoring =
+          typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
+        if (activePosNow > 1 && !nativeAnchoring && !segmentsRef.current.some((s) => s.chapter.id === following.id)) {
           const anchorKey = pageElMapRef.current.has(activeKeyRef.current)
             ? activeKeyRef.current
             : `${currentSegs[activePosNow].chapter.id}:0`;
           const anchorEl = pageElMapRef.current.get(anchorKey);
           if (anchorEl) {
             const rect = anchorEl.getBoundingClientRect();
+            const containerRect = scrollRef.current?.getBoundingClientRect();
+            const probeY = containerRect ? containerRect.top + containerRect.height * 0.35 : rect.top;
             pendingScrollAnchorRef.current = {
               key: anchorKey,
               beforeTop: rect.top,
               beforeLeft: rect.left,
+              beforeHeight: anchorEl.offsetHeight,
+              beforeRatio: rect.height > 0 ? Math.min(1, Math.max(0, (probeY - rect.top) / rect.height)) : 0,
+              settleDelta: 0,
               navEpoch: myEpoch,
+              corrections: 0,
             };
           }
         }
+        if (segmentsRef.current.some((s) => s.chapter.id === following.id)) return;
         setSegments((prev) => {
           if (prev.some((s) => s.chapter.id === following.id)) return prev;
           const next = [...prev, { chapter: following, pages: nextPages }];
-          const activePos = next.findIndex((s) => s.chapter.id === chapterId);
+          const activePos = next.findIndex((s) => s.chapter.id === chapterIdRef.current);
           return activePos > 1 ? next.slice(activePos - 1) : next;
         });
       }
@@ -1686,20 +1829,32 @@ export function MangaReaderView({
       const prevPages = await loadChapterPages(preceding.id, server);
       if (navEpochRef.current !== myEpoch) return;
       if (prevPages.length > 0) {
-        const fallbackKey = `${firstSeg.chapter.id}:0`;
-        const anchorKey = pageElMapRef.current.has(activeKeyRef.current) ? activeKeyRef.current : fallbackKey;
-        const anchorEl = pageElMapRef.current.get(anchorKey);
-        if (anchorEl) {
-          pendingScrollAnchorRef.current = {
-            key: anchorKey,
-            beforeTop: anchorEl.getBoundingClientRect().top,
-            navEpoch: myEpoch,
-          };
+        const nativeAnchoring =
+          typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
+        if (!nativeAnchoring && !segmentsRef.current.some((s) => s.chapter.id === preceding.id)) {
+          const fallbackKey = `${firstSeg.chapter.id}:0`;
+          const anchorKey = pageElMapRef.current.has(activeKeyRef.current) ? activeKeyRef.current : fallbackKey;
+          const anchorEl = pageElMapRef.current.get(anchorKey);
+          if (anchorEl) {
+            const rect = anchorEl.getBoundingClientRect();
+            const containerRect = scrollRef.current?.getBoundingClientRect();
+            const probeY = containerRect ? containerRect.top + containerRect.height * 0.35 : rect.top;
+            pendingScrollAnchorRef.current = {
+              key: anchorKey,
+              beforeTop: rect.top,
+              beforeHeight: anchorEl.offsetHeight,
+              beforeRatio: rect.height > 0 ? Math.min(1, Math.max(0, (probeY - rect.top) / rect.height)) : 0,
+              settleDelta: 0,
+              navEpoch: myEpoch,
+              corrections: 0,
+            };
+          }
         }
+        if (segmentsRef.current.some((s) => s.chapter.id === preceding.id)) return;
         setSegments((prev) => {
           if (prev.some((s) => s.chapter.id === preceding.id)) return prev;
           const next = [{ chapter: preceding, pages: prevPages }, ...prev];
-          const activePos = next.findIndex((s) => s.chapter.id === chapterId);
+          const activePos = next.findIndex((s) => s.chapter.id === chapterIdRef.current);
           // Keep at most 1 trailing segment beyond the active chapter so active is never evicted
           const keepEnd = activePos >= 0 ? Math.min(next.length, activePos + 2) : next.length;
           return next.slice(0, Math.max(2, keepEnd));
@@ -1731,6 +1886,18 @@ export function MangaReaderView({
       if (!container) return;
 
       if (isHorizontalStrip) {
+        const curLeft = container.scrollLeft;
+        const deltaLeft = curLeft - lastScrollLeftRef.current;
+        lastScrollLeftRef.current = curLeft;
+        if (!programmaticScrollRef.current && deltaLeft !== 0 && !autoScrollingRef.current) {
+          userScrolledRef.current = true;
+        }
+        // Manual scrolling during an unsettled anchor rebases its baseline
+        // so it never fights the user's hand.
+        const anchorX = pendingScrollAnchorRef.current;
+        if (anchorX && anchorX.beforeLeft != null && !programmaticScrollRef.current && deltaLeft !== 0) {
+          anchorX.beforeLeft += deltaLeft;
+        }
         const remainingX = container.scrollWidth - (Math.abs(container.scrollLeft) + container.clientWidth);
         if (remainingX < container.clientWidth * 1.4) {
           void appendNextChapterSegment();
@@ -1745,6 +1912,13 @@ export function MangaReaderView({
       if (programmaticScrollRef.current) {
         scrollDownAccumRef.current = 0;
       } else if (!autoScrolling && activeSheet === 'none' && pageAction == null) {
+        if (delta !== 0) {
+          userScrolledRef.current = true;
+          // Real user scroll owns the position from here on: disarm any
+          // still-pending resume so it can neither re-yank the reader nor
+          // block the manual scroll-anchor capture below.
+          pendingResumeRef.current = null;
+        }
         const threshold = SCROLL_HIDE_THRESHOLD[settings.scrollHideSensitivity];
         if (delta > 0) {
           scrollDownAccumRef.current += delta;
@@ -1755,6 +1929,13 @@ export function MangaReaderView({
         } else if (delta < 0) {
           scrollDownAccumRef.current = 0;
         }
+      }
+
+      // Manual scrolling during an unsettled anchor rebases its baseline so
+      // the anchor corrects layout shift, never the user's own scrolling.
+      const anchorY = pendingScrollAnchorRef.current;
+      if (anchorY && !programmaticScrollRef.current && delta !== 0) {
+        anchorY.beforeTop += delta;
       }
 
       // O(1) reading-line offsetRatio measurement on ONLY the active page
@@ -1863,6 +2044,8 @@ export function MangaReaderView({
         einkTimerRef.current = window.setTimeout(() => setEinkFlashing(false), 90);
       }
       setTransitionDir(dir);
+      userScrolledRef.current = true;
+      pendingResumeRef.current = null;
       setSpreadCursor(nextSpreadIdx);
       setPageIdx(targetGroup[0].pageIndex);
       if (!settings.keepZoomAcrossPages) {
@@ -1915,6 +2098,8 @@ export function MangaReaderView({
       if (isHorizontalStrip) {
         const el = scrollRef.current;
         if (!el) return;
+        userScrolledRef.current = true;
+        pendingResumeRef.current = null;
         const sign = isRtl ? -delta : delta;
         el.scrollBy({ left: sign * Math.round(el.clientWidth * 0.85), behavior });
         return;
@@ -1945,6 +2130,8 @@ export function MangaReaderView({
         pendingResumeRef.current = null;
         scrollToWebtoonPage(chapterId, clamped, 0, 'auto');
       } else if (isHorizontalStrip) {
+        userScrolledRef.current = true;
+        pendingResumeRef.current = null;
         pageElMapRef.current.get(`${chapterId}:${clamped}`)?.scrollIntoView({
           inline: 'center',
           behavior: motionReduced() ? 'auto' : 'smooth',
@@ -2544,26 +2731,83 @@ export function MangaReaderView({
           window.requestAnimationFrame(() => {
             const activeResume = pendingResumeRef.current;
             if (!userScrolledRef.current && activeResume && activeResume.chapterId === chapterId) {
-              scrollToWebtoonPage(chapterId, activeResume.pageIdx, activeResume.offsetRatio, 'auto');
+              if (scrollToWebtoonPage(chapterId, activeResume.pageIdx, activeResume.offsetRatio, 'auto')) {
+                // Landed: disarm the resume so later settles can't yank back.
+                pendingResumeRef.current = null;
+              }
             }
           });
-        } else if (
-          isWebtoon &&
-          !resume &&
-          !pendingResetTopRef.current &&
-          scrollRef.current &&
-          scrollRef.current.scrollTop > 2 &&
-          !(typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto'))
-        ) {
-          const activeKey = activeKeyRef.current;
-          const changedEl = pageElMapRef.current.get(`${segChapterId}:${idx}`);
-          const anchorEl = activeKey ? pageElMapRef.current.get(activeKey) : undefined;
-          if (changedEl && anchorEl && changedEl !== anchorEl && changedEl.getBoundingClientRect().top < anchorEl.getBoundingClientRect().top) {
-            pendingScrollAnchorRef.current = {
-              key: activeKey,
-              beforeTop: anchorEl.getBoundingClientRect().top,
-              navEpoch: navEpochRef.current,
-            };
+        }
+      }
+
+      // Manual scroll-anchor: if a page above the reading line just changed
+      // height (or the active page itself resized), keep the reading line
+      // fixed. Earliest anchor wins — captures are never overwritten, so a
+      // burst of settles above the anchor is fully corrected by the layout
+      // effect; the tick still bumps while an anchor is pending so each
+      // settle in the burst gets its confirming pass.
+      if (
+        isWebtoon &&
+        !pendingResumeRef.current &&
+        !pendingResetTopRef.current &&
+        scrollRef.current &&
+        scrollRef.current.scrollTop > 2
+      ) {
+        const activeKey = activeKeyRef.current;
+        const changedEl = pageElMapRef.current.get(`${segChapterId}:${idx}`);
+        const anchorEl = activeKey ? pageElMapRef.current.get(activeKey) : undefined;
+        if (changedEl && anchorEl) {
+          const nativeAnchoring =
+            typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
+          const isSelf = changedEl === anchorEl;
+          // "Above" must mean earlier in document order — comparing the
+          // changed page's top against the anchor's top is wrong whenever a
+          // page taller than the viewport straddles the probe line: the
+          // anchor page's top can sit BELOW a page that is still above it
+          // in reading order (the last pages of a chapter, exactly where
+          // this bug bites). Document order is also scroll-direction proof.
+          const isAbove = isSelf
+            ? false
+            : Boolean(changedEl.compareDocumentPosition(anchorEl) & Node.DOCUMENT_POSITION_FOLLOWING);
+          // Above-anchor settles: manual only where native anchoring is
+          // absent (avoids double-correction on Chrome-class browsers).
+          // Self settles: always — native anchoring preserves the top edge,
+          // not the reading-line fraction within the page.
+          if (isSelf || (isAbove && !nativeAnchoring)) {
+            // This callback runs BEFORE ReaderPageImage commits its new
+            // natural aspect, so the settle's height change has not landed
+            // in layout yet. Capture the pre-settle height delta
+            // (natural height at the current column width minus the height
+            // the page currently occupies) so the layout effect can correct
+            // the full shift regardless of commit order — measuring drift
+            // alone would read ~0 (scrollTop has not moved yet) and the
+            // anchor would release before the growth lands.
+            const changedWidth = changedEl.getBoundingClientRect().width;
+            const settleDelta =
+              changedWidth > 0 ? changedWidth / ratio - changedEl.getBoundingClientRect().height : 0;
+            if (!pendingScrollAnchorRef.current) {
+              const anchorRect = anchorEl.getBoundingClientRect();
+              const containerRect = scrollRef.current.getBoundingClientRect();
+              const probeY = containerRect.top + containerRect.height * 0.35;
+              pendingScrollAnchorRef.current = {
+                key: activeKey,
+                beforeTop: anchorRect.top,
+                beforeHeight: anchorEl.offsetHeight,
+                beforeRatio:
+                  anchorRect.height > 0 ? Math.min(1, Math.max(0, (probeY - anchorRect.top) / anchorRect.height)) : 0,
+                navEpoch: navEpochRef.current,
+                corrections: 0,
+                settleDelta: isSelf ? 0 : settleDelta,
+              };
+            } else if (!isSelf) {
+              // Burst seat: a settle above the anchor lands while an anchor
+              // is already pending (e.g. the append-trim anchor). Fold its
+              // expected delta into the pending anchor so the confirming
+              // pass corrects the cumulative shift instead of releasing on
+              // a pre-growth measurement.
+              pendingScrollAnchorRef.current.settleDelta =
+                (pendingScrollAnchorRef.current.settleDelta ?? 0) + settleDelta;
+            }
             setAspectLayoutTick((t) => t + 1);
           }
         }
@@ -2912,7 +3156,7 @@ export function MangaReaderView({
                   const eagerForSegment = isActiveSeg
                     ? settings.dataSaver
                       ? idx === pageIdx
-                      : eagerForResume || Math.abs(idx - pageIdx) <= 2
+                      : eagerForResume || Math.abs(idx - pageIdx) <= 2 || idx >= seg.pages.length - 6
                     : !settings.dataSaver &&
                       (activeSegIndex >= 0 && segIdx < activeSegIndex
                         ? idx >= seg.pages.length - 2

@@ -707,7 +707,11 @@ export function loadChapterAspects(slug: string, chapterId: string): Record<numb
 
 export function saveChapterAspects(slug: string, chapterId: string, ratios: Record<number, number>): void {
   if (!slug || !chapterId) return;
-  const entries = Object.entries(ratios).slice(0, 180);
+  // Keep the head and the tail: chapter-end pages are exactly where guessed
+  // heights cause scroll teleports, so dropping them re-arms the bug on
+  // long chapters (>180 pages) every open.
+  const allEntries = Object.entries(ratios);
+  const entries = allEntries.length <= 240 ? allEntries : [...allEntries.slice(0, 160), ...allEntries.slice(-80)];
   if (entries.length === 0) return;
   const compact: Record<string, number> = {};
   for (const [k, v] of entries) {

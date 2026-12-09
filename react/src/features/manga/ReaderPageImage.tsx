@@ -305,13 +305,38 @@ const ReaderPageImageImpl = function ReaderPageImage({
       const ratio = img.naturalWidth / img.naturalHeight;
       setAspect(ratio);
       callbacksRef.current.onDimensions?.(img.naturalWidth, img.naturalHeight);
-    } else if (loadedReaderUrls.has(stripMediaToken(resolveReaderImageUrl(src, 0))) && reloadToken === 0) {
+      return;
+    }
+    if (loadedReaderUrls.has(stripMediaToken(resolveReaderImageUrl(src, 0))) && reloadToken === 0) {
       setStatus('loaded');
       setHasNaturalDims(false);
-    } else {
-      setStatus('loading');
-      setHasNaturalDims(false);
+      // Previously-loaded URL remounted in a fresh component (chapter
+      // reopen / seamless remount): the img may not be decoded yet, so the
+      // guessed aspect still reserves space. When the image actually
+      // decodes, report its natural dims so the parent can re-anchor for
+      // the height change instead of silently teleporting the reader.
+      const probe = () => {
+        const current = imgRef.current;
+        if (current && current.complete && current.naturalWidth > 0 && current.naturalHeight > 0) {
+          setHasNaturalDims(true);
+          const ratio = current.naturalWidth / current.naturalHeight;
+          setAspect(ratio);
+          callbacksRef.current.onDimensions?.(current.naturalWidth, current.naturalHeight);
+        }
+      };
+      const onLoad = () => {
+        probe();
+      };
+      const current = imgRef.current;
+      if (current) current.addEventListener('load', onLoad);
+      const retry = window.setTimeout(probe, 300);
+      return () => {
+        window.clearTimeout(retry);
+        current?.removeEventListener('load', onLoad);
+      };
     }
+    setStatus('loading');
+    setHasNaturalDims(false);
   }, [src, reloadToken]);
 
   useEffect(() => {
@@ -519,7 +544,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
       if (effectiveFit === 'fit-height') {
         return { ...base, height: '100dvh', width: 'auto', maxWidth: '100%', objectFit: 'contain', margin: '0 auto' };
       }
-      return { ...base, width: '100%', height: 'auto' };
+      return { ...base, width: '100%', height: 'auto', aspectRatio: String(Math.max(0.05, aspect ?? defaultAspect)) };
     }
 
     if (isDoubleSpread) {
@@ -554,13 +579,19 @@ const ReaderPageImageImpl = function ReaderPageImage({
     }
   })();
 
+  // Keep the reserved aspect box even after natural dims arrive for
+  // fit-width webtoon pages (matching the img aspectRatio above): the img
+  // keeps its pre-settle height until React commits the new aspect, so a
+  // late settle's height change lands AFTER handlePageDimensions captures
+  // the scroll anchor (beforeTop/drift) instead of before it.
+  const reserveBox = isWebtoon && effectiveFit === 'fit-width';
   const fallbackAspect = Math.max(0.05, aspect ?? defaultAspect);
   const wrapperStyle: CSSProperties = isWebtoon
     ? {
         position: 'relative',
         width: '100%',
         overflow: 'hidden',
-        aspectRatio: !hasNaturalDims ? String(fallbackAspect) : undefined,
+        aspectRatio: reserveBox ? String(fallbackAspect) : !hasNaturalDims ? String(fallbackAspect) : undefined,
         background: status !== 'loaded' ? 'rgba(255, 255, 255, 0.03)' : undefined,
       }
     : cropHalf
