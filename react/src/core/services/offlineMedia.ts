@@ -88,8 +88,9 @@ function fromJson(json: Record<string, unknown>): OfflineMediaItem {
     sourceUrl: str(json.sourceUrl),
     // Unknown/missing status = corrupt or foreign registry entry. Defaulting
     // it to 'completed' made a phantom item look like a finished download
-    // (and playback then failed in Cache Storage); 'failed' surfaces it for
-    // a re-download instead.
+    // (and playback then failed in Cache Storage); 'failed' hides it from
+    // the download lists instead (allItems shows completed/downloading only)
+    // and playback falls back to online / a fresh re-download.
     status: STATUSES.includes(status) ? status : 'failed',
     progress: typeof json.progress === 'number' ? json.progress : 1,
     totalBytes: int(json.totalBytes) ?? 0,
@@ -1107,7 +1108,10 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
   async importMangaChapterCbz(file: File): Promise<OfflineMediaItem | null> {
     this.init();
     try {
-      if (file.size > MAX_CBZ_IMPORT_FILE_BYTES) return null;
+      if (file.size > MAX_CBZ_IMPORT_FILE_BYTES) {
+        Logger.e(`OfflineMediaService: CBZ import rejected, file too large (${file.name}, ${file.size} bytes)`);
+        return null;
+      }
       const buf = await file.arrayBuffer();
       const entries = await parseZipEntries(buf);
       if (entries.length === 0) return null;

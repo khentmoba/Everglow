@@ -101,10 +101,12 @@ export function killStepTree(child) {
   if (!child || child.exitCode != null || child.signalCode != null) return;
   if (process.platform === 'win32' && child.pid) {
     // child.kill() on Windows only kills the direct process; taskkill /T
-    // takes the whole tree (npm -> node -> chrome) down with it.
+    // takes the whole tree (npm -> node -> chrome) down with it. If taskkill
+    // fails or exits non-zero, still fall through to child.kill() below so
+    // at least the direct child dies.
     try {
-      spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-      return;
+      const res = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      if (res.status === 0) return;
     } catch {
       // fall through to child.kill()
     }
