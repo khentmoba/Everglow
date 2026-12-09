@@ -24,6 +24,8 @@ export function GardenPage() {
   const { width } = useViewport();
   const stats = useValue(gardenStore.stats);
   const partnerStats = useValue(gardenStore.partnerStats);
+  const hasError = useValue(gardenStore.hasError);
+  const hasPartnerError = useValue(gardenStore.hasPartnerError);
 
   useEffect(() => {
     // Own stats are subscribed by the dashboard widget; a cold load straight
@@ -73,18 +75,85 @@ export function GardenPage() {
             paddingBottom: 24,
           }}
         >
-          <GardenCard name={myName} stats={stats} wide={isWide} />
-          <GardenCard name={partnerName} stats={partnerStats} wide={isWide} />
+          <GardenCard
+            name={myName}
+            stats={stats}
+            wide={isWide}
+            failed={hasError && stats == null}
+            onRetry={() => gardenStore.updateUserId(auth.uid)}
+          />
+          <GardenCard
+            name={partnerName}
+            stats={partnerStats}
+            wide={isWide}
+            failed={hasPartnerError && partnerStats == null}
+            onRetry={() => gardenStore.watchPartner(auth.partnerUid)}
+          />
         </div>
       </div>
     </div>
   );
 }
 
-function GardenCard({ name, stats, wide }: { name: string; stats: GardenStats | null; wide: boolean }) {
+function GardenCard({
+  name,
+  stats,
+  wide,
+  failed,
+  onRetry,
+}: {
+  name: string;
+  stats: GardenStats | null;
+  wide: boolean;
+  failed?: boolean;
+  onRetry?: () => void;
+}) {
   const plantType = stats ? plantFromId(stats.plantType) : PLANT_TYPES[0];
   const stage = stats?.currentStage ?? 0;
   const effStage = effectiveStage(plantType, stage);
+  if (failed && stats == null) {
+    return (
+      <div
+        style={{
+          flex: wide ? '1 1 0' : '0 0 auto',
+          margin: '0 16px',
+          padding: wide ? '22px 18px' : '16px 16px 16px 10px',
+          boxSizing: 'border-box',
+          borderRadius: 24,
+          background: `linear-gradient(160deg, ${withAlpha(AppColors.auroraTeal, 0.1)}, ${withAlpha(AppColors.inkDeep, 0.55)} 70%)`,
+          boxShadow: `inset 0 0 0 1px ${withAlpha(AppColors.auroraTeal, 0.18)}, 0 12px 28px ${withAlpha(AppColors.inkDeep, 0.45)}`,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 10,
+          overflow: 'hidden',
+          textAlign: 'center',
+        }}
+      >
+        <div style={{ ...AppTypography.cormorantBoldWhite, fontSize: 22, lineHeight: 1.05 }}>{name}</div>
+        <div style={{ ...AppTypography.outfitWhite, fontSize: 13, color: withAlpha(AppColors.petalWhite, 0.7), lineHeight: 1.5 }}>
+          Couldn’t load this garden yet.
+        </div>
+        <button
+          type="button"
+          className="bare-button"
+          onClick={onRetry}
+          style={{
+            padding: '8px 16px',
+            borderRadius: 999,
+            background: withAlpha(AppColors.auroraTeal, 0.16),
+            border: `1px solid ${withAlpha(AppColors.auroraTeal, 0.4)}`,
+            ...AppTypography.outfitBold,
+            fontSize: 13,
+            color: AppColors.auroraTeal,
+          }}
+        >
+          Tap to retry
+        </button>
+      </div>
+    );
+  }
 
   const maxStage = plantType.stageDescriptions.length - 1;
   const stageLabel = plantType.stageDescriptions[Math.min(effStage, maxStage)];

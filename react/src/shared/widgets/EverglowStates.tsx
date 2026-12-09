@@ -1,6 +1,6 @@
 // Ports of everglow_empty_state.dart, everglow_error_state.dart,
 // EverglowLoadingState (everglow_skeleton.dart) and everglow_stream_view.dart.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Logger } from '../../core/system/logger';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
@@ -203,8 +203,19 @@ export function EverglowStreamView<T>({
   onRetry?: () => void;
 }) {
   const [state, setState] = useState<StreamState<T>>({ data: null, error: null });
+  const prevKeyRef = useRef<unknown[] | null>(null);
   useEffect(() => {
-    setState({ data: null, error: null });
+    const prevKey = prevKeyRef.current;
+    prevKeyRef.current = sourceKey;
+    // Callers pass [identity..., retryCounter]: keep the previous data across
+    // a retry-only refetch (no skeleton flash), but drop it when the identity
+    // parts change so a new trip/month never renders the old one's actions.
+    const prevIdentity = prevKey ? prevKey.slice(0, -1) : null;
+    const identity = sourceKey.slice(0, -1);
+    const identityChanged =
+      prevIdentity != null &&
+      (prevIdentity.length !== identity.length || identity.some((k, i) => !Object.is(k, prevIdentity[i])));
+    setState((s) => (identityChanged ? { data: null, error: null } : { data: s.data, error: null }));
     return source()({
       data: (data) => setState({ data, error: null }),
       error: (error) => {
@@ -223,7 +234,7 @@ export function EverglowStreamView<T>({
   return (
     <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
       {content}
-      {state.error != null && (
+      {state.error != null && onRetry && (
         <button
           type="button"
           className="bare-button"
@@ -243,7 +254,7 @@ export function EverglowStreamView<T>({
           }}
         >
           <Icon name="cloud_off" size={16} color={AppColors.petalWhite} />
-          {onRetry ? 'Could not refresh · Retry' : 'Could not refresh'}
+          Could not refresh · Retry
         </button>
       )}
     </div>

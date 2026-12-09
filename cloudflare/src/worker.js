@@ -330,10 +330,6 @@ async function handleProxyAnime(request, env, ctx) {
   ) {
     return jsonResponse({ error: 'Forbidden origin' }, 403, request);
   }
-  if (checkWorkerRateLimit(request, 'proxyAnime', 60)) {
-    return jsonResponse({ error: 'Too many requests' }, 429, request);
-  }
-
   const query = Object.fromEntries(new URL(request.url).searchParams);
   const wantsJson = String(query.format || '').toLowerCase() === 'json';
   const authHeader = request.headers.get('authorization') || '';
@@ -343,6 +339,9 @@ async function handleProxyAnime(request, env, ctx) {
     return wantsJson
       ? jsonResponse({ error: 'Authentication required' }, 401, request)
       : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true }), 401, request);
+  }
+  if (checkWorkerRateLimit(request, 'proxyAnime', 60)) {
+    return jsonResponse({ error: 'Too many requests' }, 429, request);
   }
   const params = validateAnimeParams(query);
   const notify = true;
@@ -708,13 +707,12 @@ async function handleProxyHls(request, env, ctx) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return jsonResponse({ error: 'GET only' }, 405, request);
   }
-  if (checkWorkerRateLimit(request, 'proxyHls', 600)) {
-    return jsonResponse({ error: 'Too many requests' }, 429, request);
-  }
-
   const url = new URL(request.url);
   const sealed = await scopedTarget(url.searchParams, env.CDN_STAMP_KEY || null);
   if (!sealed) return jsonResponse({ error: 'Host not allowed' }, 400, request);
+  if (checkWorkerRateLimit(request, 'proxyHls', 600)) {
+    return jsonResponse({ error: 'Too many requests' }, 429, request);
+  }
   const target = sealed.target;
   const provider = sealed.provider;
   const audioLang = sealed.audioLang || '';

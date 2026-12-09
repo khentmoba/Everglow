@@ -6,8 +6,7 @@ import { useAuth } from '../../core/services/auth';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
-import { snapshots, just, lazySource, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
-import { useSource } from '../../core/utils/liveSource';
+import { snapshots, just, lazySource, useSourceState, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 type PresenceData = {
   isOnline: boolean;
@@ -89,9 +88,14 @@ export function PartnerPresenceIndicator({
     };
   }, []);
 
-  const presence = useSource<PresenceData>(
+  const [retryKey, setRetryKey] = useState(0);
+  const {
+    value: presence,
+    error: presenceError,
+    loading: presenceLoading,
+  } = useSourceState<PresenceData>(
     () => (partnerUid ? watchPartnerPresence(partnerUid) : just({ isOnline: false })),
-    [partnerUid],
+    [partnerUid, retryKey],
     { isOnline: false },
   );
 
@@ -112,9 +116,40 @@ export function PartnerPresenceIndicator({
     );
   }
 
+  if (presenceError != null) {
+    return (
+      <button
+        type="button"
+        className="bare-button"
+        onClick={() => setRetryKey((k) => k + 1)}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '2px 4px',
+          ...AppTypography.outfitWhite,
+          fontSize,
+          color: withAlpha(AppColors.roseQuartz, 0.6),
+          fontWeight: 400,
+        }}
+      >
+        <span
+          style={{
+            width: dotSize,
+            height: dotSize,
+            borderRadius: '50%',
+            background: withAlpha(AppColors.roseQuartz, 0.35),
+            flexShrink: 0,
+          }}
+        />
+        Couldn’t tell if {partnerName} is online · retry
+      </button>
+    );
+  }
+
   const freshOnline =
     presence.isOnline &&
-    (!presence.lastSeen || now - presence.lastSeen.getTime() < 5 * 60_000);
+    (!presenceLoading || !presence.lastSeen || now - presence.lastSeen.getTime() < 5 * 60_000);
 
   if (freshOnline) {
     return (

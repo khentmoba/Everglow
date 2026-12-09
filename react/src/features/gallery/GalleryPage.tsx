@@ -47,29 +47,44 @@ export function GalleryPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [older, setOlder] = useState<MemoryPhoto[]>([]);
-  const [olderCursor, setOlderCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
   const [olderDone, setOlderDone] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [keepingOffline, setKeepingOffline] = useState(false);
   const livePhotos = useRef<MemoryPhoto[]>([]);
-  const photos = livePhotos.current;
+  const loadingOlderRef = useRef(false);
+  const olderRef = useRef<MemoryPhoto[]>([]);
+  olderRef.current = older;
+  const olderCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
 
   const loadOlder = async () => {
     const live = livePhotos.current;
-    if (loadingOlder || live.length === 0) return;
+    if (loadingOlderRef.current || live.length === 0) return;
+    loadingOlderRef.current = true;
     setLoadingOlder(true);
+    const base = olderRef.current.length === 0 ? live : olderRef.current;
+    const baseLast = base[base.length - 1];
+    if (!baseLast) {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+      return;
+    }
     try {
-      const page = await galleryService.fetchOlderPhotos(
-        olderCursor,
-        (older.length === 0 ? live : older)[(older.length === 0 ? live : older).length - 1].uploadedAt,
-      );
-      setOlder((o) => [...o, ...page.items]);
-      setOlderCursor(page.nextCursor);
+      const page = await galleryService.fetchOlderPhotos(olderCursorRef.current, baseLast.uploadedAt);
+      setOlder((o) => {
+        const seen = new Set<string>([...livePhotos.current.map((p) => p.id), ...o.map((p) => p.id)]);
+        const fresh = page.items.filter((p) => !seen.has(p.id));
+        if (fresh.length === 0) return o;
+        const merged = [...o, ...fresh];
+        const MAX_OLDER = 400;
+        return merged.length > MAX_OLDER ? merged.slice(0, MAX_OLDER) : merged;
+      });
+      olderCursorRef.current = page.nextCursor;
       setOlderDone(!page.hasMore);
     } catch (e) {
       Logger.e('Gallery: older photos failed', e);
       showSnackBar('Could not load older photos');
     } finally {
+      loadingOlderRef.current = false;
       setLoadingOlder(false);
     }
   };
@@ -146,7 +161,7 @@ export function GalleryPage() {
     setSearching(true);
     const id = window.setTimeout(() => {
       void galleryService
-        .searchPhotos(q, photos)
+        .searchPhotos(q, livePhotos.current)
         .then((res) => {
           if (!cancelled) setSearchResults(res);
         })
@@ -162,7 +177,7 @@ export function GalleryPage() {
       cancelled = true;
       clearTimeout(id);
     };
-  }, [searchQuery, photos]);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (tab === 1 && mapPhotos == null && !mapLoading && !mapFailed) {
@@ -247,11 +262,11 @@ export function GalleryPage() {
                 border: 'none',
                 outline: 'none',
                 ...AppTypography.outfitWhite,
-                fontSize: 13,
+                fontSize: 16,
                 letterSpacing: 0.5,
                 color: AppColors.petalWhite,
                 ['--hint-color' as string]: withAlpha(AppColors.petalWhite, 0.5),
-                ['--hint-size' as string]: '13px',
+                ['--hint-size' as string]: '16px',
               }}
             />
             <Tooltip message="Keep photos on this phone">

@@ -34,6 +34,8 @@ export function DailyBloom() {
   const hPad = AppSpacing.pageH(width);
   const stats = useValue(gardenStore.stats);
   const partnerStats = useValue(gardenStore.partnerStats);
+  const hasError = useValue(gardenStore.hasError);
+  const hasPartnerError = useValue(gardenStore.hasPartnerError);
   const [tooltipSide, setTooltipSide] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
 
@@ -123,10 +125,14 @@ export function DailyBloom() {
                 {isCouple
                   ? khentStats || clairStats
                     ? `Clair's ${clairPlant.displayName} · Khent's ${khentPlant.displayName}`
-                    : 'waking up…'
+                    : hasError || hasPartnerError
+                      ? 'couldn’t load the garden'
+                      : 'waking up…'
                   : stats
                     ? `${singlePlant.displayName} · ${singleStageName}`
-                    : 'waking up…'}
+                    : hasError
+                      ? 'couldn’t load the garden'
+                      : 'waking up…'}
               </div>
             </div>
           </div>
@@ -281,8 +287,18 @@ export function DailyBloom() {
           <div style={{ padding: '0 20px 20px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             {isCouple ? (
               <div style={{ display: 'flex', gap: 10 }}>
-                <PersonStatTile name="Clair" isYou={!isKhent} stats={clairStats} />
-                <PersonStatTile name="Khent" isYou={isKhent} stats={khentStats} />
+                <PersonStatTile
+                  name="Clair"
+                  isYou={!isKhent}
+                  stats={clairStats}
+                  failed={clairStats == null && (isKhent ? hasPartnerError : hasError)}
+                />
+                <PersonStatTile
+                  name="Khent"
+                  isYou={isKhent}
+                  stats={khentStats}
+                  failed={khentStats == null && (isKhent ? hasError : hasPartnerError)}
+                />
               </div>
             ) : stats ? (
               <div style={{ display: 'flex', gap: 10 }}>
@@ -511,7 +527,7 @@ function StatTile({ icon, hue, value, label }: { icon: string; hue: string; valu
   );
 }
 
-function PersonStatTile({ name, isYou, stats }: { name: string; isYou: boolean; stats: GardenStats | null }) {
+function PersonStatTile({ name, isYou, stats, failed }: { name: string; isYou: boolean; stats: GardenStats | null; failed?: boolean }) {
   return (
     <div
       style={{
@@ -547,7 +563,7 @@ function PersonStatTile({ name, isYou, stats }: { name: string; isYou: boolean; 
       <div style={{ height: 8 }} />
       {stats == null ? (
         <span style={{ ...AppTypography.outfitWhite, fontSize: 11, color: withAlpha(AppColors.petalWhite, 0.5) }}>
-          waking…
+          {failed ? 'couldn’t load' : 'waking…'}
         </span>
       ) : (
         <>

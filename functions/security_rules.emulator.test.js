@@ -48,6 +48,16 @@ test('rules prevent cinema-to-couple escalation and preserve both existing coupl
     assert.equal((await request('watch_stream_keys/audit-key', bearer)).status, 403);
     assert.equal((await request('watch_stream_keys/audit-key', bearer, 'PATCH', 'demo')).status, 403);
   }
+  assert.equal((await request('config/video_sources', 'owner', 'PATCH', 'demo')).status, 200);
+  for (const bearer of [cinema, clair, khent]) {
+    assert.equal((await request('config/video_sources', bearer)).status, 200);
+  }
+  for (const docId of ['health', 'some_future_secret']) {
+    for (const bearer of [cinema, clair, khent]) {
+      assert.equal((await request(`config/${docId}`, bearer)).status, 403);
+    }
+  }
+  assert.equal((await request('config/video_sources', token('audit-anon', 'anonymous'))).status, 403);
   assert.equal((await request('users/audit-cinema', cinema, 'DELETE')).status, 200);
   assert.equal((await request('users/audit-cinema', cinema, 'PATCH', 'khentsgdz')).status, 403);
   assert.equal((await request('users/audit-cinema', cinema, 'PATCH', 'clairjassen')).status, 403);
