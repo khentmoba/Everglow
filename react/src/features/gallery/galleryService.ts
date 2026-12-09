@@ -273,7 +273,7 @@ class GalleryService {
   }
 
   // A photo the partner deletes stays searchable until the page is reopened (same as Flutter).
-  private searchIndex: Promise<MemoryPhoto[]> | null = null;
+  private searchIndex: Promise<{ photos: MemoryPhoto[]; complete: boolean }> | null = null;
 
   clearCache(): void {
     this.searchIndex = null;
@@ -283,7 +283,7 @@ class GalleryService {
   // nothing (legacy docs without search fields, mid-caption substrings).
   // Paginates recent photos (capped below) so older photos stay reachable;
   // the server-side fast path above is the bounded common case.
-  private async readAllPhotos(): Promise<MemoryPhoto[]> {
+  private async readAllPhotos(): Promise<{ photos: MemoryPhoto[]; complete: boolean }> {
     const { db, fs } = await loadFirestore();
     const pageSize = 250;
     // Fallback only: cap the scan so a huge gallery can't turn one search
@@ -291,15 +291,22 @@ class GalleryService {
     // bounded common path and still reaches older photos by caption/tag.
     const maxPages = 8;
     const photos: MemoryPhoto[] = [];
+    let complete = true;
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
     // Overall deadline: each page allows a 25s timeout, so without this a
     // hanging network could spin for minutes before giving up. Return what
     // was scanned so far instead of throwing away the partial index.
     const deadline = Date.now() + 8_000;
     for (let page = 0; page < maxPages; page++) {
-      if (Date.now() > deadline) break;
+      if (Date.now() > deadline) {
+        complete = false;
+        break;
+      }
       const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
+      if (remaining <= 0) {
+        complete = false;
+        break;
+      }
       const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
       const pageQuery = cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize));
       // Race the page read against the remaining deadline: withGetTimeout's
@@ -316,14 +323,33 @@ class GalleryService {
       } catch (e) {
         if (photos.length === 0) throw e;
         Logger.e('Gallery search scan page failed, returning partial index', e);
+        complete = false;
         break;
       }
-      if (!snap) break;
+      if (!snap) {
+        complete = false;
+        break;
+      }
       photos.push(...snap.docs.map(mapDoc));
       cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
       if (!cursor) break;
+      // Last allowed page came back full: the collection may continue past
+      // the cap, so the scan is incomplete unless a probe page proves
+      // otherwise. Probe once (25s read timeout is fine — this is the tail).
+      if (page === maxPages - 1) {
+        try {
+          const probe = await withGetTimeout(
+            fs.getDocs(fs.query(base, fs.startAfter(cursor), fs.limit(1))),
+            'gallery search scan tail probe',
+          );
+          if (probe.docs.length > 0) complete = false;
+        } catch {
+          complete = false;
+        }
+        break;
+      }
     }
-    return photos;
+    return { photos, complete };
   }
 
   private async searchViaServer(q: string): Promise<MemoryPhoto[]> {
@@ -367,7 +393,11 @@ class GalleryService {
     const index = (this.searchIndex ??= this.readAllPhotos());
     let all: MemoryPhoto[];
     try {
-      all = await index;
+      const scanned = await index;
+      all = scanned.photos;
+      // A deadline/page-cap-stopped scan must not pin a partial index for the
+      // whole session: clear it so the next search/map load re-scans.
+      if (!scanned.complete && this.searchIndex === index) this.searchIndex = null;
     } catch (e) {
       if (this.searchIndex === index) this.searchIndex = null;
       Logger.e('Gallery searchPhotos failed', e);
@@ -390,7 +420,9 @@ class GalleryService {
       const index = (this.searchIndex ??= this.readAllPhotos());
       let all: MemoryPhoto[];
       try {
-        all = await index;
+        const scanned = await index;
+        all = scanned.photos;
+        if (!scanned.complete && this.searchIndex === index) this.searchIndex = null;
       } catch (e) {
         if (this.searchIndex === index) this.searchIndex = null;
         throw e;
@@ -561,7 +593,10 @@ class GalleryService {
         }
       }
       if (this.searchIndex) {
-        const derived = this.searchIndex.then((photos) => photos.filter((p) => p.id !== photo.id));
+        const derived = this.searchIndex.then((scanned) => ({
+          photos: scanned.photos.filter((p) => p.id !== photo.id),
+          complete: scanned.complete,
+        }));
         derived.catch(() => {
           if (this.searchIndex === derived) this.searchIndex = null;
         });

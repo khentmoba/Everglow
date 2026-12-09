@@ -355,10 +355,37 @@ export function withFirestoreTimeout<T>(
     let unsub: (() => void) | null = null;
     let budgetTimer = 0;
     let backoffTimer = 0;
+    let idleTimer = 0;
+    let idleStalls = 0;
 
     const cancelTimers = () => {
       clearTimeout(budgetTimer);
       clearTimeout(backoffTimer);
+      clearTimeout(idleTimer);
+    };
+    // Idle watchdog: the 25s budget only covers the first event. A half-open
+    // connection that stalls silently (no error, no `online` event) would
+    // otherwise freeze the screen on stale data forever. Re-arm on every
+    // data event; on expiry, drop and re-attach via the existing path.
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        if (settled || !receivedFirst) return;
+        // Count idle stalls toward the same 8-failure cap as errors: an idle
+        // expiry always satisfies noteFailure()'s sustained reset (≥30s since
+        // first data), so without this the cap never advances and a dead
+        // stream would re-attach every 90s forever instead of finishing.
+        idleStalls++;
+        if (idleStalls >= 8) {
+          finishError(new TimeoutError(`${name} stalled 8 times with no data`));
+          return;
+        }
+        Logger.w(`[Firestore] ${name} idle 90s with no data — re-attaching…`);
+        cancelSub();
+        noteFailure();
+        receivedFirst = false;
+        reattach();
+      }, 90_000);
     };
     const cancelSub = () => {
       const u = unsub;
@@ -416,11 +443,19 @@ export function withFirestoreTimeout<T>(
             firstDataAtMs = Date.now();
             attempt = 0;
             clearTimeout(budgetTimer);
+          } else if (firstDataAtMs != null && Date.now() - firstDataAtMs >= 30_000) {
+            // Sustained data (mirrors noteFailure's reset): only now does the
+            // stream count as healthy, so idleStalls resets here — not on the
+            // first (possibly cached) snapshot after a re-attach, which would
+            // pin the stall counter at 1 forever for a dead-but-cached stream.
+            idleStalls = 0;
           }
+          armIdle();
           if (!settled) l.data(v);
         },
         error: (e) => {
           if (isPermanent(e)) return finishError(e);
+          clearTimeout(idleTimer);
           cancelSub();
           noteFailure();
           receivedFirst = false;
@@ -433,6 +468,7 @@ export function withFirestoreTimeout<T>(
         },
         done: () => {
           if (receivedFirst) return close();
+          clearTimeout(idleTimer);
           cancelSub();
           noteFailure();
           if ((attempt < maxAttempts || receivedEver) && consecutiveFailures < 8 && !settled) reattach();

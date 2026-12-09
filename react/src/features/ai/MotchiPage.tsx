@@ -171,7 +171,11 @@ export function MotchiPage() {
           imageUrls: imagesToSend,
           actionScopeId: actionScopeId ?? (retry ? (lastReply?.actionScopeId ?? ai.currentActionScopeId) : null),
         });
-        setLastSentMessage(null);
+        // Keep lastSentMessage when the reply arrived but saving failed, so
+        // ErrorBanner can surface the save problem. Retry re-sends the same
+        // message through the normal path (harmless duplicate if the save
+        // actually landed).
+        if (!aiChat.lastError?.includes('couldn\'t save')) setLastSentMessage(null);
         scrollToBottom(true);
       } catch (e) {
         Logger.d(`[Motchi] send failed: ${e}`);

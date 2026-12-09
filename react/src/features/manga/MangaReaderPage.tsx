@@ -936,12 +936,15 @@ export function MangaReaderView({
         } else {
           setEvictedOfflineState(null);
         }
-        const filtered = resolved.filter(Boolean);
-        if (filtered.length > 0) {
+        // Keep '' placeholders for evicted pages so indices stay aligned with
+        // the real page numbers (ReaderPageImage renders the retry tile for
+        // empty src). Filtering would shift every later page's index and
+        // corrupt page labels + resume bookmarks.
+        if (resolved.some(Boolean)) {
           if (evictedCount === 0) {
-            setLruEntry(prefetchedChapterRef.current, cacheKey, filtered, 12);
+            setLruEntry(prefetchedChapterRef.current, cacheKey, resolved, 12);
           }
-          return filtered;
+          return resolved;
         }
       } else {
         setEvictedOfflineState(null);
@@ -2891,15 +2894,27 @@ export function MangaReaderView({
   }, []);
 
   const retryAllFailedPages = useCallback(() => {
-    if (failedPageKeys.length === 0) return;
+    // Evicted pages (src='') have no retry button and can't reload without a
+    // re-download; exclude them so retry-all doesn't no-op on them.
+    const retryable = failedPageKeys.filter((k) => {
+      const [chapId, idxStr] = k.split(':');
+      const seg = segments.find((s) => s.chapter.id === chapId);
+      const idx = Number.parseInt(idxStr ?? '', 10);
+      const src = seg && Number.isFinite(idx) ? seg.pages[idx] : undefined;
+      return src !== '' && src != null;
+    });
+    if (retryable.length === 0) {
+      flashToast("Those pages need a re-download — retry isn't available for them.", false);
+      return;
+    }
     setPageReloadTokens((prev) => {
       const next = { ...prev };
-      for (const k of failedPageKeys) next[k] = (next[k] ?? 0) + 1;
+      for (const k of retryable) next[k] = (next[k] ?? 0) + 1;
       return next;
     });
-    setFailedPageKeys([]);
+    setFailedPageKeys(retryable.length === failedPageKeys.length ? [] : failedPageKeys.filter((k) => !retryable.includes(k)));
     flashToast('Retrying failed pages…', true);
-  }, [failedPageKeys, flashToast]);
+  }, [failedPageKeys, flashToast, segments]);
 
   // Persist measured aspects with true LRU eviction & re-anchor cold-open resume when earlier images settle
   const handlePageDimensions = useCallback(

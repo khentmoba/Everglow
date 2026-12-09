@@ -170,6 +170,32 @@ async function saveStreamToCache(
     const cache = await caches.open(MEDIA_CACHE);
     const contentLength = Number(res.headers.get('content-length')) || 0;
     if (!res.body || typeof TransformStream === 'undefined') {
+      // No TransformStream: res.blob() has no progress signal, which would
+      // starve the caller's idle timer and abort a progressing download.
+      // Pump a reader manually so progress (and thus idle re-arm) fires.
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const parts: Uint8Array[] = [];
+        let loaded = 0;
+        let last = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || !value.byteLength) continue;
+          parts.push(value);
+          loaded += value.byteLength;
+          const now = Date.now();
+          if (onProgress && now - last >= 400) {
+            last = now;
+            onProgress(loaded, contentLength);
+          }
+        }
+        if (loaded <= 0) return { ok: false, bytes: 0 };
+        const blob = new Blob(parts as BlobPart[], { type: mimeType });
+        const ok = await saveBlob(key, blob, false, mimeType);
+        return { ok, bytes: blob.size };
+      }
+      onProgress?.(contentLength, contentLength);
       const blob = await res.blob();
       if (blob.size <= 0) return { ok: false, bytes: 0 };
       const ok = await saveBlob(key, blob, false, mimeType);
@@ -462,6 +488,10 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
 
   private activeControllers = new Map<string, AbortController>();
   private mangaProxyMap = new Map<string, (url: string) => string>();
+  private verifyInFlight = new Map<
+    string,
+    Promise<{ totalPages: number; cachedPages: number; missingPages: number; isComplete: boolean }>
+  >();
 
   private put(item: OfflineMediaItem) {
     if (!item.id) return;
@@ -563,10 +593,18 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     this.activeControllers.get(args.id)?.abort();
     this.activeControllers.set(args.id, controller);
     let timedOut = false;
-    const timer = window.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, 10 * 60 * 1000);
+    // Idle timeout, not an absolute cap: a slow but progressing ~1.4GB film
+    // download must not be aborted at 10:00 and discarded. Re-arm in the
+    // progress callback below; abort only after ~60s with no bytes.
+    let idleTimer = 0;
+    const armIdle = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 60_000);
+    };
+    armIdle();
 
     try {
       if (url.startsWith('http')) {
@@ -574,6 +612,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
           const res = await fetch(url, { signal: controller.signal });
           if (res.ok) {
             const { ok, bytes } = await saveStreamToCache(args.id, res, 'video/mp4', (loaded, total) => {
+              armIdle();
               if (controller.signal.aborted || !this.value[args.id]) return;
               const denom = total > 0 ? total : Math.max(estimated, loaded);
               this.putIfPresent(args.id, {
@@ -600,7 +639,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         this.save();
       }
     } finally {
-      window.clearTimeout(timer);
+      window.clearTimeout(idleTimer);
       if (this.activeControllers.get(args.id) === controller) {
         this.activeControllers.delete(args.id);
       }
@@ -948,6 +987,23 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
    * instead of silently treated as offline-ready.
    */
   async verifyMangaChapterCache(
+    itemId: string,
+  ): Promise<{ totalPages: number; cachedPages: number; missingPages: number; isComplete: boolean }> {
+    // Dedupe concurrent whole-chapter scans: getMangaPageUrl fires this per
+    // missing page, so a partially-evicted chapter would otherwise launch N
+    // concurrent full-chapter verifies (each with sequential cache reads).
+    const inFlight = this.verifyInFlight.get(itemId);
+    if (inFlight) return inFlight;
+    const run = this.verifyMangaChapterCacheUncached(itemId);
+    this.verifyInFlight.set(itemId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.verifyInFlight.get(itemId) === run) this.verifyInFlight.delete(itemId);
+    }
+  }
+
+  private async verifyMangaChapterCacheUncached(
     itemId: string,
   ): Promise<{ totalPages: number; cachedPages: number; missingPages: number; isComplete: boolean }> {
     this.init();

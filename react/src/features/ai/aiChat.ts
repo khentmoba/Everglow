@@ -415,7 +415,11 @@ class ConversationRepository {
       payload.updatedAt = conversationToJson({ ...conv, updatedAt: new Date() }).updatedAt;
       await setDoc(doc(db, 'users', id, 'ai_conversations', conv.feature), payload);
     } catch (e) {
+      // Rethrow like archiveSession(): swallowing here silently resurrects
+      // the older conversation on next load and Clair loses chat history
+      // with no signal. Callers decide how loudly to surface it.
       Logger.e(`Failed to save AI conversation: ${e}`, e);
+      throw e;
     }
   }
 
@@ -732,6 +736,7 @@ export class AIChatService {
   private activeRequestTemporary = false;
   private actionScope: string | null = null;
   private cancellation: AbortController | null = null;
+  private pendingCancelSave: Promise<void> | null = null;
 
   isLoading = false;
   isNavigating = false;
@@ -938,7 +943,15 @@ export class AIChatService {
       conv = this.repo.get(o.feature)!;
       this.notify();
       if (conv.messages.length > 50) conv.messages.splice(0, conv.messages.length - 50);
-      await this.repo.save(conv);
+      try {
+        await this.repo.save(conv);
+      } catch (e) {
+        // The reply already reached Clair; failing the whole send here would
+        // hide it. Surface the save problem instead of pretending success.
+        this.lastError = 'Motchi replied, but I couldn\'t save this chat. It may not be here next time.';
+        Logger.e(`[AIService] Conversation save failed after reply: ${e}`, e);
+        this.notify();
+      }
       if (conv.messages.length >= 4 && conv.messages.length % 20 <= 1) {
         try {
           await this.repo.archiveSession(conv);
@@ -948,7 +961,19 @@ export class AIChatService {
       }
       return cleaned;
     } catch (e) {
-      if (!isCurrent()) return '';
+      if (!isCurrent()) {
+        // Cancelled reply: wait for the cancel-path save so a save failure
+        // lands in lastError before the caller (MotchiPage) clears
+        // lastSentMessage and hides ErrorBanner.
+        if (this.pendingCancelSave) {
+          try {
+            await this.pendingCancelSave;
+          } catch {
+            // pendingCancelSave's rejection handler already set lastError.
+          }
+        }
+        return '';
+      }
       this.isLoading = false;
       const details = detailsFromResults(this.toolResults, true, this.activeTools);
       if (conv && (details.steps.length > 0 || this.draftResponse !== '')) {
@@ -963,10 +988,17 @@ export class AIChatService {
         );
         this.repo.set(o.feature, { ...conv });
         conv = this.repo.get(o.feature)!;
-        void this.repo.save(conv);
+        try {
+          await this.repo.save(conv);
+        } catch (saveErr) {
+          Logger.e(`[AIService] Partial conversation save failed: ${saveErr}`, saveErr);
+          this.lastError = 'Motchi replied, but I couldn\'t save this chat. It may not be here next time.';
+        }
       }
       this.resetDraftState();
-      this.lastError = e instanceof Error ? `Exception: ${e.message}` : String(e);
+      if (!this.lastError?.includes('couldn\'t save')) {
+        this.lastError = e instanceof Error ? `Exception: ${e.message}` : String(e);
+      }
       const last = conv?.messages.at(-1);
       if (conv && last && last.role === 'user' && last.content === o.message && last.imageUrls.length === imageUrls.length) {
         conv.messages.pop();
@@ -1052,10 +1084,25 @@ export class AIChatService {
       if (messages.length > 50) messages.splice(0, messages.length - 50);
       const next = { ...conv, messages };
       this.repo.set('assistant', next);
-      void this.repo.save(next);
+      // Fire-and-forget would race the caller's lastSentMessage clear
+      // (MotchiPage) and ErrorBanner's gate on it. Track the save promise
+      // so the send unwind can await it (see `pendingCancelSave` in the
+      // sendMessage catch: isCurrent()=false branch) before returning,
+      // guaranteeing lastError is set before MotchiPage reacts.
+      this.pendingCancelSave = this.repo.save(next).then(
+        () => {
+          this.pendingCancelSave = null;
+        },
+        (e) => {
+          this.pendingCancelSave = null;
+          this.lastError = 'Motchi replied, but I couldn\'t save this chat. It may not be here next time.';
+          Logger.e(`[AIService] Cancelled conversation save failed: ${e}`, e);
+          this.notify();
+        },
+      );
     }
     this.isLoading = false;
-    this.lastError = null;
+    if (!this.lastError?.includes('couldn\'t save')) this.lastError = null;
     this.resetDraftState();
     this.notify();
     return true;
@@ -1168,9 +1215,19 @@ export class AIChatService {
     try {
       const loaded = await this.repo.loadSession(sessionId);
       if (!loaded || !isCurrent()) return;
-      this.currentSession = sessionId;
       const conv = this.repo.get('assistant');
-      if (conv && isCurrent()) await this.repo.save(conv);
+      if (conv && isCurrent()) {
+        // Save the outgoing conversation BEFORE mutating currentSession: a
+        // failed save must not leave the sidebar reporting "Couldn't open"
+        // while currentSession already points at the new session.
+        try {
+          await this.repo.save(conv);
+        } catch (e) {
+          Logger.e(`[AIService] switchSession save failed: ${e}`, e);
+        }
+      }
+      if (!isCurrent()) return;
+      this.currentSession = sessionId;
     } finally {
       if (request === this.activeRequest) {
         this.isNavigating = false;

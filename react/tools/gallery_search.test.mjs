@@ -78,6 +78,7 @@ const allDocs = Array.from({ length: 260 }, (_, i) => ({
   }),
 }));
 
+let liveDocs = allDocs;
 let getDocsCalls = 0;
 globalThis.__galleryFs = {
   collection: () => ({}),
@@ -89,18 +90,42 @@ globalThis.__galleryFs = {
     getDocsCalls++;
     const limitPart = parts.find((p) => p && p.part === 'limit');
     const afterPart = parts.find((p) => p && p.part === 'startAfter');
-    const start = afterPart ? allDocs.indexOf(afterPart.cursor) + 1 : 0;
-    const size = limitPart ? limitPart.n : allDocs.length;
-    return { docs: allDocs.slice(start, start + size) };
+    const start = afterPart ? liveDocs.indexOf(afterPart.cursor) + 1 : 0;
+    const size = limitPart ? limitPart.n : liveDocs.length;
+    return { docs: liveDocs.slice(start, start + size) };
   },
 };
 
 const { galleryService } = await import('../src/features/gallery/galleryService.ts');
 
 test('readAllPhotos paginates past the first 250-doc page', async () => {
-  const photos = await galleryService.readAllPhotos();
+  const { photos, complete } = await galleryService.readAllPhotos();
   assert.equal(photos.length, 260);
   assert.equal(photos[0].id, 'p0');
   assert.equal(photos[259].id, 'p259');
+  assert.equal(complete, true);
   assert.ok(getDocsCalls >= 2, `expected at least two getDocs pages, got ${getDocsCalls}`);
+});
+
+test('readAllPhotos is complete when the scan ends exactly on the last allowed page', async () => {
+  // 2000 photos = exactly 8 pages x 250. The last page comes back short of a
+  // full page only when the collection ends there; either way the scan must
+  // report complete (cursor exhausted), not incomplete.
+  const savedDocs = liveDocs;
+  try {
+    liveDocs = Array.from({ length: 2000 }, (_, i) => ({
+      id: `q${i}`,
+      data: () => ({
+        caption: `cap ${i}`,
+        tags: [],
+        imageUrl: 'https://example.invalid/photo.jpg',
+        uploadedAt: { toDate: () => new Date(1700000000000 - i * 1000) },
+      }),
+    }));
+    const { photos, complete } = await galleryService.readAllPhotos();
+    assert.equal(photos.length, 2000);
+    assert.equal(complete, true);
+  } finally {
+    liveDocs = savedDocs;
+  }
 });

@@ -2152,7 +2152,7 @@ export async function fetchKatanaSuggestions(queryText: string, searchBy = 'm_na
       seenHints.add(key);
       return true;
     });
-    const widenedHints = extraHints.slice(0, 4);
+    const widenedHints = extraHints.slice(0, 2);
     if (widenedHints.length > 0) {
       const legs: Array<Promise<KatanaPageResult | null>> = [];
       for (const hint of widenedHints) {

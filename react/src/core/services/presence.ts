@@ -14,7 +14,7 @@ export type PresenceStatus = {
   lastDoodleAt: Date | null;
 };
 
-const ONLINE_THRESHOLD_MS = 4 * 60_000;
+const ONLINE_THRESHOLD_MS = 9 * 60_000;
 const DOODLE_THRESHOLD_MS = 15_000;
 const DOODLE_TOUCH_MS = 15_000;
 const HEARTBEAT_INTERVAL_MS = 180_000;
