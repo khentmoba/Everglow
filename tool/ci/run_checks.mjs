@@ -194,32 +194,81 @@ function checkFirestoreCollectionsAndLimits() {
         return clean.slice(start, i).trim();
       };
       const defSliceOf = (name, beforeIdx = Infinity) => {
-        const re = new RegExp(`(?:function\\s+${name}\\b|(?:const|let|var)\\s+${name}\\b|\\b${name}\\s*=)`, 'g');
+        const re = new RegExp(`(?:function\\s+${name}\\b|(?:const|let|var)\\s+${name}\\b|\\b${name}\\s*=|\\b${name}\\s*\\([^)]*\\)\\s*\\{)`, 'g');
         let chosen = null;
         for (const m of clean.matchAll(re)) {
           if (m.index <= beforeIdx) chosen = m;
           else break;
         }
-        return chosen ? clean.slice(chosen.index, chosen.index + 600) : '';
+        if (!chosen) return '';
+        // Bound the slice to the single definition: stop at the matching
+        // close of the first body '{' (fn/method/object-arrow), else at the
+        // first top-level ';'. A neighbour's limit() defined after this one
+        // must not vouch for it.
+        let depth = 0;
+        let sawBrace = false;
+        let end = chosen.index;
+        for (let i = chosen.index; i < clean.length; i++) {
+          const c = clean[i];
+          if (c === '(' || c === '[') depth++;
+          else if (c === ')' || c === ']') depth--;
+          else if (c === '{') {
+            if (!sawBrace && depth === 0) {
+              sawBrace = true;
+              depth = 1;
+            } else depth++;
+          } else if (c === '}') {
+            if (sawBrace && depth === 1) { end = i + 1; break; }
+            depth--;
+          } else if (c === ';' && depth === 0 && !sawBrace) { end = i + 1; break; }
+          end = i + 1;
+        }
+        return clean.slice(chosen.index, end);
       };
       for (const m of clean.matchAll(/onSnapshot\s*\(/g)) {
         const lineIdx = lineOfIndex(src, m.index);
         const waived = waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 8);
-        const winStart = Math.max(0, m.index - 800);
-        const winEnd = Math.min(clean.length, m.index + 800);
-        let ok = waived || hasLimitCall(clean.slice(winStart, winEnd), names);
+        // Resolve the actual first argument expression instead of a fixed
+        // ±800-char window: a neighbour query's limit() must not vouch for
+        // this stream. Only the query expression itself (and its definition,
+        // when indirect) counts as bounded.
+        const argExpr = firstArgOf(m.index);
+        // A doc() stream is a single document: bounded by definition, no
+        // limit() needed. Anchored to the outermost call so doc() nested
+        // inside collection(doc(...), 'sub') does not vouch for a stream.
+        let ok =
+          waived ||
+          hasLimitCall(argExpr, names) ||
+          /^(?:[\w$]+\.)*doc\s*\(/.test(argExpr);
         if (!ok) {
-          const arg = firstArgOf(m.index);
+          const arg = argExpr;
           if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
             const def = defSliceOf(arg, m.index);
-            if (/\b\w*[Dd]oc\w*\s*\(/.test(def) && !/\bcollection\s*\(/.test(def)) ok = true;
+            if (/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) ok = true;
             else if (hasLimitCall(def, names)) ok = true;
+            // A where(documentId(), 'in', ids.slice(0, N)) query is bounded by
+            // the id cap (Firestore caps `in` at 30), even without limit().
+            // \bwhere covers both the bare-import comma form and fs.where.
+            else if (/\bwhere\s*\(\s*(?:[\w$.]+\s*(?:\([^)]*\))?\s*,\s*)?['"]in['"]/.test(def) && /\.slice\s*\(\s*0\s*,/.test(def)) ok = true;
+            else {
+              // One hop: `const ref = roomDoc(id)` where roomDoc is a doc()
+              // factory. Resolve the callee's own single definition.
+              const callee = def.match(/=\s*(?:[\w$.]+\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/);
+              if (callee && !/^(query|collection|collectionGroup)$/.test(callee[1])) {
+                const inner = defSliceOf(callee[1], m.index);
+                if ((/\bdoc\s*\(/.test(inner) && !/\bcollection(?:Group)?\s*\(/.test(inner)) || hasLimitCall(inner, names)) ok = true;
+              }
+            }
           } else if (/^[A-Za-z_$][\w$]*\s*\(/.test(arg) && !/^(query|collection|collectionGroup|doc)\s*\(/.test(arg)) {
             const fn = arg.match(/^([A-Za-z_$][\w$]*)/)[1];
             const def = defSliceOf(fn, m.index);
-            if (/\b\w*[Dd]oc\w*\s*\(/.test(def) || hasLimitCall(def, names)) ok = true;
-          } else if (/\bdoc\s*\(/.test(arg)) {
-            ok = true;
+            if ((/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) || hasLimitCall(def, names)) ok = true;
+          } else if (/^(?:this|[A-Za-z_$][\w$]*)\.[A-Za-z_$][\w$]*\s*\(/.test(arg)) {
+            // Method-call query, e.g. onSnapshot(this.sessionsQuery(max), …):
+            // resolve the method definition instead of bailing.
+            const fn = arg.match(/\.([A-Za-z_$][\w$]*)\s*\(/)[1];
+            const def = defSliceOf(fn, m.index);
+            if ((/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) || hasLimitCall(def, names)) ok = true;
           }
         }
         assert.ok(
@@ -487,8 +536,8 @@ export function findMechanicalViolations({
       const budget = parseMs(cinemaAnimeJs, name);
       if (!Number.isFinite(budget)) {
         errors.push(`cloudflare/src/anime.js: ${name} constant not found or not a plain ms literal.`);
-      } else if (Number.isFinite(loadTimeout) && budget >= loadTimeout) {
-        errors.push(`cloudflare/src/anime.js: ${name} (${budget}ms) must stay below VideoPlayerPage.tsx LOAD_TIMEOUT (${loadTimeout}ms).`);
+      } else if (Number.isFinite(loadTimeout) && budget >= loadTimeout - 5000) {
+        errors.push(`cloudflare/src/anime.js: ${name} (${budget}ms) must stay at least 5s under VideoPlayerPage.tsx LOAD_TIMEOUT (${loadTimeout}ms).`);
       }
     }
   }
