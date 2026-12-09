@@ -81,7 +81,7 @@ export function TvMediaNavHeader({
               className="bare-button"
               aria-current={active ? 'page' : undefined}
               onClick={() => {
-                if (!active) navigate(sec.route);
+                if (!active) void navigate(sec.route);
               }}
               style={{
                 padding: '9px 16px',

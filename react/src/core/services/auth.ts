@@ -1,6 +1,6 @@
-// Port of lib/core/services/auth_service.dart — the parts the gateway needs.
-// Still to port when their features move: XP setup, letterbox seeding,
-// push-notification sync, partner lookup, logout cleanup.
+// Port of lib/core/services/auth_service.dart, including XP setup,
+// letterbox seeding, push-notification sync, partner lookup, and logout
+// cleanup (syncUserDoc, resolvePartnerInfo, logout below).
 import type { User } from 'firebase/auth';
 import type { DocumentData } from 'firebase/firestore';
 import { useSyncExternalStore } from 'react';

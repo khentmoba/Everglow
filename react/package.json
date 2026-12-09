@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "build:vite": "vite build",
     "typecheck": "tsc -b",
-    "lint": "eslint src --max-warnings=100",
+    "lint": "eslint src --max-warnings=85",
     "test": "node tools/check_dist.mjs && node --experimental-strip-types --test tools/*.test.mjs",
     "test:one": "node tools/check_dist.mjs && node --experimental-strip-types --test",
     "preview": "vite preview --open=false"
