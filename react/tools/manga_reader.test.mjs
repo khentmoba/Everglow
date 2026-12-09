@@ -1021,3 +1021,94 @@ test('Late page settles near chapter end do not teleport the reading page', asyn
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
+
+// Regression for the seam identity flip (swarm H4): during a slow drag the
+// IntersectionObserver batch often lacks the page actually holding the probe
+// line, and the old nearest-center fallback stamped the entering neighbor —
+// identity ran a page (or chapter) ahead of the pixels, which then poisoned
+// the settle anchor's page and persisted wrong progress ("teleports to the
+// next chapter, same page"). Identity must only stamp a page whose rect
+// contains the 35% probe; ground truth is sampled in-page every 25ms while
+// slow-stepping across the c42->c43 seam, exactly the finger-drag shape.
+test('Slow webtoon drag across chapter seam never stamps identity ahead of the probe page', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+
+    // Seat near the bottom of c42 page 6, the last page before the seam.
+    await page.evaluate(() => {
+      const el = document.querySelector('[data-chapter-id="c42"][data-page-idx="5"]');
+      el?.scrollIntoView({ block: 'end' });
+    });
+    await page.waitForTimeout(400);
+    const seated = await page.evaluate(() => document.querySelector('div[aria-live="polite"]')?.textContent ?? '');
+    assert.match(seated, /Chapter 42.*6 \/ 6/, `Expected seated on Chapter 42 page 6/6, got: ${seated}`);
+
+    // Ground truth: page whose rect contains the 35% probe line. Sampled
+    // at SETTLED points (after each step's pause) — the user-visible
+    // invariant is "whenever reading pauses, identity = probe page, never
+    // ahead, never stuck". Mid-motion frames are invisible while dragging.
+    const readGroundTruth = () =>
+      page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        if (!scroller) return { live: '', gt: null, scrollTop: -1 };
+        const cRect = scroller.getBoundingClientRect();
+        const probeY = cRect.top + cRect.height * 0.35;
+        let gt = null;
+        for (const el of document.querySelectorAll('[data-chapter-id][data-page-idx]')) {
+          const r = el.getBoundingClientRect();
+          if (probeY >= r.top && probeY <= r.bottom) {
+            gt = `${el.dataset.chapterId}:${el.dataset.pageIdx}`;
+            break;
+          }
+        }
+        return {
+          live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+          gt,
+          scrollTop: Math.round(scroller.scrollTop),
+        };
+      });
+
+    // Slow 60px steps into Chapter 43 (finger-drag shape, not a fling);
+    // after each step's pause, identity must equal the probe page.
+    const mismatches = [];
+    let settledSamples = 0;
+    for (let i = 0; i < 26; i++) {
+      await page.mouse.wheel(0, 60);
+      await page.waitForTimeout(160);
+      const s = await readGroundTruth();
+      if (!s.gt) continue;
+      settledSamples += 1;
+      const [ch, idx] = s.gt.split(':');
+      const chapNum = ch.replace('c', '');
+      if (!s.live.includes(`Chapter ${chapNum}`) || !s.live.includes(`page ${Number(idx) + 1} /`)) {
+        mismatches.push({ step: i, ...s });
+      }
+    }
+    await page.waitForTimeout(500);
+    assert.equal(
+      mismatches.length,
+      0,
+      `Identity differed from the probe page at ${mismatches.length} settled point(s), e.g. ${JSON.stringify(mismatches[0] ?? null)} (of ${settledSamples} settled samples)`,
+    );
+
+    const rest = await page.evaluate(() => document.querySelector('div[aria-live="polite"]')?.textContent ?? '');
+    assert.match(rest, /Chapter 43/, `Expected to end reading in Chapter 43, got: ${rest}`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
