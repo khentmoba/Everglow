@@ -1,6 +1,6 @@
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { auth } from '../../core/services/firebase';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { fetchMediaDetails } from '../cinema/tmdbService';
@@ -164,15 +164,18 @@ export async function authorizeWatchStreamUrl(url: string): Promise<string> {
   const referer = parsed.searchParams.get('referer');
   let decoded: { url?: string };
   try {
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+    const resp = await fetchBounded(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ url: target, ...(referer ? { referer } : {}) }),
       },
-      body: JSON.stringify({ url: target, ...(referer ? { referer } : {}) }),
-      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(15000)),
-    });
+      NetworkQualityService.timeoutMs(15000),
+    );
     if (!resp.ok) throw new Error('Stream authorization failed');
     decoded = (await resp.json()) as { url?: string };
   } catch (e) {

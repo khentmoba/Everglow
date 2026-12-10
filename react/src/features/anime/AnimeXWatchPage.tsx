@@ -8,7 +8,7 @@ import { OfflineIds, offlineMedia } from '../../core/services/offlineMedia';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { fetchAniZipMappings } from '../../shared/utils/catalogProxy';
 import {
   createFailoverState,
@@ -437,20 +437,14 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
 
   const fetchProbeOutcome = async (url: string): Promise<ProbeOutcome> => {
     const get = async (u: string, ms: number): Promise<ProbeOutcome> => {
-      const ctrl = new AbortController();
-      const timer = window.setTimeout(() => ctrl.abort(), ms);
-      try {
-        const headers: Record<string, string> = {};
-        if (u.startsWith(PROBE_PROXY_URL)) {
-          const token = await getIdTokenBounded(firebaseAuth.currentUser, Math.min(3000, ms));
-          if (token) headers.Authorization = `Bearer ${token}`;
-        }
-        const resp = await fetch(u, { signal: ctrl.signal, headers });
-        if (resp.status !== 200) return { kind: 'http-error' };
-        return { kind: 'ok', body: await resp.text() };
-      } finally {
-        window.clearTimeout(timer);
+      const headers: Record<string, string> = {};
+      if (u.startsWith(PROBE_PROXY_URL)) {
+        const token = await getIdTokenBounded(firebaseAuth.currentUser, Math.min(3000, ms));
+        if (token) headers.Authorization = `Bearer ${token}`;
       }
+      const resp = await fetchBounded(u, { headers }, ms);
+      if (resp.status !== 200) return { kind: 'http-error' };
+      return { kind: 'ok', body: await resp.text() };
     };
     try {
       return await get(url, 14000);

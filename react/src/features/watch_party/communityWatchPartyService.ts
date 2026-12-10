@@ -19,7 +19,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { stripPatchMediaTokens, type MediaRef, type WatchPartyChatMessage, type WatchPartyRoom } from './watchPartyService';
 
@@ -256,15 +256,18 @@ export async function unlockCommunityWatchPartyRoom(
   let lastError = 'Could not verify room password.';
   for (const url of communityAccessUrls()) {
     try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+      const resp = await fetchBounded(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ action: 'unlockRoom', roomId, password: candidatePassword.trim() }),
         },
-        body: JSON.stringify({ action: 'unlockRoom', roomId, password: candidatePassword.trim() }),
-        signal: AbortSignal.timeout(10_000),
-      });
+        10_000,
+      );
       const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; error?: string };
       if (resp.ok && data.ok === true) {
         markCommunityRoomUnlocked(roomId);
@@ -341,21 +344,24 @@ export async function createCommunityWatchPartyRoom(opts: {
   let lastError = 'Could not create watch party room.';
   for (const url of communityAccessUrls()) {
     try {
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+      const resp = await fetchBounded(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            action: 'createRoom',
+            roomId: clientRoomId,
+            name: cleanName,
+            password: cleanPassword,
+            media: m ?? null,
+          }),
         },
-        body: JSON.stringify({
-          action: 'createRoom',
-          roomId: clientRoomId,
-          name: cleanName,
-          password: cleanPassword,
-          media: m ?? null,
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
+        10_000,
+      );
       const data = (await resp.json().catch(() => ({}))) as { roomId?: string; error?: string };
       if (resp.ok && data.roomId) {
         const saved: CommunityWatchPartyRoom = { ...room, id: data.roomId };
