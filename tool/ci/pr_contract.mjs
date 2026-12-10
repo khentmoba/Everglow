@@ -6,7 +6,8 @@ const DRAFT_FIRST = 'Open the PR as a draft first (drafts skip this check), comm
 
 export function checkPrContract({body = '', draft = false, paths = []}, exists = () => true) {
   if (draft) return [];
-  body = body.replace(/<!--[\s\S]*?-->/g, '');
+  // GitHub delivers bodies with CRLF; normalize so ^## section matching works.
+  body = body.replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '');
   const errors = [];
   for (const heading of ['Summary', 'Evidence', 'Merge Danger', 'Still to do']) {
     const section = body.match(new RegExp(`^## ${heading}\\s*\\n([\\s\\S]*?)(?=^## |$(?![\\s\\S]))`, 'm'))?.[1]?.trim();
