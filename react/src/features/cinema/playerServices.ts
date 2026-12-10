@@ -73,11 +73,17 @@ const cinemaIds = new Set(['everglow-shell', 'everglow-embed', 'flux-cinesrc']);
 const selectableNoAdsIds = new Set(['everglow-shell', 'everglow-embed', 'flux-cinesrc', 'vidcore']);
 const isSelectableNoAds = (p: VideoSourceConfig) => p.sandboxSafe || selectableNoAdsIds.has(p.id);
 
+export const fallbackVideoSource = everglowEmbed;
+
 /** CinemaVideoSources.selectable. */
 export function selectableSources(shared: VideoSourceConfig[], isAnime: boolean): VideoSourceConfig[] {
   if (isAnime) {
-    const videasy = shared.filter((p) => p.id === 'videasy');
-    const rest = shared.filter((p) => p.id !== 'videasy');
+    // No cinemaOnly merge for anime: an all-retired/empty Firestore list
+    // filters to [] here, so fall back to the built-in defaults rather than
+    // hand the player an undefined first provider.
+    const pool = shared.length > 0 ? shared : hardcodedDefaults;
+    const videasy = pool.filter((p) => p.id === 'videasy');
+    const rest = pool.filter((p) => p.id !== 'videasy');
     return [...videasy, ...rest.filter(isSelectableNoAds), ...rest.filter((p) => !isSelectableNoAds(p))];
   }
   const byId = new Map<string, VideoSourceConfig>();
@@ -190,8 +196,9 @@ const hardcodedDefaults: VideoSourceConfig[] = [
 ];
 
 function currentList(list: VideoSourceConfig[]): VideoSourceConfig[] {
+  const running = list.length > 0 ? list : hardcodedDefaults;
   const kept: VideoSourceConfig[] = [];
-  for (const p of list) {
+  for (const p of running) {
     if (retiredIds.has(p.id)) continue;
     if (p.id === 'vidlink') {
       kept.push({
@@ -236,9 +243,13 @@ async function fetchVideoSources() {
       const snap = await withGetTimeout(getDoc(doc(db, 'config', 'video_sources')), 'video sources config');
       const raw = snap.exists() ? (snap.data().sources as unknown) : null;
       if (Array.isArray(raw) && raw.length) {
-        loadedProviders = currentList(
+        // An all-retired/malformed Firestore list filters to [] in
+        // currentList; fall back to the built-in defaults instead of
+        // pinning an empty provider list for the session.
+        const parsed = currentList(
           raw.filter((e) => e && typeof e === 'object').map((e) => fromFirestore(e as Record<string, unknown>)),
         );
+        loadedProviders = parsed.length > 0 ? parsed : hardcodedDefaults;
         loadingProviders = false;
         videoSourcesRevision.value += 1;
         return;

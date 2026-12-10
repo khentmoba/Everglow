@@ -321,6 +321,22 @@ async function fetchHtml(url: string, cookie = ''): Promise<string | null> {
       if (!res.ok) return null;
       const text = (await res.text()) || null;
       if (text) {
+        // Bound bytes, not just count: 48 full proxied HTML pages can be tens
+        // of MB of retained strings on Clair's phone. Evict oldest until the
+        // total is under budget (the new entry itself always stays); the
+        // setBoundedCache call below keeps the module-level cache guard's
+        // usual count cap as the final step.
+        htmlMemoryCache.delete(cacheKey);
+        htmlMemoryCache.set(cacheKey, { savedAt: Date.now(), html: text });
+        let bytes = 0;
+        for (const entry of htmlMemoryCache.values()) bytes += entry.html.length * 2;
+        while (bytes > 2_000_000 && htmlMemoryCache.size > 1) {
+          const oldest = htmlMemoryCache.keys().next().value;
+          if (oldest === undefined) break;
+          const evicted = htmlMemoryCache.get(oldest);
+          bytes -= (evicted?.html.length ?? 0) * 2;
+          htmlMemoryCache.delete(oldest);
+        }
         setBoundedCache(htmlMemoryCache, cacheKey, { savedAt: Date.now(), html: text }, 48);
       }
       return text;

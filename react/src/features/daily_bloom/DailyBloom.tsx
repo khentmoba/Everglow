@@ -1,6 +1,6 @@
 // Port of lib/features/daily_bloom/presentation/widgets/daily_bloom.dart
 // + daily_bloom_cards.dart + daily_bloom_scene.dart + daily_bloom_stats.dart.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
@@ -38,6 +38,7 @@ export function DailyBloom() {
   const hasPartnerError = useValue(gardenStore.hasPartnerError);
   const [tooltipSide, setTooltipSide] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const tipTimer = useRef<number | null>(null);
 
   useEffect(() => {
     gardenStore.updateUserId(auth.uid);
@@ -58,9 +59,14 @@ export function DailyBloom() {
     return () => window.clearTimeout(timer);
   }, [auth.uid]);
 
+  useEffect(() => () => {
+    if (tipTimer.current != null) window.clearTimeout(tipTimer.current);
+  }, []);
+
   const showTip = (side: string) => {
+    if (tipTimer.current != null) window.clearTimeout(tipTimer.current);
     setTooltipSide((cur) => (cur === side ? null : side));
-    window.setTimeout(() => setTooltipSide((cur) => (cur === side ? null : cur)), 3000);
+    tipTimer.current = window.setTimeout(() => setTooltipSide((cur) => (cur === side ? null : cur)), 3000);
   };
 
   const isCouple = auth.isCoupleUser && auth.currentUser != null;

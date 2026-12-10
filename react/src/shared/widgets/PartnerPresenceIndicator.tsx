@@ -35,7 +35,7 @@ function watchPartnerPresence(partnerUid: string): Source<PresenceData> {
         },
       );
     }),
-    { label: 'partner-presence' },
+    { label: 'partner-presence', idleMs: 240_000 },
   );
 }
 

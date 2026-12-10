@@ -24,18 +24,28 @@ export function MemoryBookPage() {
   const [loadError, setLoadError] = useState(false);
   const [queryText, setQueryText] = useState('');
   const [category, setCategory] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const load = async () => {
     setLoading(true);
     setLoadError(false);
     try {
       await repo.load();
+      if (!mountedRef.current) return;
       setFacts(repo.facts);
       if (!repo.isLoaded) setLoadError(true);
     } catch {
+      if (!mountedRef.current) return;
       setLoadError(true);
     }
-    setLoading(false);
+    if (mountedRef.current) setLoading(false);
   };
   useEffect(() => {
     void load();
