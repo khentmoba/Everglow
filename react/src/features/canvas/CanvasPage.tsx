@@ -400,7 +400,9 @@ export function CanvasPage() {
         setActive(next);
         const now = Date.now();
         if (now - lastSync.current > 250) {
-          canvasService.updateActiveStroke(userId, next).catch((e) => Logger.e('Canvas live stroke sync failed', e));
+          canvasService
+            .updateActiveStroke(userId, { ...next, points: simplifyCanvasPoints(next.points, 0.004) })
+            .catch((e) => Logger.e('Canvas live stroke sync failed', e));
           lastSync.current = now;
         }
       }
