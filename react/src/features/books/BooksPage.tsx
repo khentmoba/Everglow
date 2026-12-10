@@ -586,6 +586,7 @@ export function BooksPage() {
     setOlderBooks([]);
     setOlderExhausted(false);
     setOlderError(false);
+    setOlderLoading(false);
   }, [userName, librarySegment]);
   const olderForSegment = librarySegment === 0 || librarySegment === 1
     ? olderBooks.filter((b) => (librarySegment === 0 ? b.status === 'to-read' : isBookRead(b.status)))
@@ -618,6 +619,30 @@ export function BooksPage() {
       if (gen === olderGenRef.current) setOlderLoading(false);
     }
   };
+  const loadOlderControl = canLoadOlderBooks ? (
+    <div style={{ paddingTop: 14, display: 'flex', justifyContent: 'center' }}>
+      {olderError ? (
+        <button
+          type="button"
+          className="bare-button"
+          onClick={() => void loadOlderBooks()}
+          style={{ minHeight: 40, padding: '0 18px', borderRadius: 20, border: `1px solid ${withAlpha(AppColors.error, 0.4)}`, background: withAlpha(AppColors.error, 0.12), color: AppColors.error, fontWeight: 700, fontSize: 13 }}
+        >
+          Could not load older books — tap to retry
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="bare-button"
+          disabled={olderLoading}
+          onClick={() => void loadOlderBooks()}
+          style={{ minHeight: 40, padding: '0 18px', borderRadius: 20, border: `1px solid ${withAlpha(BookColors.deepRose, 0.4)}`, background: withAlpha(BookColors.deepRose, 0.12), color: AppColors.petalWhite, fontWeight: 700, fontSize: 13, opacity: olderLoading ? 0.6 : 1 }}
+        >
+          {olderLoading ? 'Loading older books…' : 'Load older books'}
+        </button>
+      )}
+    </div>
+  ) : null;
 
   const header = (
     <div style={{ padding: '14px 20px 0', paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))', display: 'flex', alignItems: 'center' }}>
@@ -1360,7 +1385,7 @@ export function BooksPage() {
               </div>
             ) : libraryLoading ? (
               <div style={{ padding: '160px 20px 40px', textAlign: 'center', fontSize: 13, color: BookColors.muted }}>Loading your shelf…</div>
-            ) : libraryList.length === 0 ? (
+            ) : fullLibraryList.length === 0 ? (
               <div style={{ padding: '160px 20px 40px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
                 <div
                   style={{
@@ -1394,6 +1419,7 @@ export function BooksPage() {
                 <button type="button" className="bare-button" onClick={() => setTab(1)} style={{ marginTop: 18, minHeight: 44, padding: '0 20px', borderRadius: 14, background: BookColors.deepRose, color: '#FFF', fontWeight: 700, fontSize: 13 }}>
                   Browse books
                 </button>
+                {loadOlderControl}
               </div>
             ) : (
               <>
@@ -1409,30 +1435,7 @@ export function BooksPage() {
                     />
                   ))}
                 </div>
-                {canLoadOlderBooks && (
-                  <div style={{ paddingTop: 14, display: 'flex', justifyContent: 'center' }}>
-                    {olderError ? (
-                      <button
-                        type="button"
-                        className="bare-button"
-                        onClick={() => void loadOlderBooks()}
-                        style={{ minHeight: 40, padding: '0 18px', borderRadius: 20, border: `1px solid ${withAlpha(AppColors.error, 0.4)}`, background: withAlpha(AppColors.error, 0.12), color: AppColors.error, fontWeight: 700, fontSize: 13 }}
-                      >
-                        Could not load older books — tap to retry
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="bare-button"
-                        disabled={olderLoading}
-                        onClick={() => void loadOlderBooks()}
-                        style={{ minHeight: 40, padding: '0 18px', borderRadius: 20, border: `1px solid ${withAlpha(BookColors.deepRose, 0.4)}`, background: withAlpha(BookColors.deepRose, 0.12), color: AppColors.petalWhite, fontWeight: 700, fontSize: 13, opacity: olderLoading ? 0.6 : 1 }}
-                      >
-                        {olderLoading ? 'Loading older books…' : 'Load older books'}
-                      </button>
-                    )}
-                  </div>
-                )}
+                {loadOlderControl}
               </>
             )}
           </div>

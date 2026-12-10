@@ -622,6 +622,37 @@ function watchUserBookCol(colName: string, userName: string, demoStore: Map<stri
 // fetchOlderUserBooks instead of syncing the whole shelf on every open.
 export const watchReadList = (u: string) => watchUserBookCol('read_list', u, demoReadlist, 100);
 export const watchBookFavorites = (u: string) => watchUserBookCol('book_favorites', u, demoFavorites, 100);
+
+/**
+ * Point lookup by workKey — the capped live streams above must not double
+ * as the saved-state oracle on detail pages (a book past the newest 100
+ * would read as unsaved). Mirrors the save-path lookup shape.
+ */
+export async function findUserBookByWorkKey(
+  colName: 'read_list' | 'book_favorites',
+  userName: string,
+  workKey: string,
+): Promise<BookItem | null> {
+  if (!userName || !workKey) return null;
+  if (AgentMode.demo) {
+    const store = colName === 'read_list' ? demoReadlist : demoFavorites;
+    return (store.get(userName) ?? []).find((b) => b.workKey === workKey) ?? null;
+  }
+  const { db, fs } = await loadFirestore();
+  const snap = await withGetTimeout(
+    fs.getDocs(
+      fs.query(
+        fs.collection(db, colName),
+        fs.where('workKey', '==', workKey),
+        fs.where('userName', '==', userName),
+        fs.limit(1),
+      ),
+    ),
+    'book point lookup',
+  );
+  const doc = snap.docs[0];
+  return doc ? bookFromDoc(doc.data(), doc.id) : null;
+}
 // Download history is append-only and grows without bound; the Books page
 // only shows recent entries, so cap the live stream at 100 instead of 500.
 export const watchBookDownloads = (u: string) => watchUserBookCol('book_download_history', u, demoDownloads, 100);

@@ -28,6 +28,7 @@ import {
   fetchBooksBySubject,
   fetchPopularBooks,
   fetchRecentBooks,
+  findUserBookByWorkKey,
   recordBookDownload,
   removeFromOurBooks,
   removeFromReadList,
@@ -127,6 +128,50 @@ export function BookDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result?.workKey]);
 
+  // The live readlist/favorites streams are capped at the newest 100, so a
+  // shelf miss below may just mean "older than 100" — fall back to a point
+  // lookup by workKey before calling the book unsaved. Hooks sit above the
+  // !result early return; keyed on the result's workKey.
+  const lookupWorkKey = result?.workKey ?? state?.saved?.workKey ?? '';
+  const streamReadlistItem = lookupWorkKey ? readlist.find((b) => b.workKey === lookupWorkKey) : undefined;
+  const streamLoved = lookupWorkKey ? favorites.some((b) => b.workKey === lookupWorkKey) : false;
+  const [lookupReadlistItem, setLookupReadlistItem] = useState<BookItem | null>(null);
+  const [lookupLoved, setLookupLoved] = useState(false);
+  useEffect(() => {
+    setLookupReadlistItem(null);
+    setLookupLoved(false);
+    if (!userName || !lookupWorkKey) return;
+    if (streamReadlistItem && streamLoved) return;
+    let alive = true;
+    const jobs: Promise<unknown>[] = [];
+    if (!streamReadlistItem) {
+      jobs.push(
+        findUserBookByWorkKey('read_list', userName, lookupWorkKey)
+          .then((found) => {
+            if (alive) setLookupReadlistItem(found);
+          })
+          .catch((e) => {
+            if (alive) Logger.e('Book detail: readlist point lookup failed', e);
+          }),
+      );
+    }
+    if (!streamLoved) {
+      jobs.push(
+        findUserBookByWorkKey('book_favorites', userName, lookupWorkKey)
+          .then((found) => {
+            if (alive) setLookupLoved(found != null);
+          })
+          .catch((e) => {
+            if (alive) Logger.e('Book detail: favorites point lookup failed', e);
+          }),
+      );
+    }
+    void Promise.allSettled(jobs);
+    return () => {
+      alive = false;
+    };
+  }, [userName, lookupWorkKey, streamReadlistItem, streamLoved]);
+
   if (!result) {
     return (
       <div style={{ height: '100%', background: BookColors.black, color: BookColors.white, display: 'grid', placeItems: 'center' }}>
@@ -161,8 +206,8 @@ export function BookDetailPage() {
   }
 
   const item = state?.saved ?? searchResultToBookItem(result);
-  const inReadlist = readlist.find((b) => b.workKey === item.workKey);
-  const isLoved = favorites.some((b) => b.workKey === item.workKey);
+  const inReadlist = (item.workKey === lookupWorkKey ? streamReadlistItem : undefined) ?? lookupReadlistItem;
+  const isLoved = (item.workKey === lookupWorkKey ? streamLoved : false) || lookupLoved;
   const ourBooksKey = item.workKey || (item.iaId ? `ia:${item.iaId}` : '');
   const inOurBooks = Boolean(ourBooksKey) && ourBooks.some((b) => b.workKey === ourBooksKey);
   const hasReadable = buildReadCandidates(item).length > 0 || Boolean(item.iaId) || result.gutenbergId > 0;
