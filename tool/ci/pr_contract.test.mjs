@@ -56,6 +56,7 @@ test('CLI checks the merge parent when the PR event base is unavailable', () => 
 
 test('CRLF body (as GitHub delivers) still matches sections', () => {
   assert.deepEqual(checkPrContract({...pr, body: body.replace(/\n/g, '\r\n')}, () => true), []);
+  assert.deepEqual(checkPrContract({...pr, body: '\uFEFF' + body.replace(/\n/g, '\r\n')}, () => true), []);
 });
 
 test('ready visual PR requires real pinned proof and completed check declarations', () => {
