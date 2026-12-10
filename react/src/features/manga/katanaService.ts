@@ -2339,13 +2339,23 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
     );
     const chapters: KatanaChapter[] = [];
     if (feedResp && feedResp.ok) {
-      const feedJson = (await feedResp.json()) as {
+      // Isolated like the ComicK leg below: the feed's 10s clock started
+      // before the manga fetch, so its body can time out mid-read on flaky
+      // data — the fully loaded detail must survive with chapters loading
+      // behind it instead of returning null.
+      let feedJson: {
         data?: Array<{
           id?: string;
           attributes?: { chapter?: string; title?: string; publishAt?: string; translatedLanguage?: string };
           relationships?: Array<{ type?: string; attributes?: { name?: string } }>;
         }>;
       };
+      try {
+        feedJson = (await feedResp.json()) as typeof feedJson;
+      } catch (feedErr) {
+        Logger.e('KatanaService: MangaDex feed body read failed, returning detail without chapters', feedErr);
+        feedJson = {};
+      }
       const seenNumGroups = new Set<string>();
       const primarySeenNums = new Set<string>();
       for (const ch of feedJson.data ?? []) {
