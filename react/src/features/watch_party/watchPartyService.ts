@@ -492,6 +492,7 @@ export async function updateRoomMedia(roomId: string, media: MediaRef, updatedBy
     });
   } catch (e) {
     Logger.e(`WatchParty: updateMedia failed for ${roomId}`, e);
+    throw e;
   }
 }
 

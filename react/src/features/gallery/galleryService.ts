@@ -309,18 +309,15 @@ class GalleryService {
         break;
       }
       const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
-      const pageQuery = cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize));
-      // Race the page read against the remaining deadline: withGetTimeout's
-      // 25s floor would otherwise let one hanging page blow the 8s budget
-      // and throw away the partial index.
+      const pageQuery = cursor
+        ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize))
+        : fs.query(base, fs.limit(pageSize));
+      // The read gets the remaining deadline as its own timeout (respectMs
+      // beats the 25s floor), so a timed-out page's timer dies with the race
+      // instead of lingering for the full 25s.
       let snap: QuerySnapshot<DocumentData> | null = null;
       try {
-        snap = (await Promise.race([
-          withGetTimeout(fs.getDocs(pageQuery), 'gallery search scan page'),
-          new Promise<null>((resolve) => {
-            window.setTimeout(() => resolve(null), remaining);
-          }),
-        ])) as QuerySnapshot<DocumentData> | null;
+        snap = (await withGetTimeout(fs.getDocs(pageQuery), 'gallery search scan page', remaining, true)) as QuerySnapshot<DocumentData>;
       } catch (e) {
         if (photos.length === 0) throw e;
         Logger.e('Gallery search scan page failed, returning partial index', e);

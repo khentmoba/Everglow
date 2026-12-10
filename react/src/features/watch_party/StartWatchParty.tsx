@@ -54,7 +54,13 @@ export async function startWatchParty(media: MediaRef, openRoom: (roomId: string
     roomId = existing.id;
     if (!sameMedia(existing, media)) {
       freshChat = true;
-      await updateRoomMedia(existing.id, media, myUid);
+      try {
+        await updateRoomMedia(existing.id, media, myUid);
+      } catch (e) {
+        Logger.e('StartWatchParty: media switch failed', e);
+        showSnackBar('Could not switch media — check connection');
+        return;
+      }
     } else if (!isRoomLive(existing)) {
       await updateWatchPartyRoom(existing.id, { active: true, state: 'paused', updatedBy: myUid });
     }

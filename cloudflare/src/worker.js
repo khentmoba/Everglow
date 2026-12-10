@@ -9,6 +9,8 @@ import {
   resolveYumeZone,
   rewriteScopedPlaylist,
   scopedTarget,
+  sealTarget,
+  openSeal,
   srtToVtt,
   stripAdCues,
   filterTsPmtAudio,
@@ -366,8 +368,19 @@ async function handleProxyAnime(request, env, ctx) {
   const wantsJson = String(query.format || '').toLowerCase() === 'json';
   const authHeader = request.headers.get('authorization') || '';
   const bearerToken = /^Bearer\s+(.+)$/i.exec(authHeader.trim())?.[1]?.trim() || '';
-  const workerToken = bearerToken || String(query.t || '').trim();
-  if (!workerToken || !(await verifyWorkerToken(workerToken))) {
+  const queryToken = String(query.t || '').trim();
+  // Picker URLs carry a short-lived scoped seal (CDN_STAMP_KEY) instead of the
+  // raw Firebase ID token, so the token never lands in history/logs. Sealed
+  // picker clicks open the seal; every other request still needs a verified
+  // Firebase ID token (header, or the client's own ?t= for <img>/<video>).
+  const sealedPicker =
+    !bearerToken && queryToken ? await openSeal(env.CDN_STAMP_KEY || null, queryToken) : null;
+  const workerToken = bearerToken || queryToken;
+  const workerAuthed =
+    bearerToken || (!sealedPicker && queryToken)
+      ? await verifyWorkerToken(workerToken)
+      : Boolean(sealedPicker && sealedPicker.a === 'picker');
+  if (!workerAuthed) {
     return wantsJson
       ? jsonResponse({ error: 'Authentication required' }, 401, request)
       : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true }), 401, request);
@@ -512,7 +525,12 @@ async function handleProxyAnime(request, env, ctx) {
         : `&type=movie&tmdbId=${params.tmdbId}`;
     const cinemaLangParam = params.lang ? `&lang=${encodeURIComponent(params.lang)}` : '';
     // The embedded player's server picker re-fetches these URLs without any
-    // Authorization header, so build/carry the just-verified token at response time only.
+    // Authorization header, so carry a short-lived scoped seal (10 min,
+    // picker-only scope) instead of the raw Firebase ID token — the token
+    // then never lands in browser history or Worker access logs.
+    const pickerSeal = key
+      ? await sealTarget(key, { a: 'picker', exp: Date.now() + 10 * 60 * 1000 }).catch(() => '')
+      : '';
     const authedServers = (Array.isArray(out.servers) ? out.servers : []).map((s) => {
       if (!s) return s;
       const rawUrl =
@@ -524,7 +542,9 @@ async function handleProxyAnime(request, env, ctx) {
       if (!rawUrl) return s;
       try {
         const u = new URL(rawUrl, selfOrigin);
-        u.searchParams.set('t', workerToken);
+        // Fall back to the raw verified token only when no seal key is
+        // configured (local dev); production always has CDN_STAMP_KEY.
+        u.searchParams.set('t', pickerSeal || workerToken);
         return { ...s, url: u.toString() };
       } catch {
         return s;

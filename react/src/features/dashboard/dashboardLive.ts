@@ -86,7 +86,10 @@ export function sharedDashboardSource<T>(key: string, make: () => Source<T>): So
     if (entry.hasValue) {
       const value = entry.lastValue as T;
       queueMicrotask(() => {
-        if (entry?.listeners.has(listener)) listener.data(value);
+        // Re-check freshness: the stream may have errored (clearing
+        // hasValue) while this microtask was pending — replaying the stale
+        // value would flip the section back to 'ready' after the error.
+        if (entry?.listeners.has(listener) && entry.hasValue && entry.lastValue === value) listener.data(value);
       });
     }
     if (!entry.unsub) {

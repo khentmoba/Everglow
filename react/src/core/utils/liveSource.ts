@@ -607,12 +607,29 @@ export function snapshots<S, T>(
   listen: (next: (s: S) => void, error: (e: unknown) => void) => () => void,
   map: (s: S) => T,
 ): Source<T> {
-  return (l) => listen((s) => l.data(map(s)), (e) => l.error?.(e));
+  // Guard the mapper: it runs inside the Firestore callback, so a throw there
+  // would otherwise escape on every emission with no error callback, freezing
+  // the stream silently instead of letting withFirestoreTimeout retry.
+  return (l) =>
+    listen(
+      (s) => {
+        let v: T;
+        try {
+          v = map(s);
+        } catch (e) {
+          Logger.e('snapshots: mapper threw', e);
+          l.error?.(e);
+          return;
+        }
+        l.data(v);
+      },
+      (e) => l.error?.(e),
+    );
 }
 
-/** withGetTimeout: a one-off read gets at least 25s on the web, then fails. */
-export function withGetTimeout<T>(read: Promise<T>, label = 'firestore read', ms = 10_000): Promise<T> {
-  const effective = Math.max(ms, 25_000);
+/** withGetTimeout: a one-off read gets at least 25s on the web, then fails. Pass `respectMs` for a caller deadline that must beat the 25s floor. */
+export function withGetTimeout<T>(read: Promise<T>, label = 'firestore read', ms = 10_000, respectMs = false): Promise<T> {
+  const effective = respectMs ? Math.max(1, Math.floor(ms)) : Math.max(ms, 25_000);
   return new Promise<T>((resolve, reject) => {
     const timer = window.setTimeout(() => {
       Logger.w(`[GetTimeout] ${label} timed out after ${effective / 1000}s`);

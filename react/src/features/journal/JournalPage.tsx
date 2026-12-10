@@ -716,7 +716,7 @@ function MemoryCapsule() {
     let live = true;
     journalService.getOnThisDay().then(
       (data) => live && setEntry(data[0] ?? null),
-      () => undefined,
+      (e) => Logger.e('Journal: on-this-day memory failed to load', e),
     );
     return () => {
       live = false;

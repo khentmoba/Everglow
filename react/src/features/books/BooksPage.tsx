@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
+import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -307,7 +308,7 @@ export function BooksPage() {
   const setGoal = (next: number) => {
     if (!isCoupleUser) return;
     const value = Math.max(1, Math.min(52, next));
-    void saveCoupleGoal(value);
+    void saveCoupleGoal(value).catch((e) => Logger.e('Books: couple goal save failed', e));
   };
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);

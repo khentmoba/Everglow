@@ -250,7 +250,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         bookmarks: loadBookmarks(key),
         highlights: loadHighlights(key),
         updatedAt: 0,
-      });
+      }).catch((e) => Logger.e('BookReader: remote progress sync failed, will retry on next change', e));
     }, 1200);
   };
 

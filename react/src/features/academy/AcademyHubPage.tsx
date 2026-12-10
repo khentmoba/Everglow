@@ -165,10 +165,17 @@ export function AcademyHubPage() {
       pendingMatchId.current = match.matchId;
       if (mounted.current) setStatusMessage('Waiting for partner...');
       startTimeoutTimer();
-      studySetService
-        .buildMatchSet(category)
-        .then((ids) => academyService.upgradeWaitingMatchQuestions(match.matchId, ids))
-        .catch(() => {});
+      studySetService.buildMatchSet(category).then((ids) =>
+        academyService.upgradeWaitingMatchQuestions(match.matchId, ids).then((ok) => {
+          if (!ok) {
+            Logger.w('Academy: match question upgrade returned false — match keeps seeded questions');
+            setStatusMessage('Match found — playing with the questions we have. New trivia could not be loaded.');
+          }
+        }),
+      ).catch((e) => {
+        Logger.e('Academy: match question upgrade failed', e);
+        setStatusMessage('Match found — fresh trivia could not be loaded.');
+      });
       matchSub.current?.();
       matchSub.current = academyService.watchMatch(match.matchId)({
         data: (updated) => {

@@ -138,10 +138,14 @@ const toJson = (i: OfflineMediaItem) => ({
 const MEDIA_CACHE = 'everglow-offline-media-v1';
 const MANGA_CACHE = 'everglow-offline-manga-v1';
 const objectUrls = new Set<string>();
-// Bound the registry: each live URL pins its Blob in memory. When a new URL
-// would exceed the cap, revoke the oldest ones first (insertion order) —
-// callers re-request on demand, and a revoked in-use URL only blanks that
-// one surface until the player re-resolves it.
+// URLs handed out for non-manga media (video/audio) are pinned: the cap must
+// never revoke a URL a <video> is actively playing. Pinned URLs stay live
+// until revokeObjectUrl/clearStorage reclaims them.
+const pinnedObjectUrls = new Set<string>();
+// Bound the registry: each live URL pins its Blob in memory. When a new
+// unpinned URL would exceed the cap, revoke the oldest unpinned ones first
+// (insertion order) — callers re-request on demand, and a revoked in-use URL
+// only blanks that one surface until the player re-resolves it.
 const MAX_OBJECT_URLS = 24;
 const cacheKey = (key: string, isManga: boolean) =>
   `${window.location.origin}/${isManga ? 'offline-manga' : 'offline-media'}/${encodeURIComponent(key)}`;
@@ -252,11 +256,23 @@ async function getBlobUrl(key: string, isManga: boolean): Promise<string | null>
     }
     const url = URL.createObjectURL(blob);
     objectUrls.add(url);
-    while (objectUrls.size > MAX_OBJECT_URLS) {
-      const oldest = objectUrls.values().next().value;
-      if (oldest === undefined) break;
-      URL.revokeObjectURL(oldest);
-      objectUrls.delete(oldest);
+    if (!isManga) pinnedObjectUrls.add(url);
+    if (objectUrls.size > MAX_OBJECT_URLS) {
+      let unpinned = 0;
+      for (const u of objectUrls) if (!pinnedObjectUrls.has(u)) unpinned++;
+      while (unpinned > MAX_OBJECT_URLS) {
+        let oldest: string | undefined;
+        for (const u of objectUrls) {
+          if (!pinnedObjectUrls.has(u)) {
+            oldest = u;
+            break;
+          }
+        }
+        if (oldest === undefined) break;
+        URL.revokeObjectURL(oldest);
+        objectUrls.delete(oldest);
+        unpinned--;
+      }
     }
     return url;
   } catch (e) {
@@ -291,6 +307,7 @@ async function deleteBlob(key: string, isManga: boolean): Promise<void> {
 async function clearStorage(): Promise<void> {
   for (const url of objectUrls) URL.revokeObjectURL(url);
   objectUrls.clear();
+  pinnedObjectUrls.clear();
   try {
     await caches.delete(MEDIA_CACHE);
     await caches.delete(MANGA_CACHE);
@@ -303,6 +320,7 @@ function revokeObjectUrl(url: string | null | undefined): void {
   if (!url || !objectUrls.has(url)) return;
   URL.revokeObjectURL(url);
   objectUrls.delete(url);
+  pinnedObjectUrls.delete(url);
 }
 
 async function deleteItemBlobs(item: OfflineMediaItem) {
