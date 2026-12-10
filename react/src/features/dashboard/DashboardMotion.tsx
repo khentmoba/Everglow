@@ -1,5 +1,5 @@
 // Port of lib/features/dashboard/presentation/widgets/dashboard_motion.dart.
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { motionReduced, reduceAmbientMotion } from '../../core/theme/motion';
@@ -143,6 +143,23 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
   const reduced = motionReduced();
   const reduceAmbient = reduceAmbientMotion(width, height);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [, setScrollElVersion] = useState(0);
+
+  useEffect(() => {
+    let observed: Element | null = null;
+    const sync = () => {
+      const el = scrollRef.current;
+      if (el !== observed) {
+        observed = el;
+        setScrollElVersion((n) => n + 1);
+      }
+    };
+    sync();
+    const id = window.setInterval(sync, 250);
+    return () => window.clearInterval(id);
+  }, [scrollRef]);
+
+  const scrollerEl = scrollRef.current;
 
   useEffect(() => {
     if (reduced || reduceAmbient) return;
@@ -337,7 +354,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
     };
 
     const onVis = () => ensureRunning();
-    const scroller = scrollRef.current;
+    const scroller = scrollerEl;
     scroller?.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('visibilitychange', onVis);
     ensureRunning();
@@ -350,7 +367,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       scroller?.removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [reduced, reduceAmbient, scrollRef]);
+  }, [reduced, reduceAmbient, scrollRef, scrollerEl]);
 
   if (reduced || reduceAmbient) return null;
   return (

@@ -77,7 +77,7 @@ export function AcademyHubPage() {
     if (!AgentMode.demo) {
       void (async () => {
         try {
-          const snap = await withGetTimeout(getDocs(query(collection(db, 'academy_questions'), limit(1))), 'academy seed check');
+          const snap = await withGetTimeout(getDocs(query(collection(db, 'academy_questions'), limit(1))), 'academy seed check', 10_000, true);
           if (snap.empty) await academyService.seedQuestions();
         } catch (e) {
           Logger.e('Error checking and seeding questions', e);
@@ -612,7 +612,7 @@ function CategoryPickerSheet({ allowTopic, onPick }: { allowTopic: boolean; onPi
                   minWidth: 0,
                   padding: `0 ${AppSpacing.lg}px 0 0`,
                   border: 'none',
-                  outline: 'none',
+                  outline: 'none', // ci:outline-none - input sits in focus-ring shell
                   background: 'transparent',
                   caretColor: AppColors.deepRose,
                 }}
