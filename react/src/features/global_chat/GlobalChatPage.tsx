@@ -64,6 +64,7 @@ export function GlobalChatPage() {
   const handleSend = async (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
+    if (!text) pendingClientId.current = null;
     if (!text || !myUid || !myUsername || sending) return;
     setSending(true);
     if (!pendingClientId.current || pendingClientId.current.key !== text) {
