@@ -488,7 +488,7 @@ async function getBucketContext() {
     if (snap.empty) return '';
     const lines = snap.docs.map(d => {
       const v = d.data();
-      return `${v.title || ''} [${v.status||'wish'}] ${v.category||''} ${v.dueDate ? '(due '+(v.dueDate.toDate?.()?.toISOString()?.slice(0,10)||'')+')' : ''}`;
+      return `${v.title || ''} [${v.status||'wish'}] ${v.category||''} ${v.dueDate?.toDate ? '(due '+phtDateString(v.dueDate.toDate().getTime())+')' : ''}`;
     }).join('\n');
     return `Bucket list (recent):\n${lines}`;
   } catch (_) { return ''; }
@@ -501,8 +501,8 @@ async function getTravelContext() {
     if (snap.empty) return '';
     const lines = snap.docs.map(d => {
       const v = d.data();
-      const s = v.startDate?.toDate?.()?.toISOString()?.slice(0,10) || '';
-      const e = v.endDate?.toDate?.()?.toISOString()?.slice(0,10) || '';
+      const s = v.startDate?.toDate ? phtDateString(v.startDate.toDate().getTime()) : '';
+      const e = v.endDate?.toDate ? phtDateString(v.endDate.toDate().getTime()) : '';
       return `${v.title || 'Trip'} ${s}-${e} (${v.status||'planning'})`;
     }).join('\n');
     return `Trips:\n${lines}`;

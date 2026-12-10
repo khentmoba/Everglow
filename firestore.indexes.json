@@ -409,11 +409,27 @@
       ]
     },
     {
+      "collectionGroup": "read_list",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workKey", "order": "ASCENDING" },
+        { "fieldPath": "userName", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "book_favorites",
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "userName", "order": "ASCENDING" },
         { "fieldPath": "addedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "book_favorites",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "workKey", "order": "ASCENDING" },
+        { "fieldPath": "userName", "order": "ASCENDING" }
       ]
     },
     {
