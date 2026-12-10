@@ -13,6 +13,13 @@ import { agentTmdbResponse } from './tmdbAgentCatalogue';
 const TMDB_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyTmdb';
 
 let authReadyWait: Promise<void> | null = null;
+// The cached wait is per sign-in: drop it on logout so the next sign-in
+// waits again instead of racing a stale resolved promise to a null user.
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    authReadyWait = null;
+  });
+}
 /** Shared auth-readiness wait: one promise per sign-in, bounded at 3s. */
 function waitForAuthReadyShared(): Promise<void> {
   authReadyWait ??= (async () => {

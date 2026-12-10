@@ -150,10 +150,15 @@ const objectUrls = new Set<string>();
 const pinnedObjectUrls = new Set<string>();
 // One URL per cache key: re-requesting the same item (replay, episode
 // switch-back) returns the existing URL instead of materializing a fresh
-// full-size Blob copy and pinning another URL. Entries are cleared when
-// the URL is revoked (revokeObjectUrl/clearStorage/Cache-Storage delete).
+// full-size Blob copy and pinning another URL. Because the URL is now
+// shared across callers, each handout increments a holder count and a
+// revoke only releases the URL at zero holders — one surface unmounting
+// must never blank another surface still playing/displaying the same item.
+// Concurrent resolutions for one key share a single in-flight promise.
 const objectUrlByKey = new Map<string, string>();
 const objectUrlKeyByUrl = new Map<string, string>();
+const objectUrlHolders = new Map<string, number>();
+const objectUrlInFlight = new Map<string, Promise<string | null>>();
 // Bound the registry: each live URL pins its Blob in memory. When a new
 // unpinned URL would exceed the cap, revoke the oldest unpinned ones first
 // (insertion order) — callers re-request on demand, and a revoked in-use URL
@@ -250,11 +255,31 @@ async function saveStreamToCache(
 }
 
 async function getBlobUrl(key: string, isManga: boolean): Promise<string | null> {
+  const dedupeKey = `${isManga ? 'manga' : 'media'}:${key}`;
+  const existing = objectUrlByKey.get(dedupeKey);
+  if (existing && objectUrls.has(existing)) {
+    objectUrlHolders.set(existing, (objectUrlHolders.get(existing) ?? 0) + 1);
+    return existing;
+  }
+  if (existing) objectUrlByKey.delete(dedupeKey);
+  // Concurrent callers for one key share one resolution (one Blob, one URL).
+  const inFlight = objectUrlInFlight.get(dedupeKey);
+  if (inFlight) {
+    const shared = await inFlight;
+    if (shared && objectUrls.has(shared)) objectUrlHolders.set(shared, (objectUrlHolders.get(shared) ?? 0) + 1);
+    return shared;
+  }
+  const task = resolveBlobUrl(key, isManga, dedupeKey);
+  objectUrlInFlight.set(dedupeKey, task);
   try {
-    const dedupeKey = `${isManga ? 'manga' : 'media'}:${key}`;
-    const existing = objectUrlByKey.get(dedupeKey);
-    if (existing && objectUrls.has(existing)) return existing;
-    if (existing) objectUrlByKey.delete(dedupeKey);
+    return await task;
+  } finally {
+    if (objectUrlInFlight.get(dedupeKey) === task) objectUrlInFlight.delete(dedupeKey);
+  }
+}
+
+async function resolveBlobUrl(key: string, isManga: boolean, dedupeKey: string): Promise<string | null> {
+  try {
     const cache = await caches.open(isManga ? MANGA_CACHE : MEDIA_CACHE);
     const reqKey = cacheKey(key, isManga);
     let res = await cache.match(reqKey);
@@ -270,10 +295,16 @@ async function getBlobUrl(key: string, isManga: boolean): Promise<string | null>
         return null;
       }
     }
+    const raced = objectUrlByKey.get(dedupeKey);
+    if (raced && objectUrls.has(raced)) {
+      objectUrlHolders.set(raced, (objectUrlHolders.get(raced) ?? 0) + 1);
+      return raced;
+    }
     const url = URL.createObjectURL(blob);
     objectUrls.add(url);
     objectUrlByKey.set(dedupeKey, url);
     objectUrlKeyByUrl.set(url, dedupeKey);
+    objectUrlHolders.set(url, 1);
     if (!isManga) pinnedObjectUrls.add(url);
     if (objectUrls.size > MAX_OBJECT_URLS) {
       let unpinned = 0;
@@ -289,6 +320,7 @@ async function getBlobUrl(key: string, isManga: boolean): Promise<string | null>
         if (oldest === undefined) break;
         URL.revokeObjectURL(oldest);
         objectUrls.delete(oldest);
+        objectUrlHolders.delete(oldest);
         const evictedKey = objectUrlKeyByUrl.get(oldest);
         objectUrlKeyByUrl.delete(oldest);
         if (evictedKey != null && objectUrlByKey.get(evictedKey) === oldest) objectUrlByKey.delete(evictedKey);
@@ -320,7 +352,7 @@ async function deleteBlob(key: string, isManga: boolean): Promise<void> {
   try {
     const dedupeKey = `${isManga ? 'manga' : 'media'}:${key}`;
     const url = objectUrlByKey.get(dedupeKey);
-    if (url) revokeObjectUrl(url);
+    if (url) forceReleaseObjectUrl(url);
     objectUrlByKey.delete(dedupeKey);
     const cache = await caches.open(isManga ? MANGA_CACHE : MEDIA_CACHE);
     await cache.delete(cacheKey(key, isManga));
@@ -335,6 +367,8 @@ async function clearStorage(): Promise<void> {
   pinnedObjectUrls.clear();
   objectUrlByKey.clear();
   objectUrlKeyByUrl.clear();
+  objectUrlHolders.clear();
+  objectUrlInFlight.clear();
   try {
     await caches.delete(MEDIA_CACHE);
     await caches.delete(MANGA_CACHE);
@@ -343,11 +377,24 @@ async function clearStorage(): Promise<void> {
   }
 }
 
+/** Release one holder's claim; the URL is revoked only at zero holders. */
 function revokeObjectUrl(url: string | null | undefined): void {
   if (!url || !objectUrls.has(url)) return;
+  const holders = (objectUrlHolders.get(url) ?? 1) - 1;
+  if (holders > 0) {
+    objectUrlHolders.set(url, holders);
+    return;
+  }
+  forceReleaseObjectUrl(url);
+}
+
+/** Revoke regardless of holder count (download deletion / logout wipe). */
+function forceReleaseObjectUrl(url: string): void {
+  if (!objectUrls.has(url)) return;
   URL.revokeObjectURL(url);
   objectUrls.delete(url);
   pinnedObjectUrls.delete(url);
+  objectUrlHolders.delete(url);
   const dedupeKey = objectUrlKeyByUrl.get(url);
   objectUrlKeyByUrl.delete(url);
   if (dedupeKey != null && objectUrlByKey.get(dedupeKey) === url) objectUrlByKey.delete(dedupeKey);
