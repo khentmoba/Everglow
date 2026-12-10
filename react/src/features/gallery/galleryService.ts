@@ -315,11 +315,7 @@ class GalleryService {
 
   /** Drops a partial index past its reuse window, before a caller awaits it. */
   private expirePartialIndexIfStale(): void {
-    if (
-      this.searchIndex != null &&
-      this.partialIndexAt !== 0 &&
-      Date.now() - this.partialIndexAt > PARTIAL_INDEX_TTL_MS
-    ) {
+    if (this.searchIndex != null && this.partialIndexAt !== 0 && Date.now() - this.partialIndexAt > PARTIAL_INDEX_TTL_MS) {
       this.searchIndex = null;
       this.partialIndexAt = 0;
     }
@@ -448,10 +444,7 @@ class GalleryService {
       // on every zero-hit term. Keep it for a short window instead.
       if (!scanned.complete) this.retainPartialIndex(index);
     } catch (e) {
-      if (this.searchIndex === index) {
-        this.searchIndex = null;
-        this.partialIndexAt = 0;
-      }
+      if (this.searchIndex === index) { this.searchIndex = null; this.partialIndexAt = 0; }
       Logger.e('Gallery searchPhotos failed', e);
       throw e;
     }
@@ -518,10 +511,7 @@ class GalleryService {
       all = scanned.photos;
       if (!scanned.complete) this.retainPartialIndex(index);
     } catch (e) {
-      if (this.searchIndex === index) {
-        this.searchIndex = null;
-        this.partialIndexAt = 0;
-      }
+      if (this.searchIndex === index) { this.searchIndex = null; this.partialIndexAt = 0; }
       // Stamped pins already in hand beat failing the whole Map open.
       if (located.length > 0) {
         Logger.e('Gallery location scan failed, returning stamped pins', e);
@@ -788,10 +778,7 @@ class GalleryService {
           complete: scanned.complete,
         }));
         derived.catch(() => {
-          if (this.searchIndex === derived) {
-            this.searchIndex = null;
-            this.partialIndexAt = 0;
-          }
+          if (this.searchIndex === derived) { this.searchIndex = null; this.partialIndexAt = 0; }
         });
         this.searchIndex = derived;
         this.partialIndexAt = 0;
