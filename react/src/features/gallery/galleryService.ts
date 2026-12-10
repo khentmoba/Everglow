@@ -554,11 +554,31 @@ class GalleryService {
     longitude?: number;
     takenAt?: Date;
     onProgress?: (progress: number) => void;
+    /** Deterministic doc id: a retry after an ambiguous landing must not duplicate the photo. */
+    clientId?: string;
   }): Promise<MemoryPhoto> {
     if (AgentMode.demo) return AgentFixtures.demoPhotos()[0];
     if (!opts.userId) throw new Error('Sign-in required before uploading.');
     const tags = opts.tags ?? [];
-    const base = `gallery/${opts.userId}/${Date.now()}_${opts.fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    // With a clientId the storage stem is deterministic per attempt, so a
+    // retry re-uploads to the same paths and can never leave the landed doc
+    // pointing at deleted objects while orphaning a fresh copy. Without one,
+    // the timestamp stem keeps each call unique as before.
+    const stem = opts.clientId ?? `${Date.now()}`;
+    const base = `gallery/${opts.userId}/${stem}_${opts.fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    // Pre-upload dup-check: if a previous attempt already landed its doc,
+    // return it without uploading anything (no orphan objects, no re-bill).
+    if (opts.clientId) {
+      const { db, fs } = await loadFirestore();
+      const existing = await withGetTimeout(
+        fs.getDoc(fs.doc(db, COLLECTION, opts.clientId)),
+        'gallery upload dup-check',
+      );
+      if (existing.exists()) {
+        this.searchIndex = null;
+        return mapDoc(existing as QueryDocumentSnapshot<DocumentData>);
+      }
+    }
     const images = await prepareImages(opts.file);
     const uploaded: string[] = [];
     const total = images.full.size + (images.thumb?.size ?? 0);
@@ -577,9 +597,19 @@ class GalleryService {
         (snap) => report(snap.bytesTransferred),
         () => {},
       );
+      // Deadline: offline the bare await could spin forever. Cancel the
+      // resumable task itself (a bare promise race would leave it running).
+      let timer: number | undefined;
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = window.setTimeout(() => {
+          task.cancel();
+          reject(new Error('Upload timed out — check your connection and try again.'));
+        }, 120_000);
+      });
       try {
-        await task;
+        await Promise.race([task, deadline]);
       } finally {
+        if (timer !== undefined) window.clearTimeout(timer);
         stop();
       }
       const url = await mod.getDownloadURL(fileRef);
@@ -618,13 +648,36 @@ class GalleryService {
     };
     let refDoc;
     try {
-      refDoc = await fs.addDoc(fs.collection(db, COLLECTION), payload);
+      if (opts.clientId) {
+        // Deterministic doc id. The pre-upload check above already returned
+        // a landed doc; a concurrent first attempt could still race in
+        // between, so re-check here and reuse (same deterministic storage
+        // paths, so the landed doc's URLs are exactly these objects).
+        const ref = fs.doc(db, COLLECTION, opts.clientId);
+        const existing = await withGetTimeout(fs.getDoc(ref), 'gallery upload dup-check');
+        if (existing.exists()) {
+          this.searchIndex = null;
+          return mapDoc(existing as QueryDocumentSnapshot<DocumentData>);
+        }
+        await withGetTimeout(fs.setDoc(ref, payload), 'gallery upload doc');
+        refDoc = ref;
+      } else {
+        refDoc = await withGetTimeout(fs.addDoc(fs.collection(db, COLLECTION), payload), 'gallery upload doc');
+      }
     } catch (e) {
-      for (const url of uploaded) {
-        try {
-          await deleteStorageObject(url);
-        } catch (err) {
-          Logger.e(`Gallery: failed to clean uploaded file ${safeUrlPath(url)}`, err);
+      // With a clientId, never delete on doc-write failure: the write may
+      // have landed despite the error, and the landed doc points at these
+      // (deterministic) objects. A retry reuses the same paths; a doc that
+      // truly never landed leaves invisible orphans (no storage sweep runs —
+      // the lesser evil vs. breaking a landed photo). Without a clientId
+      // the doc id is unknowable, so clean up.
+      if (!opts.clientId) {
+        for (const url of uploaded) {
+          try {
+            await deleteStorageObject(url);
+          } catch (err) {
+            Logger.e(`Gallery: failed to clean uploaded file ${safeUrlPath(url)}`, err);
+          }
         }
       }
       throw e;
@@ -652,8 +705,8 @@ class GalleryService {
       const { db, fs } = await loadFirestore();
       // Doc first, storage second: a failed doc delete must leave the photo
       // intact (the caller rolls back on throw), while orphaned storage
-      // files are invisible and swept by the server-side cleanup. Deleting
-      // storage first left a live doc pointing at dead URLs on failure.
+      // files are invisible (no sweep runs). Deleting storage first left a
+      // live doc pointing at dead URLs on failure.
       await fs.deleteDoc(fs.doc(db, COLLECTION, photo.id));
       for (const url of [...new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])])].filter((u) => u !== '')) {
         try {

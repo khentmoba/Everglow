@@ -12,6 +12,7 @@ import {
 export const DASHBOARD_SNAPSHOT_KEYS = {
   calendar: 'dash:calendar:60',
   letterbox: 'dash:letterbox:10',
+  letterboxUnread: 'dash:letterbox-unread:count',
   gallery: 'dash:gallery:6',
   milestones: 'dash:milestones:12',
   journal: 'dash:journal:12',

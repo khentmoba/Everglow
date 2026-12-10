@@ -3,7 +3,7 @@ import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'f
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type BucketItemFixture } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
-import { just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type BucketStatus = 'wish' | 'planned' | 'completed';
 export type BucketPriority = 'low' | 'medium' | 'high' | 'urgent';
@@ -107,7 +107,7 @@ class BucketListService {
     });
   }
 
-  async add(item: Omit<BucketItem, 'id'>): Promise<void> {
+  async add(item: Omit<BucketItem, 'id'>, clientId?: string): Promise<void> {
     if (AgentMode.isActive.value) return;
     const { db, fs } = await loadFirestore();
     const payload: Record<string, unknown> = {
@@ -122,7 +122,15 @@ class BucketListService {
     };
     if (item.assignedTo) payload.assignedTo = item.assignedTo;
     if (item.dueDate) payload.dueDate = fs.Timestamp.fromDate(item.dueDate);
-    await fs.addDoc(fs.collection(db, 'bucket_list'), payload);
+    // Deterministic doc id + deadline: a retry after an ambiguous landing
+    // must not plant the same dream twice, and offline must not spin forever.
+    if (clientId) {
+      const ref = fs.doc(db, 'bucket_list', clientId);
+      const existing = await withGetTimeout(fs.getDoc(ref), 'bucket add dup-check');
+      if (!existing.exists()) await withGetTimeout(fs.setDoc(ref, payload), 'bucket add');
+    } else {
+      await withGetTimeout(fs.addDoc(fs.collection(db, 'bucket_list'), payload), 'bucket add');
+    }
   }
 
   async update(id: string, patch: Partial<BucketItem>): Promise<void> {

@@ -3,6 +3,7 @@ import {
   addDoc,
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   limitToLast,
@@ -89,19 +90,28 @@ export function temporaryChatStream(roomId: string): Source<TemporaryChatMessage
   );
 }
 
-export async function sendTemporaryChatMessage(roomId: string, text: string, sender: string, senderUid: string) {
+export async function sendTemporaryChatMessage(roomId: string, text: string, sender: string, senderUid: string, clientId?: string) {
   if (!roomId) throw new Error('TemporaryChatService.sendMessage: empty roomId');
   if (!senderUid) throw new Error('Sign-in required before sending.');
   const trimmed = text.trim();
   if (!trimmed) return;
   const now = new Date();
-  await addDoc(collection(db, COLLECTION, roomId, 'messages'), {
+  const payload = {
     sender,
     senderUid,
     text: trimmed,
     timestamp: serverTimestamp(),
     monthDay: `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`,
-  });
+  };
+  // Deterministic doc id + deadline (global-chat pattern). Payload fields
+  // are unchanged, so the create rule still passes.
+  if (clientId) {
+    const ref = doc(db, COLLECTION, roomId, 'messages', clientId);
+    const existing = await withGetTimeout(getDoc(ref), 'temporary chat send dup-check');
+    if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'temporary chat send');
+  } else {
+    await withGetTimeout(addDoc(collection(db, COLLECTION, roomId, 'messages'), payload), 'temporary chat send');
+  }
 }
 
 export async function clearTemporaryChat(roomId: string): Promise<void> {

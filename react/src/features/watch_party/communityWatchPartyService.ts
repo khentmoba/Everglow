@@ -10,6 +10,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   updateDoc,
   type DocumentData,
   type QuerySnapshot,
@@ -518,6 +519,7 @@ export async function sendCommunityRoomChatMessage(
   senderUid: string,
   senderName: string,
   text: string,
+  clientId?: string,
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed || !roomId) return;
@@ -526,15 +528,27 @@ export async function sendCommunityRoomChatMessage(
     const prev = demoCommunityChat.get(roomId) ?? [];
     demoCommunityChat.set(roomId, [
       ...prev,
-      { id: `cmsg_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() },
+      { id: clientId ?? `cmsg_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() },
     ]);
     demoCommunityChatChanges.emit();
     return;
   }
-  await addDoc(collection(db, 'community_watch_rooms', roomId, 'messages'), {
+  const payload = {
     senderUid,
     senderName,
     text: trimmed,
     timestamp: serverTimestamp(),
-  });
+  };
+  // Deterministic doc id + deadline (global-chat pattern). Payload fields
+  // are unchanged, so the create-only hasOnly([...]) rule still passes.
+  if (clientId) {
+    const ref = doc(db, 'community_watch_rooms', roomId, 'messages', clientId);
+    const existing = await withGetTimeout(getDoc(ref), 'community watch chat send dup-check');
+    if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'community watch chat send');
+  } else {
+    await withGetTimeout(
+      addDoc(collection(db, 'community_watch_rooms', roomId, 'messages'), payload),
+      'community watch chat send',
+    );
+  }
 }

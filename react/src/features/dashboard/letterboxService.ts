@@ -102,6 +102,36 @@ class LetterboxService {
   }
 
   /**
+   * Unread, unlocked count for the dashboard badge. The 10-note preview
+   * (oldest first) undercounts once more than 10 letters are unread, so the
+   * badge reads this dedicated query instead: unread only, unlocked only.
+   * Capped at 200 like notesAll; beyond that the badge saturates, which is
+   * fine — it only has to be honest, not exact, at that scale.
+   */
+  unreadCount(): Source<number> {
+    if (AgentMode.demo) {
+      const n = AgentFixtures.demoNotes().filter((x) => isNoteUnlocked(x) && !x.isRead).length;
+      return just(n);
+    }
+    return lazySource(async () => {
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(
+        fs.collection(db, 'notes'),
+        fs.where('isRead', '==', false),
+        fs.where('unlockDate', '<=', fs.Timestamp.fromDate(new Date())),
+        fs.limit(200),
+      );
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, number>(
+          (next, error) => fs.onSnapshot(q, next, error),
+          (s) => s.docs.length,
+        ),
+        { label: 'letterbox-unread-count' },
+      );
+    });
+  }
+
+  /**
    * One page of notes after the last loaded one (the archive's "load more"
    * past the live first 200). Pages from the last doc snapshot, not its
    * timestamp: letters share exact unlockDates (saved at 09:00), so a
@@ -155,15 +185,26 @@ class LetterboxService {
   }
 
   async markAsRead(noteId: string): Promise<void> {
-    if (this.cachedNotes.length > 0) {
-      this.saveCache(this.cachedNotes.map((n) => (n.id === noteId ? { ...n, isRead: true } : n)));
+    if (AgentMode.isActive.value) {
+      if (this.cachedNotes.length > 0) {
+        this.saveCache(this.cachedNotes.map((n) => (n.id === noteId ? { ...n, isRead: true } : n)));
+      }
+      return;
     }
-    if (AgentMode.isActive.value) return;
+    // Server first, disk second: writing the cache before updateDoc left
+    // disk saying "read" after a failed write until the next full emission.
+    // Read cachedNotes after the await: a snapshot emission landing during
+    // the write must not be rolled back by a stale pre-write snapshot.
     try {
       const { db, fs } = await loadFirestore();
       await fs.updateDoc(fs.doc(db, 'notes', noteId), { isRead: true });
     } catch (e) {
       Logger.e(`Error marking note ${noteId} as read`, e);
+      return;
+    }
+    const current = this.cachedNotes;
+    if (current.length > 0) {
+      this.saveCache(current.map((n) => (n.id === noteId ? { ...n, isRead: true } : n)));
     }
   }
 }

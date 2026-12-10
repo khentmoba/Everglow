@@ -1,5 +1,6 @@
 // Port of lib/features/bucket_list/presentation/widgets/add_bucket_item_sheet.dart.
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -8,6 +9,7 @@ import { boxShadow, letterSpacing, lineHeight, mixedLineHeight, shadowLayer } fr
 import { AppTypography } from '../../core/theme/typography';
 import { pickDate } from '../../shared/utils/pickDate';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
+import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { CenteredSheetArea, showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { bucketListService, type BucketCategory, type BucketPriority } from './bucketListService';
@@ -49,27 +51,37 @@ function AddBucketItemSheet({ createdBy, close }: { createdBy: string; close: ()
   const [assignedTo, setAssignedTo] = useState<string | undefined>();
   const [dueDate, setDueDate] = useState<Date | undefined>();
   const [saving, setSaving] = useState(false);
+  // One clientId per sheet session: retrying an ambiguous failure reuses it
+  // (dedupe); only a successful save clears it with the sheet.
+  const pendingClientId = useRef<string | null>(null);
   const canSave = title.trim() !== '';
 
   const save = async () => {
     const t = title.trim();
     if (t === '' || saving) return;
     setSaving(true);
+    pendingClientId.current ??= `bucket_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     try {
-      await bucketListService.add({
-        title: t,
-        description: desc.trim(),
-        category,
-        status: 'wish',
-        createdBy,
-        createdAt: new Date(),
-        priority,
-        assignedTo,
-        dueDate,
-      });
+      await bucketListService.add(
+        {
+          title: t,
+          description: desc.trim(),
+          category,
+          status: 'wish',
+          createdBy,
+          createdAt: new Date(),
+          priority,
+          assignedTo,
+          dueDate,
+        },
+        pendingClientId.current,
+      );
+      pendingClientId.current = null;
       close();
-    } catch {
+    } catch (e) {
+      Logger.e('Bucket add failed', e);
       setSaving(false);
+      showSnackBar('Could not save. Your details are still here — try again.');
     }
   };
 

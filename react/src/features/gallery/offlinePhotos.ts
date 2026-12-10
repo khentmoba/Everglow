@@ -44,7 +44,17 @@ export const OfflinePhotos = {
         return;
       }
       try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+        // The 15s budget guards the header phase only. cache.put streams
+        // the body, so reusing that signal aborted legitimate slow
+        // downloads mid-put and counted them as failed saves.
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15_000);
+        let res: Response;
+        try {
+          res = await fetch(url, { signal: controller.signal });
+        } finally {
+          clearTimeout(timer);
+        }
         if (!res || !res.ok) throw new Error(`Offline photo fetch failed (${res?.status ?? 'no response'})`);
         await cache.put(stripMediaToken(url), res);
         saved++;

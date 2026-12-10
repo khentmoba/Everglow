@@ -357,24 +357,29 @@ class TonightService {
     }
     const { db, fs: mod } = await loadFirestore();
     const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
-    if (!force) {
-      const existing = await withGetTimeout(mod.getDoc(ref), 'tonight active decision');
-      if (existing.exists() && fromMap(existing.data(), existing.id).status !== 'planned') {
-        return;
-      }
-    }
+    // Generate outside, write inside one transaction: two partners opening
+    // Tonight together both pass a pre-check, and the second unconditional
+    // setDoc used to wipe the first screen's options and any cast vote.
+    // force keeps its old meaning (the header Shuffle and the planned
+    // screen's "New picks" both pass force=true from any status): only the
+    // non-force path is guarded, so an auto-create cannot clobber live voting.
     const options = await this.generateSuggestions(prefs);
-    await mod.setDoc(ref, {
-      status: 'voting',
-      preferences: prefs,
-      options,
-      votes: {},
-      createdAt: mod.serverTimestamp(),
-      updatedAt: mod.serverTimestamp(),
+    await mod.runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (snap.exists() && !force && fromMap(snap.data(), snap.id).status !== 'planned') return;
+      tx.set(ref, {
+        status: 'voting',
+        preferences: prefs,
+        options,
+        votes: {},
+        createdAt: mod.serverTimestamp(),
+        updatedAt: mod.serverTimestamp(),
+      });
     });
   }
 
-  async castVote(username: string, optionId: string): Promise<void> {
+  /** False when the vote was a no-op (choices changed or voting ended), so the caller can ask for a fresh pick instead of staying silent. */
+  async castVote(username: string, optionId: string): Promise<boolean> {
     if (AgentMode.demo) {
       const current = this.ensureDemo();
       const votes = { ...current.votes, [username]: optionId };
@@ -387,16 +392,16 @@ class TonightService {
         updatedAt: new Date(),
       };
       this.demoChanges.emit();
-      return;
+      return true;
     }
     try {
       const { db, fs: mod } = await loadFirestore();
       const ref = mod.doc(db, 'tonight_decisions', activeTonightDocId());
-      await mod.runTransaction(db, async (tx) => {
+      return await mod.runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
-        if (!snap.exists()) return;
+        if (!snap.exists()) return false;
         const current = fromMap(snap.data(), snap.id);
-        if (current.status !== 'voting' || !current.options.some((o) => o.id === optionId)) return;
+        if (current.status !== 'voting' || !current.options.some((o) => o.id === optionId)) return false;
         const votes = { ...current.votes, [username]: optionId };
         const match = votes.khentsgdz != null && votes.khentsgdz === votes.clairjassen;
         tx.update(ref, {
@@ -405,6 +410,7 @@ class TonightService {
           ...(match ? { winnerOptionId: optionId } : {}),
           updatedAt: mod.serverTimestamp(),
         });
+        return true;
       });
     } catch (e) {
       Logger.e('Tonight castVote failed', e);

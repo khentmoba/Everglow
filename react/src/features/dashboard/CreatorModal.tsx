@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
 import { useAuth } from '../../core/services/auth';
+import { Logger } from '../../core/system/logger';
 import type { SystemStatus } from '../../core/system/healthService';
 import { useValue } from '../../core/system/store';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
@@ -353,8 +354,8 @@ function CreatorMemoriesTab() {
       return;
     }
     setSaving(true);
+    const uploaded: string[] = [];
     try {
-      const uploaded: string[] = [];
       let droppedImages = 0;
       for (const f of files) {
         const url = await creatorService.uploadMilestoneImage(f, auth.uid ?? '');
@@ -378,7 +379,12 @@ function CreatorMemoriesTab() {
         showSnackBar(droppedImages > 0 ? 'Milestone added without photos' : 'Milestone added to timeline');
       }
       reset();
-    } catch {
+    } catch (e) {
+      // Deliberately no cleanup: a failed save may have landed anyway
+      // (ambiguous failure), in which case deleting these images would
+      // break the saved milestone. An image orphaned by a truly-failed
+      // save is invisible; that is the lesser evil.
+      Logger.e('Creator milestone save failed; uploaded images left in place', e);
       showSnackBar('Could not save milestone.');
     } finally {
       setSaving(false);

@@ -1482,6 +1482,9 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
   const [shown, setShown] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const uploadingRef = useRef(false);
+  // One clientId per picked file, cleared on success/cancel: retrying an
+  // ambiguous failure reuses it so the photo is never duplicated.
+  const pendingUploadClientId = useRef<string | null>(null);
 
   // Dismissing mid-upload would orphan the UploadTask: bytes keep flowing
   // (or fail silently) with no dialog left to show progress or Retry.
@@ -1523,6 +1526,7 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
       return;
     }
     const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'jpg';
+    pendingUploadClientId.current = `photo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     setImage({ file, url: URL.createObjectURL(file) });
     setFileName(`photo_${Date.now()}.${ext}`);
   };
@@ -1547,7 +1551,9 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
         locationName: addLocation && loc !== '' ? loc : undefined,
         takenAt: new Date(),
         onProgress: setProgress,
+        clientId: pendingUploadClientId.current ?? undefined,
       });
+      pendingUploadClientId.current = null;
       onClose(photo);
     } catch (e) {
       Logger.e('Gallery upload failed', e);
