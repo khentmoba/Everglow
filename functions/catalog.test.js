@@ -13,11 +13,12 @@ test('catalog group exposes TMDB + Last.fm proxies', () => {
 });
 
 test('catalog endpoints reject unapproved accounts before calling an upstream API', async (t) => {
-  const admin = require('./common').getAdmin();
+  const common = require('./common');
+  const admin = common.getAdmin();
   t.mock.method(admin.auth(), 'verifyIdToken', async () => ({
     uid: 'stranger', username: 'breyan', firebase: { sign_in_provider: 'password' },
   }));
-  const fetchMock = t.mock.method(globalThis, 'fetch', async () => assert.fail('must not call upstream'));
+  const fetchMock = t.mock.method(common, 'fetchPublicUrl', async () => assert.fail('must not call upstream'));
   for (const endpoint of [catalog.proxyTmdb, catalog.proxyLastfm]) {
     const res = { set() { return this; }, status(code) { this.code = code; return this; },
       json(body) { this.body = body; } };
@@ -69,16 +70,19 @@ test('proxyTmdb deduplicates concurrent cache misses and sets security headers',
     if (previousKey === undefined) delete process.env.TMDB_API_KEY;
     else process.env.TMDB_API_KEY = previousKey;
   });
-  const admin = require('./common').getAdmin();
+  const common = require('./common');
+  const admin = common.getAdmin();
   t.mock.method(admin.auth(), 'verifyIdToken', async () => ({
     uid: 'clair-uid', username: 'clairjassen', firebase: { sign_in_provider: 'custom' },
   }));
   let release;
-  const fetchMock = t.mock.method(globalThis, 'fetch', () => new Promise((resolve) => {
-    release = () => resolve(new Response(JSON.stringify({ results: [{ id: 1 }] }), {
+  const fetchMock = t.mock.method(common, 'fetchPublicUrl', () => new Promise((resolve) => {
+    release = () => resolve({
+      ok: true,
       status: 200,
-      headers: { 'content-type': 'application/json' },
-    }));
+      headers: new Headers({ 'content-type': 'application/json' }),
+      body: new Response(JSON.stringify({ results: [{ id: 1 }] })).body,
+    });
   }));
 
   const makeRes = () => {

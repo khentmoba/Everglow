@@ -1,5 +1,6 @@
 'use strict';
 
+const common = require('./common.js');
 const {
   applyCors,
   cappedHttps,
@@ -10,7 +11,7 @@ const {
   _getExternalCache,
   _setExternalCache,
   _EXTERNAL_CACHE_TTLS,
-} = require('./common.js');
+} = common;
 
 const COUPLE_USERS = new Set(['khentsgdz', 'clairjassen']);
 const CATALOG_MAX_BYTES = 2 * 1024 * 1024;
@@ -54,18 +55,18 @@ async function fetchCatalogEntry(cacheKey, fetcher, shouldCache) {
 
 async function fetchCatalogSingleflight(cacheKey, upstream, shouldCache) {
   const { entry } = await fetchCatalogEntry(cacheKey, async () => {
-    // Bound time-to-headers at 12s with a manual controller cleared once
-    // headers arrive (mirrors fetchPublicHls in the Worker): the body read
-    // then gets readLimitedText's own deadline-free size cap instead of
-    // sharing the 12s budget, so a slow catalog body no longer aborts
-    // mid-read into a 502 when headers arrived fine.
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const ttfb = common.ttfbSignal(12000);
     let response;
     try {
-      response = await fetch(upstream, { signal: controller.signal });
+      response = await common.fetchPublicUrl(upstream.toString(), {
+        signal: ttfb.signal,
+        httpsOnly: true,
+        isAllowedUrl: (u) =>
+          u.protocol === 'https:' &&
+          (u.hostname === upstream.hostname || u.hostname.endsWith(`.${upstream.hostname}`)),
+      });
     } finally {
-      clearTimeout(timer);
+      ttfb.clear();
     }
     const body = await readLimitedText(response.body, CATALOG_MAX_BYTES);
     const rawCt = (response.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
