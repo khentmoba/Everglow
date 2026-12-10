@@ -391,6 +391,16 @@ export function MangaReaderView({
     foldedSettleKeys: Set<string>;
     navEpoch: number;
     corrections: number;
+    // Trim captures (seamless append evicting an old chapter / prepend
+    // evicting a far one) span a DOM mutation the browser may natively
+    // compensate (Chrome overflow anchoring): their scrollTop delta is the
+    // browser's own adjustment, NOT user scrolling, so the rebase must skip
+    // them — rebasing there double-applies the trim correction, throwing the
+    // reader ~one chapter at a similar page number. A settle anchor that is
+    // pending when a trim commits gets marked trim too (it now spans the
+    // eviction). Pure settle captures keep rebasing (user scrolling during a
+    // settle must never be fought).
+    trim?: boolean;
   } | null>(null);
   const pendingResetTopRef = useRef<{ chapterId: string; navEpoch: number } | null>(null);
   const [stageScrollKey, setStageScrollKey] = useState(0);
@@ -1759,9 +1769,29 @@ export function MangaReaderView({
         setSleepPendingChapterEnd(false);
       }
     };
-    check();
-    const id = window.setInterval(check, 5000);
-    return () => window.clearInterval(id);
+    // Pause while hidden (house pattern): the check recomputes from
+    // sleepTimerEndAt, so returning to the tab fires it immediately.
+    let id = 0;
+    const start = () => {
+      if (id || document.hidden) return;
+      check();
+      id = window.setInterval(check, 5000);
+    };
+    const stop = () => {
+      if (!id) return;
+      window.clearInterval(id);
+      id = 0;
+    };
+    const onVis = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, [sleepTimerEndAt, sleepWaitChapterEnd, pages.length, pageIdx, flashToast]);
 
   const handleSetSleepTimer = useCallback(
@@ -1885,7 +1915,13 @@ export function MangaReaderView({
           // trim plus any later growth as drift, and burst settles fold
           // into it. Overwriting here would drop the prediction and lose
           // growth that lands after the trim anchor's confirming pass.
-          if (!pendingScrollAnchorRef.current) {
+          // BUT the pending anchor now spans this eviction too: mark it as a
+          // trim anchor so neither rebase mistakes the browser's native
+          // compensation for the user's hand (the settle-then-trim double
+          // correction — the reader is thrown ~one chapter either way).
+          if (pendingScrollAnchorRef.current) {
+            pendingScrollAnchorRef.current.trim = true;
+          } else {
             const anchorKey = pageElMapRef.current.has(activeKeyRef.current)
               ? activeKeyRef.current
               : `${currentSegs[activePosNow].chapter.id}:0`;
@@ -2032,8 +2068,12 @@ export function MangaReaderView({
         // IntersectionObserver freeze while the seam settles.
         if (!segmentsRef.current.some((s) => s.chapter.id === preceding.id)) {
           // Earliest anchor wins (see append): keep a pending settle
-          // anchor and its prediction instead of clobbering it.
-          if (!pendingScrollAnchorRef.current) {
+          // anchor and its prediction instead of clobbering it — but mark
+          // it as spanning this prepend/eviction so the rebases skip the
+          // browser's native compensation (see append).
+          if (pendingScrollAnchorRef.current) {
+            pendingScrollAnchorRef.current.trim = true;
+          } else {
             const fallbackKey = `${firstSeg.chapter.id}:0`;
             const anchorKey = pageElMapRef.current.has(activeKeyRef.current) ? activeKeyRef.current : fallbackKey;
             const anchorEl = pageElMapRef.current.get(anchorKey);
@@ -3003,8 +3043,16 @@ export function MangaReaderView({
         const changedEl = pageElMapRef.current.get(`${segChapterId}:${idx}`);
         const anchorEl = activeKey ? pageElMapRef.current.get(activeKey) : undefined;
         if (changedEl && anchorEl) {
+          // Native anchoring only counts if THIS scroller actually uses it:
+          // the reader opts the scroller out (overflowAnchor 'none' above),
+          // so engine support alone must not skip the manual correction —
+          // check the element's computed value, fall back to support.
+          const computedAnchor = getComputedStyle(scrollRef.current).overflowAnchor;
           const nativeAnchoring =
-            typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
+            computedAnchor !== 'none' &&
+            typeof CSS !== 'undefined' &&
+            typeof CSS.supports === 'function' &&
+            CSS.supports('overflow-anchor', 'auto');
           const isSelf = changedEl === anchorEl;
           // "Above" must mean earlier in document order — comparing the
           // changed page's top against the anchor's top is wrong whenever a
@@ -3212,7 +3260,15 @@ export function MangaReaderView({
                     : 'hidden',
           overflowX: isWebtoon && zoom > 1 ? 'auto' : zoom > 1 ? 'hidden' : isHorizontalStrip || settings.fitMode === 'original' ? 'auto' : 'hidden',
           scrollSnapType: isHorizontalStrip && zoom === 1 ? 'x proximity' : undefined,
-          overflowAnchor: 'auto',
+          // The manual scroll anchor owns ALL position correction. Native
+          // overflow anchoring is not advisory here: during our own
+          // append/prepend DOM mutations Chrome's anchoring can compensate
+          // by the wrong amount (measured: -7313px for a -3400px eviction,
+          // contents with content-visibility wrappers anchor on estimated
+          // boxes), and any manual correction on top double-applies it.
+          // Opting the scroller out makes one mechanism deterministic on
+          // every engine — the same configuration the settle tests run.
+          overflowAnchor: 'none',
           overscrollBehaviorY: 'contain',
           display: 'flex',
           flexDirection: isHorizontalStrip ? (isRtl ? 'row-reverse' : 'row') : 'column',
@@ -3523,6 +3579,8 @@ export function MangaReaderView({
               height: '100%',
               gap: settings.pageGap,
               padding: '0 12px',
+              flexShrink: 0,
+              width: 'max-content',
               filter: stageFilter,
               transform: zoom > 1 ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` : undefined,
               transformOrigin: 'center center',
@@ -3532,7 +3590,7 @@ export function MangaReaderView({
             {segments.map((seg, segIdx) => (
               <div
                 key={seg.chapter.id}
-                style={{ display: 'flex', flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', height: '100%', gap: settings.pageGap }}
+                style={{ display: 'flex', flexDirection: isRtl ? 'row-reverse' : 'row', alignItems: 'center', height: '100%', gap: settings.pageGap, flexShrink: 0 }}
               >
                 {segIdx > 0 && settings.alwaysShowChapterDivider && (
                   <div

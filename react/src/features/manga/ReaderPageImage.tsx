@@ -644,9 +644,17 @@ const ReaderPageImageImpl = function ReaderPageImage({
           minWidth: status !== 'loaded' && !isDoubleSpread ? 220 : undefined,
         };
 
+  // WebKit skipped content does not reliably reserve its aspect box, so
+  // rect measurements inherit wrong heights (iOS has no content-visibility
+  // guard — see the gallery carve-out). Enable only where supported, always
+  // with an intrinsic-size reserve matching the aspect box.
+  const supportsCV =
+    typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('content-visibility', 'auto');
+  const cvStyle: CSSProperties = isWebtoon && supportsCV ? { contentVisibility: 'auto', containIntrinsicSize: `auto ${Math.round(_containerWidth / Math.max(0.05, fallbackAspect))}px` } : {};
+
   return (
     <div
-      style={{ ...wrapperStyle, contentVisibility: isWebtoon ? 'auto' : undefined }}
+      style={{ ...wrapperStyle, ...cvStyle }}
       onTouchStart={startLongPress}
       onTouchMove={() => {
         touchMoved.current = true;

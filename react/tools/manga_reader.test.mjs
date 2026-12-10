@@ -1112,3 +1112,420 @@ test('Slow webtoon drag across chapter seam never stamps identity ahead of the p
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
+
+// iOS/WebKit teleport regression (both directions): webtoon page wrappers
+// used bare `content-visibility: auto` with no intrinsic-size reserve. On
+// WebKit-class engines (iPhone PWA) skipped content does not reliably
+// reserve its aspect box, so rect measurements near a chapter seam read
+// wrong heights and identity flips to the neighboring chapter at the same
+// page in either direction — while Chrome (what the rest of this suite
+// runs on) reserves correctly and never showed it. The contract locked
+// here: wrappers only enable content-visibility where the engine reports
+// support, always paired with a contain-intrinsic-size reserve.
+test('Webtoon wrappers never use bare content-visibility without an intrinsic reserve, and never on unsupported engines', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    // Engine WITHOUT content-visibility support (the iPhone PWA shape):
+    // wrappers must not enable it at all.
+    const page = await browser.newPage({ viewport: { width: 430, height: 932 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      const orig = CSS.supports.bind(CSS);
+      try {
+        CSS.supports = (prop, value) =>
+          prop && prop.includes('content-visibility') ? false : value === undefined ? orig(prop) : orig(prop, value);
+      } catch {
+        /* non-writable: the reserve assertions below still discriminate */
+      }
+    });
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const unsupported = await page.evaluate(() => {
+      const wrappers = Array.from(document.querySelectorAll('[data-chapter-id][data-page-idx] > div'));
+      return wrappers.map((w) => {
+        const cs = getComputedStyle(w);
+        return { cv: cs.contentVisibility ?? '', cis: cs.containIntrinsicSize ?? '' };
+      });
+    });
+    const enabledUnsupported = unsupported.filter((w) => w.cv === 'auto');
+    assert.equal(
+      enabledUnsupported.length,
+      0,
+      `Expected NO webtoon wrapper to use content-visibility on an engine without support (iPhone PWA shape), got ${enabledUnsupported.length}/${unsupported.length} enabled`,
+    );
+    await page.close().catch(() => {});
+
+    // Engine WITH support: every enabled wrapper must carry an intrinsic
+    // reserve so skipped content keeps its true height.
+    const page2 = await browser.newPage({ viewport: { width: 430, height: 932 } });
+    page2.on('pageerror', (e) => errors.push(e.message));
+    await page2.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page2.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page2.waitForTimeout(300);
+    const supported = await page2.evaluate(() => {
+      const wrappers = Array.from(document.querySelectorAll('[data-chapter-id][data-page-idx] > div'));
+      return wrappers.map((w) => {
+        const cs = getComputedStyle(w);
+        return { cv: cs.contentVisibility ?? '', cis: cs.containIntrinsicSize ?? '' };
+      });
+    });
+    const enabled = supported.filter((w) => w.cv === 'auto');
+    const bare = enabled.filter((w) => !w.cis || w.cis === 'none');
+    assert.equal(bare.length, 0, `Expected every content-visibility wrapper to carry a contain-intrinsic-size reserve, got ${bare.length} bare of ${enabled.length} enabled`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
+
+// Horizontal strip overlap regression: the per-chapter segment wrapper had
+// display:flex with no flexShrink: 0, so after a seamless append the stage
+// shrank every chapter block and drew them ON TOP of each other,
+// index-aligned — chapter N+1 page 23 sat at the same scroll position as
+// chapter N page 23, and the probe/observer stamped whichever chapter won.
+// Chapters must lay out sequentially: segment boxes must never overlap.
+test('Horizontal strip lays appended chapters out sequentially without overlap', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    const page = await browser.newPage({ viewport: { width: 430, height: 932 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    // Switch to a continuous horizontal strip mode through the mode button
+    // (no seamless append in paged modes, so the overlap shape needs strip
+    // + append). The demo opens in webtoon; cycle until the strip lands.
+    let switched = false;
+    for (let i = 0; i < 10 && !switched; i++) {
+      const label = await page.evaluate(() => document.querySelector('button[aria-label^="Reading mode"]')?.getAttribute('aria-label') ?? '');
+      if (/^Reading mode: Strip/i.test(label)) { switched = true; break; }
+      await page.evaluate(() => document.querySelector('button[aria-label^="Reading mode"]')?.click());
+      await page.waitForTimeout(350);
+    }
+    assert.ok(switched, 'Expected to reach a Strip reading mode via the mode button');
+    // Scroll to the last page of the first chapter to trigger the append.
+    await page.evaluate(() => { document.querySelector('[data-chapter-id="c42"][data-page-idx="5"]')?.scrollIntoView({ inline: 'end' }); });
+    await page.waitForTimeout(1500);
+    const overlap = await page.evaluate(() => {
+      const segs = new Map();
+      for (const el of document.querySelectorAll('[data-chapter-id][data-page-idx]')) {
+        const ch = el.dataset.chapterId;
+        const r = el.getBoundingClientRect();
+        const cur = segs.get(ch);
+        if (!cur) segs.set(ch, { min: r.left, max: r.right });
+        else { cur.min = Math.min(cur.min, r.left); cur.max = Math.max(cur.max, r.right); }
+      }
+      const boxes = Array.from(segs.entries()).map(([ch, b]) => ({ ch, ...b })).sort((a, b) => a.min - b.min);
+      let overlapped = null;
+      for (let i = 1; i < boxes.length; i++) {
+        if (boxes[i].min < boxes[i - 1].max - 1) overlapped = `${boxes[i - 1].ch} [${Math.round(boxes[i - 1].min)},${Math.round(boxes[i - 1].max)}] overlaps ${boxes[i].ch} [${Math.round(boxes[i].min)},${Math.round(boxes[i].max)}]`;
+      }
+      return { segments: boxes.length, overlapped };
+    });
+    assert.ok(overlap.segments >= 2, `Expected at least 2 mounted segments after append, got ${overlap.segments} (strip switch worked: ${switched})`);
+    assert.equal(overlap.overlapped, null, `Expected chapter blocks laid out sequentially with no overlap, got: ${overlap.overlapped}`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
+
+// Backward teleport shape (user report #2): reading in chapter N+1, late
+// settles in the PREVIOUS chapter above the reading line must not flip
+// identity back to chapter N at the same page. Seated in c43 page 3,
+// previous-segment pages settle taller; identity and probe page must stay
+// c43 page 3. Runs on the manual-anchor path (iPhone PWA has no native
+// overflow anchoring): CSS.supports stubbed false + element native off.
+test('Previous-chapter tall settles while parked in next chapter never flip identity backward', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    const page = await browser.newPage({ viewport: { width: 430, height: 932 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(() => {
+      const orig = CSS.supports.bind(CSS);
+      try {
+        CSS.supports = (prop, value) =>
+          prop === 'overflow-anchor' ? false : value === undefined ? orig(prop) : orig(prop, value);
+      } catch {
+        /* non-writable: fall back to element-level disable below */
+      }
+    });
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const scrollerDisable = () =>
+      page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        if (scroller) scroller.style.overflowAnchor = 'none';
+      });
+    await scrollerDisable();
+    await page.mouse.wheel(0, 400);
+    await page.waitForTimeout(400);
+    // Append c43 (scroll near the bottom triggers the seamless append),
+    // then seat on c43 page 3 (idx 2).
+    await page.evaluate(() => { document.querySelector('[data-chapter-id="c42"][data-page-idx="5"]')?.scrollIntoView({ block: 'end' }); });
+    await page.waitForTimeout(600);
+    await page.mouse.wheel(0, 500);
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => { document.querySelector('[data-chapter-id="c43"][data-page-idx="2"]')?.scrollIntoView({ block: 'center' }); });
+    await page.waitForTimeout(500);
+    const tallSvg = (w, h) =>
+      `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}" fill="#888888"/></svg>`,
+      )}`;
+    const readState = () =>
+      page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        const cRect = scroller?.getBoundingClientRect();
+        const probeY = cRect ? cRect.top + cRect.height * 0.35 : 0;
+        let gt = null;
+        for (const el of document.querySelectorAll('[data-chapter-id][data-page-idx]')) {
+          const r = el.getBoundingClientRect();
+          if (probeY >= r.top && probeY <= r.bottom) { gt = `${el.dataset.chapterId}:${Number(el.dataset.pageIdx) + 1}`; break; }
+        }
+        return {
+          live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+          gt,
+          scrollTop: scroller ? Math.round(scroller.scrollTop) : -1,
+        };
+      });
+    const seated = await readState();
+    assert.match(seated.live, /Chapter 43.*3 \/ 6/, `Expected seated on Chapter 43 page 3/6, got: ${seated.live}`);
+    assert.equal(seated.gt, 'c43:3', `Expected probe page c43:3, got: ${seated.gt}`);
+    // Previous-chapter pages above the reading line settle MUCH taller
+    // (guessed ~618px reserved, true ~2050px). The reading line must hold.
+    for (const key of ['c42:4', 'c42:5']) {
+      await page.evaluate(({ key, uri }) => window.__readerSetPageSrc?.(key, uri), { key, uri: tallSvg(200, 1600) });
+      await page.waitForTimeout(700);
+      const s = await readState();
+      assert.match(s.live, /Chapter 43.*3 \/ 6/, `Expected still Chapter 43 page 3/6 after ${key} settle, got: ${s.live} (probe ${s.gt}, scrollTop ${s.scrollTop})`);
+      assert.equal(s.gt, 'c43:3', `Expected probe page still c43:3 after ${key} settle, got: ${s.gt}`);
+    }
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
+
+// Seamless-trim double-correction regression (native anchoring ON — the
+// production Chrome path every prior trim-adjacent test stubbed away):
+// when an append evicts an old chapter above the viewport, Chrome's native
+// overflow anchoring already compensates scrollTop; the manual trim anchor
+// must NOT apply its correction a second time. Before the fix the rebase
+// treated the browser's compensation as user scrolling, measured the same
+// shift again as drift, and wrote it again — throwing the reader ~one
+// chapter at a similar page number ("teleports to chapter 6 page 23", and
+// backward "chapter 6 page 23 -> chapter 5 page 23").
+// Shape (measured against the old code): mount [c40, c41, c42] on a short
+// viewport so the append arms late, seat mid-chapter in c42, then wheel in
+// small steps under a 25ms in-page sampler until the append+evict lands.
+// Legitimate reading is monotonic; the defect shows as a backward chapter
+// jump (c42 -> c41) or a discontinuous forward jump with ~no wheel input.
+test('Seamless trim with native anchoring on never double-corrects the reading line', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    const page = await browser.newPage({ viewport: { width: 412, height: 520 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    // NOTE: no overflow-anchor stubs here — native anchoring stays ON.
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+    const readState = () =>
+      page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        const cRect = scroller?.getBoundingClientRect();
+        const probeY = cRect ? cRect.top + cRect.height * 0.35 : 0;
+        let gt = null;
+        for (const el of document.querySelectorAll('[data-chapter-id][data-page-idx]')) {
+          const r = el.getBoundingClientRect();
+          if (probeY >= r.top && probeY <= r.bottom) { gt = `${el.dataset.chapterId}:${Number(el.dataset.pageIdx) + 1}`; break; }
+        }
+        const mounted = Array.from(new Set(Array.from(document.querySelectorAll('[data-chapter-id]')).map((el) => el.dataset.chapterId)));
+        return {
+          live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+          gt,
+          scrollTop: scroller ? Math.round(scroller.scrollTop) : -1,
+          mounted,
+        };
+      });
+    // Prepend c41, then c40, so three segments are mounted [c40, c41, c42].
+    for (let round = 0; round < 2; round++) {
+      await page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        if (scroller) scroller.scrollTop = 0;
+      });
+      await page.mouse.wheel(0, -400);
+      await page.waitForTimeout(1200);
+    }
+    const mounted3 = await readState();
+    assert.ok(
+      mounted3.mounted.includes('c40') && mounted3.mounted.includes('c41') && mounted3.mounted.includes('c42'),
+      `Expected [c40, c41, c42] mounted before the trim, got: ${JSON.stringify(mounted3.mounted)}`,
+    );
+    // Seat mid-chapter on c42 page 4 (idx 3). On this short viewport the
+    // append trigger (remaining < 1.4 viewports ≈ 728px) is NOT armed yet:
+    // pages 5+6+footer below are ~1300px away, so nothing appends while
+    // seating.
+    await page.evaluate(() => { document.querySelector('[data-chapter-id="c42"][data-page-idx="3"]')?.scrollIntoView({ block: 'center' }); });
+    // Poll until identity settles: on slow runners the HUD stamp can lag
+    // the probe by a frame or two after scrollIntoView (CI showed
+    // live=Chapter 41 while probe=c42:4). The probe must be in c42 and the
+    // HUD must agree before wheeling starts.
+    let seated = await readState();
+    for (let i = 0; i < 12 && !(/Chapter 42/.test(seated.live) && seated.gt && seated.gt.startsWith('c42:')); i++) {
+      await page.waitForTimeout(250);
+      seated = await readState();
+    }
+    assert.match(seated.live, /Chapter 42.*[45] \/ 6/, `Expected seated in Chapter 42 around page 4-5, got: ${seated.live} (probe ${seated.gt})`);
+    assert.ok(seated.gt && seated.gt.startsWith('c42:'), `Expected probe page in c42, got: ${seated.gt}`);
+    // Instrument every programmatic scroll entry point (scrollTop setter,
+    // scrollTo, scrollIntoView): each call lands in __scrollWrites with a
+    // stack snippet, so a teleport frame names its writer. Wheel input and
+    // the browser's native overflow-anchoring compensation bypass all
+    // three — an empty log at a jump frame means the browser moved it.
+    await page.evaluate(() => {
+      window.__scrollWrites = [];
+      const note = (kind, detail) => {
+        const stack = (new Error()).stack.split('\n').slice(2, 7).join(' | ');
+        window.__scrollWrites.push({ kind, detail, stack });
+        if (window.__scrollWrites.length > 200) window.__scrollWrites.splice(0, 100);
+      };
+      const proto = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+      if (proto && proto.set) {
+        Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+          configurable: true,
+          enumerable: proto.enumerable,
+          get() { return proto.get.call(this); },
+          set(v) {
+            note('scrollTop=', Math.round(v));
+            return proto.set.call(this, v);
+          },
+        });
+      }
+      const origScrollTo = Element.prototype.scrollTo;
+      Element.prototype.scrollTo = function (...args) {
+        note('scrollTo(top=', args[0] && typeof args[0] === 'object' ? Math.round(args[0].top ?? -1) : args[0]);
+        return origScrollTo.apply(this, args);
+      };
+      const origSIV = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (...args) {
+        note('scrollIntoView(', `${this.getAttribute?.('data-chapter-id') ?? ''}:${this.getAttribute?.('data-page-idx') ?? ''}`);
+        return origSIV.apply(this, args);
+      };
+    });
+    // 25ms in-page sampler: live identity, probe ground truth, scrollTop.
+    await page.evaluate(() => {
+      window.__trimSamples = [];
+      window.__trimStop = false;
+      const tick = () => {
+        if (window.__trimStop) return;
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        if (scroller) {
+          const cRect = scroller.getBoundingClientRect();
+          const probeY = cRect.top + cRect.height * 0.35;
+          let gt = null;
+          for (const el of document.querySelectorAll('[data-chapter-id][data-page-idx]')) {
+            const r = el.getBoundingClientRect();
+            if (probeY >= r.top && probeY <= r.bottom) { gt = `${el.dataset.chapterId}:${Number(el.dataset.pageIdx) + 1}`; break; }
+          }
+          const live = document.querySelector('div[aria-live="polite"]')?.textContent ?? '';
+          const m = /Chapter (\d+).*?page (\d+) \/ (\d+)/.exec(live);
+          const mountedNow = Array.from(new Set(Array.from(document.querySelectorAll('[data-chapter-id]')).map((el) => el.dataset.chapterId))).sort().join(',');
+          window.__trimSamples.push({ liveKey: m ? `c${m[1]}:${m[2]}` : null, gt, scrollTop: Math.round(scroller.scrollTop), scrollHeight: scroller.scrollHeight, mounted: mountedNow });
+          if (window.__trimSamples.length > 3000) window.__trimSamples.splice(0, 500);
+        }
+        window.__trimTimer = window.setTimeout(tick, 25);
+      };
+      tick();
+    });
+    // Wheel in small steps until the c43 append (and c40 eviction) lands.
+    let appended = false;
+    for (let i = 0; i < 40 && !appended; i++) {
+      await page.mouse.wheel(0, 60);
+      await page.waitForTimeout(120);
+      const s = await readState();
+      appended = s.mounted.includes('c43');
+    }
+    assert.ok(appended, 'Expected c43 to append while wheeling through c42 (trim precondition)');
+    await page.waitForTimeout(800);
+    const trace = await page.evaluate(() => {
+      window.__trimStop = true;
+      if (window.__trimTimer) clearTimeout(window.__trimTimer);
+      return { samples: window.__trimSamples ?? [], writes: window.__scrollWrites ?? [] };
+    });
+    const { samples, writes } = trace;
+    assert.ok(samples.length > 20, `Expected a useful sampler trace, got ${samples.length} samples`);
+    const chapterNum = (key) => (key ? Number(key.split(':')[0].replace('c', '')) : null);
+    const violations = [];
+    let lastGtChapter = null;
+    // Monotonicity is only meaningful once the reader has seated in c42 and
+    // is moving forward; the sampler's first frames still include the
+    // tail of the prepend/seating positioning, which legitimately passes
+    // through earlier chapters. Seed from the first c42 frame.
+    let seeded = false;
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      if (s.liveKey && s.gt && s.liveKey !== s.gt) {
+        violations.push(`frame ${i}: live ${s.liveKey} != probe ${s.gt} (scrollTop ${s.scrollTop})`);
+      }
+      const ch = chapterNum(s.gt);
+      if (!seeded && ch === 42) { seeded = true; lastGtChapter = 42; continue; }
+      if (!seeded) continue;
+      if (ch != null && ch < lastGtChapter) {
+        violations.push(`frame ${i}: probe chapter jumped BACKWARD ${lastGtChapter} -> ${ch} (gt ${s.gt}, scrollTop ${s.scrollTop})`);
+      }
+      if (ch != null) lastGtChapter = ch;
+    }
+    assert.ok(seeded, 'Expected the sampler trace to reach Chapter 42 (seating precondition)');
+    if (violations.length > 0) {
+      const around = samples.slice(Math.max(0, 36), 56).map((s, i) => `#${36 + i} live=${s.liveKey} gt=${s.gt} scrollTop=${s.scrollTop} sh=${s.scrollHeight} mounted=${s.mounted}`).join('\n');
+      const bigWrites = writes.slice(-16).map((w, i) => `write#${i} ${w.kind}${w.detail} :: ${w.stack}`).join('\n');
+      console.log(`TRACE around violations:\n${around}\nSCROLLTOP WRITES (last 12):\n${bigWrites}`);
+    }
+    const rest = await readState();
+    assert.deepEqual(
+      violations,
+      [],
+      `Expected no identity/probe mismatch and no backward chapter jump across the trim, got:\n${violations.slice(0, 8).join('\n')}\nrest live=${rest.live} probe=${rest.gt}`,
+    );
+    assert.match(rest.live, /Chapter 4[23]/, `Expected to rest in Chapter 42 or 43 after the trim, got: ${rest.live}`);
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
