@@ -3,6 +3,7 @@
 // Dashboard mount so opening Home stays light on RAM.
 import { AgentMode } from '../../core/agent/agentMode';
 import { loadFirestore } from '../../core/services/firebaseApp';
+import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 
 const PRELOAD_MAX = 16;
@@ -50,6 +51,6 @@ export function warmDashboardResources(): void {
   warmedOnce = true;
 
   if (!AgentMode.demo) {
-    void loadFirestore().catch(() => undefined);
+    void loadFirestore().catch((e) => Logger.w(`Dashboard warmup Firestore load failed: ${String(e)}`));
   }
 }

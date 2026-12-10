@@ -131,7 +131,14 @@ function flushPendingSnapshots(): void {
   pendingSnapshotWrites.clear();
   for (const [key, value] of batch) {
     const raw = serializeSnapshot(value);
-    if (!raw || raw === lastWrittenRaw.get(key)) continue;
+    if (!raw) {
+      // Oversize (or unserializable) snapshots are dropped silently otherwise:
+      // the in-memory copy masks it for the session, but cold reloads fall
+      // back to spinners with no diagnostic trail.
+      Logger.w(`[Snapshot] not persisted for ${key} (over ${SNAPSHOT_MAX_CHARS} chars or unserializable)`);
+      continue;
+    }
+    if (raw === lastWrittenRaw.get(key)) continue;
     try {
       localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
       setBoundedCache(lastWrittenRaw, key, raw, LAST_WRITTEN_RAW_MAX);
