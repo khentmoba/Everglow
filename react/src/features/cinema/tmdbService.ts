@@ -1229,10 +1229,23 @@ async function heartbeatProgressUnlocked(
 // The migration scan reads the whole collection unfiltered, so it runs at most
 // weekly per device (marker below), not on every login or subscription mount.
 let watchlistMigrationPromise: Promise<number> | null = null;
+const COUPLE_USERNAMES = new Set(['khentsgdz', 'clairjassen']);
+let migrationIdentity: { uid: string; username: string } | null = null;
 if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
     watchlistMigrationPromise = null;
+    migrationIdentity = null;
   });
+}
+
+function cachedCinemaOnly(): boolean {
+  const me = auth.currentUser;
+  return Boolean(
+    me &&
+    migrationIdentity &&
+    migrationIdentity.uid === me.uid &&
+    !COUPLE_USERNAMES.has(migrationIdentity.username),
+  );
 }
 
 // v2: the monthDay backfill joined the migration in the audit-fix pass, so
@@ -1242,6 +1255,7 @@ const WATCHLIST_MIGRATION_TTL_MS = 7 * 24 * 60 * 60_000;
 
 export async function migrateWatchListOwnership(): Promise<number> {
   if (AgentMode.demo) return 0;
+  if (cachedCinemaOnly()) return 0;
   if (watchlistMigrationPromise) return watchlistMigrationPromise;
   const lastRun = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
   if (Number.isFinite(lastRun) && lastRun > 0 && lastRun <= Date.now() && Date.now() - lastRun < WATCHLIST_MIGRATION_TTL_MS) return 0;
@@ -1262,8 +1276,20 @@ export async function migrateWatchListOwnership(): Promise<number> {
 async function runWatchlistMigration(): Promise<number> {
   try {
     const { db, fs } = await loadFirestore();
+    try {
+      const me = auth.currentUser;
+      if (me && (!migrationIdentity || migrationIdentity.uid !== me.uid)) {
+        const snap = await withGetTimeout(fs.getDoc(fs.doc(db, 'users', me.uid)), 'watchlist migration identity');
+        const data = snap.data();
+        if (data && typeof data.username === 'string' && data.username) {
+          migrationIdentity = { uid: me.uid, username: data.username };
+        }
+      }
+    } catch {
+      // Identity lookup failed; fall through with the last known value.
+    }
+    if (cachedCinemaOnly()) return 0;
     let migrated = 0;
-    let skipped = 0;
     // Paginate the whole collection: a single limit(500) page would leave
     // legacy docs beyond the first 500 (by ID) unmigrated and invisible.
     let cursor: import('firebase/firestore').QueryDocumentSnapshot | undefined;
@@ -1299,14 +1325,13 @@ async function runWatchlistMigration(): Promise<number> {
         migrated++;
       } catch (e) {
         // e.g. backfilling another profile's doc: skip it, keep migrating the rest.
-        skipped++;
         Logger.w(`[WatchlistMigration] skipped doc ${d.id}: ${e instanceof Error ? e.message : String(e)}`);
       }
       }
       if (snap.docs.length < 500) break;
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
-    if (skipped === 0) Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
+    Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
     return migrated;
   } catch (e) {
     Logger.e('Watchlist migration error', e);

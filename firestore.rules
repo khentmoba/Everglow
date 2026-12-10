@@ -104,13 +104,6 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/community_watch_rooms/$(roomId)/members/$(request.auth.uid));
     }
 
-    function canAccessCommunityRoom(roomId, roomData) {
-      return isCouple() ||
-          roomData.hostUid == request.auth.uid ||
-          roomData.hasPassword != true ||
-          isCommunityRoomMember(roomId);
-    }
-
     function canAccessCommunityRoomById(roomId) {
       return isCouple() ||
           isCommunityRoomMember(roomId) ||
@@ -270,7 +263,7 @@ service cloud.firestore {
 
     match /sanctuary_messages/{messageId} {
       allow read: if isCouple();
-      allow create: if isCouple() && request.resource.data.keys().size() <= 60 && request.resource.data.text is string && request.resource.data.text.size() < 5000;
+      allow create: if isCouple() && request.resource.data.keys().size() <= 60 && request.resource.data.text is string && request.resource.data.text.size() < 5000 && request.resource.data.senderUid == request.auth.uid && request.resource.data.sender == username();
       allow update: if isCouple() && request.resource.data.keys().size() <= 60 && request.resource.data.text is string && request.resource.data.text.size() < 8192 && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'updatedAt', 'editedAt', 'edited']);
       allow delete: if isCouple();
     }
@@ -310,7 +303,9 @@ service cloud.firestore {
       allow create: if isCouple() &&
         (request.auth.uid == get(/databases/$(database)/documents/watch_party_rooms/$(roomId)).data.hostUid ||
          request.auth.uid == get(/databases/$(database)/documents/watch_party_rooms/$(roomId)).data.partnerUid) &&
-        request.resource.data.keys().size() <= 60 && request.resource.data.text is string && request.resource.data.text.size() < 5000;
+        request.resource.data.keys().size() <= 60 && request.resource.data.text is string && request.resource.data.text.size() < 5000 &&
+        request.resource.data.senderUid == request.auth.uid &&
+        request.resource.data.senderName == username();
       allow update, delete: if isCouple() &&
         (request.auth.uid == get(/databases/$(database)/documents/watch_party_rooms/$(roomId)).data.hostUid ||
          request.auth.uid == get(/databases/$(database)/documents/watch_party_rooms/$(roomId)).data.partnerUid);
@@ -340,7 +335,9 @@ service cloud.firestore {
         allow create: if isCouple() &&
           (request.auth.uid == get(/databases/$(database)/documents/temporary_chats/$(roomId)).data.hostUid ||
            request.auth.uid == get(/databases/$(database)/documents/temporary_chats/$(roomId)).data.partnerUid) &&
-          request.resource.data.keys().size() <= 60 && request.resource.data.text is string && request.resource.data.text.size() < 5000;
+          request.resource.data.keys().size() <= 60 && request.resource.data.text is string && request.resource.data.text.size() < 5000 &&
+          request.resource.data.senderUid == request.auth.uid &&
+          request.resource.data.sender == username();
         allow update, delete: if isCouple() &&
           (request.auth.uid == get(/databases/$(database)/documents/temporary_chats/$(roomId)).data.hostUid ||
            request.auth.uid == get(/databases/$(database)/documents/temporary_chats/$(roomId)).data.partnerUid);
@@ -643,34 +640,7 @@ service cloud.firestore {
         request.resource.data.hostName == resource.data.hostName &&
         request.resource.data.hasPassword == resource.data.hasPassword &&
         request.resource.data.get('createdAt', null) == resource.data.get('createdAt', null) &&
-        (
-          isCouple() ||
-          resource.data.hostUid == request.auth.uid ||
-          (
-            canAccessCommunityRoom(roomId, resource.data) &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'mediaType',
-              'tmdbId',
-              'malId',
-              'isAnime',
-              'season',
-              'episode',
-              'episodeCount',
-              'title',
-              'posterPath',
-              'serverType',
-              'serverName',
-              'serverHost',
-              'captionsOn',
-              'proxyEnabled',
-              'state',
-              'currentTime',
-              'positionAt',
-              'updatedAt',
-              'updatedBy',
-            ])
-          )
-        );
+        (isCouple() || resource.data.hostUid == request.auth.uid);
       allow delete: if isCouple() ||
         (isAppUser() && resource.data.hostUid == request.auth.uid);
 

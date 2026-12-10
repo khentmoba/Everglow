@@ -120,7 +120,14 @@ const onNewChatMessage = functions.firestore
   .onCreate(async (snap) => {
     const data = snap.data();
     if (data.via === 'motchi') return;
-    const sender = (data.sender || '').toLowerCase();
+    // Keys here are usernames. Client writes put the firebase uid in
+    // senderUid (won't match) and the username in sender (rules pin both to
+    // the authenticated identity, so sender is trustworthy). Motchi server
+    // writes store the username in both fields and are handled above via the
+    // via check. The senderUid terms cover legacy docs only.
+    const byUid = String(data.senderUid || '').toLowerCase();
+    const sender = (PARTNER_UID[byUid] ? byUid : '') ||
+      (data.sender || '').toLowerCase();
     if (!sender || !PARTNER_UID[sender]) return;
 
     const partnerUid = PARTNER_UID[sender];

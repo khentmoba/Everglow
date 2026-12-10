@@ -546,6 +546,7 @@ class GalleryService {
     onProgress?: (progress: number) => void;
   }): Promise<MemoryPhoto> {
     if (AgentMode.demo) return AgentFixtures.demoPhotos()[0];
+    if (!opts.userId) throw new Error('Sign-in required before uploading.');
     const tags = opts.tags ?? [];
     const base = `gallery/${opts.userId}/${Date.now()}_${opts.fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
     const images = await prepareImages(opts.file);

@@ -84,7 +84,8 @@ export async function sendGlobalChatMessage(opts: {
   text: string;
 }): Promise<void> {
   const clean = opts.text.trim();
-  if (!clean || !opts.senderUid || !opts.senderName) return;
+  if (!clean) return;
+  if (!opts.senderUid || !opts.senderName) throw new Error('Sign-in required before sending.');
   if (clean.length > 2000) {
     throw new Error('Message is too long (max 2000 characters).');
   }

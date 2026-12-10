@@ -94,6 +94,7 @@ class ChatService {
 
   async sendMessage(text: string, sender: string, senderUid: string, clientId?: string): Promise<void> {
     if (text.trim() === '') return;
+    if (!senderUid || senderUid === 'anonymous') throw new Error('Sign-in required before sending.');
     if (AgentMode.demo) {
       Logger.i(`Agent session simulated chat send: ${text}`);
       return;

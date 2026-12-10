@@ -19,24 +19,15 @@ const health = cappedHttps(10, async (req, res) => {
   }
   if (enforceRateLimit(req, res, { endpoint: 'health', limit: 60, windowMs: 60000 })) return;
 
-  const checks = { firestore: 'pending' };
-  let status = 'ok';
-  try {
-    await getDb().collection('config').doc('health').get();
-    checks.firestore = 'ok';
-  } catch (e) {
-    checks.firestore = 'error';
-    status = 'degraded';
-    console.error('[health] Firestore check failed:', e.message);
-  }
-
-  res.status(status === 'ok' ? 200 : 503).json({
-    status,
+  // Read-free liveness: this route is public and unauthenticated, so it must
+  // not spend a Firestore read per hit. Detail stays in authenticated probes.
+  res.status(200).json({
+    status: 'ok',
     service: 'everglow-api',
     version: APP_VERSION,
     time: new Date().toISOString(),
     uptimeSeconds: Math.round(process.uptime()),
-    checks,
+    checks: { firestore: 'skipped' },
   });
 });
 

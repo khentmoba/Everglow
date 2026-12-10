@@ -128,6 +128,25 @@ test('tt_rooms updates restrict the match status', () => {
   );
 });
 
+test('community room updates are host/couple-only (no member playback control)', () => {
+  const blk = blockFor(rules, 'match /community_watch_rooms/{roomId}');
+  assert.match(blk, /isCouple\(\) \|\| resource\.data\.hostUid == request\.auth\.uid/);
+  assert.ok(!/canAccessCommunityRoom\(roomId/.test(blk));
+  assert.ok(!/canControlCommunityRoom/.test(rules));
+});
+
+test('couple chat creates pin sender identity to the authenticated user', () => {
+  const sanctuary = blockFor(rules, 'match /sanctuary_messages/{messageId}');
+  assert.match(sanctuary, /senderUid == request\.auth\.uid/);
+  assert.match(sanctuary, /sender == username\(\)/);
+  const watchParty = blockFor(rules, 'match /watch_party_chats/{roomId}/messages/{messageId}');
+  assert.match(watchParty, /senderUid == request\.auth\.uid/);
+  assert.match(watchParty, /senderName == username\(\)/);
+  const temporary = blockFor(rules, 'match /temporary_chats/{roomId}');
+  assert.match(temporary, /senderUid == request\.auth\.uid/);
+  assert.match(temporary, /sender == username\(\)/);
+});
+
 test('secure-default deny-all is present', () => {
   assert.match(
     rules,

@@ -520,7 +520,8 @@ export async function sendCommunityRoomChatMessage(
   text: string,
 ): Promise<void> {
   const trimmed = text.trim();
-  if (!trimmed || !roomId || !senderUid || !senderName) return;
+  if (!trimmed || !roomId) return;
+  if (!senderUid || !senderName) throw new Error('Sign-in required before sending.');
   if (AgentMode.demo) {
     const prev = demoCommunityChat.get(roomId) ?? [];
     demoCommunityChat.set(roomId, [

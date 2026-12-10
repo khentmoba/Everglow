@@ -176,6 +176,10 @@ export const creatorService = {
 
   async uploadMilestoneImage(file: File, userId: string): Promise<string | null> {
     if (AgentMode.demo) return null;
+    if (!userId) {
+      Logger.e('CreatorService: milestone image upload skipped — sign-in required');
+      return null;
+    }
     try {
       // Resize to the gallery's 1600px JPEG first: the dashboard carousel
       // shows these in a ~300px card, so full-size originals (up to the 8MB
@@ -284,6 +288,7 @@ export const creatorService = {
   async sendLoveBurst(message: string, author: string): Promise<void> {
     const trimmed = message.trim();
     if (!trimmed || AgentMode.demo) return;
+    if (!author) throw new Error('Sign-in required before sending.');
     await addDoc(collection(db, 'starlight_jar'), {
       content: trimmed,
       author,
@@ -308,7 +313,7 @@ export const creatorService = {
       description: (opts.description?.trim() || 'Surprise countdown for Clair').trim(),
       date: Timestamp.fromDate(opts.date),
       type: 'date_night',
-      createdBy: opts.createdBy,
+      ...(opts.createdBy ? { createdBy: opts.createdBy } : {}),
       recurring: 'none',
       attendees: ['khentsgdz', 'clairjassen'],
       isAllDay: true,
@@ -360,7 +365,7 @@ export const creatorService = {
         title: opts.title.trim(),
         mediaType: opts.mediaType,
         note: (opts.note ?? '').trim(),
-        setBy: opts.setBy,
+        ...(opts.setBy ? { setBy: opts.setBy } : {}),
         active: true,
         updatedAt: serverTimestamp(),
       },
