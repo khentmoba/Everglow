@@ -250,22 +250,64 @@ function ttfbSignal(ms) {
 async function readLimitedText(body, maxBytes = 4 * 1024 * 1024, idleTimeoutMs = 15000) {
   if (!body) return '';
   if (typeof body.getReader !== 'function') {
+    // No reader: bound bytes incrementally instead of buffering the whole
+    // body before the size check (latent OOM on a huge upstream body).
+    const streamReader = (typeof body === 'object' && body !== null && typeof body.pipe === 'function')
+      ? null
+      : new Response(body).body?.getReader?.();
+    if (streamReader) {
+      const chunks = [];
+      let total = 0;
+      let timedOut = false;
+      const deadline = setTimeout(() => {
+        timedOut = true;
+        streamReader.cancel().catch(() => {});
+      }, idleTimeoutMs);
+      if (typeof deadline.unref === 'function') deadline.unref();
+      try {
+        while (true) {
+          const { done, value } = await streamReader.read();
+          if (done) break;
+          if (timedOut) break;
+          if (!value) continue;
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await streamReader.cancel().catch(() => {});
+            throw new Error('Upstream response exceeded size limit');
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } finally {
+        clearTimeout(deadline);
+        try { streamReader.releaseLock(); } catch (_) {}
+      }
+      if (timedOut) throw new Error('Upstream body idle timeout');
+      return Buffer.concat(chunks, total).toString('utf8');
+    }
     const text = await new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (error) => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
       const timer = setTimeout(() => {
         body.cancel?.().catch(() => {});
-        reject(new Error('Upstream body idle timeout'));
+        fail(new Error('Upstream body idle timeout'));
       }, idleTimeoutMs);
       if (typeof timer.unref === 'function') timer.unref();
       new Response(body)
         .text()
         .then(
           (value) => {
+            if (settled) return;
+            settled = true;
             clearTimeout(timer);
             resolve(value);
           },
           (error) => {
             clearTimeout(timer);
-            reject(error);
+            fail(error);
           },
         );
     });
@@ -461,8 +503,9 @@ function _todayDayKey(now = new Date()) {
   return phtDayKey(now);
 }
 
-let _dailyCapFailureStreak = 0;
+const _dailyCapFailureStreaks = new Map();
 const DAILY_CAP_FAILURE_LIMIT = 5;
+const DAILY_CAP_STREAK_MAX_KEYS = 256;
 
 async function checkDailyCap(uid, endpoint, dailyLimit) {
   const day = _todayDayKey();
@@ -479,12 +522,16 @@ async function checkDailyCap(uid, endpoint, dailyLimit) {
       }, { merge: true });
       return { allowed: count <= dailyLimit, count };
     });
-    _dailyCapFailureStreak = 0;
+    _dailyCapFailureStreaks.delete(`${uid}:${endpoint}`);
     return result;
   } catch (e) {
-    _dailyCapFailureStreak++;
-    if (_dailyCapFailureStreak >= DAILY_CAP_FAILURE_LIMIT) {
-      console.error(`[usage] daily cap circuit breaker open after ${_dailyCapFailureStreak} consecutive failures; denying ${endpoint}:`, e.message);
+    const key = `${uid}:${endpoint}`;
+    const streak = (_dailyCapFailureStreaks.get(key) || 0) + 1;
+    if (_dailyCapFailureStreaks.size < DAILY_CAP_STREAK_MAX_KEYS || _dailyCapFailureStreaks.has(key)) {
+      _dailyCapFailureStreaks.set(key, streak);
+    }
+    if (streak >= DAILY_CAP_FAILURE_LIMIT) {
+      console.error(`[usage] daily cap circuit breaker open after ${streak} consecutive failures; denying ${endpoint}:`, e.message);
       return { allowed: false, count: 0 };
     }
     console.warn('[usage] daily cap check failed (fail-open):', e.message);

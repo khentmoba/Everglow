@@ -636,7 +636,7 @@ function checkBuiltDistIfPresent(skipDist = false) {
   console.log('[dist] OK: react/dist contains required SPA, PWA, SW, and embed outputs.');
 }
 
-const OUTLINE_NONE_BASELINE_MAX = 44;
+const OUTLINE_NONE_BASELINE_MAX = 3;
 
 /** Pure mechanical-guard scanner (exported for unit tests). */
 export function findMechanicalViolations({
@@ -720,6 +720,24 @@ export function findMechanicalViolations({
           errors.push(
             `${path}:${lineIdx + 1}: auth-gated handler missing Vary: Origin, Authorization (set res.set('Vary', 'Origin, Authorization') or // ci:public-cache-ok).`,
           );
+        }
+      }
+    }
+    if (path !== 'functions/common.js') {
+      for (const m of joinedContent.matchAll(/\bhttpRoute\s*\(\s*\{([\s\S]*?)\}\s*,/g)) {
+        const spec = m[1];
+        if (spec.includes('ci:public-cache-ok')) continue;
+        const authMatch = spec.match(/\bauth\s*:\s*['"](auth|media|admin)['"]/);
+        if (!authMatch) continue;
+        const hasVaryAuth = /\bvaryAuth\s*:\s*true\b/.test(spec);
+        const hasPublic = /cache\s*:\s*['"][^'"]*public/i.test(spec);
+        const handlerWindow = joinedContent.slice(m.index, m.index + 4000);
+        const handlerSetsVary = /res\.set\(\s*['"]Vary['"]\s*,\s*['"][^'"]*Authorization[^'"]*['"]\s*\)/.test(handlerWindow);
+        if (!hasVaryAuth && !handlerSetsVary && !hasPublic) {
+          errors.push(
+            `${path}: httpRoute auth '${authMatch[1]}' missing varyAuth or Vary: Origin, Authorization (set varyAuth: true in spec or res.set('Vary', 'Origin, Authorization') or // ci:public-cache-ok).`,
+          );
+          break;
         }
       }
     }
