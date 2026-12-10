@@ -1,7 +1,6 @@
 // Port of lib/features/canvas: doodle_stroke.dart, canvas_point_utils.dart
 // and canvas_service.dart.
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -135,7 +134,13 @@ export function simplifyCanvasPoints(points: CanvasPoint[], epsilon = 0.001): Ca
 
 const STROKES = 'canvas_strokes';
 const LIVE = 'live_canvas';
-export const MAX_STROKES = 600;
+let demoStrokeSeq = 0;
+// Opening Canvas maps/repaints this many full strokes, and every new stroke
+// re-emits the whole window. 150 newest keeps the board instant on Clair's
+// phone while staying far more than any session draws; older strokes stay
+// in Firestore (clear/undo still reach them via session ids) instead of
+// being streamed on every open.
+export const MAX_STROKES = 150;
 
 class CanvasService {
   getStrokesStream(): Source<DoodleStroke[]> {
@@ -162,15 +167,34 @@ class CanvasService {
   }
 
   async saveStroke(stroke: DoodleStroke): Promise<DoodleStroke> {
-    if (AgentMode.demo) return { ...stroke, id: 'demo-stroke' };
-    const ref = await addDoc(collection(db, STROKES), strokeToMap(stroke));
-    return { ...stroke, id: ref.id };
+    if (AgentMode.demo) {
+      demoStrokeSeq += 1;
+      return { ...stroke, id: `demo-stroke-${demoStrokeSeq}` };
+    }
+    try {
+      // Bounded + idempotent: a bare addDoc can hang until reconnect on
+      // flaky/offline data (the promise holds the caller's state — text
+      // never appears, redo looks lost). withGetTimeout races the write so
+      // an overdue one rejects and the UI can tell Clair. The timeout does
+      // not cancel the queued write, so it may still land on reconnect;
+      // writing to a client-chosen doc id (the stroke's own id on redo, a
+      // fresh generated id otherwise) makes a retry overwrite the same doc
+      // instead of duplicating the stroke.
+      const id = stroke.id || doc(collection(db, STROKES)).id;
+      await withGetTimeout(setDoc(doc(db, STROKES, id), strokeToMap(stroke)), 'canvas saveStroke');
+      return { ...stroke, id };
+    } catch (e) {
+      Logger.e('Canvas saveStroke failed', e);
+      throw e;
+    }
   }
 
   async deleteStroke(id: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, STROKES, id));
+      // Bounded like saveStroke: an unbounded deleteDoc held pending offline
+      // would wedge undo (the caller holds its in-flight guard across this).
+      await withGetTimeout(deleteDoc(doc(db, STROKES, id)), 'canvas deleteStroke');
     } catch (e) {
       Logger.e('Canvas deleteStroke failed', e);
       throw e;

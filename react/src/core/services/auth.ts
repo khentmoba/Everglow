@@ -54,7 +54,7 @@ function functionUrls(endpoint: string): string[] {
   ];
 }
 
-type OfflineVerifier = { v?: number; username: string; salt: string; digest: string };
+type OfflineVerifier = { v?: number; username: string; salt: string; digest: string; savedAt?: number };
 
 const COUPLE = new Set(['khentsgdz', 'clairjassen']);
 const PBKDF2_ITERATIONS = 310_000;
@@ -202,7 +202,11 @@ class AuthService {
   }
 
   get hasOfflineRememberedCode(): boolean {
-    return this.isCoupleUser && this.offlineVerifier?.username === this.currentUser;
+    return (
+      this.isCoupleUser &&
+      this.offlineVerifier?.username === this.currentUser &&
+      !this.offlineVerifierExpired(this.offlineVerifier)
+    );
   }
 
   get uid(): string | null {
@@ -247,6 +251,16 @@ class AuthService {
       }
     }
     if (this.currentUser) Logger.i(`Restored session for: ${this.currentUser}`);
+    // The offline verifier is a 4-digit PIN digest sitting in localStorage:
+    // anyone with device/storage access can brute-force its 10k candidates
+    // offline (the 5-fail wipe only counts UI attempts). Bound that window:
+    // a verifier older than 7 days (or with no stamp — pre-expiry saves) is
+    // dropped on load, forcing one online login to mint a fresh one.
+    if (this.offlineVerifier && this.offlineVerifierExpired(this.offlineVerifier)) {
+      Logger.w('[AuthService] offline verifier expired/invalid — forcing online login');
+      this.offlineVerifier = null;
+      Prefs.remove('offline_passcode_verifier');
+    }
     this.isSessionLoaded = true;
     this.notify();
   }
@@ -455,10 +469,32 @@ class AuthService {
     );
   }
 
+  /** True when the saved offline verifier is missing/unstamped, non-finite, future-dated beyond clock skew, or older than 7 days (a 4-digit PIN digest in localStorage is brute-forceable offline, so its useful window is bounded). */
+  private offlineVerifierExpired(v: OfflineVerifier | null): boolean {
+    if (!v) return true;
+    const savedAt = v.savedAt;
+    const now = Date.now();
+    return (
+      typeof savedAt !== 'number' ||
+      !Number.isFinite(savedAt) ||
+      savedAt > now + 5 * 60 * 1000 ||
+      now - savedAt > 7 * 24 * 60 * 60 * 1000
+    );
+  }
+
   async tryOfflineRememberedLogin(passcode: string): Promise<string | null> {
     const remembered = this.currentUser;
     const v = this.offlineVerifier;
     if (!remembered || !COUPLE.has(remembered) || !/^\d{4}$/.test(passcode) || v?.username !== remembered) {
+      return null;
+    }
+    // Re-check expiry here too: a session left open past mint+7d without a
+    // reload must not keep accepting the offline PIN (loadSession checks
+    // once at construction).
+    if (this.offlineVerifierExpired(v)) {
+      Logger.w('[AuthService] offline verifier expired/invalid at login — forcing online login');
+      this.offlineVerifier = null;
+      Prefs.remove('offline_passcode_verifier');
       return null;
     }
     if (!v.salt) return null;
@@ -503,7 +539,13 @@ class AuthService {
       return;
     }
     const salt = base64Url(crypto.getRandomValues(new Uint8Array(32)));
-    this.offlineVerifier = { v: 2, username: name, salt, digest: await pbkdf2Hex(name, salt, passcode) };
+    this.offlineVerifier = {
+      v: 2,
+      username: name,
+      salt,
+      digest: await pbkdf2Hex(name, salt, passcode),
+      savedAt: Date.now(),
+    };
     Prefs.set('offline_passcode_verifier', JSON.stringify(this.offlineVerifier));
   }
 
@@ -703,6 +745,16 @@ class AuthService {
     Prefs.remove('letterbox_notes_cache_v1');
     Prefs.remove('journal_preview_cache_v1');
     Prefs.remove('cinema_home_rows_v1');
+    // Signed milestone storage URLs: milestoneService clears this key from
+    // its own logout listener, but only if that chunk was ever imported this
+    // session — otherwise a signed URL survives logout and rehydrates for
+    // the next user. Remove it here directly so logout never depends on
+    // which chunks happened to load.
+    try {
+      localStorage.removeItem('everglow:storage-urls:v1');
+    } catch {
+      // Storage blocked.
+    }
     Prefs.remove('everglow_offline_media_positions_v1');
     Prefs.remove('journal_pending_id');
     for (const draftKey of Prefs.keysWithPrefix('draft:')) {

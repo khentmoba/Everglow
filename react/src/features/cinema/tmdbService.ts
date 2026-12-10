@@ -510,8 +510,14 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
   }
   // Shares the watchlistService stream (keyed by user+limit) instead of a
   // second live subscription with a different shape. The Cinema page uses a
-  // 500 window while dashboard shelves use 60; the wrong `max` key on the
+  // 500-doc window while dashboard shelves use 60; the wrong `max` key on the
   // dashboard would open a second stream, so the page keeps its own window.
+  // The 500 cap is contractual: MediaShelves documents that older titles
+  // ride this Cinema stream (dashboard keeps only 60/user). Library/My List
+  // derives solely from this window, so trimming it silently drops older
+  // watched/to-watch titles with no error — keep the full 500 (plus the
+  // progress arm's newest 80 inside watchUserWatchList) until a paged
+  // Library fetch exists.
   // Lazy-imported to avoid a tmdbService <-> dashboard cycle: watchlistService
   // only needs dashboardLive, not this module.
   return lazySource(async () => {

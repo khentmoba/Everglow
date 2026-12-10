@@ -639,8 +639,21 @@ async function handleProxyAnime(request, env, ctx) {
     // picker-only scope) instead of the raw Firebase ID token — the token
     // then never lands in browser history or Worker access logs.
     const pickerSeal = key
-      ? await sealTarget(key, { a: 'picker', exp: Date.now() + 10 * 60 * 1000 }).catch(() => '')
+      ? await sealTarget(key, { a: 'picker', exp: Date.now() + 10 * 60 * 1000 }).catch((e) => {
+          console.warn('[proxyAnime] picker seal failed — URL falls back to raw ID token:', e && e.message ? e.message : e);
+          return '';
+        })
       : '';
+    // Fail loud when the seal key is missing: without it the picker URLs
+    // below would embed the raw verified Firebase ID token (browser
+    // history / access logs). Production always sets CDN_STAMP_KEY, so a
+    // missing key here is a misconfiguration — log it before falling back,
+    // so the token leak is visible in Worker logs instead of silent.
+    if (!key) {
+      console.warn(
+        '[proxyAnime] CDN_STAMP_KEY not configured — picker URLs fall back to embedding the raw ID token (local dev only).',
+      );
+    }
     const authedServers = (Array.isArray(out.servers) ? out.servers : []).map((s) => {
       if (!s) return s;
       const rawUrl =
@@ -653,7 +666,8 @@ async function handleProxyAnime(request, env, ctx) {
       try {
         const u = new URL(rawUrl, selfOrigin);
         // Fall back to the raw verified token only when no seal key is
-        // configured (local dev); production always has CDN_STAMP_KEY.
+        // configured (local dev, logged above); production always has
+        // CDN_STAMP_KEY and so always carries the scoped seal instead.
         u.searchParams.set('t', pickerSeal || workerToken);
         return { ...s, url: u.toString() };
       } catch {

@@ -296,7 +296,10 @@ export function CanvasPage() {
         setSession((list) => [...list, s]);
         setRedo([]);
       })
-      .catch((e) => Logger.e('Canvas: text save failed', e));
+      .catch((e) => {
+        Logger.e('Canvas: text save failed', e);
+        showSnackBar("Couldn't save that text — check your connection and try again.");
+      });
   };
 
   const textTool = (clientX: number, clientY: number) => {
@@ -399,7 +402,11 @@ export function CanvasPage() {
         activeRef.current = next;
         setActive(next);
         const now = Date.now();
-        if (now - lastSync.current > 250) {
+        // Live-sync throttle: every 250ms full-doc write kept Firestore and
+        // the partner's screen busy for the whole gesture (and piled up
+        // queued writes offline). 1s keeps the doodle-in-progress feel at a
+        // quarter of the write cost; the final stroke lands on pointer-up.
+        if (now - lastSync.current > 1000) {
           canvasService
             .updateActiveStroke(userId, { ...next, points: simplifyCanvasPoints(next.points, 0.004) })
             .catch((e) => Logger.e('Canvas live stroke sync failed', e));
@@ -440,9 +447,16 @@ export function CanvasPage() {
     setActive(null);
   };
 
+  // In-flight guard for undo/redo: the buttons are never disabled, so a
+  // double-tap while a save/delete is pending would otherwise re-run the
+  // same captured stroke (duplicate docs) and pop an unrelated entry.
+  const historyBusy = useRef(false);
+
   const undo = async () => {
+    if (historyBusy.current) return;
     const last = session[session.length - 1];
     if (!last) return;
+    historyBusy.current = true;
     setSession((l) => l.slice(0, -1));
     try {
       await canvasService.deleteStroke(last.id);
@@ -450,19 +464,30 @@ export function CanvasPage() {
     } catch (e) {
       setSession((l) => [...l, last]);
       Logger.e('Canvas: undo failed to remove stroke', e);
+    } finally {
+      historyBusy.current = false;
     }
   };
 
   const redoLast = async () => {
+    if (historyBusy.current) return;
     const s = redo[redo.length - 1];
     if (!s) return;
-    setRedo((r) => r.slice(0, -1));
+    historyBusy.current = true;
+    // Only consume the redo entry once the save lands, and remove it by
+    // identity (not position): popping before the await made a failed save
+    // look like a lost stroke, and a positional pop after the await could
+    // remove a different entry if an undo landed meanwhile. On failure the
+    // entry stays for a retry.
     try {
       const out = await canvasService.saveStroke(s);
+      setRedo((r) => r.filter((x) => x.id !== s.id));
       setSession((l) => [...l, out]);
     } catch (e) {
-      setRedo((r) => [...r, s]);
       Logger.e('Canvas: redo failed to save stroke', e);
+      showSnackBar("Couldn't redo that stroke — check your connection and try again.");
+    } finally {
+      historyBusy.current = false;
     }
   };
 

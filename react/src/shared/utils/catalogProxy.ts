@@ -41,7 +41,63 @@ export async function catalogProxyGet(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(new DOMException('TimeoutError', 'TimeoutError')), timeout);
   try {
-    return await fetch(url, { headers, signal: controller.signal });
+    const resp = await fetch(url, { headers, signal: controller.signal });
+    // Bound the body too: the header timer is cleared once headers arrive,
+    // but a slow-drip body could hang a caller awaiting resp.json()
+    // forever. Wrap the body in an idle-timeout reader so a stall longer
+    // than `timeout` aborts the read (each chunk resets the timer), while
+    // a slow-but-progressing body still completes.
+    if (!resp.body || typeof resp.body.getReader !== 'function') {
+      window.clearTimeout(timer);
+      return resp;
+    }
+    const reader = resp.body.getReader();
+    let idleTimer = 0;
+    let settled = false;
+    // Only log the stall once a read was actually attempted: callers that
+    // return early on !resp.ok leave the body unread by design, and an
+    // "idle timeout" warning for a response nobody waited on is noise.
+    let readAttempted = false;
+    const armIdle = () => {
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        if (settled) return;
+        if (readAttempted) {
+          Logger.w(`Catalog proxy body idle timeout (${base}): no chunk for ${timeout}ms`);
+        }
+        controller.abort(new DOMException('TimeoutError', 'TimeoutError'));
+      }, timeout);
+    };
+    armIdle();
+    const stream = new ReadableStream<Uint8Array>({
+      pull: async (ctrl) => {
+        if (settled) return;
+        readAttempted = true;
+        try {
+          const { done, value } = await reader.read();
+          if (settled) return;
+          if (done) {
+            settled = true;
+            window.clearTimeout(idleTimer);
+            ctrl.close();
+            return;
+          }
+          armIdle();
+          if (value) ctrl.enqueue(value);
+        } catch (e) {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(idleTimer);
+          ctrl.error(e);
+        }
+      },
+      cancel: async (reason) => {
+        settled = true;
+        window.clearTimeout(idleTimer);
+        await reader.cancel(reason).catch(() => undefined);
+      },
+    });
+    return new Response(stream, resp);
   } catch (e) {
     Logger.w(`Catalog proxy fetch failed (${base}): ${String(e)}`);
     throw e;

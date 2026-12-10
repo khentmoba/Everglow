@@ -175,12 +175,13 @@ export function CinemaPage() {
   }, []);
 
   // Home rails load on first show, or not at all while cache <10m old.
-  const checkFreshness = useRef(currentTab === 0);
+  // Re-check on every return to Home: a long session that left for another
+  // tab used to show one mount's rails forever, hours past the 10-minute
+  // cache window. A fresh cache still skips the fetch; a stale one
+  // refetches (loadHome's request token supersedes any in-flight load).
   useEffect(() => {
-    if (currentTab !== 0 || homeRequest.current !== 0) return;
-    const fresh = checkFreshness.current && CinemaHomeCache.isFresh(10 * 60 * 1000);
-    checkFreshness.current = false;
-    if (fresh) setIsLoadingHome(false);
+    if (currentTab !== 0) return;
+    if (CinemaHomeCache.isFresh(10 * 60 * 1000)) setIsLoadingHome(false);
     else void loadHome();
   }, [currentTab, loadHome]);
 

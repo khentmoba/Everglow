@@ -204,17 +204,49 @@ function paintStar(ctx: CanvasRenderingContext2D, color: string, left: number, t
 }
 
 /** An AnimationController run from `from` to `to` over `ms`, calling `frame` with the raw value. */
-function run(ms: number, frame: (v: number) => void, from = 0, to = 1): Promise<void> {
-  return new Promise((resolve) => {
+type CancellableRun = Promise<void> & { cancel: () => void };
+function run(ms: number, frame: (v: number) => void, from = 0, to = 1): CancellableRun {
+  let cancelled = false;
+  let settled = false;
+  let rafId = 0;
+  let timeoutId = 0;
+  let settle!: () => void;
+  const finish = () => {
+    if (settled) return;
+    settled = true;
+    window.clearTimeout(timeoutId);
+    settle();
+  };
+  const promise = new Promise<void>((resolve) => {
+    settle = resolve;
     const start = performance.now();
     const tick = (now: number) => {
+      if (cancelled || settled) return;
       const p = Math.min(1, (now - start) / ms);
       frame(from + (to - from) * p);
-      if (p < 1) requestAnimationFrame(tick);
-      else resolve();
+      if (p < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        finish();
+      }
     };
-    requestAnimationFrame(tick);
-  });
+    rafId = requestAnimationFrame(tick);
+    // RAF is throttled while the tab is hidden/backgrounded: without a
+    // wall-clock fallback, an awaited run() (showNote's float-out) could
+    // hang indefinitely if the user backgrounds the app mid-animation.
+    // Settle at ms regardless; the visual frames simply don't arrive.
+    timeoutId = window.setTimeout(finish, ms + 50);
+  }) as CancellableRun;
+  // Fire-and-forget callers (shake/drop/float) can be unmounted mid-run:
+  // without a cancel handle the loop kept driving setState/draw() for up
+  // to a second on a dead component. cancel() stops the loop and settles
+  // the promise so awaiters (showNote) don't hang on an unmounted widget.
+  promise.cancel = () => {
+    cancelled = true;
+    cancelAnimationFrame(rafId);
+    finish();
+  };
+  return promise;
 }
 
 /** The jar's shake: TweenSequence 0 → .12 → -.12 → .08 → -.05 → 0 with weights 1,2,2,2,1. */
@@ -399,6 +431,21 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
 
   const busy = useRef(false);
   const pendingStarId = useRef<string | null>(null);
+  // Active run() handles, cancelled on unmount so shake/drop/float loops
+  // stop driving setState/draw() on a dead widget.
+  const activeRuns = useRef(new Set<CancellableRun>());
+  useEffect(
+    () => () => {
+      for (const r of activeRuns.current) r.cancel();
+      activeRuns.current.clear();
+    },
+    [],
+  );
+  const trackRun = (r: CancellableRun) => {
+    activeRuns.current.add(r);
+    void r.finally(() => activeRuns.current.delete(r));
+    return r;
+  };
 
   const showNote = async (note: StarNote) => {
     await showDialog<null>((close) => <NoteDisplayDialog note={note} close={() => close(null)} />, {
@@ -408,15 +455,17 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     floatGen.current++;
     if (float.current != null) {
       const gen = floatGen.current;
-      await run(
-        220,
-        (v) => {
-          if (floatGen.current !== gen) return;
-          float.current = v;
-          draw();
-        },
-        float.current,
-        0,
+      await trackRun(
+        run(
+          220,
+          (v) => {
+            if (floatGen.current !== gen) return;
+            float.current = v;
+            draw();
+          },
+          float.current,
+          0,
+        ),
       );
     }
     float.current = null;
@@ -425,11 +474,13 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
 
   const startFloatIn = () => {
     const gen = ++floatGen.current;
-    void run(280, (v) => {
-      if (floatGen.current !== gen) return;
-      float.current = v;
-      draw();
-    });
+    void trackRun(
+      run(280, (v) => {
+        if (floatGen.current !== gen) return;
+        float.current = v;
+        draw();
+      }),
+    );
   };
 
   const emptyJar = () =>
@@ -445,7 +496,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
         return;
       }
       setTapScale(0.95);
-      void run(600, (v) => setShake(shakeAt(v))).finally(() => setTapScale(1));
+      void trackRun(run(600, (v) => setShake(shakeAt(v)))).finally(() => setTapScale(1));
       startFloatIn();
       await showNote(note);
     } finally {
@@ -475,10 +526,12 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     let cancelled = false;
     const end: [number, number] = [60 + Math.random() * 160, 220 + Math.random() * 60];
     drop.current = { start: [128, -40], end, v: 0 };
-    void run(1000, (v) => {
-      if (drop.current) drop.current.v = v;
-      draw();
-    }).then(() => {
+    void trackRun(
+      run(1000, (v) => {
+        if (drop.current) drop.current.v = v;
+        draw();
+      }),
+    ).then(() => {
       drop.current = null;
       if (cancelled) return;
       setOptimistic((list) => [

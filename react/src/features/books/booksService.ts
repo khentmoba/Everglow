@@ -692,8 +692,12 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
   if (AgentMode.demo) return just([]);
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
-    // Manga reader docs share this collection and have no book progress, so
-    // over-fetch a bounded page and filter before slicing to limitCount.
+    // Manga reader docs share this collection but carry no book `progress`
+    // (no progress.title/workKey), so the shape filter below already drops
+    // them — intentionally NOT coupled to manga's internal `kind` strings
+    // (kind: 'manga_reader_*'): a manga rename would silently break book
+    // filtering here. Over-fetch a bounded page so filtered manga docs
+    // can't crowd book progress out of Continue Reading before slicing.
     const fetchLimit = limitCount * 5;
     const q = userName
       ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(fetchLimit))
