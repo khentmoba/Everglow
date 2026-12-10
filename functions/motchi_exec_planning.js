@@ -131,8 +131,8 @@ async function exec_add_trip(ctx, args) {
       success: true,
       id: ref.id,
       title,
-      start: sd.toISOString().slice(0, 10),
-      end: ed.toISOString().slice(0, 10),
+      start: phtDateString(sd.getTime()),
+      end: phtDateString(ed.getTime()),
     });
 }
 
@@ -184,7 +184,7 @@ async function exec_get_trips(ctx, args) {
     if (snap.empty) return JSON.stringify({ trips: [], count: 0 });
     const trips = snap.docs.map(d => {
       const v=d.data();
-      return { id: d.id, title: v.title||'', start: v.startDate?.toDate?.()?.toISOString()?.slice(0,10)||null, end: v.endDate?.toDate?.()?.toISOString()?.slice(0,10)||null, status: v.status||'planning' };
+      return { id: d.id, title: v.title||'', start: v.startDate?.toDate ? phtDateString(v.startDate.toDate().getTime()) : null, end: v.endDate?.toDate ? phtDateString(v.endDate.toDate().getTime()) : null, status: v.status||'planning' };
     });
     return JSON.stringify({ trips, count: trips.length });
 }

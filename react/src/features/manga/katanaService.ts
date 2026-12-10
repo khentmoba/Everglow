@@ -3211,7 +3211,7 @@ export function watchKatanaBookmarks(userName: string, max = 500): Source<Katana
   });
 }
 
-async function getKatanaBookmark(slug: string, userName: string): Promise<KatanaBookmark | null> {
+export async function getKatanaBookmark(slug: string, userName: string): Promise<KatanaBookmark | null> {
   if (!userName || !slug) return null;
   if (AgentMode.demo) return (demoBookmarks.get(userName) ?? []).find((b) => b.slug === slug) ?? null;
   try {

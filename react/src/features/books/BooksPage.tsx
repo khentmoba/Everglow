@@ -35,6 +35,7 @@ import {
 import {
   catalogFailureAt,
   fetchBooksBySubject,
+  fetchOlderUserBooks,
   saveCoupleGoal,
   fetchPopularBooks,
   fetchRecentBooks,
@@ -571,6 +572,52 @@ export function BooksPage() {
         : downloadsState.loading;
   const libraryList =
     librarySegment === 0 ? toReadList : librarySegment === 1 ? readHistoryList : librarySegment === 2 ? favorites : downloads;
+
+  // Older pages past the live 100-doc windows, fetched on demand like the
+  // journal. Only offered on the unfiltered shelves; the detail surfaces
+  // keep using the live streams above.
+  const [olderBooks, setOlderBooks] = useState<BookItem[]>([]);
+  const [olderExhausted, setOlderExhausted] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [olderError, setOlderError] = useState(false);
+  const olderGenRef = useRef(0);
+  useEffect(() => {
+    olderGenRef.current += 1;
+    setOlderBooks([]);
+    setOlderExhausted(false);
+    setOlderError(false);
+  }, [userName, librarySegment]);
+  const olderForSegment = librarySegment === 0 || librarySegment === 1
+    ? olderBooks.filter((b) => (librarySegment === 0 ? b.status === 'to-read' : isBookRead(b.status)))
+    : librarySegment === 2 || librarySegment === 3
+      ? olderBooks
+      : [];
+  const fullLibraryList = [...libraryList, ...olderForSegment.filter((b) => !libraryList.some((x) => x.id === b.id))];
+  const liveStreamLength = librarySegment === 2 ? favorites.length : librarySegment === 3 ? downloads.length : readlist.length;
+  const canLoadOlderBooks = !olderExhausted && (liveStreamLength >= 100 || olderBooks.length > 0) && !libraryError && !libraryLoading;
+  const loadOlderBooks = async () => {
+    if (olderLoading || olderExhausted) return;
+    const colName = librarySegment === 2 ? 'book_favorites' : librarySegment === 3 ? 'book_download_history' : 'read_list';
+    const source = librarySegment === 2 ? favorites : librarySegment === 3 ? downloads : readlist;
+    const tail = olderBooks.length > 0 ? olderBooks[olderBooks.length - 1] : source[source.length - 1];
+    if (!tail) return;
+    setOlderLoading(true);
+    setOlderError(false);
+    const gen = olderGenRef.current;
+    try {
+      const page = await fetchOlderUserBooks(colName, userName, tail.addedAt, 100);
+      if (gen !== olderGenRef.current) return;
+      const seen = new Set([...source, ...olderBooks].map((b) => b.id));
+      setOlderBooks([...olderBooks, ...page.items.filter((b) => !seen.has(b.id))]);
+      setOlderExhausted(page.nextCursor == null);
+    } catch (e) {
+      if (gen !== olderGenRef.current) return;
+      Logger.e('Books: loading older entries failed', e);
+      setOlderError(true);
+    } finally {
+      if (gen === olderGenRef.current) setOlderLoading(false);
+    }
+  };
 
   const header = (
     <div style={{ padding: '14px 20px 0', paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))', display: 'flex', alignItems: 'center' }}>
@@ -1349,18 +1396,44 @@ export function BooksPage() {
                 </button>
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: '18px 14px' }}>
-                {libraryList.map((b) => (
-                  <BookCoverCard
-                    key={b.workKey}
-                    width={Math.floor((width - 40 - (cols - 1) * 14) / cols)}
-                    item={b}
-                    statusBadge={librarySegment === 1 ? bookReadDisplay(b.status) : undefined}
-                    progress={progressMap.get(b.workKey)?.scroll}
-                    onClick={() => openItemDetails(b)}
-                  />
-                ))}
-              </div>
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: '18px 14px' }}>
+                  {fullLibraryList.map((b) => (
+                    <BookCoverCard
+                      key={b.workKey}
+                      width={Math.floor((width - 40 - (cols - 1) * 14) / cols)}
+                      item={b}
+                      statusBadge={librarySegment === 1 ? bookReadDisplay(b.status) : undefined}
+                      progress={progressMap.get(b.workKey)?.scroll}
+                      onClick={() => openItemDetails(b)}
+                    />
+                  ))}
+                </div>
+                {canLoadOlderBooks && (
+                  <div style={{ paddingTop: 14, display: 'flex', justifyContent: 'center' }}>
+                    {olderError ? (
+                      <button
+                        type="button"
+                        className="bare-button"
+                        onClick={() => void loadOlderBooks()}
+                        style={{ minHeight: 40, padding: '0 18px', borderRadius: 20, border: `1px solid ${withAlpha(AppColors.error, 0.4)}`, background: withAlpha(AppColors.error, 0.12), color: AppColors.error, fontWeight: 700, fontSize: 13 }}
+                      >
+                        Could not load older books — tap to retry
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="bare-button"
+                        disabled={olderLoading}
+                        onClick={() => void loadOlderBooks()}
+                        style={{ minHeight: 40, padding: '0 18px', borderRadius: 20, border: `1px solid ${withAlpha(BookColors.deepRose, 0.4)}`, background: withAlpha(BookColors.deepRose, 0.12), color: AppColors.petalWhite, fontWeight: 700, fontSize: 13, opacity: olderLoading ? 0.6 : 1 }}
+                      >
+                        {olderLoading ? 'Loading older books…' : 'Load older books'}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

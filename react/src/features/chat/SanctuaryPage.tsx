@@ -2,10 +2,8 @@
 // widgets/chat_bubble.dart and widgets/pulsing_heart_loader.dart.
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AgentMode } from '../../core/agent/agentMode';
 import { useController } from '../../core/anim/controller';
 import { useAuth } from '../../core/services/auth';
-import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { AppColors, Derived, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { AppSpacing } from '../../core/theme/layout';
@@ -134,11 +132,8 @@ export function SanctuaryPage() {
     if (!auth.isCoupleUser) return fail('not_couple_user');
     const uid = auth.uid;
     if (uid == null && !auth.isOfflineMode) return fail('not_authenticated');
-    if (!AgentMode.isActive.value && !auth.isOfflineMode && uid != null) {
-      void loadFirestore()
-        .then(({ db, fs }) => fs.setDoc(fs.doc(db, 'users', uid), { username: auth.currentUser, updatedAt: fs.serverTimestamp() }, { merge: true }))
-        .catch((e) => Logger.e('Sanctuary: failed to ensure user doc', e));
-    }
+    // No users-doc write here: AuthService.syncUserDoc already wrote
+    // {username, partnerUsername, updatedAt} once per session on login.
     void auth.refreshPartnerLink();
     setAuthChecked(true);
     setAuthError(null);

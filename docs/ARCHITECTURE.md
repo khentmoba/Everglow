@@ -118,9 +118,9 @@ flowchart TB
 ### Layering rules
 
 1. Pages and components normally read a feature service through `useSource`
-   or a `subscribe()` hook; a few components still load Firestore directly
-   (`PartnerPresenceIndicator`, `AcademyHubPage`) — prefer the service for
-   new code.
+   or a `subscribe()` hook (`PartnerPresenceIndicator` goes through
+   `watchPartnerPresence`); `AcademyHubPage` still loads Firestore directly —
+   prefer the service for new code.
 2. Feature services return plain typed objects, not raw `DocumentSnapshot`.
 3. Live sources use `withFirestoreTimeout` (`react/src/core/utils/liveSource.ts`) so a wedged web listener degrades to a
    retry UI instead of an infinite spinner.
@@ -287,7 +287,7 @@ sequenceDiagram
   participant S as sweepStalePresence
 
   C->>FS: isOnline=true, lastSeen=now (180s heartbeat)
-  S->>FS: every 10 min: isOnline==true && lastSeen < now-6min
+  S->>FS: stale check: isOnline==true && lastSeen < now-12min
   FS-->>S: stale presence docs
   S->>FS: isOnline=false, sweptAt=now
 ```

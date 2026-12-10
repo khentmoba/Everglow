@@ -618,11 +618,50 @@ function watchUserBookCol(colName: string, userName: string, demoStore: Map<stri
   });
 }
 
-export const watchReadList = (u: string) => watchUserBookCol('read_list', u, demoReadlist);
-export const watchBookFavorites = (u: string) => watchUserBookCol('book_favorites', u, demoFavorites);
+// Live first page is 100 (was 500): the Books page pages older entries with
+// fetchOlderUserBooks instead of syncing the whole shelf on every open.
+export const watchReadList = (u: string) => watchUserBookCol('read_list', u, demoReadlist, 100);
+export const watchBookFavorites = (u: string) => watchUserBookCol('book_favorites', u, demoFavorites, 100);
 // Download history is append-only and grows without bound; the Books page
 // only shows recent entries, so cap the live stream at 100 instead of 500.
 export const watchBookDownloads = (u: string) => watchUserBookCol('book_download_history', u, demoDownloads, 100);
+
+/**
+ * One older page past the live first page, journal-style: window on the
+ * boundary timestamp, then startAfter the last boundary doc so
+ * same-millisecond neighbours are not skipped.
+ */
+export async function fetchOlderUserBooks(
+  colName: 'read_list' | 'book_favorites' | 'book_download_history',
+  userName: string,
+  after: Date,
+  max = 100,
+): Promise<{ items: BookItem[]; nextCursor: Date | null }> {
+  if (!userName) return { items: [], nextCursor: null };
+  if (AgentMode.demo) return { items: [], nextCursor: null };
+  const { db, fs } = await loadFirestore();
+  const base = () =>
+    fs.query(
+      fs.collection(db, colName),
+      fs.where('userName', '==', userName),
+      fs.orderBy('addedAt', 'desc'),
+    );
+  const boundaryTs = fs.Timestamp.fromDate(after);
+  const windowSnap = await withGetTimeout(
+    fs.getDocs(fs.query(base(), fs.where('addedAt', '==', boundaryTs), fs.limit(50))),
+    'books older boundary',
+  );
+  const boundary = windowSnap.docs[windowSnap.docs.length - 1];
+  const snap = boundary
+    ? await withGetTimeout(fs.getDocs(fs.query(base(), fs.startAfter(boundary), fs.limit(max))), 'books older page')
+    : await withGetTimeout(
+        fs.getDocs(fs.query(base(), fs.startAfter(boundaryTs), fs.limit(max))),
+        'books older page',
+      );
+  const items = snap.docs.map((d) => bookFromDoc(d.data(), d.id));
+  const last = items[items.length - 1];
+  return { items, nextCursor: items.length < max || !last ? null : last.addedAt };
+}
 
 export interface SyncedReaderState {
   progress: ReaderProgress | null;

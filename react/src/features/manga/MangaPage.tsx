@@ -4,6 +4,7 @@ import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { displayNameFor, useAuth } from '../../core/services/auth';
 import { getPushDeliveryGuidance, IOS_PWA_PUSH_HINT_KEY } from '../../core/services/notifications';
 import { OfflineIds, offlineMedia, useOfflineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
+import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { KatanaFonts as Fonts } from './katanaTokens';
@@ -122,6 +123,7 @@ import {
   saveKatanaCustomCategories,
   saveKatanaHiddenCategories,
   saveKatanaTrackerData,
+  getKatanaBookmark,
   saveKatanaTrackerTokens,
   saveKatanaUserPrefs,
   searchBatoCatalog,
@@ -997,14 +999,43 @@ export function MangaPage() {
     }
     return map;
   }, [bookmarks]);
+  // Partner preview only: 60 newest bookmarks, matching the dashboard
+  // (MediaShelves). The full 500-doc stream synced on every Manga open.
   // useSourceState (not useSource): a dead partner stream must not read as
   // "partner has nothing saved" forever; the sync banner covers the retry.
   const partnerBookmarksState = useSourceState(
-    () => (isCoupleUser && partnerUsername ? watchKatanaBookmarks(partnerUsername) : null),
+    () => (isCoupleUser && partnerUsername ? watchKatanaBookmarks(partnerUsername, 60) : null),
     [isCoupleUser, partnerUsername, syncRetryKey],
     [],
   );
   const partnerBookmarks = partnerBookmarksState.value;
+  const [partnerDetailBookmark, setPartnerDetailBookmark] = useState<KatanaBookmark | null>(null);
+  // Detail view needs the partner's exact bookmark for this slug, which may
+  // sit outside the 60-doc preview: point-read it instead of widening the
+  // live stream back to 500.
+  useEffect(() => {
+    if (!isCoupleUser || !partnerUsername || !detail?.slug) {
+      setPartnerDetailBookmark(null);
+      return;
+    }
+    const inPreview = partnerBookmarks.find((b) => b.slug === detail.slug);
+    if (inPreview) {
+      setPartnerDetailBookmark(inPreview);
+      return;
+    }
+    let alive = true;
+    setPartnerDetailBookmark(null);
+    void getKatanaBookmark(detail.slug, partnerUsername)
+      .then((bm) => {
+        if (alive) setPartnerDetailBookmark(bm);
+      })
+      .catch((e) => {
+        if (alive) Logger.e('Manga: partner detail bookmark lookup failed', e);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [isCoupleUser, partnerUsername, detail?.slug, partnerBookmarks]);
 
   // Per-series downloaded chapter counts for Mihon-style cover badges
   const downloadedCounts = useMemo(() => {
@@ -2525,7 +2556,7 @@ export function MangaPage() {
               ) : (
                 (() => {
                   const detailBm = bookmarks.find((b) => b.slug === detail.slug);
-    const partnerDetailBm = isCoupleUser ? partnerBookmarks.find((b) => b.slug === detail.slug) : undefined;
+    const partnerDetailBm = isCoupleUser ? (partnerDetailBookmark ?? undefined) : undefined;
                   const isBookmarked = Boolean(detailBm?.bookmarked);
                   const hasReadingProgress = Boolean(detailBm?.lastReadChapterId);
                   const currentStatus = detailBm ? resolveLibraryStatus(detailBm) : undefined;
