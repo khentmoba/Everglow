@@ -333,16 +333,24 @@ class GalleryService {
       if (!cursor) break;
       // Last allowed page came back full: the collection may continue past
       // the cap, so the scan is incomplete unless a probe page proves
-      // otherwise. Probe once (25s read timeout is fine — this is the tail).
+      // otherwise. Probe once, but only within the remaining deadline (the
+      // probe must not blow the 8s budget either).
       if (page === maxPages - 1) {
-        try {
-          const probe = await withGetTimeout(
-            fs.getDocs(fs.query(base, fs.startAfter(cursor), fs.limit(1))),
-            'gallery search scan tail probe',
-          );
-          if (probe.docs.length > 0) complete = false;
-        } catch {
+        const probeRemaining = deadline - Date.now();
+        if (probeRemaining <= 0) {
           complete = false;
+        } else {
+          try {
+            const probe = await withGetTimeout(
+              fs.getDocs(fs.query(base, fs.startAfter(cursor), fs.limit(1))),
+              'gallery search scan tail probe',
+              probeRemaining,
+              true,
+            );
+            if (probe.docs.length > 0) complete = false;
+          } catch {
+            complete = false;
+          }
         }
         break;
       }
