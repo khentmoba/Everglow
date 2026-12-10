@@ -508,7 +508,7 @@ class GalleryService {
         const { db, fs } = await loadFirestore();
         const batch = fs.writeBatch(db);
         for (const p of unstamped) batch.update(fs.doc(db, COLLECTION, p.id), { hasLocation: true });
-        await batch.commit();
+        await withGetTimeout(batch.commit(), 'gallery hasLocation backfill');
       } catch (e) {
         Logger.e('Gallery hasLocation backfill failed', e);
       }
@@ -736,7 +736,7 @@ class GalleryService {
       // intact (the caller rolls back on throw), while orphaned storage
       // files are invisible (no sweep runs). Deleting storage first left a
       // live doc pointing at dead URLs on failure.
-      await fs.deleteDoc(fs.doc(db, COLLECTION, photo.id));
+      await withGetTimeout(fs.deleteDoc(fs.doc(db, COLLECTION, photo.id)), 'gallery delete doc');
       for (const url of [...new Set([photo.imageUrl, ...(photo.thumbUrl ? [photo.thumbUrl] : [])])].filter((u) => u !== '')) {
         try {
           await deleteStorageObject(url);

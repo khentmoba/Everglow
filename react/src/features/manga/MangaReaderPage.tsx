@@ -1071,7 +1071,7 @@ export function MangaReaderView({
     const seededWide = new Set<number>();
     for (const [idxStr, ratio] of Object.entries(savedAspects)) {
       const idx = Number(idxStr);
-      aspectMapRef.current.set(`${chapterId}:${idx}`, ratio);
+      setLruEntry(aspectMapRef.current, `${chapterId}:${idx}`, ratio, MAX_ASPECT_CACHE);
       if (ratio >= WIDE_ASPECT_THRESHOLD) seededWide.add(idx);
     }
 

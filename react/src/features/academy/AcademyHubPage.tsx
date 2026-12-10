@@ -13,7 +13,7 @@ import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { AppMotion, CssCurves, interval, motionReduced, orZero } from '../../core/theme/motion';
 import { Align, letterSpacing, linear, lineHeight, shadowLayer, type BoxShadow } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource, withGetTimeout } from '../../core/utils/liveSource';
+import { useSourceState, withGetTimeout } from '../../core/utils/liveSource';
 import { AlertDialog, showDialog, showModalBottomSheet, TextButton } from '../../shared/widgets/Dialogs';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
 import { EverglowCard } from '../../shared/widgets/EverglowCard';
@@ -61,7 +61,11 @@ export function AcademyHubPage() {
   const matchSub = useRef<(() => void) | null>(null);
   const pendingMatchId = useRef<string | null>(null);
   const uid = auth.uid;
-  const soloStats = useSource(() => studySetService.watchSoloStats(), [uid], null);
+  const [soloRetryKey, setSoloRetryKey] = useState(0);
+  // useSourceState (not useSource): a dead stats stream must not read as "no
+  // progress yet" forever; the retry key re-subscribes on demand.
+  const soloStatsState = useSourceState(() => studySetService.watchSoloStats(), [uid, soloRetryKey], null);
+  const soloStats = soloStatsState.value;
 
   const setSearching = (v: boolean) => {
     searching.current = v;
@@ -322,12 +326,19 @@ export function AcademyHubPage() {
                   <div style={{ height: AppSpacing.md }} />
                   <AcademyModeCard
                     title="Solo Study"
-                    subtitle={soloSubtitle(soloStats)}
+                    subtitle={soloStatsState.error != null ? 'Stats could not load yet' : soloSubtitle(soloStats)}
                     badge="calm practice"
                     icon="menu_book"
                     accent={AppColors.auroraGold}
                     onTap={() => showCategoryPicker(true, (c, t) => void startSoloStudy(c, t))}
                   />
+                  {soloStatsState.error != null && (
+                    <div style={{ display: 'flex', justifyContent: 'center', marginTop: 6 }}>
+                      <TextButton onPressed={() => setSoloRetryKey((k) => k + 1)} color={AppColors.blushGold} style={{ fontWeight: 600 }}>
+                        Retry stats
+                      </TextButton>
+                    </div>
+                  )}
                   <div style={{ height: AppSpacing.md }} />
                   <AcademyModeCard
                     title="Study with Motchi"
