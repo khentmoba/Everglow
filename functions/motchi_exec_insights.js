@@ -540,7 +540,19 @@ async function exec_browse_web(ctx, args) {
         if (queueRes.status === 429) return JSON.stringify({ error: 'Web browsing rate limit hit — try again in a minute.' });
         return JSON.stringify({ error: `Web browsing failed to start (HTTP ${queueRes.status}).` });
       }
-      const queued = await queueRes.json().catch(() => ({}));
+      let queued;
+      try {
+        queued = await readJsonOrAbort(queueRes);
+      } catch (_) {
+        queued = {};
+      }
+      if (queued == null) {
+        // The 10s queueSignal spans the body too. The server may have
+        // accepted the run but its response arrived too slowly to read;
+        // report a retryable start failure instead of claiming the browse
+        // failed to start, so the caller does not re-queue a duplicate.
+        return JSON.stringify({ error: 'Browsing timed out while starting — try again in a moment.' });
+      }
       runId = String(queued.run_id || '');
       if (!runId) {
         const msg = queued.error && queued.error.message ? queued.error.message : 'unknown';
@@ -571,7 +583,15 @@ async function exec_browse_web(ctx, args) {
         if (runRes.status === 401 || runRes.status === 403) return JSON.stringify({ error: 'Web browsing API key is invalid or forbidden.' });
         return JSON.stringify({ error: `Web browsing status check failed (HTTP ${runRes.status}).` });
       }
-      const run = await runRes.json().catch(() => ({}));
+      let run;
+      try {
+        run = await readJsonOrAbort(runRes);
+      } catch (_) {
+        run = null;
+      }
+      if (run == null) {
+        return JSON.stringify({ status: 'RUNNING', run_id: runId, url, hint: resumeHint(runId) });
+      }
       const status = String(run.status || 'RUNNING').toUpperCase();
       if (status === 'COMPLETED') {
         const result = run.result && typeof run.result === 'object' ? run.result : {};
