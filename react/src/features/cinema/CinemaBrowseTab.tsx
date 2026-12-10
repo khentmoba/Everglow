@@ -105,7 +105,7 @@ export function CinemaBrowseTab({
     stateRef.current = loading;
     setState(loading);
     try {
-      const { results } = await discoverMedia({ ...queryFor(selectionRef.current), page, failOnError: true });
+      const { results, totalPages } = await discoverMedia({ ...queryFor(selectionRef.current), page, failOnError: true });
       if (!alive.current || v !== version.current) return;
       const cur = stateRef.current;
       const seen = new Set(cur.results.map((m) => `${m.mediaType}:${m.tmdbId}`));
@@ -122,7 +122,12 @@ export function CinemaBrowseTab({
         ...cur,
         results: [...cur.results, ...added],
         page,
-        hasMore: results.length >= 20 && page < 500,
+        // Real TMDB page count, plus nothing-new guard: guessing from raw
+        // page size offered endless empty Load More taps when a whole page
+        // was filtered out (anime filter / duplicates). First page is the
+        // exception: a genuine-empty first page already shows the empty
+        // state, and stopping there matches "no titles found".
+        hasMore: page < totalPages && (added.length > 0 || page === 1) && page < 500,
         loading: false,
       });
     } catch {
