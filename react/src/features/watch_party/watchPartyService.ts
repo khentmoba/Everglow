@@ -4,6 +4,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -560,20 +561,38 @@ export function roomChatStream(roomId: string): Source<WatchPartyChatMessage[]> 
   );
 }
 
-export async function sendRoomChatMessage(roomId: string, senderUid: string, senderName: string, text: string): Promise<void> {
+export async function sendRoomChatMessage(
+  roomId: string,
+  senderUid: string,
+  senderName: string,
+  text: string,
+  clientId?: string,
+): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed || !roomId) return;
   if (!senderUid) throw new Error('Sign-in required before sending.');
   if (AgentMode.demo) {
     const prev = demoChat.get(roomId) ?? [];
-    demoChat.set(roomId, [...prev, { id: `msg_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() }]);
+    demoChat.set(roomId, [...prev, { id: clientId ?? `msg_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() }]);
     demoChatChanges.emit();
     return;
   }
-  await addDoc(collection(db, 'watch_party_chats', roomId, 'messages'), {
+  const payload = {
     senderUid,
     senderName,
     text: trimmed,
     timestamp: serverTimestamp(),
-  });
+  };
+  // Deterministic doc id + deadline (global-chat pattern): a retry after an
+  // ambiguous landing must not duplicate. Payload fields are unchanged.
+  if (clientId) {
+    const ref = doc(db, 'watch_party_chats', roomId, 'messages', clientId);
+    const existing = await withGetTimeout(getDoc(ref), 'watch-party chat send dup-check');
+    if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'watch-party chat send');
+  } else {
+    await withGetTimeout(
+      addDoc(collection(db, 'watch_party_chats', roomId, 'messages'), payload),
+      'watch-party chat send',
+    );
+  }
 }

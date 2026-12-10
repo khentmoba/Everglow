@@ -5,10 +5,12 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
   query,
+  setDoc,
   Timestamp,
   updateDoc,
   type DocumentData,
@@ -16,7 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type SubCycle = 'monthly' | 'yearly';
 export type SubPayer = 'khent' | 'clair' | 'shared';
@@ -93,10 +95,10 @@ class SubsService {
     return withFirestoreTimeout(subscribe, { label: 'subs-all', maxAttempts: 3, resubscribe: () => subscribe });
   }
 
-  async add(sub: Omit<Subscription, 'id'>): Promise<void> {
+  async add(sub: Omit<Subscription, 'id'>, clientId?: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await addDoc(collection(db, COLLECTION), {
+      const payload = {
         name: sub.name,
         price: sub.price,
         renewalDate: Timestamp.fromDate(sub.renewalDate),
@@ -104,7 +106,16 @@ class SubsService {
         payer: sub.payer,
         createdBy: sub.createdBy,
         createdAt: Timestamp.fromDate(sub.createdAt),
-      });
+      };
+      // Deterministic doc id + deadline (bucket pattern): a retry after an
+      // ambiguous landing must not duplicate the subscription.
+      if (clientId) {
+        const ref = doc(db, COLLECTION, clientId);
+        const existing = await withGetTimeout(getDoc(ref), 'subscription add dup-check');
+        if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'subscription add');
+      } else {
+        await withGetTimeout(addDoc(collection(db, COLLECTION), payload), 'subscription add');
+      }
       Logger.i(`Added subscription: ${sub.name}`);
     } catch (e) {
       Logger.e('Error adding subscription', e);

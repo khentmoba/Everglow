@@ -153,7 +153,10 @@ test('SoloStudyPage and AddBucketItemSheet reset loading state on error', () => 
   const solo = read('src/features/academy/SoloStudyPage.tsx');
   const bucket = read('src/features/bucket_list/AddBucketItemSheet.tsx');
   assert.match(solo, /finally \{\s*if \(mounted\.current\) setIsReloading\(false\);/);
-  assert.match(bucket, /catch \{\s*setSaving\(false\);/);
+  // Bucket add now logs + snackbars on failure (and keeps a pendingClientId
+  // for idempotent retry); the loading reset is inside that catch.
+  assert.match(bucket, /catch \(e\) \{[\s\S]*?Logger\.e\('Bucket add failed', e\);[\s\S]*?setSaving\(false\);/);
+  assert.match(bucket, /pendingClientId\.current \?\?= `bucket_/);
 });
 
 test('buildMovieSuggestionFromDoc preserves full poster URLs and omits undefined imageUrl for Firestore', () => {

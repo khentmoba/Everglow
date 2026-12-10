@@ -93,7 +93,12 @@ export function TonightPage() {
 
   const handleVote = (optionId: string) => {
     if (!auth.currentUser) return;
-    void tonightService.castVote(auth.currentUser, optionId).catch(saveFailed);
+    void tonightService
+      .castVote(auth.currentUser, optionId)
+      .then((recorded) => {
+        if (!recorded) showSnackBar('Choices changed — pick again.', { background: AppColors.velvet, duration: 3000 });
+      })
+      .catch(saveFailed);
   };
 
   const handleDecide = (optionId: string) => void tonightService.decideWinner(optionId).catch(saveFailed);

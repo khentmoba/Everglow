@@ -1223,6 +1223,13 @@ function WatchPartyRoomView({
   roomRef.current = room;
   const [chatOpen, setChatOpen] = useState(false);
   const [msgText, setMsgText] = useState('');
+  // Failed sends keep {text, clientId} in this outbox (a queue, oldest
+  // first) with per-message Retry/Dismiss: a message can never vanish just
+  // because another draft was typed or failed meanwhile, and each retry
+  // reuses its own entry's clientId (global-chat pattern), so an
+  // ambiguously-landed send never duplicates even with several pending.
+  const [failedChats, setFailedChats] = useState<Array<{ text: string; clientId: string }>>([]);
+  const [retryingChat, setRetryingChat] = useState(false);
 
   const postEmbedCommand = (command: string, args: unknown[] = []) => {
     const frame = iframeRef.current;
@@ -1256,10 +1263,39 @@ function WatchPartyRoomView({
   const swapMedia = (picked: Parameters<typeof updateRoomMedia>[1]) =>
     isHub ? updateCommunityRoomMedia(roomId, picked, myUid) : updateRoomMedia(roomId, picked, myUid);
 
-  const sendChat = (text: string) =>
-    isHub
-      ? sendCommunityRoomChatMessage(roomId, myUid, myName, text)
-      : sendRoomChatMessage(roomId, myUid, myName, text);
+  const sendChatWithId = async (text: string, clientId: string) => {
+    if (isHub) await sendCommunityRoomChatMessage(roomId, myUid, myName, text, clientId);
+    else await sendRoomChatMessage(roomId, myUid, myName, text, clientId);
+    // Clear only this entry (matched by clientId): an unrelated success or
+    // failure must never drop or rebind another pending send.
+    setFailedChats((queue) => queue.filter((q) => q.clientId !== clientId));
+  };
+
+  const submitChat = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    setMsgText('');
+    const clientId = `wpchat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    void sendChatWithId(trimmed, clientId).catch(() => {
+      // Append to the queue with its clientId; never replace a pending send.
+      setFailedChats((queue) =>
+        queue.some((q) => q.clientId === clientId) ? queue : [...queue, { text: trimmed, clientId }],
+      );
+      showSnackBar('Could not send the message — tap Retry to send it again.');
+    });
+  };
+
+  const retryFailedChat = (entry: { text: string; clientId: string }) => {
+    if (retryingChat) return;
+    setRetryingChat(true);
+    void sendChatWithId(entry.text, entry.clientId)
+      .catch(() => showSnackBar('Could not send the message — tap Retry to send it again.'))
+      .finally(() => setRetryingChat(false));
+  };
+
+  const dismissFailedChat = (clientId: string) => {
+    setFailedChats((queue) => queue.filter((q) => q.clientId !== clientId));
+  };
 
   const lastObservedAnchorMsRef = useRef<number | null>(null);
   useEffect(() => {
@@ -2060,20 +2096,47 @@ function WatchPartyRoomView({
                 </div>
               ))}
             </div>
+            {failedChats.map((failed) => (
+              <div
+                key={failed.clientId}
+                style={{
+                  padding: '8px 12px',
+                  borderTop: `1px solid ${Derived.border}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: Derived.textMuted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  Not sent: {failed.text}
+                </span>
+                <button
+                  type="button"
+                  className="bare-button"
+                  disabled={retryingChat}
+                  onClick={() => retryFailedChat(failed)}
+                  style={{ minHeight: 44, padding: '8px 14px', borderRadius: 999, background: AppColors.deepRose, color: AppColors.petalWhite, ...AppTypography.outfitBold, fontSize: 12 }}
+                >
+                  {retryingChat ? 'Sending…' : 'Retry'}
+                </button>
+                <button
+                  type="button"
+                  className="bare-button"
+                  disabled={retryingChat}
+                  onClick={() => dismissFailedChat(failed.clientId)}
+                  style={{ minHeight: 44, padding: '8px 12px', borderRadius: 999, background: AppColors.shimmerBase, color: AppColors.petalWhite, ...AppTypography.outfitBold, fontSize: 12 }}
+                >
+                  Discard
+                </button>
+              </div>
+            ))}
             <div style={{ padding: 10, borderTop: `1px solid ${Derived.border}`, display: 'flex', gap: 8 }}>
               <input
                 value={msgText}
                 onChange={(e) => setMsgText(e.target.value)}
                 placeholder="Say something…"
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && msgText.trim()) {
-                    const text = msgText;
-                    setMsgText('');
-                    sendChat(text).catch(() => {
-                      setMsgText((cur) => (cur === '' ? text : cur));
-                      showSnackBar('Could not send the message — try again.');
-                    });
-                  }
+                  if (e.key === 'Enter') submitChat(msgText);
                 }}
                 style={{
                   flex: 1,
@@ -2089,16 +2152,7 @@ function WatchPartyRoomView({
               <button
                 type="button"
                 className="bare-button"
-                onClick={() => {
-                  if (msgText.trim()) {
-                    const text = msgText;
-                    setMsgText('');
-                    sendChat(text).catch(() => {
-                      setMsgText((cur) => (cur === '' ? text : cur));
-                      showSnackBar('Could not send the message — try again.');
-                    });
-                  }
-                }}
+                onClick={() => submitChat(msgText)}
                 style={{
                   width: 44,
                   height: 44,

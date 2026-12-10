@@ -2,7 +2,7 @@
 // AcademySyncService and TriviaApiService.
 import { shuffle } from '../../shared/utils/text';
 import {
-  collection, doc, documentId, getCountFromServer, getDoc, getDocs, limit, onSnapshot, query,
+  collection, doc, documentId, getCountFromServer, getDoc, getDocs, limit, onSnapshot, orderBy, query,
   runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
   type DocumentData, type DocumentSnapshot,
 } from 'firebase/firestore';
@@ -215,12 +215,33 @@ export const academyService = {
   async joinOrCreateMatch(userUid: string, username: string, category: string, questionIds?: string[]): Promise<GameMatch> {
     await cleanupStaleMatches(userUid);
 
+    // Newest first so the client-side freshness filter below cannot be
+    // masked by stale rooms filling the limit window; the freshness bound
+    // also goes in the query itself. Needs the status+category+createdAt
+    // composite index (firestore.indexes.json).
     const waiting = await withGetTimeout(
-      getDocs(query(matchesRef(), where('status', '==', 'waiting'), where('category', '==', category), limit(5))),
+      getDocs(
+        query(
+          matchesRef(),
+          where('status', '==', 'waiting'),
+          where('category', '==', category),
+          where('createdAt', '>=', Timestamp.fromDate(new Date(Date.now() - 30 * 60 * 1000))),
+          orderBy('createdAt', 'desc'),
+          limit(5),
+        ),
+      ),
       'academy waiting match',
     );
 
-    const candidate = waiting.docs.find((d) => str(d.data().hostId) !== userUid);
+    // Skip rooms older than the cleanup window: claiming a days-old room
+    // would start a "match" against a host who is long gone.
+    const freshAfter = Date.now() - 30 * 60 * 1000;
+    const candidate = waiting.docs.find((d) => {
+      if (str(d.data().hostId) === userUid) return false;
+      const created = d.data().createdAt;
+      const createdMs = created instanceof Timestamp ? created.toMillis() : toDate(created).getTime();
+      return createdMs >= freshAfter;
+    });
     if (candidate) {
       try {
         return await runTransaction(db, async (tx) => {
@@ -301,7 +322,7 @@ export const academyService = {
     }
   },
 
-  submitAnswer(matchId: string, username: string, questionId: string): Promise<boolean> {
+  submitAnswer(matchId: string, uid: string, questionId: string): Promise<boolean> {
     const ref = doc(matchesRef(), matchId);
     return runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
@@ -309,7 +330,11 @@ export const academyService = {
       const match = matchFromMap(snap.data(), snap.id);
       if (match.status !== 'active' || match.currentQuestionId !== questionId) return false;
 
-      const isHost = (match.hostUsername ?? match.hostId) === username;
+      // Rules credit strictly by uid (hostId/participantId); comparing
+      // display names here could silently credit the wrong side and get
+      // the write denied, soft-locking the match with no feedback.
+      const isHost = match.hostId === uid;
+      if (!isHost && match.participantId !== uid) return false;
       const nextIndex = match.questionIndex + 1;
       const isFinished = match.questionIds.length === 0 ? true : nextIndex >= match.questionIds.length;
       const nextQuestionId = isFinished ? '' : match.questionIds[nextIndex];
@@ -347,14 +372,16 @@ function winner(hostScore: number, guestScore: number, host: string | null, gues
 
 async function cleanupStaleMatches(userUid: string): Promise<void> {
   const stale = Timestamp.fromDate(new Date(Date.now() - 30 * 60 * 1000));
+  // Scope to my own rooms server-side: filtering after a global limit(50)
+  // meant my older rooms past that window were never reached once both
+  // partners had accumulated stale rooms.
   const snap = await withGetTimeout(
-    getDocs(query(matchesRef(), where('createdAt', '<', stale), limit(50))),
+    getDocs(query(matchesRef(), where('hostId', '==', userUid), where('createdAt', '<', stale), limit(50))),
     'academy stale match cleanup',
   );
   let batch = writeBatch(db);
   let pending = 0;
   for (const d of snap.docs) {
-    if (d.data()?.hostId !== userUid) continue;
     batch.delete(d.ref);
     if (++pending >= 400) {
       await batch.commit();

@@ -173,7 +173,7 @@ import { DashboardPair, DashboardZoneHeader } from './DashboardZoneHeader';
 import { DASHBOARD_SNAPSHOT_KEYS, sharedDashboardSource } from './dashboardLive';
 import { warmDashboardResources } from './dashboardWarmup';
 import { LetterboxView } from './LetterboxView';
-import { isNoteUnlocked, letterboxService } from './letterboxService';
+import { letterboxService } from './letterboxService';
 import { OnThisDayCard } from './OnThisDayCard';
 import { QuickActionTile, type QuickAction } from './QuickActionTile';
 import { TonightCard } from './TonightCard';
@@ -469,13 +469,14 @@ function QuickActionsSection({ width }: { width: number }) {
   const bp = AppBreakpoint.of(width);
   const columns = bp === 'mobile' ? 4 : 8;
   const [showMore, setShowMore] = useState(false);
-  const letters = useInstantSource(
-    DASHBOARD_SNAPSHOT_KEYS.letterbox,
-    () => sharedDashboardSource(DASHBOARD_SNAPSHOT_KEYS.letterbox, () => letterboxService.notesPreview(10)),
+  // Badge from the dedicated unread query, not the 10-note preview: the
+  // preview is oldest-first, so it undercounts once >10 letters are unread.
+  const unreadLetters = useInstantSource(
+    DASHBOARD_SNAPSHOT_KEYS.letterboxUnread,
+    () => sharedDashboardSource(DASHBOARD_SNAPSHOT_KEYS.letterboxUnread, () => letterboxService.unreadCount()),
     [],
-    letterboxService.cachedNotes,
+    0,
   );
-  const unreadLetters = letters.filter((n) => isNoteUnlocked(n) && !n.isRead).length;
   const visibleActions = showMore ? [...PRIMARY_QUICK_ACTIONS, ...MORE_QUICK_ACTIONS] : PRIMARY_QUICK_ACTIONS;
 
   return (

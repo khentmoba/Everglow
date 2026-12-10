@@ -122,6 +122,8 @@ export function AddSubSheet({ createdBy, existing, close }: { createdBy: string;
   const [payer, setPayer] = useState<SubPayer>(existing?.payer ?? 'shared');
   const [renewalDate, setRenewalDate] = useState<Date | null>(existing?.renewalDate ?? null);
   const [saving, setSaving] = useState(false);
+  // One clientId per sheet session: retrying an ambiguous save reuses it.
+  const pendingClientId = useRef<string | null>(null);
   const dateInput = useRef<HTMLInputElement>(null);
   const editing = existing != null;
 
@@ -140,8 +142,10 @@ export function AddSubSheet({ createdBy, existing, close }: { createdBy: string;
       if (existing) {
         await subsService.update({ ...existing, name: n, price: p, renewalDate, cycle, payer }, existing);
       } else {
-        await subsService.add({ name: n, price: p, renewalDate, cycle, payer, createdBy, createdAt: new Date() });
+        pendingClientId.current ??= `sub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        await subsService.add({ name: n, price: p, renewalDate, cycle, payer, createdBy, createdAt: new Date() }, pendingClientId.current);
       }
+      pendingClientId.current = null;
       close();
     } catch {
       setSaving(false);

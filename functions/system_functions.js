@@ -136,9 +136,52 @@ const sweepStalePresence = onSchedule({
   }
 });
 
+const CANVAS_KEEP_STROKES = 600;
+const CANVAS_PRUNE_CHUNK = 450;
+
+/**
+ * Prunes canvas_strokes older than the newest CANVAS_KEEP_STROKES. The app
+ * streams only the newest 600 (orderBy createdAt desc, limit 600), so
+ * anything older is invisible but stored and billed. Server-side only:
+ * reads the newest 600 once, takes that doc as the cursor, and
+ * batch-deletes everything after it in 450-doc chunks. Runs daily.
+ */
+const pruneCanvasStrokes = onSchedule({
+  schedule: 'every day 04:00',
+  timeZone: 'UTC',
+  region: 'us-central1',
+}, async () => {
+  const db = getDb();
+  const newest = await db.collection('canvas_strokes')
+    .orderBy('createdAt', 'desc')
+    .limit(CANVAS_KEEP_STROKES)
+    .get();
+  if (newest.size < CANVAS_KEEP_STROKES) {
+    console.log(`[pruneCanvasStrokes] ${newest.size} strokes, nothing to prune`);
+    return;
+  }
+  const cursor = newest.docs[newest.docs.length - 1];
+  let deleted = 0;
+  for (;;) {
+    const older = await db.collection('canvas_strokes')
+      .orderBy('createdAt', 'desc')
+      .startAfter(cursor)
+      .limit(CANVAS_PRUNE_CHUNK)
+      .get();
+    if (older.empty) break;
+    const batch = db.batch();
+    for (const d of older.docs) batch.delete(d.ref);
+    await batch.commit();
+    deleted += older.size;
+    if (older.size < CANVAS_PRUNE_CHUNK) break;
+  }
+  console.log(`[pruneCanvasStrokes] kept newest ${CANVAS_KEEP_STROKES}, deleted ${deleted} older strokes`);
+});
+
 module.exports = {
   health,
   sweepStalePresence,
+  pruneCanvasStrokes,
   oldClosedSessionPruneQuery,
   orphanActiveSessionQuery,
 };

@@ -28,6 +28,9 @@ export function TemporaryChatPanel({ roomId, myUid, partnerUid }: { roomId: stri
   const scroll = useRef<HTMLDivElement>(null);
 
   const [attempt, setAttempt] = useState(0);
+  // One clientId per draft text, bound to the payload (global-chat pattern):
+  // retrying a failed send reuses it so an ambiguous landing never duplicates.
+  const pendingClientId = useRef<{ id: string; key: string } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -54,15 +57,23 @@ export function TemporaryChatPanel({ roomId, myUid, partnerUid }: { roomId: stri
 
   const send = async () => {
     const text = input.trim();
-    if (!text || sending) return;
+    if (!text) {
+      pendingClientId.current = null;
+      return;
+    }
+    if (sending) return;
     setSending(true);
     setError(null);
+    if (!pendingClientId.current || pendingClientId.current.key !== text) {
+      pendingClientId.current = { id: `tchat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, key: text };
+    }
     try {
-      await sendTemporaryChatMessage(roomId, text, auth.currentUser ?? '', auth.uid ?? myUid);
+      await sendTemporaryChatMessage(roomId, text, auth.currentUser ?? '', auth.uid ?? myUid, pendingClientId.current.id);
+      pendingClientId.current = null;
       setInput('');
       requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }));
     } catch {
-      setError('Could not send the message.');
+      setError('Could not send the message — your text is still here, tap send to retry.');
     } finally {
       setSending(false);
     }

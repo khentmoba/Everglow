@@ -537,8 +537,10 @@ class JournalService {
             e.createdAt.getFullYear() !== now.getFullYear(),
         );
     } catch (e) {
+      // Propagate like chat/gallery: the caller must tell a failed load
+      // apart from "no entries on this day", or it caches/shows empty data.
       Logger.e('journal onThisDay error', e);
-      return [];
+      throw e;
     }
   }
 

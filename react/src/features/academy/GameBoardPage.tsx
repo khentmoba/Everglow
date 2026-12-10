@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { ErrorPage } from '../../core/router/ErrorPage';
+import { useAuth } from '../../core/services/auth';
+import { Logger } from '../../core/system/logger';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -12,6 +14,7 @@ import { useSourceState } from '../../core/utils/liveSource';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
 import { EverglowErrorState, EverglowSkeleton } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
+import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { academyService, displayNameFor, type AcademyQuestion, type GameMatch } from './academyService';
 import { useRoseGold } from './SoloStudyPage';
 
@@ -25,11 +28,13 @@ export function GameBoardPage() {
 
 const LOADING = Symbol('loading');
 
-function GameBoard({ matchId, username, questions }: BoardArgs) {
+function GameBoard({ matchId, username: _username, questions }: BoardArgs) {
   const navigate = useNavigate();
+  const auth = useAuth();
   const [isLocked, setIsLocked] = useState(false);
   const [retry, setRetry] = useState(0);
   const lockTimer = useRef<number | null>(null);
+  const answeredIndexRef = useRef(-1);
   const { value: match, error } = useSourceState<GameMatch | null | typeof LOADING>(
     () => academyService.watchMatch(matchId),
     [matchId, retry],
@@ -38,16 +43,46 @@ function GameBoard({ matchId, username, questions }: BoardArgs) {
 
   useEffect(() => () => void (lockTimer.current != null && clearTimeout(lockTimer.current)), []);
 
+  // A recorded correct answer unlocks once the match moves to the next
+  // question; the 4s timer in handleAnswer is only the fallback.
+  useEffect(() => {
+    if (match === LOADING || match == null) return;
+    if (answeredIndexRef.current >= 0 && match.questionIndex > answeredIndexRef.current) {
+      answeredIndexRef.current = -1;
+      if (lockTimer.current != null) window.clearTimeout(lockTimer.current);
+      setIsLocked(false);
+    }
+  }, [match]);
+
   const finished = match !== LOADING && match != null && match.status === 'finished';
   useEffect(() => {
-    if (finished) navigate('/academy/podium', { replace: true, state: { match } });
+    if (finished) void navigate('/academy/podium', { replace: true, state: { match } });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finished]);
 
   const handleAnswer = async (question: AcademyQuestion, selected: number) => {
     if (isLocked) return;
     if (selected === question.correctOptionIndex) {
-      await academyService.submitAnswer(matchId, username, question.id);
+      // Lock until the match advances (or a timeout frees us), so a
+      // double-tap cannot fire a second scoring transaction.
+      setIsLocked(true);
+      const lockedIndex = match !== LOADING && match != null ? match.questionIndex : -1;
+      answeredIndexRef.current = lockedIndex;
+      lockTimer.current = window.setTimeout(() => setIsLocked(false), 4000);
+      try {
+        const recorded = await academyService.submitAnswer(matchId, auth.uid ?? '', question.id);
+        if (!recorded) {
+          Logger.e('Academy: answer was not recorded (stale match or not a player)');
+          showSnackBar('Could not record your answer — try again.', { background: AppColors.deepRose });
+          if (lockTimer.current != null) window.clearTimeout(lockTimer.current);
+          setIsLocked(false);
+        }
+      } catch (e) {
+        Logger.e('Academy: submitAnswer failed', e);
+        showSnackBar('Could not record your answer — try again.', { background: AppColors.deepRose });
+        if (lockTimer.current != null) window.clearTimeout(lockTimer.current);
+        setIsLocked(false);
+      }
     } else {
       setIsLocked(true);
       lockTimer.current = window.setTimeout(() => setIsLocked(false), 2000);

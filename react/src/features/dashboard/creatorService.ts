@@ -193,16 +193,32 @@ export const creatorService = {
       const safeName = `${Date.now()}_${stem}${contentType === 'image/jpeg' ? '.jpg' : ''}`;
       const { storage, mod } = await loadStorage();
       const storageRef = mod.ref(storage, `milestones/${userId}/${safeName}`);
-      const snap = await mod.uploadBytes(storageRef, blob, {
+      // Resumable task raced against a deadline (gallery pattern): offline
+      // the one-shot upload could hang with no way to cancel it.
+      const task = mod.uploadBytesResumable(storageRef, blob, {
         contentType,
         cacheControl: 'public, max-age=31536000',
       });
-      return await mod.getDownloadURL(snap.ref);
+      let timer: number | undefined;
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = window.setTimeout(() => {
+          task.cancel();
+          reject(new Error('Milestone image upload timed out'));
+        }, 120_000);
+      });
+      try {
+        await Promise.race([task, deadline]);
+      } finally {
+        if (timer !== undefined) window.clearTimeout(timer);
+      }
+      return await mod.getDownloadURL(storageRef);
     } catch (e) {
       Logger.e('CreatorService: milestone image upload failed', e);
       return null;
     }
   },
+
+
 
   async saveMilestone(opts: {
     title: string;

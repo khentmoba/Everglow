@@ -37,9 +37,10 @@ const {
 const { proxySpotifySearch, spotifyExchange, spotifyRefresh, spotifyCurrentlyPlaying } = require('./spotify.js');
 const { verifyPasscode } = require('./passcode.js');
 const { registerAccount, loginAccount, manageAccounts, communityWatchPartyAccess } = require('./accounts.js');
-const { health, sweepStalePresence } = require('./system_functions.js');
+const { health, sweepStalePresence, pruneCanvasStrokes } = require('./system_functions.js');
 exports.health = health;
 exports.sweepStalePresence = sweepStalePresence;
+exports.pruneCanvasStrokes = pruneCanvasStrokes;
 const { proxyTmdb, proxyLastfm } = require('./catalog.js');
 exports.proxyTmdb = proxyTmdb;
 exports.proxyLastfm = proxyLastfm;
