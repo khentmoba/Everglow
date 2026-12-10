@@ -33,11 +33,12 @@ export const OfflinePhotos = {
     const cache = await caches.open(cacheName);
     let saved = 0;
     let done = 0;
-    for (const url of urls) {
+    let nextIndex = 0;
+    const saveOne = async (url: string): Promise<void> => {
       if (!url.startsWith('http')) {
         saved++;
         onProgress?.(++done);
-        continue;
+        return;
       }
       try {
         const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
@@ -48,7 +49,14 @@ export const OfflinePhotos = {
         Logger.e(`Offline photos: could not keep ${safeUrlPath(url)}`, e);
       }
       onProgress?.(++done);
-    }
+    };
+    const runWorker = async (): Promise<void> => {
+      while (nextIndex < urls.length) {
+        const i = nextIndex++;
+        await saveOne(urls[i]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, urls.length) }, () => runWorker()));
     return saved;
   },
 

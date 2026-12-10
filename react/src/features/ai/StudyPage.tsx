@@ -100,7 +100,7 @@ export function StudyPage() {
       if (id && !currentSessionId) setSessionId(id);
       setHistoryRefreshKey((k) => k + 1);
     } catch {
-      // History must never break the chat.
+      snack("Couldn't save study history — check your connection. Your chat here is safe.", true);
     }
   };
 
