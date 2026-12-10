@@ -26,6 +26,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type AcademyQuestion = {
@@ -420,15 +421,21 @@ async function recordSeen(ids: string[]): Promise<void> {
 }
 
 async function generateViaMotchi(category: string, count: number, topic = ''): Promise<AcademyQuestion[]> {
-  const token = (await auth.currentUser?.getIdToken()) ?? '';
+  const token = (await getIdTokenBounded(auth.currentUser)) ?? '';
   if (!token) throw new Error('Not signed in');
-  const response = await fetch(`${FUNCTIONS}/generateStudySet`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ category, count, ...(topic.trim() ? { topic: topic.trim() } : {}) }),
-    signal: AbortSignal.timeout(75_000),
-  });
-  const body = await response.text();
+  let response: Response;
+  let body: string;
+  try {
+    response = await fetch(`${FUNCTIONS}/generateStudySet`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ category, count, ...(topic.trim() ? { topic: topic.trim() } : {}) }),
+      signal: AbortSignal.timeout(75_000),
+    });
+    body = await response.text();
+  } catch (e) {
+    throw new Error(`Study generator request failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
   if (response.status !== 200) throw new Error(`Study generator ${response.status}: ${body}`);
   const raw = (JSON.parse(body) as { questions?: unknown }).questions;
   if (!Array.isArray(raw) || raw.length === 0) throw new Error('Empty study set');
@@ -579,7 +586,7 @@ async function opentdb(
 ): Promise<{ status: number; body: string }> {
   const rawQuery = `?${new URLSearchParams(params).toString()}`;
   const url = `${FUNCTIONS}/proxyCatalog?${new URLSearchParams({ base: 'opentdb', path: `${path}${rawQuery}` }).toString()}`;
-  const token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+  const token = await getIdTokenBounded(auth.currentUser);
   const resp = await fetch(url, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     signal: AbortSignal.timeout(timeoutMs),

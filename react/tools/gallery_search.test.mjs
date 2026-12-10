@@ -11,6 +11,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('/utils/mediaToken')) return { url: 'mock:mediaToken', shortCircuit: true };
   if (specifier.endsWith('/agent/fixtures')) return { url: 'mock:fixtures', shortCircuit: true };
   if (specifier.endsWith('/utils/liveSource')) return { url: 'mock:liveSource', shortCircuit: true };
+  if (specifier.endsWith('/utils/abortTimeout')) return { url: 'mock:abortTimeout', shortCircuit: true };
   return nextResolve(specifier, context);
 }
 
@@ -60,6 +61,13 @@ export async function load(url, context, nextLoad) {
       format: 'module',
       shortCircuit: true,
       source: 'export function setCachedMediaToken() {} export function cachedMediaToken() { return null; } export function withMediaToken(url) { return url; }',
+    };
+  }
+  if (url === 'mock:abortTimeout') {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: 'export function timeoutSignal(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; } export async function getIdTokenBounded(user) { if (!user) return null; try { return await user.getIdToken(); } catch { return null; } }',
     };
   }
   return nextLoad(url, context);

@@ -1736,6 +1736,7 @@ export function MangaReaderView({
   useEffect(() => {
     if (!sleepTimerEndAt || sleepTimerEndAt === -1) return;
     const check = () => {
+      if (document.hidden) return;
       if (Date.now() >= sleepTimerEndAt) {
         if (sleepWaitChapterEnd && pages.length > 0 && pageIdx < pages.length - 1) {
           setSleepPendingChapterEnd(true);

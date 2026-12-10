@@ -141,7 +141,17 @@ function DeferredLowerZones({
     };
   }, [mounted, forceMount]);
 
-  const placeholderHeight = width >= AppBreakpoint.mobile ? 1840 : 2583;
+  // Sum the per-zone intrinsic estimates (the same numbers the zone
+  // sections reserve via containIntrinsicSize / DeferredZoneChildren).
+  // Covered sections (together, world) reserve their full section —
+  // header included — inside containIntrinsicSize, so only the
+  // non-contained zone-play adds its ~113px header on top.
+  const togetherHeight = width >= AppBreakpoint.mobile ? 640 : 1050;
+  const placeholderHeight =
+    togetherHeight +
+    DASHBOARD_ZONE_BY_ID['zone-world'].minHeight +
+    113 +
+    DASHBOARD_ZONE_BY_ID['zone-play'].minHeight;
 
   return (
     <div ref={hostRef}>

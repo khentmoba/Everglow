@@ -22,6 +22,7 @@ import { auth, db, loadStorage } from '../../core/services/firebase';
 import { probeSystemHealth, type SystemStatus } from '../../core/system/healthService';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { prepareImages } from '../gallery/galleryService';
 import type { HiddenNote } from './letterboxService';
@@ -385,7 +386,7 @@ export const creatorService = {
       return { totalMessages: 412, memoriesCount: 28, model: 'Motchi (demo)' };
     }
     try {
-      const token = await auth.currentUser?.getIdToken();
+      const token = await getIdTokenBounded(auth.currentUser);
       if (!token) return null;
       const resp = await fetch('https://us-central1-everglow-1c6db.cloudfunctions.net/motchiStats', {
         headers: { Authorization: `Bearer ${token}` },
@@ -409,7 +410,7 @@ export const creatorService = {
     if (AgentMode.demo) {
       return [...demoAccounts];
     }
-    const token = await auth.currentUser?.getIdToken();
+    const token = await getIdTokenBounded(auth.currentUser);
     if (!token) throw new Error('Sign in required');
     let lastError = 'Could not load accounts';
     for (const url of manageAccountsUrls()) {
@@ -459,7 +460,7 @@ export const creatorService = {
       }
       return;
     }
-    const token = await auth.currentUser?.getIdToken();
+    const token = await getIdTokenBounded(auth.currentUser);
     if (!token) throw new Error('Sign in required');
     let lastError = 'Could not update account';
     for (const url of manageAccountsUrls()) {

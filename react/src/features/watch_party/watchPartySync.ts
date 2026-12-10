@@ -1,5 +1,6 @@
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { auth } from '../../core/services/firebase';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { fetchMediaDetails } from '../cinema/tmdbService';
@@ -158,20 +159,26 @@ export async function authorizeWatchStreamUrl(url: string): Promise<string> {
   const parsed = new URL(url);
   const target = parsed.searchParams.get('url');
   if (!target) throw new Error('Missing upstream stream URL');
-  const token = await auth.currentUser?.getIdToken();
+  const token = await getIdTokenBounded(auth.currentUser);
   if (!token) throw new Error('Please sign in again to play this stream');
   const referer = parsed.searchParams.get('referer');
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ url: target, ...(referer ? { referer } : {}) }),
-    signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(15000)),
-  });
-  if (!resp.ok) throw new Error('Stream authorization failed');
-  const decoded = (await resp.json()) as { url?: string };
+  let decoded: { url?: string };
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ url: target, ...(referer ? { referer } : {}) }),
+      signal: AbortSignal.timeout(NetworkQualityService.timeoutMs(15000)),
+    });
+    if (!resp.ok) throw new Error('Stream authorization failed');
+    decoded = (await resp.json()) as { url?: string };
+  } catch (e) {
+    if (e instanceof Error && e.message === 'Stream authorization failed') throw e;
+    throw new Error('Stream authorization failed');
+  }
   return decoded.url || url;
 }
 

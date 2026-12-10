@@ -33,3 +33,30 @@ export function timeoutSignal(ms: number): AbortSignal {
   if (typeof ctor.timeout === 'function') return ctor.timeout(ms);
   return timeoutSignalFallback(ms);
 }
+
+/**
+ * Bounded ID-token fetch: a hung token refresh (classic on flaky mobile
+ * data) must not hold the caller open forever before its own fetch — with
+ * its own timeout — can even start. Races `getIdToken()` against `ms` and
+ * resolves `null` on timeout or rejection, so callers keep their existing
+ * "not signed in" / continue-unsigned paths instead of hanging.
+ */
+export async function getIdTokenBounded(
+  user: { getIdToken: () => Promise<string> } | null | undefined,
+  ms = 3000,
+): Promise<string | null> {
+  if (!user) return null;
+  let timer = 0;
+  try {
+    return await Promise.race([
+      user.getIdToken(),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error('token-timeout')), ms);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}

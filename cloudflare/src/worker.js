@@ -355,6 +355,13 @@ async function handleProxyAnime(request, env, ctx) {
   ) {
     return jsonResponse({ error: 'Forbidden origin' }, 403, request);
   }
+  // Rate-limit before token verification: verifyWorkerToken loads JWKS and
+  // runs an RSA signature check for uncached tokens, so checking the bucket
+  // first bounds junk-token floods instead of paying a verification per
+  // unique token.
+  if (checkWorkerRateLimit(request, 'proxyAnime', 60)) {
+    return jsonResponse({ error: 'Too many requests' }, 429, request);
+  }
   const query = Object.fromEntries(new URL(request.url).searchParams);
   const wantsJson = String(query.format || '').toLowerCase() === 'json';
   const authHeader = request.headers.get('authorization') || '';
@@ -364,9 +371,6 @@ async function handleProxyAnime(request, env, ctx) {
     return wantsJson
       ? jsonResponse({ error: 'Authentication required' }, 401, request)
       : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true }), 401, request);
-  }
-  if (checkWorkerRateLimit(request, 'proxyAnime', 60)) {
-    return jsonResponse({ error: 'Too many requests' }, 429, request);
   }
   const params = validateAnimeParams(query);
   const notify = true;

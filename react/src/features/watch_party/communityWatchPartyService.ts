@@ -18,6 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { stripPatchMediaTokens, type MediaRef, type WatchPartyChatMessage, type WatchPartyRoom } from './watchPartyService';
 
@@ -247,7 +248,7 @@ export async function unlockCommunityWatchPartyRoom(
     }
     return { ok: false, error: 'Incorrect room password.' };
   }
-  const token = await auth.currentUser?.getIdToken();
+  const token = await getIdTokenBounded(auth.currentUser);
   if (!token) return { ok: false, error: 'Sign in required.' };
   let lastError = 'Could not verify room password.';
   for (const url of communityAccessUrls()) {
@@ -331,7 +332,7 @@ export async function createCommunityWatchPartyRoom(opts: {
     return room;
   }
 
-  const token = await auth.currentUser?.getIdToken();
+  const token = await getIdTokenBounded(auth.currentUser);
   if (!token) throw new Error('Sign in required to host a room.');
   let lastError = 'Could not create watch party room.';
   for (const url of communityAccessUrls()) {

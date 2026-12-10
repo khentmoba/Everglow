@@ -66,7 +66,9 @@ async function postToWebhook({ webhookUrl, payload, fetchImpl }) {
     await resp.body?.cancel?.().catch(() => {});
     throw new Error(`Discord post failed: ${resp.status}`);
   }
-  const data = await resp.json();
+  const data = await resp.json().catch((e) => {
+    throw new Error(`Discord post body read failed: ${e?.message || e}`, { cause: e });
+  });
   return data.id;
 }
 

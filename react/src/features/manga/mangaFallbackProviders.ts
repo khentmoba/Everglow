@@ -2,6 +2,7 @@ import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withMediaToken } from '../../core/utils/mediaToken';
 
 const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
@@ -18,12 +19,8 @@ export interface FallbackChapterResult {
 
 async function authHeaders(accept = 'application/json'): Promise<Record<string, string>> {
   const headers: Record<string, string> = { Accept: accept };
-  try {
-    const token = await auth.currentUser?.getIdToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  } catch {
-    // Continue unsigned if guest/not signed in yet.
-  }
+  const token = await getIdTokenBounded(auth.currentUser);
+  if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
 }
 

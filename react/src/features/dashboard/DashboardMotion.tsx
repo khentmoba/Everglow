@@ -188,19 +188,29 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       return sprite;
     });
 
+    let drawTimer = 0;
     const draw = (now: number) => {
       if (pausedByScroll || activelyScrolling || document.hidden) {
         raf = 0;
         return;
       }
-      raf = requestAnimationFrame(draw);
       // One frame budget on every screen that animates: tablets were
       // ticking faster AND drawing extra petal trails, stacking with the
       // jar/garden/marquee loops into dashboard scroll stutter and battery
       // drain. Phones (min dimension <600) skip ambient motion entirely
       // via reduceAmbientMotion, so no compact budget is reachable here.
-      if (now - lastDraw < 120) return;
+      // Wait out the budget with setTimeout instead of re-arming rAF every
+      // vsync: wakeups now match the paint rate.
+      if (now - lastDraw < 120) {
+        const wait = 120 - (now - lastDraw);
+        drawTimer = window.setTimeout(() => {
+          drawTimer = 0;
+          raf = requestAnimationFrame(draw);
+        }, wait);
+        return;
+      }
       lastDraw = now;
+      raf = requestAnimationFrame(draw);
       const canvas = canvasRef.current;
       if (!canvas) return;
       const w = cachedW || canvas.clientWidth;
@@ -310,7 +320,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
     };
 
     const ensureRunning = () => {
-      if (!raf && !pausedByScroll && !activelyScrolling && !document.hidden) {
+      if (!raf && !drawTimer && !pausedByScroll && !activelyScrolling && !document.hidden) {
         raf = requestAnimationFrame(draw);
       }
     };
@@ -334,6 +344,7 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
 
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(drawTimer);
       window.clearTimeout(scrollSettleTimer);
       sizeObserver?.disconnect();
       scroller?.removeEventListener('scroll', onScroll);

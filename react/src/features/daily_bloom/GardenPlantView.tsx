@@ -213,6 +213,7 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
 
   useEffect(() => {
     let raf = 0;
+    let budgetTimer = 0;
     let inView = true;
     let lastDraw = 0;
     // Cache canvas size via ResizeObserver instead of reading clientWidth
@@ -237,9 +238,17 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
       }
       // ~24fps cap: plenty for a 3s ease-in-out sway. Phones draw one
       // static frame — reduceAmbientMotion is always true below 600px
-      // min dimension, so no compact budget is reachable here.
+      // min dimension, so no compact budget is reachable here. Wait out
+      // the budget with a tracked timer so wakeups match the paint rate;
+      // syncLoop treats a pending timer as "running" so no second loop
+      // starts while it waits.
       if (!reduceAmbient && lastDraw && now - lastDraw < 42) {
-        raf = requestAnimationFrame(render);
+        const wait = 42 - (now - lastDraw);
+        budgetTimer = window.setTimeout(() => {
+          budgetTimer = 0;
+          if (inView && !document.hidden) raf = requestAnimationFrame(render);
+          else raf = 0;
+        }, wait);
         return;
       }
       lastDraw = now;
@@ -271,7 +280,11 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
           cancelAnimationFrame(raf);
           raf = 0;
         }
-      } else if (!raf) {
+        if (budgetTimer) {
+          window.clearTimeout(budgetTimer);
+          budgetTimer = 0;
+        }
+      } else if (!raf && !budgetTimer) {
         raf = requestAnimationFrame(render);
       }
     };
@@ -290,6 +303,7 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
     document.addEventListener('visibilitychange', syncLoop);
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(budgetTimer);
       sizeObserver?.disconnect();
       document.removeEventListener('visibilitychange', syncLoop);
       observer?.disconnect();

@@ -4,6 +4,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type MemoryPhotoFixture } from '../../core/agent/fixtures';
 import { auth, loadFirestore, loadStorage } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, withInstantCache, type Source } from '../../core/utils/liveSource';
 import { withMediaToken } from '../../core/utils/mediaToken';
 
@@ -124,7 +125,7 @@ function isObjectNotFound(e: unknown): boolean {
 
 async function deleteStorageViaFunction(imageUrl: string): Promise<void> {
   try {
-    const idToken = (await auth.currentUser?.getIdToken()) ?? '';
+    const idToken = (await getIdTokenBounded(auth.currentUser)) ?? '';
     if (!idToken) throw new Error('No authenticated user for gallery file cleanup');
     let lastError: unknown = null;
     for (const url of ['/api/deleteGalleryPhoto', 'https://us-central1-everglow-1c6db.cloudfunctions.net/deleteGalleryPhoto']) {
