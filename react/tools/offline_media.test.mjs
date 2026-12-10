@@ -10,6 +10,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('/system/prefs')) return { url: 'mock:prefs', shortCircuit: true };
   if (specifier.endsWith('/system/store')) return { url: 'mock:store', shortCircuit: true };
   if (specifier.endsWith('/utils/mediaToken')) return { url: 'mock:mediaToken', shortCircuit: true };
+  if (specifier.endsWith('/utils/abortTimeout')) return { url: 'mock:abortTimeout', shortCircuit: true };
   return nextResolve(specifier, context);
 }
 
@@ -42,6 +43,13 @@ export async function load(url, context, nextLoad) {
       format: 'module',
       shortCircuit: true,
       source: 'export function setCachedMediaToken() {} export function cachedMediaToken() { return null; } export function withMediaToken(url) { return url; }',
+    };
+  }
+  if (url === 'mock:abortTimeout') {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: 'export async function fetchBounded(url, init) { return fetch(url, init); } export async function getIdTokenBounded() { return null; }',
     };
   }
   return nextLoad(url, context);

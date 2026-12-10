@@ -60,27 +60,32 @@ export function GatewayPage() {
       if (!isCinemaOnly) {
         DashboardLoadVeilControl.requestPasscodeLoader();
       }
-      const authTask = authService.ensureAuthenticated();
-      void authTask
-        .then(() => {
-          void import('../cinema/tmdbService')
-            .then((m) => (isCinemaOnly ? 0 : m.migrateWatchListOwnership()))
-            .catch((e) => Logger.e('Watchlist migration background error', e));
-        })
-        .catch((e) => {
-          Logger.e('Error during passcode login', e);
-          void authService.ensureAuthenticated().catch(() => {});
-        })
-        .finally(() => {
-          if (authService.lastAuthError != null && mounted.current) {
-            showSnackBar(authService.lastAuthError, { background: AppColors.orange700, duration: 4000 });
+      const hasRealSession = () =>
+        (authService.user != null && !authService.isAnonymousSession) || authService.isOfflineMode;
+      // One arm of the mount wait: await the restored Firebase session
+      // (2.5s-bounded, re-armed below) instead of a fixed 900ms guess. A
+      // slow cold sign-in must not read as a connection failure.
+      const armAuthWait = () => {
+        void authService.waitForAuthReady().then(() => {
+          if (!mounted.current || hasNavigated.current) return;
+          if (hasRealSession()) {
+            if (!isCinemaOnly) {
+              void import('../cinema/tmdbService')
+                .then((m) => m.migrateWatchListOwnership())
+                .catch((e) => Logger.e('Watchlist migration background error', e));
+            }
+            if (isCinemaOnly) {
+              hasNavigated.current = true;
+              navigate(postLoginTarget(true, '/cinema'));
+            } else {
+              notifier.updateState('revealingSite');
+            }
+            return;
           }
-        });
-
-      void Promise.all([delay(900), authTask.catch(() => {})]).then(() => {
-        if (!mounted.current || hasNavigated.current) return;
-        const hasRealSession = authService.user != null && !authService.isAnonymousSession;
-        if (!hasRealSession && !authService.isOfflineMode) {
+          if (!authService.hasResolvedAuthState) {
+            window.setTimeout(armAuthWait, 500);
+            return;
+          }
           notifier.setFailureReason('connection');
           notifier.updateState('error');
           void delay(500).then(() => {
@@ -88,15 +93,12 @@ export function GatewayPage() {
             notifier.clearInput();
             notifier.updateState('awaitingInput');
           });
-          return;
-        }
-        if (isCinemaOnly) {
-          hasNavigated.current = true;
-          navigate(postLoginTarget(true, '/cinema'));
-        } else {
-          notifier.updateState('revealingSite');
-        }
-      });
+        });
+      };
+      armAuthWait();
+      if (authService.lastAuthError != null && mounted.current) {
+        showSnackBar(authService.lastAuthError, { background: AppColors.orange700, duration: 4000 });
+      }
     } else if (state === 'revealingSite') {
       void delay(1100).then(() => {
         if (mounted.current) notifier.updateState('complete');

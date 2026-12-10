@@ -38,7 +38,7 @@ function errorMessage(error: unknown): string {
   }
 }
 
-type QueuedReport = { source: string; message: string; stack: string; attempts: number };
+type QueuedReport = { source: string; message: string; stack: string; attempts: number; uid: string | null };
 const queue: QueuedReport[] = [];
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5_000;
@@ -78,7 +78,15 @@ export function reportError(source: string, error: unknown): void {
     if (reportTimes.length >= MAX_REPORTS_PER_HOUR) return;
     reportTimes.push(now);
     const stack = error instanceof Error && error.stack ? sanitizeStack(error.stack) : '';
-    queue.push({ source: sanitizeErrorText(source).slice(0, 80), message: sanitizeErrorText(errorMessage(error) || 'Unknown error'), stack, attempts: 0 });
+    // Stamp the uid now: an account switch before the write must not
+    // re-attribute this report to the next user (drainQueue drops mismatches).
+    queue.push({
+      source: sanitizeErrorText(source).slice(0, 80),
+      message: sanitizeErrorText(errorMessage(error) || 'Unknown error'),
+      stack,
+      attempts: 0,
+      uid: auth.currentUser?.isAnonymous ? null : (auth.currentUser?.uid ?? null),
+    });
     // Bound the queue: a crash loop must not grow it without limit.
     while (queue.length > MAX_QUEUED) queue.shift();
     void drainQueue();
@@ -94,6 +102,12 @@ async function drainQueue(): Promise<void> {
     while (queue.length > 0) {
       const item = queue[0];
       const user = auth.currentUser;
+      if (item.uid != null && user != null && user.uid !== item.uid) {
+        // Queued under a different account (switch without a logout event):
+        // drop it rather than file it under the new user's uid.
+        queue.shift();
+        continue;
+      }
       if (!user || user.isAnonymous) {
         // Waiting for auth is not a failed attempt: a crash during a slow
         // cold-start sign-in (>15s on a phone) used to burn its retries
