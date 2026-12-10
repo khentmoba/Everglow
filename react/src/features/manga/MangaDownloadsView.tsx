@@ -767,7 +767,11 @@ export function KatanaDownloadsView({
                                   a.download = res.filename;
                                   a.click();
                                   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-                                  showSnackBar(`Exported ${res.filename}`);
+                                  showSnackBar(
+                                    res.exportedPages < res.totalPages
+                                      ? `Exported ${res.exportedPages} of ${res.totalPages} pages — some pages were unavailable`
+                                      : `Exported ${res.filename} (${res.exportedPages} pages)`,
+                                  );
                                 } catch (e) {
                                   Logger.e(`Export failed for downloaded chapter ${ch.id}`, e);
                                   showSnackBar('Could not export that chapter — try again.');

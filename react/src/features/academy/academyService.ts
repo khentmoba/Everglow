@@ -2,7 +2,7 @@
 // AcademySyncService and TriviaApiService.
 import { shuffle } from '../../shared/utils/text';
 import {
-  collection, deleteDoc, doc, documentId, getCountFromServer, getDoc, getDocs, limit, onSnapshot, query,
+  collection, doc, documentId, getCountFromServer, getDoc, getDocs, limit, onSnapshot, query,
   runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
   type DocumentData, type DocumentSnapshot,
 } from 'firebase/firestore';
@@ -286,10 +286,16 @@ export const academyService = {
 
   async cancelWaitingMatch(matchId: string): Promise<void> {
     try {
-      const ref = doc(matchesRef(), matchId);
-      const snap = await withGetTimeout(getDoc(ref), 'academy cancel match check');
-      if (!snap.exists()) return;
-      if (matchFromMap(snap.data(), snap.id).status === 'waiting') await deleteDoc(ref);
+      // Re-read and delete inside one transaction: a plain getDoc→deleteDoc
+      // is non-atomic, so a partner's claim (waiting→active) landing between
+      // the read and the delete would still let the host delete a live match.
+      // The transaction aborts when the claim commits first.
+      await runTransaction(db, async (tx) => {
+        const ref = doc(matchesRef(), matchId);
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return;
+        if (matchFromMap(snap.data(), snap.id).status === 'waiting') tx.delete(ref);
+      });
     } catch (e) {
       Logger.e('Error cancelling waiting match', e);
     }

@@ -227,8 +227,10 @@ function TTMultiplayerGame({ roomId, isHost }: { roomId: string; isHost: boolean
       bridge.current?.disconnect();
       bridge.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roomId, isHost]);
+    // auth.uid is a dep: if the session was still restoring on the first
+    // frame, this re-runs and connects once the uid lands instead of
+    // abandoning multiplayer forever.
+  }, [roomId, isHost, auth.uid]);
 
   const close = () => {
     bridge.current?.disconnect();

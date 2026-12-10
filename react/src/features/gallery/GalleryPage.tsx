@@ -89,7 +89,7 @@ export function GalleryPage() {
       return;
     }
     try {
-      const page = await galleryService.fetchOlderPhotos(olderCursorRef.current, baseLast.uploadedAt);
+      const page = await galleryService.fetchOlderPhotos(olderCursorRef.current, baseLast.uploadedAt, 40, baseLast.id);
       setOlder((o) => {
         const seen = new Set<string>([...livePhotos.current.map((p) => p.id), ...o.map((p) => p.id)]);
         const fresh = page.items.filter((p) => !seen.has(p.id));

@@ -1087,7 +1087,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'var ac=typeof AbortController==="function"?new AbortController():null;' +
     'var ft=ac&&typeof setTimeout==="function"?setTimeout(function(){try{ac.abort();}catch(e){}},16000):null;' +
     'var fo=ac?{credentials:"omit",signal:ac.signal}:{credentials:"omit"};' +
-    'fetch(s.url,fo).then(function(r){if(ft&&typeof clearTimeout==="function")clearTimeout(ft);if(!r||r.ok===false)throw new Error("bad status");return r.json();}).then(function(d){' +
+    'fetch(s.url,fo).then(function(r){if(!r||r.ok===false)throw new Error("bad status");return r.json();}).then(function(d){if(ft&&typeof clearTimeout==="function")clearTimeout(ft);' +
     'if(seq!==pickSeq)return;' +
     'if(!d||!d.src)throw new Error("no src");' +
     'currentServer=typeof d.current==="string"&&d.current?d.current:s.id;' +
@@ -1254,14 +1254,17 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'if((cueFails[pick]||0)>=2)return;' +
     'var el=trackEls()[pick];var src=el&&(el.src||(el.getAttribute&&el.getAttribute("src")));' +
     'if(!src||cueFetching===pick)return;cueFetching=pick;var seq=++cueFetchSeq;' +
+    'var vac=typeof AbortController==="function"?new AbortController():null;' +
+    'var vft=vac&&typeof setTimeout==="function"?setTimeout(function(){try{vac.abort();}catch(e){}},15000):null;' +
     (token
       ? 'var opts={};try{if(new URL(src,location.href).origin===location.origin){opts.headers={Authorization:"Bearer "+' + safeScriptJson(String(token)) + '};}}catch(e){}' +
+        'if(vac)opts.signal=vac.signal;' +
         'fetch(src,opts)'
-      : 'fetch(src)') +
-    '.then(function(r){return r&&r.ok?r.text():"";}).then(function(txt){' +
+      : 'fetch(src,{signal:vac?vac.signal:null})') +
+    '.then(function(r){return r&&r.ok?r.text():"";}).then(function(txt){if(vft&&typeof clearTimeout==="function")clearTimeout(vft);' +
     'if(seq!==cueFetchSeq||subPick!==pick){if(cueFetching===pick)cueFetching=-1;return;}' +
     'var parsed=parseVtt(txt);if(parsed.length){cueFails[pick]=0;cueList=parsed;cueTrack=pick;renderCues();}else{cueFails[pick]=(cueFails[pick]||0)+1;cueFetching=-1;}' +
-    '}).catch(function(){if(seq===cueFetchSeq){cueFails[pick]=(cueFails[pick]||0)+1;}if(cueFetching===pick)cueFetching=-1;});}' +
+    '}).catch(function(){if(vft&&typeof clearTimeout==="function")clearTimeout(vft);if(seq===cueFetchSeq){cueFails[pick]=(cueFails[pick]||0)+1;}if(cueFetching===pick)cueFetching=-1;});}' +
     'function readCues(){var n=trackCount();if(!n)return;' +
     'var pick=subPick;if(pick<0||pick>=n)pick=0;' +
     'if(cueTrack===pick&&cueList.length)return;var out=[];' +

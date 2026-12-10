@@ -1,6 +1,6 @@
 // Port of chess_game_screen.dart + chess_game_widgets.dart (the look; rules live in chessGame.ts).
-import { useEffect, useReducer, useState, type CSSProperties, type ReactNode } from 'react';
-import { useController } from '../../../core/anim/controller';
+import { useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { useDomController } from '../../../core/anim/controller';
 import { useViewport } from '../../../core/system/viewport';
 import { AppColors, Derived, withAlpha } from '../../../core/theme/colors';
 import { AppRadius } from '../../../core/theme/layout';
@@ -58,7 +58,9 @@ export function ChessPage() {
   const back = usePlayZoneBack();
   const [game] = useState(() => new ChessGame());
   const [, rerender] = useReducer((n: number) => n + 1, 0);
-  const pulse = useController(900);
+  const pulse = useDomController(900);
+  const kingGlowRef = useRef<HTMLDivElement | null>(null);
+  const statusGlowRef = useRef<HTMLDivElement | null>(null);
   const { width } = useViewport();
   const isWide = width >= 860;
 
@@ -69,6 +71,27 @@ export function ChessPage() {
       pulse.value = 0;
     }
   }, [game.isCheck, pulse]);
+
+  // The check pulse writes straight to the DOM (no per-frame React state):
+  // the king-square ring and the status bar glow are ref targets, so the
+  // rest of the page never re-renders during check.
+  useEffect(() => {
+    const paint = () => {
+      const p = pulse.value;
+      const king = kingGlowRef.current;
+      if (king) {
+        king.style.boxShadow = `inset 0 0 0 1.2px ${withAlpha(AppColors.petalWhite, 0.55 * p)}, ${boxShadow([{ blur: 10, color: withAlpha(AppColors.error, 0.35 * p) }])}`;
+      }
+      const status = statusGlowRef.current;
+      if (status) {
+        const s = 0.6 + 0.4 * p;
+        status.style.background = withAlpha(AppColors.error, 0.1 * s + 0.08);
+        status.style.boxShadow = boxShadow([{ blur: 12, color: withAlpha(AppColors.error, 0.18 * s) }]);
+      }
+    };
+    paint();
+    return pulse.addListener(paint);
+  }, [pulse]);
 
   const update = (fn: () => unknown) => {
     fn();
@@ -125,7 +148,7 @@ export function ChessPage() {
       materialDiff={f ? mB - mW : mW - mB}
     />
   );
-  const board = <BoardSection game={game} pulse={pulse.value} onTap={(sq) => update(() => game.tap(sq))} />;
+  const board = <BoardSection game={game} kingGlowRef={kingGlowRef} onTap={(sq) => update(() => game.tap(sq))} />;
   const side = (
     <SidePanel
       game={game}
@@ -168,7 +191,7 @@ export function ChessPage() {
             <HeaderIcon key="new" icon="restart_alt" tooltip="New game" onTap={confirmReset} />,
           ]}
         />
-        <StatusBar game={game} pulse={pulse.value} />
+        <StatusBar game={game} glowRef={statusGlowRef} />
         <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
           {isWide ? (
             <div style={{ flex: 1, minHeight: 0, padding: '8px 16px 12px', display: 'flex', alignItems: 'flex-start' }}>
@@ -265,7 +288,7 @@ function HeaderIcon({ icon, tooltip, onTap }: { icon: string; tooltip: string; o
   );
 }
 
-function StatusBar({ game, pulse: p }: { game: ChessGame; pulse: number }) {
+function StatusBar({ game, glowRef }: { game: ChessGame; glowRef: RefObject<HTMLDivElement | null> }) {
   const { turn, isCheck, isCheckmate: isMate, isStalemate: isStale } = game;
   const moveCount = game.sanHistory.length;
   let label: string;
@@ -288,10 +311,11 @@ function StatusBar({ game, pulse: p }: { game: ChessGame; pulse: number }) {
     dot = turn === 'w' ? AppColors.petalWhite : INK;
     icon = 'circle';
   }
-  const pulse = isCheck ? 0.6 + 0.4 * p : 1;
+  const pulse = isCheck ? 0.6 + 0.4 * 0.5 : 1;
   return (
     <div style={{ padding: '0 16px' }}>
       <div
+        ref={isCheck ? glowRef : undefined}
         style={{
           padding: '10px 14px',
           borderRadius: AppRadius.lg,
@@ -505,7 +529,15 @@ function orderedSquares(flipped: boolean) {
   return out;
 }
 
-function BoardSection({ game, pulse, onTap }: { game: ChessGame; pulse: number; onTap: (sq: string) => void }) {
+function BoardSection({
+  game,
+  kingGlowRef,
+  onTap,
+}: {
+  game: ChessGame;
+  kingGlowRef: RefObject<HTMLDivElement | null>;
+  onTap: (sq: string) => void;
+}) {
   const squares = orderedSquares(game.flipped);
   const coord = (isLight: boolean): CSSProperties => ({
     position: 'absolute',
@@ -631,13 +663,12 @@ function BoardSection({ game, pulse, onTap }: { game: ChessGame; pulse: number; 
                 )}
                 {isKingCheck && (
                   <div
+                    ref={kingGlowRef}
                     style={{
                       position: 'absolute',
                       inset: 0,
                       pointerEvents: 'none',
-                      boxShadow: `inset 0 0 0 1.2px ${withAlpha(AppColors.petalWhite, 0.55 * pulse)}, ${boxShadow([
-                        { blur: 10, color: withAlpha(AppColors.error, 0.35 * pulse) },
-                      ])}`,
+                      boxShadow: `inset 0 0 0 1.2px ${withAlpha(AppColors.petalWhite, 0.55 * 0.5)}, ${boxShadow([{ blur: 10, color: withAlpha(AppColors.error, 0.35 * 0.5) }])}`,
                     }}
                   />
                 )}

@@ -274,13 +274,15 @@ async function tryScanlation(title: string, chapterNum: string, signal?: AbortSi
     SCANLATION_SITES.map((site) => async (raceSignal: AbortSignal) => {
       // Link the outer race signal (tryScanlation arg) with the inner race's
       // signal so either abort reaches the per-site fetches, at the original
-      // 7000ms budget.
-      const effective = combinedSignal(linkSignals(signal, raceSignal), 7000);
+      // 7000ms budget. A fresh timeout per request: AbortSignal.timeout
+      // starts ticking at creation, so sharing one signal across the two
+      // sequential fetches starved the chapter fetch with whatever was left.
+      const combined = linkSignals(signal, raceSignal);
       try {
         const seriesUrl = `${site.baseUrl}${site.seriesPath}${slug}/`;
         const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(seriesUrl)}`, {
           headers,
-          signal: effective,
+          signal: combinedSignal(combined, 7000),
         });
         if (!resp.ok) return null;
         const html = await resp.text();
@@ -288,7 +290,7 @@ async function tryScanlation(title: string, chapterNum: string, signal?: AbortSi
         if (!chMatch) return null;
         const chResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(chMatch[1])}`, {
           headers,
-          signal: effective,
+          signal: combinedSignal(combined, 7000),
         });
         if (!chResp.ok) return null;
         const chHtml = await chResp.text();

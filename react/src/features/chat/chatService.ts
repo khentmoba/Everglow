@@ -99,14 +99,30 @@ class ChatService {
       return;
     }
     const { db, fs } = await loadFirestore();
-    await fs.addDoc(fs.collection(db, 'sanctuary_messages'), {
+    const payload = {
       ...(clientId ? { clientId } : {}),
       sender,
       senderUid,
       text: text.trim(),
       timestamp: fs.serverTimestamp(),
       monthDay: monthDay(new Date()),
-    });
+    };
+    // Deterministic doc id from clientId: a retry after an ambiguous failure
+    // (first send landed, client still retries) must not create a permanent
+    // duplicate. setDoc on an existing doc is an *update*, and the
+    // sanctuary_messages update rule only allows text/updatedAt/editedAt/
+    // edited — a fresh serverTimestamp would be permission-denied. So
+    // pre-check: if the doc already exists, the first send landed; skip
+    // the write and report success. (Residual race: two truly simultaneous
+    // retries both pass the check — the UI only retries sequentially.)
+    if (clientId) {
+      const ref = fs.doc(db, 'sanctuary_messages', clientId);
+      const existing = await fs.getDoc(ref);
+      if (existing.exists()) return;
+      await fs.setDoc(ref, payload);
+    } else {
+      await fs.addDoc(fs.collection(db, 'sanctuary_messages'), payload);
+    }
   }
 
   /** Messages sent on today's date in earlier years (On This Day). */

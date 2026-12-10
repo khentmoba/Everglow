@@ -2471,22 +2471,27 @@ async function fetchComickDetailFallback(slug: string): Promise<KatanaManga | nu
     const coverUrl = b2key
       ? withMediaToken(`${PROXY_SCANLATION_URL}?url=${encodeURIComponent(`https://meo.comick.pictures/${b2key}`)}`)
       : '';
-    const chResp = await fetch(
-      `${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${comic.hid || hid}/chapters?lang=en&limit=100`)}`,
-      { headers, signal: AbortSignal.timeout(10_000) },
-    );
+    // Isolate the chapters leg: a slow/failed chapters fetch must not throw
+    // away the already-loaded comic. On failure return the comic with empty
+    // chapters instead of null.
+    let chResp: Response | null = null;
+    try {
+      chResp = await fetch(
+        `${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${comic.hid || hid}/chapters?lang=en&limit=100`)}`,
+        { headers, signal: AbortSignal.timeout(10_000) },
+      );
+    } catch (chErr) {
+      Logger.e('KatanaService: ComicK chapters fetch failed, returning detail without chapters', chErr);
+    }
     const chapters: KatanaChapter[] = [];
-    if (chResp.ok) {
-      const chJson = (await chResp.json()) as {
-        chapters?: Array<{
-          hid?: string;
-          chap?: string | number;
-          title?: string;
-          created_at?: string;
-          group_name?: string[];
-          lang?: string;
-        }>;
-      };
+    if (chResp && chResp.ok) {
+      let chJson: { chapters?: Array<{ hid?: string; chap?: string | number; title?: string; created_at?: string; group_name?: string[]; lang?: string }> };
+      try {
+        chJson = (await chResp.json()) as typeof chJson;
+      } catch (chErr) {
+        Logger.e('KatanaService: ComicK chapters body read failed, returning detail without chapters', chErr);
+        chJson = {};
+      }
       const seen = new Set<string>();
       for (const ch of chJson.chapters ?? []) {
         const num = ch.chap != null ? String(ch.chap).trim() : '';

@@ -292,8 +292,9 @@ export async function createCommunityWatchPartyRoom(opts: {
   const hasPassword = cleanPassword.length > 0;
   const m = opts.media;
 
+  const clientRoomId = `hub_${now.getTime()}_${Math.random().toString(36).slice(2, 10)}`;
   const room: CommunityWatchPartyRoom = {
-    id: `hub_${now.getTime()}`,
+    id: clientRoomId,
     name: cleanName,
     hostUid: opts.hostUid,
     hostName: opts.hostName,
@@ -345,6 +346,7 @@ export async function createCommunityWatchPartyRoom(opts: {
         },
         body: JSON.stringify({
           action: 'createRoom',
+          roomId: clientRoomId,
           name: cleanName,
           password: cleanPassword,
           media: m ?? null,
@@ -354,6 +356,14 @@ export async function createCommunityWatchPartyRoom(opts: {
       const data = (await resp.json().catch(() => ({}))) as { roomId?: string; error?: string };
       if (resp.ok && data.roomId) {
         const saved: CommunityWatchPartyRoom = { ...room, id: data.roomId };
+        markCommunityRoomUnlocked(saved.id);
+        return saved;
+      }
+      // HTTP ok but body unreadable: the room likely committed server-side.
+      // Retrying against the fallback URL would create a second room — bail
+      // with the client room id instead (the server is idempotent on it).
+      if (resp.ok) {
+        const saved: CommunityWatchPartyRoom = { ...room, id: clientRoomId };
         markCommunityRoomUnlocked(saved.id);
         return saved;
       }
