@@ -1,0 +1,7 @@
+[
+  { "route": "/dashboard?agent=1&hud=0", "out": "docs/pr-proof/pr-779/dashboard.png", "viewport": "phone", "wait": 2500 },
+  { "route": "/books?agent=1&hud=0", "out": "docs/pr-proof/pr-779/books.png", "viewport": "phone", "wait": 2000 },
+  { "route": "/academy?agent=1&hud=0", "out": "docs/pr-proof/pr-779/academy.png", "viewport": "phone", "wait": 2000 },
+  { "route": "/manga?agent=1&hud=0", "out": "docs/pr-proof/pr-779/manga.png", "viewport": "phone", "wait": 2500 },
+  { "route": "/", "out": "docs/pr-proof/pr-779/gateway.png", "viewport": "phone", "wait": 2000, "noAgent": true }
+]

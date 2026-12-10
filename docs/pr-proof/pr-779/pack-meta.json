@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-10T19:07:50.194Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-779/dashboard.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "f52427ce521c8f27d31d9086d8ab5265db8dfc19b226ce348bf4918c45291098"
+    },
+    {
+      "out": "docs/pr-proof/pr-779/books.png",
+      "route": "/books?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "01c35f0070a5aab723f9b69e258e0827ddc86fddc1b679bcc46e46e1d3820c39"
+    },
+    {
+      "out": "docs/pr-proof/pr-779/academy.png",
+      "route": "/academy?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "c039b7aeccbeefc062d224d9b803797fbcac8b1bb8884eb683d69076c51fa5d9"
+    },
+    {
+      "out": "docs/pr-proof/pr-779/manga.png",
+      "route": "/manga?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "914307e2f81909da16a7c27e421724ead6a1bf6bcd2d33cd158019dc14f79ed5"
+    },
+    {
+      "out": "docs/pr-proof/pr-779/gateway.png",
+      "route": "/",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "379cfb6047a192cf85511eb0a8ce1bb129ce4ffcafed1cc09f7894e4c4febe83"
+    }
+  ]
+}
