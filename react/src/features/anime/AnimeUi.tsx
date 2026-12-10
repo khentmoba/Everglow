@@ -784,7 +784,12 @@ export function AnimeXSpotlight({
       ytId = null;
     }
     if (!mountedRef.current) return;
-    setTrailerCache((m) => new Map(m).set(key, ytId));
+    // Bounded: a long browse must not grow this map for the whole session,
+    // and eviction only costs one refetch of a trailer id.
+    setTrailerCache((m) => {
+      setBoundedCache(m, key, ytId, 100);
+      return m;
+    });
     if (ytId && (typeof document === 'undefined' || !document.hidden)) {
       window.clearTimeout(fallbackTimer.current);
       fallbackTimer.current = window.setTimeout(() => {

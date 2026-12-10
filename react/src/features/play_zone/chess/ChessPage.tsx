@@ -63,12 +63,12 @@ export function ChessPage() {
   const isWide = width >= 860;
 
   useEffect(() => {
-    if (game.isCheck) pulse.repeat({ reverse: true });
-    else {
+    if (game.isCheck && !pulse.isAnimating) pulse.repeat({ reverse: true });
+    else if (!game.isCheck) {
       pulse.stop();
       pulse.value = 0;
     }
-  });
+  }, [game.isCheck, pulse]);
 
   const update = (fn: () => unknown) => {
     fn();

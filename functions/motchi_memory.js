@@ -15,6 +15,7 @@ const {
   simpleEmbedding,
   isNearDuplicate,
   shouldExtractMemory,
+  monthDayOf,
 } = require('./motchi_core.js');
 const { getTmdbKey } = require('./motchi_context.js');
 const { memoryEvidence } = require('./motchi_agent.js');
@@ -108,6 +109,7 @@ async function serverExtractAndSaveMemory(userMessage, motchiReply, callerUserna
           await db.collection('ai_memories').doc('shared').collection('facts').doc(hit.id).update({
             fact,
             category,
+            monthDay: monthDayOf((item && item.occurredAt) || new Date()),
             object: parsed.object || null,
             ...item,
             embedding: simpleEmbedding(fact),
@@ -124,6 +126,7 @@ async function serverExtractAndSaveMemory(userMessage, motchiReply, callerUserna
         const ref = await db.collection('ai_memories').doc('shared').collection('facts').add({
         fact,
         category,
+        monthDay: monthDayOf((item && item.occurredAt) || new Date()),
         subject: parsed.subject || null,
         relation: parsed.relation || null,
         object: parsed.object || null,

@@ -104,8 +104,8 @@ export function WatchPartyPage() {
           aria-label="Back"
           onClick={() => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : navigate(auth.isCoupleUser ? '/dashboard' : '/cinema'))}
           style={{
-            width: 38,
-            height: 38,
+            width: 44,
+            height: 44,
             borderRadius: '50%',
             background: withAlpha(AppColors.petalWhite, 0.07),
             border: `1px solid ${Derived.border}`,
@@ -1758,8 +1758,8 @@ function WatchPartyRoomView({
                   className="bare-button"
                   onClick={togglePlay}
                   style={{
-                    width: 38,
-                    height: 38,
+                    width: 44,
+                    height: 44,
                     borderRadius: '50%',
                     background: AppColors.deepRose,
                     display: 'flex',
@@ -1902,8 +1902,8 @@ function WatchPartyRoomView({
                   }
                 }}
                 style={{
-                  width: 36,
-                  height: 36,
+                  width: 44,
+                  height: 44,
                   borderRadius: '50%',
                   background: AppColors.deepRose,
                   display: 'flex',

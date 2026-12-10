@@ -330,13 +330,15 @@ test('Manga reading list backfills addedAt before the ordered stream, and bookma
   };
 
   const watch = slice('export function watchKatanaBookmarks', 'async function getKatanaBookmark');
-  assert.match(watch, /migrateKatanaBookmarkAddedAt\(\)/);
+  assert.match(watch, /migrateKatanaBookmarkAddedAt\(userName\)/);
   assert.match(watch, /orderBy\('addedAt', 'desc'\)/);
   assert.match(watch, /where\('userName', '==', userName\)/);
   // Client-side sort by addedAt stays as a stable tiebreak.
   assert.match(watch, /\.sort\(\(a, b\) => b\.addedAt\.getTime\(\) - a\.addedAt\.getTime\(\)\)/);
-  // The migration must backfill from lastReadAt, else epoch (sorts last).
+  // The migration must backfill from lastReadAt, else epoch (sorts last),
+  // scoped to the signed-in user's own docs (cinema rules deny other users').
   const migration = src.slice(src.indexOf('async function migrateKatanaBookmarkAddedAt'), src.indexOf('export function watchKatanaBookmarks'));
+  assert.match(migration, /where\('userName', '==', userName\)/);
   assert.match(migration, /lastReadAt/);
   assert.match(migration, /katana_bookmarks/);
   assert.match(migration, /updateDoc\(d\.ref, \{ addedAt:/);

@@ -5,10 +5,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
+import { setBoundedCache } from './boundedCache';
 
 const SNAPSHOT_PREFIX = 'everglow:snap:v2:';
 const LEGACY_SNAPSHOT_PREFIX = 'everglow:snap:v1:';
 const SNAPSHOT_MAX_CHARS = 120_000;
+// Session caches stay bounded (CODING_STANDARDS): eviction only loses the
+// in-memory copy; the persisted snapshot in localStorage is untouched.
+const MEMORY_SNAPSHOTS_MAX = 64;
+const LAST_WRITTEN_RAW_MAX = 64;
 const memorySnapshots = new Map<string, unknown>();
 const lastWrittenRaw = new Map<string, string>();
 
@@ -128,14 +133,14 @@ function flushPendingSnapshots(): void {
     if (!raw || raw === lastWrittenRaw.get(key)) continue;
     try {
       localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
-      lastWrittenRaw.set(key, raw);
+      setBoundedCache(lastWrittenRaw, key, raw, LAST_WRITTEN_RAW_MAX);
     } catch {
       // Origin quota full: drop the oldest snapshots and retry this one once,
       // instead of silently losing every snapshot from now on.
       if (evictOldestSnapshots(SNAPSHOT_PREFIX + key, 8)) {
         try {
           localStorage.setItem(SNAPSHOT_PREFIX + key, raw);
-          lastWrittenRaw.set(key, raw);
+          setBoundedCache(lastWrittenRaw, key, raw, LAST_WRITTEN_RAW_MAX);
         } catch {
           Logger.w(`[Snapshot] could not persist ${key} even after evicting old snapshots`);
         }
@@ -190,8 +195,8 @@ export function readInstantSnapshot<T>(key: string, fallback: T): T {
     if (!raw) return fallback;
     const parsed = parseSnapshot<T>(raw);
     if (parsed === undefined) return fallback;
-    memorySnapshots.set(key, parsed);
-    lastWrittenRaw.set(key, raw);
+    setBoundedCache(memorySnapshots, key, parsed, MEMORY_SNAPSHOTS_MAX);
+    setBoundedCache(lastWrittenRaw, key, raw, LAST_WRITTEN_RAW_MAX);
     return parsed;
   } catch {
     return fallback;
@@ -200,7 +205,7 @@ export function readInstantSnapshot<T>(key: string, fallback: T): T {
 
 export function writeInstantSnapshot<T>(key: string, value: T): void {
   if (!key || AgentMode.demo) return;
-  memorySnapshots.set(key, value);
+  setBoundedCache(memorySnapshots, key, value, MEMORY_SNAPSHOTS_MAX);
   pendingSnapshotWrites.set(key, value);
   scheduleSnapshotFlush();
 }

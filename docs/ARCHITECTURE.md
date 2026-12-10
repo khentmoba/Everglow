@@ -118,9 +118,9 @@ flowchart TB
 ### Layering rules
 
 1. Pages and components normally read a feature service through `useSource`
-   or a `subscribe()` hook; a few pages still load Firestore directly
-   (`PartnerPresenceIndicator`, `AcademyHubPage`, `GalleryPage`,
-   `JournalPage`, `SanctuaryPage`) — prefer the service for new code.
+   or a `subscribe()` hook; a few components still load Firestore directly
+   (`PartnerPresenceIndicator`, `AcademyHubPage`) — prefer the service for
+   new code.
 2. Feature services return plain typed objects, not raw `DocumentSnapshot`.
 3. Live sources use `withFirestoreTimeout` (`react/src/core/utils/liveSource.ts`) so a wedged web listener degrades to a
    retry UI instead of an infinite spinner.
@@ -171,7 +171,7 @@ assets/                         # fonts and images (Vite publicDir)
 | HTTP proxy | `proxyBookText`, `proxyManga*`, `proxyComick`, `proxyAnimeImage`, `proxyLastfmImage`, `proxyGalleryImage`, `proxyScanlation`, `proxyFetchHtml`, `proxyWatchStream` | CORS/hotlink bypass with host allow-lists |
 | AI | `proxyAI`, `proxyAIv2` | SSE streaming, tool execution (Agnes 3.0 Flash) |
 | Ops | `health` | public liveness + Firestore reachability |
-| Trigger | `onNewChatMessage`, `onNewMood`, `onNewStarDrop`, `onNewWatchlistItem`, `onNewGalleryPhoto`, `onWatchPartyInvite`, `onNewMilestone` | FCM partner notifications |
+| Trigger | `onNewChatMessage`, `onNewMood`, `onNewStarDrop`, `onNewWatchlistItem`, `onNewGalleryPhoto`, `onNewMilestone` | FCM partner notifications (`onWatchPartyInvite` was removed in #527) |
 | Schedule | `motchiDailyDigest`, `motchiNightRecap`, `motchiMoodCheckIn`, `motchiSpecialDayNudge`, `sweepStalePresence` | maintenance + proactive features |
 | Debug/admin | `cleanupGallery` | operational tooling (admin-only where destructive) |
 
@@ -286,8 +286,8 @@ sequenceDiagram
   participant FS as Firestore
   participant S as sweepStalePresence
 
-  C->>FS: isOnline=true, lastSeen=now (60s heartbeat)
-  S->>FS: every 2 min: isOnline==true && lastSeen < now-3min
+  C->>FS: isOnline=true, lastSeen=now (180s heartbeat)
+  S->>FS: every 10 min: isOnline==true && lastSeen < now-6min
   FS-->>S: stale presence docs
   S->>FS: isOnline=false, sweptAt=now
 ```
@@ -566,12 +566,14 @@ deploy functions + rules + storage -> deploy Hosting -> verify site 200`
 - Uptime monitors should alert on non-200 or `status != ok` for two
   consecutive checks.
 
-### Error visibility roadmap
+### Error visibility
 
-Current release builds suppress unhandled errors by design; the immediate
-follow-up is wiring `Logger` error sinks to a production reporter (Sentry, or an
-`error_reports` Firestore collection) and uploading source
-maps in CI.
+Unhandled errors and route-boundary crashes are reported by
+`react/src/core/system/errorReporting.ts`: global `error` /
+`unhandledrejection` handlers plus the route boundary queue sanitized
+messages (URLs and token params stripped) to the create-only
+`error_reports` Firestore collection, throttled to 20/hour. Remaining
+follow-up: upload source maps in CI so stack frames resolve to source.
 
 ### Rollback
 

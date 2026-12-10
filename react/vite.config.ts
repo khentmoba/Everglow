@@ -483,17 +483,22 @@ function webShellPlugin(): Plugin {
         ...htmlAssets,
       ]);
       const dashChunks = assetFiles.filter((n) => /^(?:DashboardPage|DashboardLowerZones)-.*\.js$/.test(n));
+      // Depth-1 only: the transitive walk pulled warm-route chunks (Manga,
+      // Jukebox, Spotify) into the offline precache, so every deploy
+      // re-downloaded far more than the dashboard needs on mobile data.
+      // Lower zones already degrade to a retry card when their chunk is
+      // missing offline, so depth-1 keeps the Today zone fully offline.
+      const PRECACHE_SKIP = /^(?:katanaService|JukeboxPage|SpotifyCallbackPage|StarlightPage)-.*\.js$/;
       if (dashChunks.length > 0) {
-        const queue = [...dashChunks];
-        const visited = new Set<string>();
-        while (queue.length > 0) {
-          const name = queue.shift()!;
-          if (visited.has(name) || name === mainEntry) continue;
-          visited.add(name);
+        for (const name of dashChunks) {
           precacheSet.add(`/assets/${name}`);
+        }
+        for (const name of dashChunks) {
           const src = readFileSync(join(assetsDir, name), 'utf8');
           for (const m of src.matchAll(/\bfrom\s*["']\.\/([^"']+\.js)["']/g)) {
-            if (existsSync(join(assetsDir, m[1]))) queue.push(m[1]);
+            if (existsSync(join(assetsDir, m[1])) && m[1] !== mainEntry && !PRECACHE_SKIP.test(m[1])) {
+              precacheSet.add(`/assets/${m[1]}`);
+            }
           }
         }
       }

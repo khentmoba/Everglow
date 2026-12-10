@@ -1,0 +1,100 @@
+// Production error reporting: global handlers plus a throttled FIFO queue
+// that persists sanitized errors to the create-only `error_reports`
+// collection. Console logging stays in `Logger`; this module only moves
+// crashes (route boundary calls `reportError` too) somewhere Khent can see.
+
+import { auth, loadFirestore } from '../services/firebaseApp';
+
+const MAX_REPORTS_PER_HOUR = 20;
+const REPORT_WINDOW_MS = 60 * 60_000;
+const MAX_MESSAGE_CHARS = 500;
+const MAX_STACK_CHARS = 2000;
+let installed = false;
+let reporting = false;
+const reportTimes: number[] = [];
+
+/** Strips URLs, query strings and token/search params before anything is persisted. */
+export function sanitizeErrorText(input: string): string {
+  return input
+    .replace(/https?:\/\/\S+/gi, '[url]')
+    .replace(/[?&#][^\s'"]+/g, '')
+    .replace(/\b(token|access_token|refresh_token|api[-_]?key|password|secret|signature|sig|jwt|authorization)\b[^\s'"]*/gi, '$1=[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_MESSAGE_CHARS);
+}
+
+function sanitizeStack(stack: string): string {
+  return sanitizeErrorText(stack).slice(0, MAX_STACK_CHARS);
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'string') return error;
+  try {
+    return String(error ?? '');
+  } catch {
+    return '';
+  }
+}
+
+const queue: Array<{ source: string; message: string; stack: string }> = [];
+
+/** Queues one sanitized report. Bound: at most 20/hour (sliding window), one write in flight. */
+export function reportError(source: string, error: unknown): void {
+  try {
+    if (!installed) return;
+    const now = Date.now();
+    while (reportTimes.length > 0 && now - reportTimes[0] > REPORT_WINDOW_MS) reportTimes.shift();
+    if (reportTimes.length >= MAX_REPORTS_PER_HOUR) return;
+    reportTimes.push(now);
+    const stack = error instanceof Error && error.stack ? sanitizeStack(error.stack) : '';
+    queue.push({ source: sanitizeErrorText(source).slice(0, 80), message: sanitizeErrorText(errorMessage(error) || 'Unknown error'), stack });
+    void drainQueue();
+  } catch {
+    // Reporting must never throw into the crash path.
+  }
+}
+
+async function drainQueue(): Promise<void> {
+  if (reporting) return;
+  reporting = true;
+  try {
+    while (queue.length > 0) {
+      const item = queue[0];
+      const user = auth.currentUser;
+      if (!user || user.isAnonymous) {
+        queue.shift();
+        continue;
+      }
+      try {
+        const { db, fs: mod } = await loadFirestore();
+        await mod.addDoc(mod.collection(db, 'error_reports'), {
+          uid: user.uid,
+          source: item.source,
+          message: item.message,
+          stack: item.stack,
+          createdAt: mod.serverTimestamp(),
+        });
+        queue.shift();
+      } catch {
+        queue.shift();
+      }
+    }
+  } finally {
+    reporting = false;
+  }
+}
+
+/** Registers `error` and `unhandledrejection` handlers. Idempotent. */
+export function installErrorReporting(): void {
+  if (installed || typeof window === 'undefined') return;
+  installed = true;
+  window.addEventListener('error', (event) => {
+    if (event.error) reportError('window.onerror', event.error);
+    else if (event.message) reportError('window.onerror', event.message);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    reportError('unhandledrejection', event.reason);
+  });
+}

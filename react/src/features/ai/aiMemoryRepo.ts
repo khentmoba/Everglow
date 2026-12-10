@@ -17,7 +17,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { withGetTimeout } from '../../core/utils/liveSource';
-import { memoryFactFromJson, parseFactStructure, type MemoryFact } from './memory';
+import { memoryFactFromJson, monthDayOf, parseFactStructure, type MemoryFact } from './memory';
 
 const factsRef = () => collection(doc(db, 'ai_memories', 'shared'), 'facts');
 const normalize = (s: string) =>
@@ -82,6 +82,7 @@ export class AIMemoryRepository {
       const ref = await addDoc(factsRef(), {
         fact: clean,
         category,
+        monthDay: monthDayOf(new Date()),
         addedBy: this.uid,
         createdAt: serverTimestamp(),
         confidence: 1.0,
@@ -164,6 +165,7 @@ export class AIMemoryRepository {
       const ref = await addDoc(factsRef(), {
         fact: clean,
         category,
+        monthDay: monthDayOf(occurredAt ?? new Date()),
         ...fields,
         ...(occurredAt ? { occurredAt: Timestamp.fromDate(occurredAt) } : {}),
         addedBy: this.uid,

@@ -52,9 +52,7 @@ function scoreMemory(rawFact, tokens, now) {
   }
 
   if (fact.occurredAt) {
-    const sameDay =
-      fact.occurredAt.getUTCMonth() === current.getUTCMonth() &&
-      fact.occurredAt.getUTCDate() === current.getUTCDate();
+    const sameDay = monthDayOf(fact.occurredAt) === monthDayOf(current);
     if (sameDay) score += 3;
   }
 
@@ -396,6 +394,18 @@ function computeInsights({ moods = [], activities = [] } = {}) {
   return insights;
 }
 
+/**
+ * PHT (UTC+8) month-day (`MM-DD`) stamp stored on memory facts for the Today
+ * query. The client stamps in device-local time (PHT for Khent/Clair), and
+ * Cloud Functions run in UTC, so server stamps must shift by PHT_OFFSET_MS
+ * then read UTC fields, matching `isOnThisDay` on the client.
+ */
+function monthDayOf(value) {
+  const d = toDate(value) || new Date();
+  const pht = new Date(d.getTime() + PHT_OFFSET_MS);
+  return `${String(pht.getUTCMonth() + 1).padStart(2, '0')}-${String(pht.getUTCDate()).padStart(2, '0')}`;
+}
+
 function composeTodayRecap({
   dateLabel = '',
   moods = [],
@@ -444,10 +454,7 @@ function composeTodayRecap({
     const occurred = toDate(m.occurredAt);
     if (!occurred) return false;
     const current = now ? toDate(now) : new Date();
-    return (
-      occurred.getUTCMonth() === current.getUTCMonth() &&
-      occurred.getUTCDate() === current.getUTCDate()
-    );
+    return monthDayOf(occurred) === monthDayOf(current);
   });
   if (onThisDay.length > 0) {
     parts.push(`On this day: ${onThisDay[0].fact}.`);
@@ -710,6 +717,7 @@ module.exports = {
   generateTrivia,
   computeInsights,
   composeTodayRecap,
+  monthDayOf,
   getMessageText,
   estimateTokens,
   phtDateString,

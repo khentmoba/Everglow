@@ -1,7 +1,7 @@
 'use strict';
 
 const { isSafeDocId } = require('./common.js');
-const { parseFactStructure, rankMemories, findContradiction, simpleEmbedding, tokenize } = require('./motchi_core.js');
+const { parseFactStructure, rankMemories, findContradiction, simpleEmbedding, tokenize, monthDayOf } = require('./motchi_core.js');
 const { loadMemoryFacts, invalidateMemoryCache } = require('./motchi_memory.js');
 
 // Tool args arrive as strings; readers assume a Firestore Timestamp
@@ -17,6 +17,8 @@ function normalizeOccurredAt(ctx, value) {
 async function exec_remember_fact(ctx, args) {
     const fact = (args.fact || '').trim();
     if (!fact) return JSON.stringify({ error: 'No fact provided' });
+    const occurredTs = normalizeOccurredAt(ctx, args.occurred_at || args.occurredAt || null);
+    const factMonthDay = monthDayOf(occurredTs?.toDate?.() || new Date());
     const parsed = parseFactStructure(fact);
     if (parsed.subject && parsed.relation) {
       try {
@@ -31,6 +33,7 @@ async function exec_remember_fact(ctx, args) {
           await factsCol.doc(hit.id).update({
             fact,
             category: args.category || hit.category || 'fact',
+            monthDay: factMonthDay,
             object: parsed.object || null,
             confidence: 1.0,
             provenance: 'explicit',
@@ -51,7 +54,8 @@ async function exec_remember_fact(ctx, args) {
       subject: args.subject || parsed.subject || null,
       relation: args.relation || parsed.relation || null,
       object: args.object || parsed.object || null,
-      occurredAt: normalizeOccurredAt(ctx, args.occurred_at || args.occurredAt || null),
+      occurredAt: occurredTs,
+      monthDay: factMonthDay,
       addedBy: ctx.callerUid || 'motchi',
       createdAt: ctx.admin.firestore.FieldValue.serverTimestamp(),
       confidence: 1.0,
@@ -155,6 +159,7 @@ async function exec_save_profile_note(ctx, args) {
           await factsCol.doc(hit.id).update({
             fact: note,
             category: 'profile',
+            monthDay: monthDayOf(new Date()),
             object: parsed.object || null,
             confidence: 1.0,
             pinned: true,
@@ -169,6 +174,7 @@ async function exec_save_profile_note(ctx, args) {
     await factsCol.add({
       fact: note,
       category: 'profile',
+      monthDay: monthDayOf(new Date()),
       subject: parsed.subject || null,
       relation: parsed.relation || null,
       object: parsed.object || null,
@@ -297,7 +303,7 @@ async function exec_create_journal_entry(ctx, args) {
       isPinned: false,
       isLocked: false,
       wordCount: content.trim().split(/\s+/).filter(Boolean).length,
-      monthDay: `${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`,
+      monthDay: monthDayOf(now),
       searchKey: `${title.toLowerCase()} ${content.toLowerCase().slice(0,500)}`,
     };
     if (validMoods.includes(moodVal)) entry.mood = moodVal;
