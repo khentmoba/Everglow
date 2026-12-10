@@ -1400,9 +1400,17 @@ test('Seamless trim with native anchoring on never double-corrects the reading l
     // pages 5+6+footer below are ~1300px away, so nothing appends while
     // seating.
     await page.evaluate(() => { document.querySelector('[data-chapter-id="c42"][data-page-idx="3"]')?.scrollIntoView({ block: 'center' }); });
-    await page.waitForTimeout(500);
-    const seated = await readState();
+    // Poll until identity settles: on slow runners the HUD stamp can lag
+    // the probe by a frame or two after scrollIntoView (CI showed
+    // live=Chapter 41 while probe=c42:4). The probe must be in c42 and the
+    // HUD must agree before wheeling starts.
+    let seated = await readState();
+    for (let i = 0; i < 12 && !(/Chapter 42/.test(seated.live) && seated.gt && seated.gt.startsWith('c42:')); i++) {
+      await page.waitForTimeout(250);
+      seated = await readState();
+    }
     assert.match(seated.live, /Chapter 42.*[45] \/ 6/, `Expected seated in Chapter 42 around page 4-5, got: ${seated.live} (probe ${seated.gt})`);
+    assert.ok(seated.gt && seated.gt.startsWith('c42:'), `Expected probe page in c42, got: ${seated.gt}`);
     // Instrument every programmatic scroll entry point (scrollTop setter,
     // scrollTo, scrollIntoView): each call lands in __scrollWrites with a
     // stack snippet, so a teleport frame names its writer. Wheel input and
