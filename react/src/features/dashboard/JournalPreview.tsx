@@ -1,4 +1,5 @@
 // Our Journal preview card for the Places & Keepsakes zone.
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -12,18 +13,24 @@ const HUE = AppColors.softLavender;
 
 export function JournalPreview() {
   const navigate = useNavigate();
-  const entries = useInstantSource<JournalEntry[] | null>(DASHBOARD_SNAPSHOT_KEYS.journal, () => journalService.watchPreview(12), [], null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  // onError + retryKey: a dead stream must surface as an error with retry,
+  // not sit on "Loading…" forever (finding 3).
+  const entries = useInstantSource<JournalEntry[] | null>(DASHBOARD_SNAPSHOT_KEYS.journal, () => journalService.watchPreview(12), [retryKey], null, () => setStreamFailed(true));
 
   const count = entries?.length ?? 0;
   const pinned = entries?.filter((e) => e.isPinned).length ?? 0;
   const totalWords = entries?.reduce((s, e) => s + e.wordCount, 0) ?? 0;
   const recent = entries?.slice(0, 3) ?? [];
 
-  const subtitle = !entries
-    ? 'loading reflections…'
-    : count === 0
-      ? 'write your first memory'
-      : `${count} ${count === 1 ? 'entry' : 'entries'}${pinned > 0 ? ` · ${pinned} pinned` : ''} · ${totalWords.toLocaleString()} words`;
+  const subtitle = streamFailed && entries == null
+    ? 'couldn’t load reflections'
+    : !entries
+      ? 'loading reflections…'
+      : count === 0
+        ? 'write your first memory'
+        : `${count} ${count === 1 ? 'entry' : 'entries'}${pinned > 0 ? ` · ${pinned} pinned` : ''} · ${totalWords.toLocaleString()} words`;
 
   return (
     <FeatureSection
@@ -34,7 +41,25 @@ export function JournalPreview() {
       trailing={<SectionPillLink label="Read" hue={HUE} onTap={() => navigate('/journal')} />}
       onTap={() => navigate('/journal')}
     >
-      {entries == null ? (
+      {streamFailed && entries == null ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ ...AppTypography.outfitMuted, fontSize: 12, flex: 1 }}>Couldn’t load your journal.</span>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={(e) => {
+              // The card itself navigates on tap (FeatureSection onTap); a
+              // retry must stay on the card, like SectionPillLink does.
+              e.stopPropagation();
+              setStreamFailed(false);
+              setRetryKey((k) => k + 1);
+            }}
+            style={{ minHeight: 44, padding: '6px 14px', borderRadius: 999, background: withAlpha(HUE, 0.16), color: AppColors.petalWhite, ...AppTypography.outfitBold, fontSize: 12 }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : entries == null ? (
         <div style={{ ...AppTypography.outfitMuted, fontSize: 12 }}>Loading…</div>
       ) : recent.length === 0 ? (
         <div style={{ ...AppTypography.outfitMuted, fontSize: 12.5 }}>Write your first shared reflection</div>

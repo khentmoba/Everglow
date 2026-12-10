@@ -244,7 +244,7 @@ sequenceDiagram
 
   A->>FS: add sanctuary_messages {sender, text, timestamp}
   FS->>B: snapshot listener (persistence cache first)
-  A->>FS: set presence/{uid} {isOnline, lastSeen} every 60s
+  A->>FS: set presence/{uid} {isOnline, lastSeen} every 180s (online threshold 9min)
   FS->>B: presence snapshot -> PartnerPresenceIndicator
   B->>FS: add moods {username, moodScore, timestamp}
   FS->>A: latest mood snapshot
