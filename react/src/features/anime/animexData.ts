@@ -610,6 +610,7 @@ export async function fetchJikanAnimeById(malId: number): Promise<Json | null> {
       const resp = await catalogProxyGet('jikan', `anime/${malId}`, { timeoutMs: 20000 });
       if (resp.status === 200) return obj(await resp.json()) ?? null;
       if (resp.status === 429 && attempt < 3) {
+        await resp.body?.cancel().catch(() => {});
         const retryAfter = Number(resp.headers.get('retry-after'));
         const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : Math.min(1000 * 2 ** attempt, 8000);
         await new Promise((r) => setTimeout(r, Math.min(wait, 8000)));

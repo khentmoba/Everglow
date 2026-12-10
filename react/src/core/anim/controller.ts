@@ -167,6 +167,21 @@ export function useController(duration: number): AnimationController {
 }
 
 /**
+ * Controller that does NOT re-render its owner on every tick. For infinite
+ * loops (pulsing dots, marquees, breathing) the owner subscribes a DOM-ref
+ * writer instead, so 60fps motion costs no React renders (CODING_STANDARDS:
+ * "No per-frame React state"). One-shot/entrance animations keep
+ * `useController` above.
+ */
+export function useDomController(duration: number): AnimationController {
+  const [controller] = useState(() => new AnimationController(duration));
+  useEffect(() => {
+    return () => controller.dispose();
+  }, [controller]);
+  return controller;
+}
+
+/**
  * Flutter's `TweenAnimationBuilder` / implicit animation: returns a value
  * that animates from where it is to `target` whenever `target` changes.
  */

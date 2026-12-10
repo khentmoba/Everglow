@@ -64,6 +64,9 @@ function clearTimers() {
 async function createSession(uid: string, username: string, gen: number): Promise<void> {
   try {
     const { db, fs } = await loadFirestore();
+    // The generation can only change while awaiting above (rapid account
+    // switch); check before writing so a stale session never shows active.
+    if (gen !== sessionGen) return;
     // Deterministic per-user doc id: restarts and crash-killed tabs
     // overwrite the same session doc instead of leaking a new orphan
     // `presence_sessions` doc on every login (nothing reads the collection).
@@ -78,20 +81,9 @@ async function createSession(uid: string, username: string, gen: number): Promis
       isActive: true,
       updatedAt: fs.serverTimestamp(),
     });
-    if (gen !== sessionGen) {
-      await fs.setDoc(
-        fs.doc(db, 'presence_sessions', sid),
-        {
-          endedAt: fs.serverTimestamp(),
-          isActive: false,
-          lastSeenAt: fs.serverTimestamp(),
-          updatedAt: fs.serverTimestamp(),
-        },
-        { merge: true },
-      ).catch((err) => Logger.e('PresenceService stale session close failed', err));
-      return;
-    }
-    activeSessionId = sid;
+    // An account switch during the write above makes this session stale;
+    // only publish it as active if this generation is still current.
+    if (gen === sessionGen) activeSessionId = sid;
   } catch (e) {
     Logger.e('PresenceService _createSession failed', e);
     if (gen === sessionGen) activeSessionId = null;

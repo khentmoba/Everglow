@@ -371,10 +371,11 @@ export function withFirestoreTimeout<T>(
       clearTimeout(idleTimer);
       idleTimer = window.setTimeout(() => {
         if (settled || !receivedFirst) return;
-        // Count idle stalls toward the same 8-failure cap as errors: an idle
-        // expiry always satisfies noteFailure()'s sustained reset (≥30s since
-        // first data), so without this the cap never advances and a dead
-        // stream would re-attach every 90s forever instead of finishing.
+        // Count idle stalls toward an 8-failure cap so a stream whose
+        // re-attaches stop delivering finishes instead of looping forever.
+        // A healthy-but-quiet stream does not accumulate stalls: its
+        // re-attach delivers a snapshot and resets the counter (see the data
+        // handler below).
         idleStalls++;
         if (idleStalls >= 8) {
           finishError(new TimeoutError(`${name} stalled 8 times with no data`));
@@ -438,16 +439,24 @@ export function withFirestoreTimeout<T>(
       unsub = source({
         data: (v) => {
           if (!receivedFirst) {
+            // First snapshot of a re-attach (receivedEver from a previous
+            // attachment): the stream is alive, just quiet. A document that
+            // changes less often than the 90s idle window (presence heartbeat
+            // every 180s, a paused watch-party room) can never reach the 30s
+            // sustained check below because the watchdog re-attaches first, so
+            // reset the stall counter here or healthy quiet streams die after
+            // 8 idle cycles. A stream whose re-attaches stop delivering is
+            // still capped via consecutiveFailures on the budget/error paths;
+            // a dead-but-cached (offline) stream re-attaching every 90s is
+            // harmless and recovers on the browser `online` event.
+            if (receivedEver) idleStalls = 0;
             receivedFirst = true;
             receivedEver = true;
             firstDataAtMs = Date.now();
             attempt = 0;
             clearTimeout(budgetTimer);
           } else if (firstDataAtMs != null && Date.now() - firstDataAtMs >= 30_000) {
-            // Sustained data (mirrors noteFailure's reset): only now does the
-            // stream count as healthy, so idleStalls resets here — not on the
-            // first (possibly cached) snapshot after a re-attach, which would
-            // pin the stall counter at 1 forever for a dead-but-cached stream.
+            // Sustained data on one attachment (mirrors noteFailure's reset).
             idleStalls = 0;
           }
           armIdle();

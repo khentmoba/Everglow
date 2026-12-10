@@ -750,6 +750,7 @@ test('spotifyExchange sanitizes upstream error bodies and rejects missing access
       ok: true,
       status: 200,
       text: async () => '{"expires_in":3600}',
+      json: async () => ({ expires_in: 3600 }),
     });
     const res2 = makeRes();
     await spotifyExchange(

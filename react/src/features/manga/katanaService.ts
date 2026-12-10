@@ -17,6 +17,7 @@ import {
 import { getDemoChapterPages } from './readerDemo';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { timestampMillis } from '../../core/utils/timestamp';
@@ -314,7 +315,7 @@ async function fetchHtml(url: string, cookie = ''): Promise<string | null> {
     let proxyUrl = `${PROXY_HTML_URL}?url=${encodeURIComponent(url)}`;
     if (cookie) proxyUrl += `&cookie=${encodeURIComponent(cookie)}`;
     try {
-      const token = user ? await user.getIdToken().catch(() => null) : null;
+      const token = await getIdTokenBounded(user);
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
       const res = await fetch(proxyUrl, { headers, signal: AbortSignal.timeout(9000) });
       if (!res.ok) return null;
@@ -2241,12 +2242,8 @@ export async function fetchKatanaSuggestions(queryText: string, searchBy = 'm_na
 async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | null> {
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    try {
-      const token = await auth.currentUser?.getIdToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-    } catch {
-      // continue unsigned if guest
-    }
+    const token = await getIdTokenBounded(auth.currentUser);
+    if (token) headers.Authorization = `Bearer ${token}`;
     const isMdSlug = slug.startsWith('md-');
     let mangaId = isMdSlug ? slug.slice(3) : '';
     let mangaData: {
@@ -2428,12 +2425,8 @@ async function fetchComickDetailFallback(slug: string): Promise<KatanaManga | nu
   if (!hid) return null;
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    try {
-      const token = await auth.currentUser?.getIdToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-    } catch {
-      // continue unsigned if guest
-    }
+    const token = await getIdTokenBounded(auth.currentUser);
+    if (token) headers.Authorization = `Bearer ${token}`;
     const resp = await fetch(`${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${hid}`)}`, {
       headers,
       signal: AbortSignal.timeout(10_000),
@@ -4331,12 +4324,7 @@ export async function pushKatanaTrackerProgress(
 
   let anyRemotePushed = false;
   if (!AgentMode.demo) {
-    let idToken: string | null = null;
-    try {
-      idToken = (await auth.currentUser?.getIdToken()) ?? null;
-    } catch {
-      idToken = null;
-    }
+    const idToken = await getIdTokenBounded(auth.currentUser);
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -5339,12 +5327,8 @@ export async function searchMangaDexCatalog(
   }
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    try {
-      const token = await auth.currentUser?.getIdToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-    } catch {
-      // continue unsigned if guest
-    }
+    const token = await getIdTokenBounded(auth.currentUser);
+    if (token) headers.Authorization = `Bearer ${token}`;
     const params: string[] = [
       `limit=${pageSize}`,
       `offset=${(page - 1) * pageSize}`,
@@ -5539,12 +5523,8 @@ export async function searchComickCatalog(
   }
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    try {
-      const token = await auth.currentUser?.getIdToken();
-      if (token) headers.Authorization = `Bearer ${token}`;
-    } catch {
-      // continue unsigned if guest
-    }
+    const token = await getIdTokenBounded(auth.currentUser);
+    if (token) headers.Authorization = `Bearer ${token}`;
     const sortMap: Record<string, string> = {
       latest: 'uploaded',
       new: 'created_at',

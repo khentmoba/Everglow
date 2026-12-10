@@ -528,6 +528,9 @@ class AuthService {
         void import('../../features/xp/xpService')
           .then(({ initializeProgress }) => initializeProgress(me.uid))
           .catch((e) => Logger.e('XP init failed (bg)', e));
+        // Cinema/member profiles have no partner to resolve: their token
+        // cannot read the partner's /users doc (rules allow isCouple only),
+        // so skip the lookup instead of letting it fail as a permission error.
         return;
       }
       const [{ doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
@@ -604,6 +607,10 @@ class AuthService {
     if (this.isAgentSession || this.isResolvingPartner) return;
     const me = this.user;
     if (this.currentUser == null || me == null) return;
+    // Cinema/member profiles have no partner (partnerUsername is null for
+    // them), and their token cannot read the partner's /users doc anyway
+    // (rules require isCouple). Skip the lookup rather than failing it.
+    if (this.partnerUsername == null) return;
     const capturedUid = me.uid;
     const capturedUsername = this.currentUser;
     const isStale = () => this.user?.uid !== capturedUid || this.currentUser !== capturedUsername;

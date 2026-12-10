@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { fetchModelJson, readJsonOrAbort } = require('./common.js');
 
 async function upsertWatchlistItem(ctx, { tmdbId, title, mediaType, posterUrl }) {
     const col = ctx.db.collection('watch_list');
@@ -65,15 +66,20 @@ async function exec_add_to_watchlist(ctx, args) {
       if (cachedDetail) {
         detail = cachedDetail;
       } else {
-        const detailRes = await fetch(
+        detail = await fetchModelJson(
           `https://api.themoviedb.org/3/${detailType}/${providedId}?api_key=${ctx.getTmdbKey()}`,
           { signal: AbortSignal.timeout(10000) },
+          `TMDB ID ${providedId} lookup failed for ${detailType}`,
         );
-        if (!detailRes.ok) {
-          await detailRes.body?.cancel?.().catch(() => {});
-          return JSON.stringify({ error: `TMDB ID ${providedId} not found for ${detailType}` });
+        if (detail.error) {
+          const code = /\(HTTP (\d+)\)/.exec(detail.error);
+          const status = code ? Number(code[1]) : 0;
+          return JSON.stringify({
+            error: status === 404
+              ? `TMDB ID ${providedId} not found for ${detailType}`
+              : `TMDB lookup failed for ID ${providedId} (${detailType})`,
+          });
         }
-        detail = await detailRes.json();
         ctx.cacheSet(detailKey, detail);
       }
       const title = detail.title || detail.name || String(args.title || '').trim();
@@ -100,15 +106,12 @@ async function exec_add_to_watchlist(ctx, args) {
     if (cachedTmdb) {
       tmdbData = cachedTmdb;
     } else {
-      const tmdbRes = await fetch(
+      tmdbData = await fetchModelJson(
         `https://api.themoviedb.org/3/search/${mediaType}?query=${encodeURIComponent(queryRaw)}&api_key=${ctx.getTmdbKey()}`,
         { signal: AbortSignal.timeout(10000) },
+        'TMDB search failed',
       );
-      if (!tmdbRes.ok) {
-        await tmdbRes.body?.cancel?.().catch(() => {});
-        return JSON.stringify({ error: `TMDB search failed (HTTP ${tmdbRes.status})` });
-      }
-      tmdbData = await tmdbRes.json();
+      if (tmdbData.error) return JSON.stringify(tmdbData);
       ctx.cacheSet(tmdbCacheKey, tmdbData);
     }
     const results = (tmdbData.results || []).filter(r => r.title || r.name);
@@ -163,15 +166,12 @@ async function exec_search_movies(ctx, args) {
     if (cached) {
       tmdbData = cached;
     } else {
-      const tmdbRes = await fetch(
+      tmdbData = await fetchModelJson(
         `https://api.themoviedb.org/3/search/${endpoint}?query=${encodeURIComponent(queryRaw)}&api_key=${ctx.getTmdbKey()}`,
         { signal: AbortSignal.timeout(10000) },
+        'TMDB search failed',
       );
-      if (!tmdbRes.ok) {
-        await tmdbRes.body?.cancel?.().catch(() => {});
-        return JSON.stringify({ error: `TMDB search failed (HTTP ${tmdbRes.status})` });
-      }
-      tmdbData = await tmdbRes.json();
+      if (tmdbData.error) return JSON.stringify(tmdbData);
       ctx.cacheSet(cacheKey, tmdbData);
     }
     const results = (tmdbData.results || []).slice(0, 8).map(r => ({
@@ -301,7 +301,8 @@ async function fetchAniListAnime(query, limit = 5) {
     signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) throw new Error(`AniList HTTP ${res.status}`);
-  const data = await res.json();
+  const data = await readJsonOrAbort(res);
+  if (data == null) throw new Error('AniList request aborted');
   const list = data?.data?.Page?.media;
   if (!Array.isArray(list)) return [];
   return list.map((a) => {
@@ -332,7 +333,8 @@ async function fetchJikanAnime(query, limit = 5) {
     { signal: AbortSignal.timeout(5000) }
   );
   if (!animeRes.ok) throw new Error(`Jikan HTTP ${animeRes.status}`);
-  const animeData = await animeRes.json();
+  const animeData = await readJsonOrAbort(animeRes);
+  if (animeData == null) throw new Error('Jikan request aborted');
   return (animeData.data || []).slice(0, limit).map((a) => ({
     title: a.title,
     titleEnglish: a.title_english || null,
@@ -382,12 +384,12 @@ async function exec_search_books(ctx, args) {
     if (cachedBooks) {
       searchData = cachedBooks;
     } else {
-      const searchRes = await fetch(
+      searchData = await fetchModelJson(
         `https://openlibrary.org/search.json?q=${encodeURIComponent(queryRaw)}&limit=5&fields=key,title,author_name,first_publish_year,isbn,cover_i`,
         { signal: AbortSignal.timeout(10000) },
+        'Book search failed',
       );
-      if (!searchRes.ok) return JSON.stringify({ error: `Book search failed (HTTP ${searchRes.status})` });
-      searchData = await searchRes.json();
+      if (searchData.error) return JSON.stringify(searchData);
       ctx.cacheSet(bKey, searchData);
     }
     const books = (searchData.docs || []).slice(0, 5).map(b => ({
@@ -410,12 +412,12 @@ async function exec_add_book_to_our_books(ctx, args) {
     if (cachedAb) {
       searchData = cachedAb;
     } else {
-      const searchRes = await fetch(
+      searchData = await fetchModelJson(
         `https://openlibrary.org/search.json?q=${encodeURIComponent(queryRaw)}&limit=5&fields=key,title,author_name,first_publish_year,isbn,cover_i`,
         { signal: AbortSignal.timeout(10000) },
+        'Book search failed',
       );
-      if (!searchRes.ok) return JSON.stringify({ error: `Book search failed (HTTP ${searchRes.status})` });
-      searchData = await searchRes.json();
+      if (searchData.error) return JSON.stringify(searchData);
       ctx.cacheSet(abKey, searchData);
     }
     const docs = (searchData.docs || []).filter(d => d.title);
@@ -523,8 +525,12 @@ async function exec_search_spotify(ctx, args) {
     try {
       const url = 'https://api.spotify.com/v1/search?' + new URLSearchParams({ q: query, type: 'track', limit: '5', market: 'US' }).toString();
       const r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: AbortSignal.timeout(10000) });
-      if (!r.ok) return JSON.stringify({ error: `Spotify search failed ${r.status}` });
-      const data = await r.json();
+      if (!r.ok) {
+        await r.body?.cancel?.().catch(() => {});
+        return JSON.stringify({ error: `Spotify search failed ${r.status}` });
+      }
+      const data = await readJsonOrAbort(r);
+      if (data == null) return JSON.stringify({ error: 'Spotify search failed' });
       const items = data.tracks && data.tracks.items;
       if (!Array.isArray(items) || items.length === 0) return JSON.stringify({ tracks: [], count: 0 });
       const tracks = items.slice(0, 5).map(t => ({

@@ -54,7 +54,19 @@ async function fetchCatalogEntry(cacheKey, fetcher, shouldCache) {
 
 async function fetchCatalogSingleflight(cacheKey, upstream, shouldCache) {
   const { entry } = await fetchCatalogEntry(cacheKey, async () => {
-    const response = await fetch(upstream, { signal: AbortSignal.timeout(12000) });
+    // Bound time-to-headers at 12s with a manual controller cleared once
+    // headers arrive (mirrors fetchPublicHls in the Worker): the body read
+    // then gets readLimitedText's own deadline-free size cap instead of
+    // sharing the 12s budget, so a slow catalog body no longer aborts
+    // mid-read into a 502 when headers arrived fine.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    let response;
+    try {
+      response = await fetch(upstream, { signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
     const body = await readLimitedText(response.body, CATALOG_MAX_BYTES);
     const rawCt = (response.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
     const contentType =

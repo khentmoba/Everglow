@@ -456,6 +456,34 @@ async function readJsonOrAbort(resp) {
   }
 }
 
+/**
+ * Fetch + JSON where the AbortSignal timeout covers the body too: a body
+ * that stalls past the deadline aborts the JSON read. For tool/search
+ * handlers whose contract is `{ error: string }`, resolve that shape on
+ * abort or slow-body failure instead of throwing a raw TimeoutError into
+ * the chat turn.
+ */
+async function fetchModelJson(url, options, failMessage) {
+  let resp;
+  try {
+    resp = await fetch(url, options);
+  } catch (_) {
+    return { error: failMessage };
+  }
+  if (!resp.ok) {
+    await resp.body?.cancel?.().catch(() => {});
+    return { error: `${failMessage} (HTTP ${resp.status})` };
+  }
+  let data;
+  try {
+    data = await readJsonOrAbort(resp);
+  } catch (_) {
+    return { error: failMessage };
+  }
+  if (data == null) return { error: failMessage };
+  return data;
+}
+
 async function readTextOrAbort(resp) {
   try {
     return await resp.text();
@@ -556,6 +584,7 @@ module.exports = {
   readLimitedText,
   readJsonOrAbort,
   readTextOrAbort,
+  fetchModelJson,
   isAllowedBookTextUrl,
   isSafeDocId,
   _getExternalCache,

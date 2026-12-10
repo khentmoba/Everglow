@@ -147,6 +147,7 @@ export class MotchiWebBridge {
       source.connect(analyser);
       const samples = new Uint8Array(256);
       this.meterTimer = window.setInterval(() => {
+        if (document.hidden) return;
         analyser.getByteTimeDomainData(samples);
         let energy = 0;
         for (let i = 0; i < samples.length; i++) {

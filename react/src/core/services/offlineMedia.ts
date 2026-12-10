@@ -138,6 +138,11 @@ const toJson = (i: OfflineMediaItem) => ({
 const MEDIA_CACHE = 'everglow-offline-media-v1';
 const MANGA_CACHE = 'everglow-offline-manga-v1';
 const objectUrls = new Set<string>();
+// Bound the registry: each live URL pins its Blob in memory. When a new URL
+// would exceed the cap, revoke the oldest ones first (insertion order) —
+// callers re-request on demand, and a revoked in-use URL only blanks that
+// one surface until the player re-resolves it.
+const MAX_OBJECT_URLS = 24;
 const cacheKey = (key: string, isManga: boolean) =>
   `${window.location.origin}/${isManga ? 'offline-manga' : 'offline-media'}/${encodeURIComponent(key)}`;
 
@@ -247,6 +252,12 @@ async function getBlobUrl(key: string, isManga: boolean): Promise<string | null>
     }
     const url = URL.createObjectURL(blob);
     objectUrls.add(url);
+    while (objectUrls.size > MAX_OBJECT_URLS) {
+      const oldest = objectUrls.values().next().value;
+      if (oldest === undefined) break;
+      URL.revokeObjectURL(oldest);
+      objectUrls.delete(oldest);
+    }
     return url;
   } catch (e) {
     Logger.e(`OfflineMediaStorage: could not create blob URL for ${key}`, e);
