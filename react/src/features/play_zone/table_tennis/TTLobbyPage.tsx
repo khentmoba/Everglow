@@ -2,6 +2,7 @@
 // The game replaces the lobby in place (Flutter's pushReplacement keeps the URL).
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../../core/services/auth';
+import { Logger } from '../../../core/system/logger';
 import { AppColors, withAlpha } from '../../../core/theme/colors';
 import { boxShadow, letterSpacing } from '../../../core/theme/paint';
 import { AppTypography } from '../../../core/theme/typography';
@@ -38,7 +39,7 @@ function Lobby({ onStart }: { onStart: (g: { roomId: string; isHost: boolean }) 
       if (hostedRoomIdRef.current && !matchStartedRef.current) {
         const orphanId = hostedRoomIdRef.current;
         hostedRoomIdRef.current = null;
-        void ttService.deleteRoom(orphanId).catch(() => {});
+        void ttService.deleteRoom(orphanId).catch((e) => Logger.e('TT: orphan room delete failed', e));
       }
     };
   }, []);
@@ -95,7 +96,7 @@ function Lobby({ onStart }: { onStart: (g: { roomId: string; isHost: boolean }) 
       } else {
         const room = await ttService.createRoom(uid);
         if (!mounted.current) {
-          void ttService.deleteRoom(room.id).catch(() => {});
+          void ttService.deleteRoom(room.id).catch((e) => Logger.e('TT: orphan room delete failed', e));
           return;
         }
         hostedRoomIdRef.current = room.id;
@@ -116,7 +117,7 @@ function Lobby({ onStart }: { onStart: (g: { roomId: string; isHost: boolean }) 
     matchStartedRef.current = false;
     const idToDelete = hostedRoomIdRef.current ?? roomId;
     hostedRoomIdRef.current = null;
-    if (idToDelete != null) void ttService.deleteRoom(idToDelete).catch(() => {});
+    if (idToDelete != null) void ttService.deleteRoom(idToDelete).catch((e) => Logger.e('TT: orphan room delete failed', e));
     setSearching(false);
     setRoomId(null);
     setStatusText(null);

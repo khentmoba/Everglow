@@ -133,6 +133,15 @@ export function TimelineView() {
   const isGlidingRef = useRef(false);
   const reduceAmbient = motionReduced();
 
+  // Latest milestones length for callbacks/effects that must not re-run on
+  // every Firestore emission (fresh array identity each snapshot). Only the
+  // count is needed off the fast path: glide/autoplay/drag behaviour is
+  // unchanged, just no timer/listener teardown churn per emission.
+  const milestonesLenRef = useRef(0);
+  useEffect(() => {
+    milestonesLenRef.current = milestones?.length ?? 0;
+  }, [milestones]);
+
   const measureSlotCenters = useCallback(() => {
     const centers: number[] = [];
     for (let i = 0; i < cardSlotRefs.current.length; i++) {
@@ -197,8 +206,9 @@ export function TimelineView() {
   const glideToCard = useCallback(
     (index: number, durationMs?: number) => {
       const el = scrollerRef.current;
-      if (!el || !milestones || milestones.length === 0) return;
-      const clamped = ((index % milestones.length) + milestones.length) % milestones.length;
+      const count = milestonesLenRef.current;
+      if (!el || count === 0) return;
+      const clamped = ((index % count) + count) % count;
       const slot = cardSlotRefs.current[clamped];
       if (!slot) return;
 
@@ -239,7 +249,7 @@ export function TimelineView() {
 
       glideRafRef.current = requestAnimationFrame(step);
     },
-    [cancelGlide, milestones, reduceAmbient, updateCardFocus],
+    [cancelGlide, reduceAmbient, updateCardFocus],
   );
 
   useEffect(() => {
@@ -285,13 +295,15 @@ export function TimelineView() {
 
   useEffect(() => {
     if (reduceAmbient || carouselHovered || carouselTouched || selected != null || !carouselInView) return;
-    if (!milestones || milestones.length <= 1) return;
+    if (milestonesLenRef.current <= 1) return;
     let id = 0;
     const start = () => {
       if (id || document.hidden) return;
       id = window.setInterval(() => {
         if (!carouselInViewRef.current) return;
-        glideToCard((activeCardRef.current + 1) % milestones.length);
+        const count = milestonesLenRef.current;
+        if (count <= 1) return;
+        glideToCard((activeCardRef.current + 1) % count);
       }, 5500);
     };
     const stop = () => {
@@ -309,7 +321,9 @@ export function TimelineView() {
       stop();
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [milestones, reduceAmbient, carouselHovered, carouselTouched, selected, carouselInView, glideToCard]);
+    // milestonesLenRef tracks the count; this effect stays keyed to the
+    // autoplay conditions only, so emissions no longer restart the interval.
+  }, [reduceAmbient, carouselHovered, carouselTouched, selected, carouselInView, glideToCard]);
 
   // A drag cancels any running glide and pauses autoplay until release, so
   // the next 5.5s tick can't start a new glide while Clair is holding a card.
@@ -339,7 +353,7 @@ export function TimelineView() {
       window.removeEventListener('touchend', onUp);
       window.removeEventListener('touchcancel', onUp);
     };
-  }, [cancelGlide, milestones]);
+  }, [cancelGlide]);
 
   const handleScroll = () => {
     if (isGlidingRef.current) return;
