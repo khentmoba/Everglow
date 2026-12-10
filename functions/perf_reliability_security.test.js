@@ -364,7 +364,7 @@ test('proxyTmdb sets private, no-store on non-200 upstream responses and private
     }),
   }));
   let nextStatus = 503;
-  t.mock.method(globalThis, 'fetch', async () => ({
+  t.mock.method(common, 'fetchPublicUrl', async () => ({
     ok: nextStatus === 200,
     status: nextStatus,
     headers: new Headers({ 'content-type': 'application/json' }),

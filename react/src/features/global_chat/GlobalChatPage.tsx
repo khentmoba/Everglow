@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { displayNameFor, useAuth } from '../../core/services/auth';
+import { Logger } from '../../core/system/logger';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
@@ -9,6 +10,7 @@ import { useSourceState } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
+import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import {
   deleteGlobalChatMessage,
   sendGlobalChatMessage,
@@ -65,6 +67,7 @@ export function GlobalChatPage() {
       nearBottomRef.current = true;
       setDraft('');
     } catch (err) {
+      Logger.e('Global Chat send failed', err);
       showSnackBar(err instanceof Error ? err.message : 'Could not send message.');
     } finally {
       setSending(false);
@@ -74,9 +77,38 @@ export function GlobalChatPage() {
   const handleDelete = async (msg: GlobalChatMessage) => {
     try {
       await deleteGlobalChatMessage(msg.id);
-    } catch {
+    } catch (err) {
+      Logger.e('Global Chat delete failed', err);
       showSnackBar('Could not delete message.');
     }
+  };
+
+  const confirmDeleteOther = (msg: GlobalChatMessage) => {
+    void showDialog<void>((close) => (
+      <AlertDialog
+        title={<div style={{ ...AppTypography.outfitHeading, fontSize: 17 }}>Delete this message?</div>}
+        content={
+          <div style={{ ...AppTypography.outfitWhite, fontSize: 14, color: Derived.textMuted }}>
+            {`This message from ${displayNameFor(msg.senderName)} will be removed for everyone. This cannot be undone.`}
+          </div>
+        }
+        actions={[
+          <TextButton key="cancel" onPressed={() => close(null)}>
+            Keep message
+          </TextButton>,
+          <TextButton
+            key="delete"
+            color={AppColors.roseQuartz}
+            onPressed={() => {
+              close(null);
+              void handleDelete(msg);
+            }}
+          >
+            Delete
+          </TextButton>,
+        ]}
+      />
+    ));
   };
 
   return (
@@ -99,8 +131,9 @@ export function GlobalChatPage() {
           aria-label="Back"
           onClick={() => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : navigate(auth.isCoupleUser ? '/dashboard' : '/cinema'))}
           style={{
-            width: 38,
-            height: 38,
+            width: 44,
+            height: 44,
+            flexShrink: 0,
             borderRadius: '50%',
             background: withAlpha(AppColors.petalWhite, 0.07),
             border: `1px solid ${Derived.border}`,
@@ -293,9 +326,14 @@ export function GlobalChatPage() {
                       type="button"
                       className="bare-button"
                       aria-label="Delete message"
-                      onClick={() => void handleDelete(msg)}
+                      onClick={() => (mine ? void handleDelete(msg) : confirmDeleteOther(msg))}
                       style={{
-                        padding: 2,
+                        width: 44,
+                        height: 44,
+                        margin: '-10px -12px -10px 0',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         opacity: 0.65,
                         flexShrink: 0,
                       }}
@@ -340,7 +378,6 @@ export function GlobalChatPage() {
             background: AppColors.shimmerBase,
             border: `1px solid ${Derived.border}`,
             color: AppColors.petalWhite,
-            outline: 'none',
             fontSize: 16,
             fontFamily: 'inherit',
           }}
@@ -351,8 +388,8 @@ export function GlobalChatPage() {
           aria-label="Send message"
           disabled={sending || !draft.trim()}
           style={{
-            width: 42,
-            height: 42,
+            width: 48,
+            height: 48,
             borderRadius: '50%',
             background: linear([AppColors.deepRose, AppColors.rosePressed]),
             display: 'flex',

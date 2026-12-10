@@ -1,8 +1,9 @@
 // Port of lib/features/watch_party/presentation/widgets/start_watch_party_button.dart.
+import { useState } from 'react';
 import { authService, useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { buildCoupleRoomId, clearTemporaryChat, ensureTemporaryChatRoom } from './temporaryChatService';
@@ -107,37 +108,70 @@ export async function startWatchParty(media: MediaRef, openRoom: (roomId: string
   openRoom(roomId);
 }
 
-/** `StartWatchPartyButton`: a 36px heart that turns into replay / swap when a party is already running. */
+/** `StartWatchPartyButton`: a 44px heart that turns into replay / swap when a party is already running. */
 export function StartWatchPartyButton({ media, openRoom }: { media: MediaRef; openRoom: (roomId: string) => void }) {
   const auth = useAuth();
   const myUid = auth.uid && auth.partnerUid ? auth.uid : '';
-  const rooms = useSource(() => (myUid ? roomsStream(myUid) : null), [myUid], [] as WatchPartyRoom[]);
+  const [roomsRetryKey, setRoomsRetryKey] = useState(0);
+  const { value: rooms, error: roomsError } = useSourceState(
+    () => (myUid ? roomsStream(myUid) : null),
+    [myUid, roomsRetryKey],
+    [] as WatchPartyRoom[],
+  );
   if (!auth.isCoupleUser) return null;
   const room = rooms.find((r) => r.active);
   const mediaDiffers = !!room && !sameMedia(room, media);
   const color = mediaDiffers ? AppColors.warmAmber : room ? AppColors.animeGold : AppColors.deepRose;
   return (
-    <button
-      type="button"
-      className="bare-button"
-      aria-label="Watch together"
-      onClick={(e) => {
-        e.stopPropagation();
-        void startWatchParty(media, openRoom);
-      }}
-      style={{
-        width: 36,
-        height: 36,
-        boxSizing: 'border-box',
-        borderRadius: '50%',
-        background: withAlpha(color, 0.25),
-        border: `1.2px solid ${color}`,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
-    >
-      <Icon name={mediaDiffers ? 'swap_horiz' : room ? 'replay' : 'favorite'} size={16} color={color} />
-    </button>
+    <>
+      {roomsError && rooms.length === 0 && (
+        <button
+          type="button"
+          className="bare-button"
+          aria-label="Retry loading watch party rooms"
+          title="Could not load rooms — tap to retry"
+          onClick={(e) => {
+            e.stopPropagation();
+            setRoomsRetryKey((k) => k + 1);
+          }}
+          style={{
+            width: 44,
+            height: 44,
+            boxSizing: 'border-box',
+            borderRadius: '50%',
+            background: withAlpha(AppColors.deepRose, 0.18),
+            border: `1.2px solid ${AppColors.deepRose}`,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            marginRight: 6,
+          }}
+        >
+          <Icon name="refresh" size={16} color={AppColors.deepRose} />
+        </button>
+      )}
+      <button
+        type="button"
+        className="bare-button"
+        aria-label="Watch together"
+        onClick={(e) => {
+          e.stopPropagation();
+          void startWatchParty(media, openRoom);
+        }}
+        style={{
+          width: 44,
+          height: 44,
+          boxSizing: 'border-box',
+          borderRadius: '50%',
+          background: withAlpha(color, 0.25),
+          border: `1.2px solid ${color}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Icon name={mediaDiffers ? 'swap_horiz' : room ? 'replay' : 'favorite'} size={16} color={color} />
+      </button>
+    </>
   );
 }

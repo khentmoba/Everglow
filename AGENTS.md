@@ -21,7 +21,7 @@ Three rules never bend:
 
 ## Operational & security guardrails
 
-- **Privacy first:** couple-only data (chat, gallery, notes, garden, AI memories) is Khent + Clair only. Breyan / Octagram are movies-only. Cinema is shared with family guests — keep its copy neutral (no couple or romance framing). Re-check `firestore.rules` when touching Firestore or `functions/`.
+- **Privacy first:** couple-only data (chat, gallery, notes, garden, AI memories) is Khent + Clair only. Breyan / Octagram / approved member accounts are movies-only. Cinema is shared with family guests — keep its copy neutral (no couple or romance framing). Re-check `firestore.rules` when touching Firestore or `functions/`.
 - **Secrets & production:** `assets/env.txt` is local only — never read, copy, or commit it. Never create service-account keys, deploy temporary/diagnostic rules to production, run `wrangler deploy` by hand (merging deploys the Worker), or change IAM, even during an outage. Ask Khent first.
 - **Streaming Worker (`cloudflare/`):** test new stream providers through `wrangler dev --remote` or `npm --prefix cloudflare run smoke` before wiring — residential IPs pass where Cloudflare's edge gets 403.
 - **Together zone (main screen):** fragile on web (grey covers, mount crashes). Reproduce in Chrome first; keep lists finite, avoid blur-over-big-area and jumping pinned headers.

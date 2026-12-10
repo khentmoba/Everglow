@@ -255,6 +255,7 @@ function MemoryCard({ memory, onTap }: { memory: OnThisDayMemory; onTap: () => v
             <img
               src={url}
               alt=""
+              loading="lazy"
               decoding="async"
               onError={() => setFailed(true)}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}

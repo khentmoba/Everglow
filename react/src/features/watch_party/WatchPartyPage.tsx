@@ -9,7 +9,7 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { Icon } from '../../shared/widgets/Icon';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
@@ -223,7 +223,12 @@ export function CommunityWatchPartyHub() {
   const navigate = useNavigate();
   const myUid = auth.uid ?? '';
   const myUsername = auth.currentUser ?? '';
-  const rooms = useSource(() => communityRoomsStream(), [], []);
+  const [roomsRetryKey, setRoomsRetryKey] = useState(0);
+  const { value: rooms, error: roomsError } = useSourceState(
+    () => communityRoomsStream(),
+    [roomsRetryKey],
+    [] as CommunityWatchPartyRoom[],
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [roomName, setRoomName] = useState('');
   const [roomPassword, setRoomPassword] = useState('');
@@ -338,7 +343,43 @@ export function CommunityWatchPartyHub() {
 
         <div style={{ height: AppSpacing.md }} />
 
-        {rooms.length === 0 ? (
+        {rooms.length === 0 && roomsError ? (
+          <div
+            role="alert"
+            style={{
+              padding: 28,
+              borderRadius: AppRadius.md,
+              background: Derived.surfaceGlass,
+              border: `1px solid ${Derived.border}`,
+              textAlign: 'center',
+            }}
+          >
+            <Icon name="cloud_off" size={32} color={AppColors.roseQuartz} />
+            <div style={{ height: 8 }} />
+            <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Could not load watch parties</div>
+            <div style={{ height: 4 }} />
+            <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
+              Check your connection or tap retry.
+            </div>
+            <button
+              type="button"
+              className="bare-button"
+              onClick={() => setRoomsRetryKey((k) => k + 1)}
+              style={{
+                marginTop: 12,
+                minHeight: 44,
+                padding: '8px 16px',
+                borderRadius: 999,
+                background: AppColors.deepRose,
+                color: AppColors.petalWhite,
+                ...AppTypography.outfitBold,
+                fontSize: 12.5,
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        ) : rooms.length === 0 ? (
           <div
             style={{
               padding: 28,
@@ -724,7 +765,12 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
   const auth = useAuth();
   const openRoom = useOpenWatchPartyRoom();
   const myUid = auth.uid ?? '';
-  const rooms = useSource(() => roomsStream(myUid), [myUid], []);
+  const [roomsRetryKey, setRoomsRetryKey] = useState(0);
+  const { value: rooms, error: roomsError } = useSourceState(
+    () => roomsStream(myUid),
+    [myUid, roomsRetryKey],
+    [] as WatchPartyRoom[],
+  );
   const [createOpen, setCreateOpen] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
 
@@ -807,7 +853,43 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
 
           <div style={{ height: AppSpacing.md }} />
 
-          {rooms.length === 0 ? (
+          {rooms.length === 0 && roomsError ? (
+            <div
+              role="alert"
+              style={{
+                padding: 28,
+                borderRadius: AppRadius.md,
+                background: Derived.surfaceGlass,
+                border: `1px solid ${Derived.border}`,
+                textAlign: 'center',
+              }}
+            >
+              <Icon name="cloud_off" size={32} color={AppColors.roseQuartz} />
+              <div style={{ height: 8 }} />
+              <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Could not load rooms</div>
+              <div style={{ height: 4 }} />
+              <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
+                Check your connection or tap retry.
+              </div>
+              <button
+                type="button"
+                className="bare-button"
+                onClick={() => setRoomsRetryKey((k) => k + 1)}
+                style={{
+                  marginTop: 12,
+                  minHeight: 44,
+                  padding: '8px 16px',
+                  borderRadius: 999,
+                  background: AppColors.deepRose,
+                  color: AppColors.petalWhite,
+                  ...AppTypography.outfitBold,
+                  fontSize: 12.5,
+                }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : rooms.length === 0 ? (
             <div
               style={{
                 padding: 28,
@@ -1086,9 +1168,10 @@ function WatchPartyRoomView({
 }) {
   const isHub = scope === 'hub';
   const { width } = useViewport();
-  const room = useSource<WatchPartyRoom | CommunityWatchPartyRoom | null>(
+  const [roomRetryKey, setRoomRetryKey] = useState(0);
+  const { value: room, error: roomError } = useSourceState<WatchPartyRoom | CommunityWatchPartyRoom | null>(
     () => (isHub ? communityRoomStream(roomId) : roomStream(roomId)),
-    [roomId, isHub],
+    [roomId, isHub, roomRetryKey],
     null,
   );
   const [unlocked, setUnlocked] = useState(() => !isHub || isCoupleUser || isCommunityRoomUnlocked(roomId));
@@ -1120,9 +1203,10 @@ function WatchPartyRoomView({
     };
   }, [isHub, roomId, myUid, isCoupleUser, unlocked, communityRoomForGate?.hasPassword, communityRoomForGate?.hostUid]);
 
-  const messages = useSource<WatchPartyChatMessage[]>(
+  const [chatRetryKey, setChatRetryKey] = useState(0);
+  const { value: messages, error: messagesError } = useSourceState<WatchPartyChatMessage[]>(
     () => (canReadChat ? (isHub ? communityRoomChatStream(roomId) : roomChatStream(roomId)) : null),
-    [roomId, isHub, canReadChat],
+    [roomId, isHub, canReadChat, chatRetryKey],
     [],
   );
   const clock = useMemo(() => new WatchPartyClock(), []);
@@ -1342,6 +1426,61 @@ function WatchPartyRoomView({
       // Cross-origin frame not ready yet.
     }
   }, [room?.state, room?.currentTime, room?.serverType, room?.updatedBy, myUid, clock]);
+
+  if (!room && roomError) {
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: '#000000',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 20,
+        }}
+      >
+        <div
+          role="alert"
+          style={{
+            padding: 28,
+            borderRadius: AppRadius.md,
+            background: Derived.surfaceGlass,
+            border: `1px solid ${Derived.border}`,
+            textAlign: 'center',
+            maxWidth: 340,
+          }}
+        >
+          <Icon name="cloud_off" size={32} color={AppColors.roseQuartz} />
+          <div style={{ height: 8 }} />
+          <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
+            Could not load this room
+          </div>
+          <div style={{ height: 4 }} />
+          <div style={{ fontSize: 12.5, color: Derived.textMuted }}>
+            Check your connection or tap retry.
+          </div>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={() => setRoomRetryKey((k) => k + 1)}
+            style={{
+              marginTop: 12,
+              minHeight: 44,
+              padding: '8px 16px',
+              borderRadius: 999,
+              background: AppColors.deepRose,
+              color: AppColors.petalWhite,
+              ...AppTypography.outfitBold,
+              fontSize: 12.5,
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!room) {
     return (
@@ -1853,6 +1992,34 @@ function WatchPartyRoomView({
               className="no-scrollbar"
               style={{ flex: 1, overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}
             >
+              {messagesError && messages.length === 0 ? (
+                <div role="alert" style={{ textAlign: 'center', padding: '16px 8px' }}>
+                  <div style={{ ...AppTypography.outfitHeading, fontSize: 13, color: AppColors.petalWhite }}>
+                    Could not load chat
+                  </div>
+                  <div style={{ height: 4 }} />
+                  <div style={{ fontSize: 12, color: Derived.textMuted }}>
+                    Check your connection or tap retry.
+                  </div>
+                  <button
+                    type="button"
+                    className="bare-button"
+                    onClick={() => setChatRetryKey((k) => k + 1)}
+                    style={{
+                      marginTop: 10,
+                      minHeight: 44,
+                      padding: '8px 16px',
+                      borderRadius: 999,
+                      background: AppColors.deepRose,
+                      color: AppColors.petalWhite,
+                      ...AppTypography.outfitBold,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : null}
               {messages.map((m) => (
                 <div key={m.id} style={{ alignSelf: m.senderUid === myUid ? 'flex-end' : 'flex-start', maxWidth: '82%' }}>
                   <div style={{ fontSize: 10, color: Derived.textMuted, marginBottom: 2 }}>{displayNameFor(m.senderName)}</div>

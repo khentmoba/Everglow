@@ -55,7 +55,7 @@ function JumpChip({
       onMouseLeave={() => setHovered(false)}
       onClick={() => onJump(item.id)}
       style={{
-        minHeight: 40,
+        minHeight: 44,
         padding: '8px 6px',
         borderRadius: AppRadius.md,
         background: active

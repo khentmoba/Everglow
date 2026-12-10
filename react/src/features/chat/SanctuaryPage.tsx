@@ -1049,7 +1049,6 @@ function InputArea({
               boxSizing: 'border-box',
               background: 'transparent',
               border: 'none',
-              outline: 'none',
               resize: 'none',
               overflowY: 'auto',
               ...AppTypography.bodyMedium,
