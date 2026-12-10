@@ -6,6 +6,7 @@ import { LazyPages, loadNamedModule } from './core/router/routeChunks';
 import { agentJumpLocation, cinemaOnlyRedirect, sanitizeInternalPath, startupLandingRedirect } from './core/router/routeHelpers';
 import { RouteMemory } from './core/router/routeMemory';
 import { authService, useAuth } from './core/services/auth';
+import { reportError } from './core/system/errorReporting';
 import { Logger } from './core/system/logger';
 import { useValue } from './core/system/store';
 import { AppColors } from './core/theme/colors';
@@ -27,6 +28,7 @@ class RouteErrorBoundary extends Component<
 
   componentDidCatch(error: Error) {
     Logger.e('[RouteErrorBoundary] route render failed', error);
+    reportError('route-boundary', error);
     clearInstantSnapshots();
   }
 

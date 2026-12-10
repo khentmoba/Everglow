@@ -6,8 +6,10 @@ import { AgentMode } from './core/agent/agentMode';
 import { ConnectivityService } from './core/network/connectivity';
 import { NetworkQualityService } from './core/network/networkQuality';
 import { prefetchRoute } from './core/router/routeChunks';
+import { installErrorReporting } from './core/system/errorReporting';
 import './styles.css';
 
+installErrorReporting();
 AgentMode.init();
 ConnectivityService.init();
 NetworkQualityService.init();
