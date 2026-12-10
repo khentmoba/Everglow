@@ -65,6 +65,8 @@ export function GatewayPage() {
       // One arm of the mount wait: await the restored Firebase session
       // (2.5s-bounded, re-armed below) instead of a fixed 900ms guess. A
       // slow cold sign-in must not read as a connection failure.
+      const AUTH_WAIT_CAP_MS = 30_000;
+      const unlockStartedAt = Date.now();
       const armAuthWait = () => {
         void authService.waitForAuthReady().then(() => {
           if (!mounted.current || hasNavigated.current) return;
@@ -82,7 +84,10 @@ export function GatewayPage() {
             }
             return;
           }
-          if (!authService.hasResolvedAuthState) {
+          // Cap cumulative re-arms: a Firebase module load that never
+          // settles must fall through to the connection error, not pin the
+          // gateway on "unlocking" forever.
+          if (!authService.hasResolvedAuthState && Date.now() - unlockStartedAt < AUTH_WAIT_CAP_MS) {
             window.setTimeout(armAuthWait, 500);
             return;
           }
