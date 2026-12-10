@@ -12,6 +12,7 @@ import { AppTypography } from '../../core/theme/typography';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { readInstantSnapshot, useInstantSource, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { DartRandom, dartStringHash } from '../../shared/utils/dart';
+import { isoDay } from '../../shared/utils/text';
 import { Confetti } from '../../shared/widgets/Confetti';
 import { showDialog } from '../../shared/widgets/Dialogs';
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
@@ -242,7 +243,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const [optimistic, setOptimistic] = useState<StarNote[]>([]);
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const otdKey = `dash:starlight:otd:${new Date().toISOString().slice(0, 10)}`;
+  const otdKey = `dash:starlight:otd:${isoDay(new Date())}`;
   const [onThisDay, setOnThisDay] = useState<StarNote[]>(() => readInstantSnapshot<StarNote[]>(otdKey, []));
   const [tapScale, setTapScale] = useState(1);
   const [shake, setShake] = useState(0);
@@ -254,11 +255,11 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const pending = (() => {
     const remaining = new Map<string, number>();
     for (const s of serverNotes) {
-      const key = `${s.content} ${s.author.toLowerCase()}`;
+      const key = `${s.content}\u0000${s.author.toLowerCase()}`;
       remaining.set(key, (remaining.get(key) ?? 0) + 1);
     }
     return optimistic.filter((o) => {
-      const key = `${o.content} ${o.author.toLowerCase()}`;
+      const key = `${o.content}\u0000${o.author.toLowerCase()}`;
       const left = remaining.get(key) ?? 0;
       if (left > 0) {
         remaining.set(key, left - 1);

@@ -38,7 +38,20 @@ function errorMessage(error: unknown): string {
   }
 }
 
-const queue: Array<{ source: string; message: string; stack: string }> = [];
+type QueuedReport = { source: string; message: string; stack: string; attempts: number };
+const queue: QueuedReport[] = [];
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 5_000;
+let retryScheduled = false;
+
+function scheduleRetry(): void {
+  if (retryScheduled) return;
+  retryScheduled = true;
+  setTimeout(() => {
+    retryScheduled = false;
+    void drainQueue();
+  }, RETRY_DELAY_MS);
+}
 
 /** Queues one sanitized report. Bound: at most 20/hour (sliding window), one write in flight. */
 export function reportError(source: string, error: unknown): void {
@@ -49,7 +62,7 @@ export function reportError(source: string, error: unknown): void {
     if (reportTimes.length >= MAX_REPORTS_PER_HOUR) return;
     reportTimes.push(now);
     const stack = error instanceof Error && error.stack ? sanitizeStack(error.stack) : '';
-    queue.push({ source: sanitizeErrorText(source).slice(0, 80), message: sanitizeErrorText(errorMessage(error) || 'Unknown error'), stack });
+    queue.push({ source: sanitizeErrorText(source).slice(0, 80), message: sanitizeErrorText(errorMessage(error) || 'Unknown error'), stack, attempts: 0 });
     void drainQueue();
   } catch {
     // Reporting must never throw into the crash path.
@@ -57,15 +70,22 @@ export function reportError(source: string, error: unknown): void {
 }
 
 async function drainQueue(): Promise<void> {
-  if (reporting) return;
+  if (reporting || retryScheduled) return;
   reporting = true;
   try {
     while (queue.length > 0) {
       const item = queue[0];
       const user = auth.currentUser;
       if (!user || user.isAnonymous) {
-        queue.shift();
-        continue;
+        // Transient (signed out / restarting): keep the report until auth
+        // resolves, then write it. Bounded by MAX_ATTEMPTS.
+        item.attempts++;
+        if (item.attempts >= MAX_ATTEMPTS) {
+          queue.shift();
+          continue;
+        }
+        scheduleRetry();
+        break;
       }
       try {
         const { db, fs: mod } = await loadFirestore();
@@ -78,7 +98,15 @@ async function drainQueue(): Promise<void> {
         });
         queue.shift();
       } catch {
-        queue.shift();
+        item.attempts++;
+        if (item.attempts >= MAX_ATTEMPTS) {
+          queue.shift();
+        } else {
+          // Network blip: stop draining, retry the head in a few seconds
+          // instead of silently losing the report.
+          scheduleRetry();
+          break;
+        }
       }
     }
   } finally {

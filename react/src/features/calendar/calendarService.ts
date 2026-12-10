@@ -214,7 +214,13 @@ function mergedEventsSource(
     // either has data still fails the whole source.
     const scheduleRetry = (isDated: boolean) => {
       const failures = isDated ? ++datedFailures : ++recurringFailures;
-      if (failures > 5) return;
+      if (failures === 6) {
+        Logger.w(
+          isDated
+            ? 'Calendar: dated arm still failing after 5 retries; will keep retrying at 30s'
+            : 'Calendar: recurring arm still failing after 5 retries; will keep retrying at 30s',
+        );
+      }
       const timer = window.setTimeout(() => {
         if (isDated) subscribeDated();
         else subscribeRecurring();

@@ -247,10 +247,35 @@ async function verifyFirebaseIdToken(token) {
   }
 }
 
+// Fail-open during an Identity Toolkit outage must not add up to 5s to
+// every request: negative-cache the outage per token for a short window
+// (the same token skips re-checking; a *different* token still checks, so
+// revocations keep applying to new tokens even mid-outage, and signature
+// is always verified first). Confirmed results are never cached here.
+const revocationOutageUntilByToken = new Map();
+const REVOCATION_OUTAGE_MS = 30_000;
+const REVOCATION_OUTAGE_MAX = 512;
+
 async function isTokenNotRevoked(rawToken, payload) {
   const failOpen = { ok: true, confirmed: false };
   if (typeof payload?.iat !== 'number') return failOpen;
+  const outageUntil = revocationOutageUntilByToken.get(rawToken);
+  if (outageUntil !== undefined && Date.now() < outageUntil) return failOpen;
   const apiKey = FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY_FALLBACK;
+  const noteOutage = () => {
+    if (revocationOutageUntilByToken.size >= REVOCATION_OUTAGE_MAX) {
+      for (const [k, exp] of revocationOutageUntilByToken) {
+        if (Date.now() >= exp) revocationOutageUntilByToken.delete(k);
+      }
+      while (revocationOutageUntilByToken.size >= REVOCATION_OUTAGE_MAX) {
+        const oldest = revocationOutageUntilByToken.keys().next().value;
+        if (oldest === undefined) break;
+        revocationOutageUntilByToken.delete(oldest);
+      }
+    }
+    revocationOutageUntilByToken.set(rawToken, Date.now() + REVOCATION_OUTAGE_MS);
+    return failOpen;
+  };
   try {
     const res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
@@ -260,23 +285,24 @@ async function isTokenNotRevoked(rawToken, payload) {
     });
     if (!res.ok) {
       console.warn('[worker] revocation lookup failed; failing open for this token');
-      return failOpen;
+      return noteOutage();
     }
     const body = await res.json().catch(() => null);
     const user = body?.users?.[0];
     if (!user) {
       console.warn('[worker] revocation lookup failed; failing open for this token');
-      return failOpen;
+      return noteOutage();
     }
     const validSinceSec = Number(user.validSince) / 1000;
     if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) {
       console.warn('[worker] revocation lookup failed; failing open for this token');
-      return failOpen;
+      return noteOutage();
     }
+    revocationOutageUntilByToken.delete(rawToken);
     return { ok: payload.iat >= Math.floor(validSinceSec), confirmed: true };
   } catch (e) {
     console.warn('[worker] revocation lookup failed; failing open for this token', e?.message || e);
-    return failOpen;
+    return noteOutage();
   }
 }
 

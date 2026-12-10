@@ -4356,7 +4356,7 @@ test('verifyFirebaseIdToken rejects tokens issued before validSince, fails open 
   assert.equal(await verifyFirebaseIdToken(await sign({ ...basePayload, sub: 'smoke-user-3', iat: now - 8 })), true, 'non-revoked token must be accepted');
 });
 
-test('verifyFirebaseIdToken does not cache a fail-open acceptance from a lookup outage', async (t) => {
+test('verifyFirebaseIdToken bounds fail-open acceptance during a lookup outage, then re-checks', async (t) => {
   const { publicKey, privateKey } = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
@@ -4403,5 +4403,18 @@ test('verifyFirebaseIdToken does not cache a fail-open acceptance from a lookup 
   });
   assert.equal(await verifyFirebaseIdToken(token), true, 'lookup outage must fail open');
   lookupMode = 'revoked';
-  assert.equal(await verifyFirebaseIdToken(token), false, 'fail-open acceptance must not be cached');
+  // Same token inside the 30s negative-cache window: still fails open (the
+  // outage result is per-token, never in the verified-token cache).
+  assert.equal(await verifyFirebaseIdToken(token), true, 'same token within outage window fails open');
+  // A different token is not covered by that window: revocation applies now.
+  const otherToken = await sign({
+    iss: 'https://securetoken.google.com/everglow-1c6db',
+    aud: 'everglow-1c6db',
+    sub: 'smoke-user-cache-2',
+    iat: now - 10,
+    exp: now + 3600,
+    username: 'khentsgdz',
+    firebase: { sign_in_provider: 'custom' },
+  });
+  assert.equal(await verifyFirebaseIdToken(otherToken), false, 'different token must be revocation-checked immediately');
 });

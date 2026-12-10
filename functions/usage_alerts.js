@@ -13,6 +13,8 @@ const SPIKE_RATIO = 5;
 const SPIKE_MINIMUM = 20;
 const ALERT_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const USERS_PAGE_SIZE = 100;
+const USERS_SWEEP_CAP = 1000;
+const USER_CONCURRENCY = 10;
 
 function _dayKey(date) {
   return phtDayKey(date);
@@ -70,40 +72,57 @@ const sweepApiUsageAnomalies = onSchedule({
 
     const fresh = [];
     let lastUserDoc = null;
+    let scanned = 0;
+    let truncated = false;
     while (true) {
       let usersQuery = db.collection('users').limit(USERS_PAGE_SIZE);
       if (lastUserDoc) usersQuery = usersQuery.startAfter(lastUserDoc);
       const usersSnap = await usersQuery.get();
       if (usersSnap.empty) break;
-      for (const userDoc of usersSnap.docs) {
-      const uid = userDoc.id;
-      const username = (userDoc.data()?.username || uid).toString();
-      let today = {};
-      let yesterday = {};
-      try {
-        const daysRef = db.collection('api_usage').doc(uid).collection('days');
-        const [tSnap, ySnap] = await Promise.all([
-          daysRef.doc(todayKey).get(),
-          daysRef.doc(yesterdayKey).get(),
-        ]);
-        today = tSnap.exists ? tSnap.data() : {};
-        yesterday = ySnap.exists ? ySnap.data() : {};
-      } catch (e) {
-        console.warn(`[usageAlerts] counter read failed for ${username}:`, e.message);
-        continue;
-      }
-      const lines = detectAnomalies(username, today, yesterday);
-      for (const line of lines) {
-        const key = `${uid}__${line.split(':')[1].trim().split(' ')[0]}`;
-        if (await _coolToAlert(alertsRef, key)) {
-          fresh.push(line);
-          await _markAlerted(alertsRef, key, line);
-        }
-      }
+      scanned += usersSnap.size;
+      const docs = usersSnap.docs;
+      // Bounded concurrency per page: sequential awaits made the hourly
+      // sweep duration grow linearly and risk timeouts skipping the tail.
+      for (let i = 0; i < docs.length; i += USER_CONCURRENCY) {
+        const chunk = docs.slice(i, i + USER_CONCURRENCY);
+        const chunkFresh = await Promise.all(chunk.map(async (userDoc) => {
+          const linesForUser = [];
+          const uid = userDoc.id;
+          const username = (userDoc.data()?.username || uid).toString();
+          let today;
+          let yesterday;
+          try {
+            const daysRef = db.collection('api_usage').doc(uid).collection('days');
+            const [tSnap, ySnap] = await Promise.all([
+              daysRef.doc(todayKey).get(),
+              daysRef.doc(yesterdayKey).get(),
+            ]);
+            today = tSnap.exists ? tSnap.data() : {};
+            yesterday = ySnap.exists ? ySnap.data() : {};
+          } catch (e) {
+            console.warn(`[usageAlerts] counter read failed for ${username}:`, e.message);
+            return linesForUser;
+          }
+          const lines = detectAnomalies(username, today, yesterday);
+          for (const line of lines) {
+            const key = `${uid}__${line.split(':')[1].trim().split(' ')[0]}`;
+            if (await _coolToAlert(alertsRef, key)) {
+              linesForUser.push(line);
+              await _markAlerted(alertsRef, key, line);
+            }
+          }
+          return linesForUser;
+        }));
+        for (const lines of chunkFresh) fresh.push(...lines);
       }
       lastUserDoc = usersSnap.docs[usersSnap.docs.length - 1];
       if (usersSnap.size < USERS_PAGE_SIZE) break;
+      if (scanned >= USERS_SWEEP_CAP) {
+        truncated = true;
+        break;
+      }
     }
+    if (truncated) console.log(`[usageAlerts] user sweep capped at ${USERS_SWEEP_CAP}; remainder next run`);
 
     if (fresh.length > 0) {
       console.warn('[usageAlerts] ANOMALY:\n' + fresh.join('\n'));

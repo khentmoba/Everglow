@@ -528,14 +528,28 @@ const motchiMemorySweep = onSchedule({
     } catch (e) {
       console.warn('[motchiMemorySweep] tool-call stats prune failed:', e.message);
     }
-    const snap = await db.collection('ai_memories').doc('shared').collection('facts').limit(300).get();
-    if (snap.empty) return;
+    // Paginate by createdAt (capped) so facts past the first 300 still get
+    // decay/prune/backfill; the old single limit(300) silently froze the tail.
+    const factsRef = db.collection('ai_memories').doc('shared').collection('facts');
+    const allDocs = [];
+    let cursor = null;
+    for (let page = 0; page < 10; page++) {
+      let q = factsRef.orderBy('createdAt').limit(300);
+      if (cursor) q = q.startAfter(cursor);
+      const snapPage = await q.get();
+      if (snapPage.empty) break;
+      allDocs.push(...snapPage.docs);
+      cursor = snapPage.docs[snapPage.docs.length - 1];
+      if (snapPage.size < 300) break;
+      if (page === 9) console.log('[motchiMemorySweep] facts scan capped at 3000 docs; remainder next run');
+    }
+    if (allDocs.length === 0) return;
     const now = Date.now();
     let pruned = 0;
     let updated = 0;
     let backfilled = 0;
     const deletedIds = new Set();
-    const jobs = snap.docs.map(async (doc) => {
+    const jobs = allDocs.map(async (doc) => {
       const data = doc.data();
       if (data.fact && needsEmbeddingBackfill(data.embedding)) {
         try {
@@ -567,7 +581,7 @@ const motchiMemorySweep = onSchedule({
     await Promise.allSettled(jobs);
     let merged = 0;
     try {
-      const live = snap.docs
+      const live = allDocs
         .filter((d) => !deletedIds.has(d.id))
         .map((d) => ({ id: d.id, ref: d.ref, ...(d.data() || {}) }));
       const groups = findDuplicateGroups(live).slice(0, 5);
@@ -582,7 +596,7 @@ const motchiMemorySweep = onSchedule({
       console.warn('[motchiMemorySweep] merge pass failed:', e.message);
     }
     if (pruned > 0 || updated > 0 || backfilled > 0 || merged > 0) {
-      console.log(`[motchiMemorySweep] pruned=${pruned} updated=${updated} backfilled=${backfilled} merged=${merged} scanned=${snap.size}`);
+      console.log(`[motchiMemorySweep] pruned=${pruned} updated=${updated} backfilled=${backfilled} merged=${merged} scanned=${allDocs.length}`);
     }
   } catch (e) {
     console.warn('[motchiMemorySweep] failed:', e.message);
