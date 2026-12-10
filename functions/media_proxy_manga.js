@@ -193,6 +193,9 @@ async function serveCachedMangaRasterImage(cacheKey, fetchUpstream, res) {
         }
         res.write(buf);
       }
+    } catch (error) {
+      await reader.cancel().catch(() => {});
+      throw error;
     } finally {
       try {
         reader.releaseLock();

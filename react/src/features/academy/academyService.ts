@@ -416,6 +416,7 @@ async function recordSeen(ids: string[]): Promise<void> {
   if (!uid) return;
   try {
     await serialiseByKey(seenChains, `seen:${uid}`, async () => {
+      if (auth.currentUser?.uid !== uid) return;
       const next = [...(await readSeenIds()), ...ids];
       const unique: string[] = [];
       const seenNow = new Set<string>();

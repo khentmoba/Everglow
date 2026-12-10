@@ -299,6 +299,9 @@ async function readLimitedText(body, maxBytes = 4 * 1024 * 1024, idleTimeoutMs =
       }
       chunks.push(Buffer.from(value));
     }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
   } finally {
     try { reader.releaseLock(); } catch (_) {}
   }

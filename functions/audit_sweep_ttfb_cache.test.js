@@ -7,6 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { _getExternalCache, _setExternalCache, readLimitedText, ttfbSignal } = require('./common.js');
+const { resolveRasterImageStream } = require('./stream_media_body.js');
 
 test('ttfbSignal bounds headers only; body read survives past the budget', async () => {
   const server = http.createServer(async (_req, res) => {
@@ -74,6 +75,31 @@ test('media proxies use ttfbSignal instead of total-deadline timeouts', () => {
     assert.match(src, /ttfbSignal\(/, `${file} must use ttfbSignal`);
     assert.doesNotMatch(src, /AbortSignal\.timeout\(/, `${file} must not pass a total deadline to the body stream`);
   }
+});
+
+test('raster sniff rejects a stalled generic body instead of hanging', async () => {
+  let cancelled = false;
+  const hangingBody = {
+    getReader: () => ({
+      read: () => new Promise(() => {}),
+      cancel: async () => {
+        cancelled = true;
+      },
+      releaseLock: () => {},
+    }),
+  };
+  const upstream = {
+    headers: { get: () => 'application/octet-stream' },
+    body: hangingBody,
+  };
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn, ms, ...args) => originalSetTimeout(fn, 50, ...args);
+  try {
+    await assert.rejects(() => resolveRasterImageStream(upstream), /idle timeout/);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+  assert.equal(cancelled, true);
 });
 
 test('flagged motchi body reads use the abort-safe helpers', () => {
