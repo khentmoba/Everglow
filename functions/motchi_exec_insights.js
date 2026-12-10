@@ -1,7 +1,7 @@
 'use strict';
 
 const net = require('node:net');
-const { isPrivateIp, readLimitedText } = require('./common.js');
+const { isPrivateIp, readJsonOrAbort, readTextOrAbort, readLimitedText } = require('./common.js');
 const { computeInsights, generateTrivia, composeTodayRecap } = require('./motchi_core.js');
 const { fetchAniListAnime, fetchJikanAnime } = require('./motchi_exec_media.js');
 
@@ -123,7 +123,8 @@ async function exec_search_everglow(ctx, args) {
           await r.body?.cancel?.().catch(() => {});
           throw new Error(`TMDB ${r.status}`);
         }
-        const d = await r.json();
+        const d = await readJsonOrAbort(r);
+        if (!d) return [];
         return (d.results || []).slice(0, 3).map(x => ({ title: x.title || x.name, year: (x.release_date || x.first_air_date || '').slice(0,4), type: x.media_type || 'movie' }));
       })(),
       (async () => {
@@ -132,7 +133,8 @@ async function exec_search_everglow(ctx, args) {
           await r.body?.cancel?.().catch(() => {});
           throw new Error(`OpenLibrary ${r.status}`);
         }
-        const d = await r.json();
+        const d = await readJsonOrAbort(r);
+        if (!d) return [];
         return (d.docs || []).slice(0, 3).map(b => ({ title: b.title, authors: (b.author_name||[]).slice(0,2).join(', '), type: 'book' }));
       })(),
       (async () => {
@@ -152,7 +154,8 @@ async function exec_search_everglow(ctx, args) {
           await r.body?.cancel?.().catch(() => {});
           throw new Error(`Spotify ${r.status}`);
         }
-        const d = await r.json();
+        const d = await readJsonOrAbort(r);
+        if (!d) return [];
         const items = d.tracks?.items || [];
         return items.slice(0,3).map(t=>({ title: t.name, artist: t.artists?.[0]?.name || '', type: 'track' }));
       })(),
@@ -273,7 +276,7 @@ async function readBodyText(res, maxBytes) {
   if (body && typeof body.getReader === 'function') {
     return readLimitedText(body, maxBytes);
   }
-  const text = await res.text();
+  const text = await readTextOrAbort(res);
   if (Buffer.byteLength(text, 'utf8') > maxBytes) throw new Error('Upstream response exceeded size limit');
   return text;
 }
@@ -282,7 +285,7 @@ async function readBodyText(res, maxBytes) {
 async function readBodyPrefix(res, maxBytes) {
   const body = res?.body;
   if (!body || typeof body.getReader !== 'function') {
-    const text = await res.text();
+    const text = await readTextOrAbort(res);
     return text.length > maxBytes ? text.slice(0, maxBytes) : text;
   }
   const reader = body.getReader();
@@ -344,7 +347,9 @@ async function tinyfishSearch(apiKey, params) {
       if (res.status === 429) return { error: 'Web search rate limit hit — try again in a minute.' };
       return { error: `Web search failed (HTTP ${res.status}).` };
     }
-    return { data: await res.json() };
+    const data = await readJsonOrAbort(res);
+    if (!data) return { error: 'Web search timed out — answer from what you know and say the web was slow.' };
+    return { data };
   } catch (_) {
     return { error: 'Web search timed out — answer from what you know and say the web was slow.' };
   }
@@ -441,7 +446,8 @@ async function readOnePage(ctx, apiKey, url, timeoutMs) {
           if (res.status === 429) throw new Error('Web page reading rate limit hit — try again in a minute.');
           throw new Error(`Web page reading failed (HTTP ${res.status}).`);
         }
-        const data = await res.json();
+        const data = await readJsonOrAbort(res);
+        if (!data) throw new Error('Web page reading timed out.');
         const first = (data.results || [])[0];
         if (!first || !first.text) {
           const err = (data.errors || [])[0];

@@ -8,6 +8,7 @@ import { OfflineIds, offlineMedia } from '../../core/services/offlineMedia';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { fetchAniZipMappings } from '../../shared/utils/catalogProxy';
 import {
   createFailoverState,
@@ -440,7 +441,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       try {
         const headers: Record<string, string> = {};
         if (u.startsWith(PROBE_PROXY_URL)) {
-          const token = await firebaseAuth.currentUser?.getIdToken().catch(() => null);
+          const token = await getIdTokenBounded(firebaseAuth.currentUser, Math.min(3000, ms));
           if (token) headers.Authorization = `Bearer ${token}`;
         }
         const resp = await fetch(u, { signal: ctrl.signal, headers });

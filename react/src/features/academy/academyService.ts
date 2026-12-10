@@ -27,6 +27,7 @@ import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { serialiseByKey } from '../../core/utils/boundedCache';
 import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type AcademyQuestion = {
@@ -408,13 +409,27 @@ async function readSeenIds(): Promise<Set<string>> {
   }
 }
 
+const seenChains = new Map<string, Promise<unknown>>();
+
 async function recordSeen(ids: string[]): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
   try {
-    const uid = auth.currentUser?.uid;
-    if (!uid) return;
-    const next = [...(await readSeenIds()), ...ids];
-    const trimmed = next.length > MAX_SEEN_IDS ? next.slice(next.length - MAX_SEEN_IDS) : next;
-    await setDoc(progressRef(uid), { seenIds: trimmed, updatedAt: serverTimestamp() }, { merge: true });
+    await serialiseByKey(seenChains, `seen:${uid}`, async () => {
+      if (auth.currentUser?.uid !== uid) return;
+      const next = [...(await readSeenIds()), ...ids];
+      const unique: string[] = [];
+      const seenNow = new Set<string>();
+      for (let i = next.length - 1; i >= 0; i--) {
+        const id = next[i]!;
+        if (seenNow.has(id)) continue;
+        seenNow.add(id);
+        unique.push(id);
+      }
+      unique.reverse();
+      const trimmed = unique.length > MAX_SEEN_IDS ? unique.slice(unique.length - MAX_SEEN_IDS) : unique;
+      await setDoc(progressRef(uid), { seenIds: trimmed, updatedAt: serverTimestamp() }, { merge: true });
+    });
   } catch (e) {
     Logger.e('Error recording seen ids', e);
   }
@@ -594,27 +609,50 @@ async function opentdb(
   return { status: resp.status, body: await resp.text() };
 }
 
-async function requestNewToken(): Promise<void> {
-  const r = await opentdb('api_token.php', { command: 'request' }, 10_000);
-  if (r.status !== 200) return;
-  const data = JSON.parse(r.body);
-  if (data.response_code === 0) {
-    sessionToken = data.token;
-    Prefs.set(TOKEN_KEY, sessionToken!);
-    Prefs.set(TOKEN_TIME_KEY, Date.now());
+function parseOpentdbJson(body: string): Record<string, unknown> | null {
+  try {
+    const data: unknown = JSON.parse(body);
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
   }
 }
 
-async function initSession(): Promise<void> {
-  sessionToken = Prefs.getString(TOKEN_KEY);
-  const stamp = Prefs.get(TOKEN_TIME_KEY);
-  if (sessionToken == null || typeof stamp !== 'number' || Date.now() - stamp > 6 * 60 * 60 * 1000) await requestNewToken();
+let tokenInitFlight: Promise<void> | null = null;
+
+async function requestNewToken(): Promise<void> {
+  const r = await opentdb('api_token.php', { command: 'request' }, 10_000);
+  if (r.status !== 200) return;
+  const data = parseOpentdbJson(r.body);
+  if (!data || data.response_code !== 0) return;
+  const token = typeof data.token === 'string' && data.token ? data.token : null;
+  if (!token) return;
+  sessionToken = token;
+  Prefs.set(TOKEN_KEY, token);
+  Prefs.set(TOKEN_TIME_KEY, Date.now());
+}
+
+function initSession(): Promise<void> {
+  if (!tokenInitFlight) {
+    tokenInitFlight = (async () => {
+      sessionToken = Prefs.getString(TOKEN_KEY);
+      const stamp = Prefs.get(TOKEN_TIME_KEY);
+      if (sessionToken == null || typeof stamp !== 'number' || Date.now() - stamp > 6 * 60 * 60 * 1000) {
+        await requestNewToken();
+        if (!sessionToken) sessionToken = Prefs.getString(TOKEN_KEY);
+      }
+    })().finally(() => {
+      tokenInitFlight = null;
+    });
+  }
+  return tokenInitFlight;
 }
 
 async function resetSession(): Promise<void> {
   if (sessionToken == null) return;
   const r = await opentdb('api_token.php', { command: 'reset', token: sessionToken }, 10_000);
-  if (r.status === 200 && JSON.parse(r.body).response_code === 0) Prefs.set(TOKEN_TIME_KEY, Date.now());
+  const data = r.status === 200 ? parseOpentdbJson(r.body) : null;
+  if (data?.response_code === 0) Prefs.set(TOKEN_TIME_KEY, Date.now());
 }
 
 function unescapeHtml(s: string): string {
@@ -650,13 +688,15 @@ export function apiCategoryIds(category: string): number[] {
 
 async function fetchTrivia(categoryId: number, amount = 50, retry = 0): Promise<AcademyQuestion[]> {
   if (sessionToken == null) await initSession();
+  if (!sessionToken) throw new Error('OpenTDB session unavailable — try again in a moment.');
   const r = await opentdb(
     'api.php',
-    { amount: `${amount}`, category: `${categoryId}`, type: 'multiple', token: `${sessionToken}` },
+    { amount: `${amount}`, category: `${categoryId}`, type: 'multiple', token: sessionToken },
     15_000,
   );
   if (r.status !== 200) throw new Error(`Failed to load trivia: ${r.status}`);
-  const data = JSON.parse(r.body);
+  const data = parseOpentdbJson(r.body);
+  if (!data) throw new Error('OpenTDB returned an unreadable response.');
   const code = data.response_code as number;
   switch (code) {
     case 0:

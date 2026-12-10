@@ -232,10 +232,43 @@ async function fetchPublicUrl(target, { method = 'GET', headers, signal, httpsOn
   }
 }
 
-async function readLimitedText(body, maxBytes = 4 * 1024 * 1024) {
+// Bounds only time-to-headers: callers clear the timer once fetch resolves,
+// so a slow body no longer shares the budget (AbortSignal.timeout spans the
+// body stream, and aborting it truncates a slow-drip image/catalog read).
+function ttfbSignal(ms) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Upstream timeout')), ms);
+  if (typeof timer.unref === 'function') timer.unref();
+  return {
+    signal: controller.signal,
+    clear() {
+      clearTimeout(timer);
+    },
+  };
+}
+
+async function readLimitedText(body, maxBytes = 4 * 1024 * 1024, idleTimeoutMs = 15000) {
   if (!body) return '';
   if (typeof body.getReader !== 'function') {
-    const text = await new Response(body).text();
+    const text = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        body.cancel?.().catch(() => {});
+        reject(new Error('Upstream body idle timeout'));
+      }, idleTimeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      new Response(body)
+        .text()
+        .then(
+          (value) => {
+            clearTimeout(timer);
+            resolve(value);
+          },
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+    });
     if (Buffer.byteLength(text, 'utf8') > maxBytes) {
       throw new Error('Upstream response exceeded size limit');
     }
@@ -246,7 +279,20 @@ async function readLimitedText(body, maxBytes = 4 * 1024 * 1024) {
   let total = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleTimeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+        reader.read().then(
+          (result) => {
+            clearTimeout(timer);
+            resolve(result);
+          },
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+      });
       if (done) break;
       if (!value) continue;
       total += value.byteLength;
@@ -256,6 +302,9 @@ async function readLimitedText(body, maxBytes = 4 * 1024 * 1024) {
       }
       chunks.push(Buffer.from(value));
     }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
   } finally {
     try { reader.releaseLock(); } catch (_) {}
   }
@@ -295,11 +344,29 @@ const _EXTERNAL_CACHE_TTLS = {
   web_search_long: 60 * 60 * 1000,
   web_page: 30 * 60 * 1000,
 };
+const EXTERNAL_CACHE_MAX_ENTRIES = 200;
+const EXTERNAL_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+let _externalCacheBytes = 0;
+
+function _externalCacheEntryBytes(data) {
+  if (typeof data === 'string') return Buffer.byteLength(data, 'utf8');
+  if (Buffer.isBuffer(data)) return data.length;
+  if (data && typeof data === 'object' && typeof data.body === 'string') {
+    return Buffer.byteLength(data.body, 'utf8');
+  }
+  try {
+    return Buffer.byteLength(JSON.stringify(data) || '', 'utf8');
+  } catch (_) {
+    return 0;
+  }
+}
+
 function _getExternalCache(key, ttlMs) {
   const entry = _externalCache.get(key);
   if (!entry) return null;
   if ((Date.now() - entry.ts) > ttlMs) {
     _externalCache.delete(key);
+    _externalCacheBytes = Math.max(0, _externalCacheBytes - (entry.bytes || 0));
     return null;
   }
   _externalCache.delete(key);
@@ -307,11 +374,24 @@ function _getExternalCache(key, ttlMs) {
   return entry.data;
 }
 function _setExternalCache(key, data) {
-  _externalCache.delete(key);
-  _externalCache.set(key, { data, ts: Date.now() });
-  if (_externalCache.size > 200) {
+  const prev = _externalCache.get(key);
+  if (prev) {
+    _externalCache.delete(key);
+    _externalCacheBytes = Math.max(0, _externalCacheBytes - (prev.bytes || 0));
+  }
+  const bytes = _externalCacheEntryBytes(data);
+  if (bytes > EXTERNAL_CACHE_MAX_BYTES) return;
+  _externalCache.set(key, { data, ts: Date.now(), bytes });
+  _externalCacheBytes += bytes;
+  while (
+    _externalCache.size > EXTERNAL_CACHE_MAX_ENTRIES ||
+    _externalCacheBytes > EXTERNAL_CACHE_MAX_BYTES
+  ) {
     const oldest = _externalCache.keys().next().value;
+    if (oldest === undefined) break;
+    const evicted = _externalCache.get(oldest);
     _externalCache.delete(oldest);
+    if (evicted) _externalCacheBytes = Math.max(0, _externalCacheBytes - (evicted.bytes || 0));
   }
 }
 
@@ -581,6 +661,7 @@ module.exports = {
   isPrivateIp,
   isPublicDnsHost,
   fetchPublicUrl,
+  ttfbSignal,
   readLimitedText,
   readJsonOrAbort,
   readTextOrAbort,

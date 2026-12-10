@@ -177,7 +177,8 @@ async function checkHallucinations(replyText, rand = Math.random) {
             await res.body?.cancel?.().catch(() => {});
             continue;
           }
-          const data = await res.json();
+          const data = await readModelJson(res);
+          if (!data) continue;
           const results = data.results || [];
           exists = results.some(r => {
             const t = (r.title || r.name || '').trim().toLowerCase();

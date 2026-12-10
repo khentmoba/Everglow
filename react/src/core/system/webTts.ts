@@ -104,6 +104,7 @@ function startWatchdog(opts: SpeakOptions) {
       clearWatchdog();
       return;
     }
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (window.speechSynthesis.speaking || window.speechSynthesis.paused) {
       idleTicks = 0;
       return;

@@ -30,6 +30,23 @@ function sniffRasterContentType(bytes) {
   return null;
 }
 
+async function readWithIdle(reader, idleTimeoutMs) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleTimeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    reader.read().then(
+      (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function resolveRasterImageStream(upstream) {
   const base = String(upstream.headers?.get?.('content-type') || '').split(';')[0].trim().toLowerCase();
   if (RASTER_IMAGE_RE.test(base)) {
@@ -45,16 +62,22 @@ async function resolveRasterImageStream(upstream) {
   const headChunks = [];
   let total = 0;
   let eof = false;
-  for (let reads = 0; reads < 16 && total < 12; reads++) {
-    const { done, value } = await reader.read();
-    if (done) {
-      eof = true;
-      break;
+  try {
+    for (let reads = 0; reads < 16 && total < 12; reads++) {
+      const { done, value } = await readWithIdle(reader, 15000);
+      if (done) {
+        eof = true;
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        headChunks.push(value);
+        total += value.byteLength;
+      }
     }
-    if (value && value.byteLength > 0) {
-      headChunks.push(value);
-      total += value.byteLength;
-    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    try { reader.releaseLock(); } catch (_) {}
+    throw error;
   }
 
   const head = headChunks.length === 1 ? headChunks[0] : Buffer.concat(headChunks, total);
@@ -74,7 +97,15 @@ async function resolveRasterImageStream(upstream) {
         controller.close();
         return;
       }
-      const { done, value } = await reader.read();
+      let chunk;
+      try {
+        chunk = await readWithIdle(reader, 15000);
+      } catch (error) {
+        await reader.cancel().catch(() => {});
+        try { reader.releaseLock(); } catch (_) {}
+        throw error;
+      }
+      const { done, value } = chunk;
       if (done) {
         eof = true;
         controller.close();
@@ -89,11 +120,23 @@ async function resolveRasterImageStream(upstream) {
   return { contentType, body };
 }
 
-async function streamMediaBody(body, response) {
+async function streamMediaBody(body, response, idleTimeoutMs = 30000) {
+  const source = Readable.fromWeb(body);
+  let idleTimer = null;
+  const armIdleTimer = () => {
+    if (!idleTimeoutMs) return;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => source.destroy(new Error('Upstream body idle timeout')), idleTimeoutMs);
+    if (typeof idleTimer.unref === 'function') idleTimer.unref();
+  };
+  source.on('data', armIdleTimer);
+  armIdleTimer();
   try {
-    await pipeline(Readable.fromWeb(body), response);
+    await pipeline(source, response);
   } catch (error) {
     if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
   }
 }
 

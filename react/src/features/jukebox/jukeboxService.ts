@@ -16,6 +16,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
@@ -190,13 +191,7 @@ function parseRecentTrackJson(track: Record<string, unknown>, username: string):
 
 export async function getIdToken(): Promise<string | null> {
   if (AgentMode.isActive.value && AgentMode.useDemoData.value) return null;
-  const user = auth.currentUser;
-  if (!user) return null;
-  try {
-    return await user.getIdToken();
-  } catch {
-    return null;
-  }
+  return getIdTokenBounded(auth.currentUser);
 }
 
 let cacheGeneration = 0;
@@ -395,7 +390,7 @@ export async function handleSpotifyCallback(code: string, state?: string | null)
       Logger.w('SpotifyAuth: missing PKCE verifier');
       return false;
     }
-    const token = await auth.currentUser?.getIdToken();
+    const token = await getIdTokenBounded(auth.currentUser);
     if (!token) throw new Error('Not authenticated');
     const body = JSON.stringify({
       code,
@@ -420,7 +415,7 @@ export async function handleSpotifyCallback(code: string, state?: string | null)
       res = await post(fallbackUrl);
     }
     if (res.status !== 200) {
-      Logger.e(`spotifyExchange failed ${res.status}: ${await res.text()}`);
+      Logger.e(`spotifyExchange failed ${res.status}`);
       return false;
     }
     Prefs.remove(SPOTIFY_VERIFIER_KEY);

@@ -166,7 +166,10 @@ const proxyWatchStream = cappedHttps(10, async (req, res) => {
         if (value) res.set(name, value);
       }
       res.status(upstream.status);
-      await streamMediaBody(upstream.body, res);
+      // Progressive playback pauses under backpressure with no error; an
+      // idle kill would destroy that response. HLS segments stay bounded
+      // by the function timeout and client disconnect handling above.
+      await streamMediaBody(upstream.body, res, 0);
     } finally {
       if (typeof res.off === 'function') res.off('close', onClientClose);
     }

@@ -47,14 +47,20 @@ const proxyLastfmImage = httpRoute(
     return;
   }
 
+  const ttfb = common.ttfbSignal(20000);
   try {
-    const upstream = await common.fetchPublicUrl(targetUrl, {
-      method: 'GET',
-      headers: { 'Accept': 'image/*,*/*;q=0.8' },
-      signal: AbortSignal.timeout(20000),
-      httpsOnly: true,
-      isAllowedUrl: (u) => isAllowedLastfmImageUrl(u.toString()),
-    });
+    let upstream;
+    try {
+      upstream = await common.fetchPublicUrl(targetUrl, {
+        method: 'GET',
+        headers: { 'Accept': 'image/*,*/*;q=0.8' },
+        signal: ttfb.signal,
+        httpsOnly: true,
+        isAllowedUrl: (u) => isAllowedLastfmImageUrl(u.toString()),
+      });
+    } finally {
+      ttfb.clear();
+    }
     if (!upstream.ok) {
       await upstream.body?.cancel().catch(() => {});
       res

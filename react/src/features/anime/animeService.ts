@@ -1,6 +1,7 @@
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, type MediaItem } from '../cinema/cinemaTypes';
@@ -397,7 +398,7 @@ async function jikanFallback(opts: {
   page?: number;
   perPage?: number;
 }): Promise<AnimexMediaPage | null> {
-  const token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+  const token = await getIdTokenBounded(auth.currentUser);
   const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   let path = `top/anime?type=tv&filter=bypopularity&page=${opts.page ?? 1}&limit=${opts.perPage ?? 18}`;
   if (opts.search?.trim()) {
