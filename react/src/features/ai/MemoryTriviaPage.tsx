@@ -17,6 +17,15 @@ const medium = { ...AppTypography.outfitMedium, fontSize: 14, lineHeight: lineHe
 
 export function MemoryTriviaPage() {
   const repo = useRef(new AIMemoryRepository()).current;
+  const mountedRef = useRef(true);
+  const generationRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+    };
+  }, []);
   const [questions, setQuestions] = useState<MemoryTriviaQuestion[]>([]);
   const [index, setIndex] = useState(0);
   const [score, setScore] = useState(0);
@@ -26,6 +35,7 @@ export function MemoryTriviaPage() {
   const [revealed, setRevealed] = useState(false);
 
   const start = async () => {
+    const generation = ++generationRef.current;
     setLoading(true);
     setLoadFailed(false);
     setIndex(0);
@@ -34,6 +44,7 @@ export function MemoryTriviaPage() {
     setRevealed(false);
     try {
       await repo.load();
+      if (!mountedRef.current || generationRef.current !== generation) return;
       if (!repo.isLoaded) {
         setQuestions([]);
         setLoadFailed(true);
@@ -41,10 +52,11 @@ export function MemoryTriviaPage() {
         setQuestions(generateMemoryTrivia(repo.facts, 6));
       }
     } catch {
+      if (!mountedRef.current || generationRef.current !== generation) return;
       setQuestions([]);
       setLoadFailed(true);
     }
-    setLoading(false);
+    if (mountedRef.current && generationRef.current === generation) setLoading(false);
   };
   useEffect(() => {
     void start();

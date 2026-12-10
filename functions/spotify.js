@@ -358,6 +358,7 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
       const { id } = _getSpotifyCreds();
       const rt = snap.data().refresh_token;
       if (rt && id) {
+        let refreshed = false;
         try {
           const params = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: id });
           const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
@@ -378,13 +379,28 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
                 },
                 { merge: true },
               );
+              refreshed = true;
             } else {
               console.warn('[spotifyCurrentlyPlaying] invalid refresh payload');
             }
           } else {
             await rr.body?.cancel?.().catch(() => {});
           }
-        } catch (_) {}
+        } catch (refreshErr) {
+          console.warn('[spotifyCurrentlyPlaying] refresh failed:', refreshErr?.message || refreshErr);
+        }
+        if (!refreshed) {
+          // A concurrent poll may have refreshed in the meantime (Spotify
+          // rotates refresh tokens; the loser fails). Re-read before using
+          // the expired token so we don't spuriously report needsReauth.
+          const fresh = await ref.get().catch(() => null);
+          const freshToken = fresh && fresh.exists ? fresh.data().access_token : null;
+          const freshExpiry = fresh && fresh.exists ? fresh.data().expires_at || 0 : 0;
+          if (freshToken && Date.now() < freshExpiry - 60000) {
+            token = freshToken;
+            expiresAt = freshExpiry;
+          }
+        }
       }
     }
     const authHeaders = { 'Authorization': 'Bearer ' + token };

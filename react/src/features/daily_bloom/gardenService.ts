@@ -269,7 +269,22 @@ class GardenStore {
       }
     } catch (e) {
       Logger.e('Optimistic action failed', e);
-      this.stats.value = previous;
+      // Merge only the optimistic fields back onto the current value: a
+      // listener snapshot may have landed during the transaction, and
+      // restoring the captured object wholesale would regress it.
+      const current = this.stats.value;
+      if (current && previous) {
+        this.stats.value = {
+          ...current,
+          totalInteractions: previous.totalInteractions,
+          currentStage: previous.currentStage,
+          lastVisit: previous.lastVisit,
+        };
+      } else if (previous) {
+        this.stats.value = previous;
+      }
+      // previous null + current non-null: a listener snapshot landed during
+      // the failed transaction — leave it alone instead of wiping to null.
     }
   }
 
@@ -291,7 +306,12 @@ class GardenStore {
       Logger.i(`Plant type set to ${typeId} for user ${uid}`);
     } catch (e) {
       Logger.e('Optimistic action failed', e);
-      this.stats.value = previous;
+      const current = this.stats.value;
+      if (current && previous) {
+        this.stats.value = { ...current, plantType: previous.plantType };
+      } else if (previous) {
+        this.stats.value = previous;
+      }
     }
   }
 }

@@ -574,7 +574,24 @@ const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
     const tmdbId = m && Number.isFinite(Number(m.tmdbId)) ? Number(m.tmdbId) : 0;
 
     try {
-      const roomRef = db.collection('community_watch_rooms').doc();
+      // Idempotent creation: honor a client-generated roomId so a retry
+      // after an ambiguous failure (server committed, body stalled past the
+      // client timeout) returns the same room instead of creating a twin.
+      const requestedId = String(body.roomId || '').trim();
+      const roomRef = isSafeDocId(requestedId)
+        ? db.collection('community_watch_rooms').doc(requestedId)
+        : db.collection('community_watch_rooms').doc();
+      if (isSafeDocId(requestedId)) {
+        const existing = await roomRef.get();
+        if (existing.exists) {
+          if (existing.data()?.hostUid !== decoded.uid) {
+            res.status(409).json({ error: 'Room id already in use' });
+            return;
+          }
+          res.status(201).json({ roomId: roomRef.id, hasPassword: Boolean(existing.data()?.hasPassword) });
+          return;
+        }
+      }
       const batch = db.batch();
       const posNum = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);
       const malIdVal = m ? posNum(m.malId) : null;
@@ -608,7 +625,12 @@ const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
         updatedAt: now,
         positionAt: now,
       };
-      batch.set(roomRef, roomDoc);
+      // Create-only precondition when a client id was supplied: two
+      // simultaneous retries both pass the existence check above; the
+      // second commit must fail (answered idempotently in the catch)
+      // instead of silently overwriting the first room and secret.
+      if (isSafeDocId(requestedId)) batch.set(roomRef, roomDoc, { exists: false });
+      else batch.set(roomRef, roomDoc);
       batch.set(roomRef.collection('members').doc(decoded.uid), {
         uid: decoded.uid,
         username: caller,
@@ -627,6 +649,20 @@ const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
       res.status(201).json({ roomId: roomRef.id, hasPassword });
     } catch (e) {
       console.error('[communityWatchPartyAccess] createRoom failed:', e.code || e.message);
+      // Lost the create-only race: the same client roomId already exists.
+      // Answer idempotently with the existing room instead of a 500.
+      const requestedId = String(body.roomId || '').trim();
+      if (isSafeDocId(requestedId) && e.code === 6) {
+        const existing = await db.collection('community_watch_rooms').doc(requestedId).get().catch(() => null);
+        if (existing && existing.exists) {
+          if (existing.data()?.hostUid !== decoded.uid) {
+            res.status(409).json({ error: 'Room id already in use' });
+            return;
+          }
+          res.status(201).json({ roomId: requestedId, hasPassword: Boolean(existing.data()?.hasPassword) });
+          return;
+        }
+      }
       res.status(500).json({ error: 'Could not create watch party room' });
     }
     return;
@@ -677,7 +713,9 @@ const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
           res.status(403).json({ error: 'Incorrect room password.' });
           return;
         }
-        await _roomUnlockRecord(db, roomId, decoded.uid, true).catch(() => {});
+        await _roomUnlockRecord(db, roomId, decoded.uid, true).catch((e) => {
+          console.warn('[unlockRoom] accept lockout record failed:', e.message);
+        });
       }
       await roomRef.collection('members').doc(decoded.uid).set(
         {

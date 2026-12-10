@@ -35,9 +35,13 @@ export const EverglowMarkdown = memo(function EverglowMarkdown({
     fontWeight: 500,
   };
   // Parsing is the expensive part (every chat bubble, every stream chunk);
-  // the parsed blocks only depend on the text and plain mode in practice.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const blocks = useMemo(() => parseBlocks(text.trim(), base, plain), [text, plain]);
+  // the parsed blocks only depend on the text, plain mode, and the base
+  // style's *values*. Callers pass inline style objects, so depend on a
+  // serialized form of the base style rather than its identity — a cheap
+  // JSON.stringify keeps dynamic style changes live without re-parsing on
+  // every render the way an identity dep would.
+  const baseKey = JSON.stringify(base);
+  const blocks = useMemo(() => parseBlocks(text.trim(), base, plain), [text, plain, baseKey]); // eslint-disable-line react-hooks/exhaustive-deps
   if (blocks.length === 0) return null;
   const out: ReactNode[] = [];
   blocks.forEach((b, i) => {

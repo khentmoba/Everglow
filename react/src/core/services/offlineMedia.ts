@@ -1180,7 +1180,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
    * containing `001.jpg..NNN.jpg` plus a `comicinfo.json` manifest so pages are never trapped
    * inside browser Cache Storage.
    */
-  async exportMangaChapterCbz(itemId: string): Promise<{ blob: Blob; filename: string } | 'too-large' | null> {
+  async exportMangaChapterCbz(
+    itemId: string,
+  ): Promise<{ blob: Blob; filename: string; exportedPages: number; totalPages: number } | 'too-large' | null> {
     this.init();
     const item = this.value[itemId];
     if (!item || item.type !== 'manga') return null;
@@ -1235,6 +1237,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       }
     }
     if (files.length === 0) return null;
+    const pageCount = files.length;
     const chapterNumber = (item.chapterId ?? '1').replace(/^c/i, '');
     const manifest = JSON.stringify(
       {
@@ -1245,7 +1248,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         subtitle: item.subtitle,
         chapterId: item.chapterId ?? '1',
         coverUrl: item.coverUrl,
-        pageCount: files.length,
+        pageCount,
         exportedAt: new Date().toISOString(),
       },
       null,
@@ -1257,7 +1260,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       `  <Series>${escapeXmlText(item.title || item.mediaId)}</Series>`,
       `  <Title>${escapeXmlText(item.subtitle || `Chapter ${chapterNumber}`)}</Title>`,
       `  <Number>${escapeXmlText(chapterNumber)}</Number>`,
-      `  <PageCount>${files.length}</PageCount>`,
+      `  <PageCount>${pageCount}</PageCount>`,
       '  <Manga>Yes</Manga>',
       `  <Web>${escapeXmlText(item.mediaId)}</Web>`,
       '</ComicInfo>',
@@ -1269,6 +1272,8 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     return {
       blob: await buildStoreZipBlob(files),
       filename: `${safeSlug}-${safeCh}.cbz`,
+      exportedPages: pageCount,
+      totalPages,
     };
   }
 
@@ -1548,9 +1553,9 @@ export const MAX_CBZ_IMPORT_FILE_BYTES = 80 * 1024 * 1024;
 // decoded-total ≈ file size, so aligning the caps costs nothing real.
 export const MAX_CBZ_IMPORT_DECODED_BYTES = MAX_CBZ_IMPORT_FILE_BYTES;
 // Export holds every page blob in memory at once (see exportMangaChapterCbz),
-// so cap the retained set well below typical phone tab limits; chapters over
-// this are re-downloaded per-chapter anyway and cannot be one sane file.
-export const MAX_CBZ_EXPORT_BYTES = 250 * 1024 * 1024;
+// so cap the retained set to the same phone-safe bound as import; chapters
+// over this are re-downloaded per-chapter anyway and cannot be one sane file.
+export const MAX_CBZ_EXPORT_BYTES = 80 * 1024 * 1024;
 
 async function inflateDeflateRaw(compressed: Uint8Array, maxBytes: number): Promise<Uint8Array | null> {
   if (typeof DecompressionStream === 'undefined' || maxBytes <= 0) return null;

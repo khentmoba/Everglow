@@ -259,11 +259,30 @@ class GalleryService {
     cursor: QueryDocumentSnapshot<DocumentData> | null,
     before: Date,
     max = 40,
+    boundaryId?: string,
   ): Promise<{ items: MemoryPhoto[]; nextCursor: QueryDocumentSnapshot<DocumentData> | null; hasMore: boolean }> {
     if (AgentMode.demo) return { items: [], nextCursor: null, hasMore: false };
     const { db, fs } = await loadFirestore();
-    const q = cursor
-      ? fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(cursor), fs.limit(max))
+    // First older page: cursor on the boundary document snapshot (id
+    // tiebreak), not the bare timestamp, so photos sharing the boundary
+    // millisecond with the live window's last item aren't skipped. Mirrors
+    // chatService.fetchOlderMessages: resolve the boundary doc, then
+    // startAfter(snapshot). The timestamp fallback only fires when the
+    // boundary doc is gone (deleted), keeping a stale caller from crashing.
+    let effectiveCursor = cursor;
+    if (!effectiveCursor && boundaryId) {
+      const boundarySnap = await withGetTimeout(
+        fs.getDoc(fs.doc(db, COLLECTION, boundaryId)),
+        'gallery older photos boundary doc',
+      );
+      if (boundarySnap.exists()) effectiveCursor = boundarySnap as QueryDocumentSnapshot<DocumentData>;
+    }
+    // No boundary doc (deleted or never passed): cursor on the bare
+    // timestamp directly, mirroring chatService.fetchOlderMessages.
+    // Resolving a doc then startAfter()-ing it would permanently skip
+    // that photo in this paging session.
+    const q = effectiveCursor
+      ? fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(effectiveCursor), fs.limit(max))
       : fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(fs.Timestamp.fromDate(before)), fs.limit(max));
     const snap = await withGetTimeout(fs.getDocs(q), 'gallery older photos');
     return {

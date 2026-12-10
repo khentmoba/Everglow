@@ -136,22 +136,24 @@ function base64UrlBytes(seg) {
 
 async function loadFirebaseJwks(force = false) {
   if (!force && _jwksKeys && Date.now() < _jwksExpiresAt) return _jwksKeys;
-  // Bound the fetch: a hung JWKS endpoint must not hang token verification
-  // until the client's own timeout. AbortSignal.timeout is supported on
-  // Workers; the try/catch in verifyFirebaseIdToken turns this into false.
-  // On any fetch failure, fall back to the stale cached keys when we have
-  // them: a blip on Google's JWKS endpoint must not reject every valid token
-  // in this isolate. Signature verification itself is unchanged, so stale
-  // keys can only ever verify with slightly-old Google keys — the same
-  // tolerance the 45s token cache already accepts. Only a cold isolate with
-  // no cached copy at all still fails closed.
+  // Bound the fetch with split budgets: an AbortController timer guards the
+  // headers only and is cleared once fetch resolves (mirroring
+  // fetchPublicHls), then the body reads under its own reader deadline via
+  // readLimitedText. One AbortSignal.timeout spanning both meant a cold
+  // isolate with a slow-but-valid JWKS body rejected every token until a
+  // later attempt landed inside budget. On any failure, fall back to stale
+  // cached keys when we have them; only a cold isolate with no copy fails closed.
+  const controller = new AbortController();
+  const headerTimer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(FIREBASE_JWKS_URL, {
       cf: { cacheTtl: force ? 0 : 3600 },
-      signal: AbortSignal.timeout(5000),
+      signal: controller.signal,
     });
+    clearTimeout(headerTimer);
     if (!res.ok) throw new Error(`jwks ${res.status}`);
-    const body = await res.json();
+    const bodyText = await readLimitedText(res, 32 * 1024, 8000);
+    const body = JSON.parse(bodyText);
     const keys = new Map();
     for (const jwk of body.keys || []) keys.set(jwk.kid, jwk);
     _jwksKeys = keys;
@@ -168,6 +170,7 @@ async function loadFirebaseJwks(force = false) {
       _jwksExpiresAt = Date.now() + 60_000;
       return _jwksKeys;
     }
+    clearTimeout(headerTimer);
     throw e;
   }
 }

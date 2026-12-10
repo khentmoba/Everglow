@@ -66,10 +66,15 @@ async function postToWebhook({ webhookUrl, payload, fetchImpl }) {
     await resp.body?.cancel?.().catch(() => {});
     throw new Error(`Discord post failed: ${resp.status}`);
   }
+  // The message already exists once Discord returns ok. If the body read
+  // fails (slow-drip past the 12s signal), treat it as posted-unknown:
+  // log and return null rather than a retryable failure that duplicates
+  // the post on retry.
   const data = await resp.json().catch((e) => {
-    throw new Error(`Discord post body read failed: ${e?.message || e}`, { cause: e });
+    console.warn('[postToWebhook] ok status but body unreadable, treating as posted:', e?.message || e);
+    return null;
   });
-  return data.id;
+  return data?.id ?? null;
 }
 
 async function patchWebhookMessage({ webhookUrl, messageId, payload, fetchImpl }) {
@@ -145,8 +150,9 @@ const notifyDiscordWatch = cappedHttps(10, async (req, res) => {
       res.status(502).json({ error: 'Discord post failed, saved as pending' });
       return;
     }
-    await ref.set({ messageId, title, posterPath: posterPath || '', mediaType, season: season ?? null, episode: episode ?? null, startedBy: username, startedAtMs: Date.now(), active: true, status: 'live' });
-    res.status(200).json({ messageId });
+    const postedId = messageId || '';
+    await ref.set({ messageId: postedId, title, posterPath: posterPath || '', mediaType, season: season ?? null, episode: episode ?? null, startedBy: username, startedAtMs: Date.now(), active: true, status: 'live' });
+    res.status(200).json({ messageId: postedId || null });
   } catch (e) { console.warn('[notifyDiscordWatch] failed:', e.message); res.status(500).json({ error: 'Share failed' }); }
 });
 

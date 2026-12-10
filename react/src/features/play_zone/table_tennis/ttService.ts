@@ -170,6 +170,15 @@ export const ttLocalState = {
   latestGuestScore: 0,
 };
 
+/** Clear the previous match's paddle/ball/scores so a fresh room never
+ * inherits them before the new iframe reports its first LOCAL_* events. */
+export function resetTTLocalState() {
+  ttLocalState.localPaddleY = -1;
+  ttLocalState.latestBall = null;
+  ttLocalState.latestHostScore = 0;
+  ttLocalState.latestGuestScore = 0;
+}
+
 export function handleTTMessage(event: MessageEvent) {
   if (event.origin !== window.location.origin) return;
   const map = event.data as Record<string, unknown> | null;
@@ -216,6 +225,7 @@ export class TTBridge {
     clearInterval(this.timer);
     this.unsub?.();
     this.pending = null;
+    resetTTLocalState();
     ++this.generation;
     this.roomId = roomId;
     this.isHost = isHost;
@@ -295,6 +305,7 @@ export class TTBridge {
 
   disconnect() {
     this.running = false;
+    resetTTLocalState();
     this.unsub?.();
     this.unsub = null;
     clearInterval(this.timer);
