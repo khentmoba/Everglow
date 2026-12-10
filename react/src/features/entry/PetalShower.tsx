@@ -39,11 +39,25 @@ export function PetalShower({ isVisible }: { isVisible: boolean }) {
     const color = withAlpha(AppColors.roseQuartz, 0.6);
     let frame = 0;
     let start = -1;
+    // ~24fps budget, like GardenPlantView: a 4s fall looks the same at
+    // half the repaint rate, and the wait uses a tracked timer so no
+    // second loop can start while waiting.
+    let lastDraw = 0;
+    let budgetTimer = 0;
     const draw = (now: number) => {
       if (document.hidden) {
         frame = 0;
         return;
       }
+      if (lastDraw && now - lastDraw < 42) {
+        const wait = 42 - (now - lastDraw);
+        budgetTimer = window.setTimeout(() => {
+          budgetTimer = 0;
+          if (!document.hidden) frame = requestAnimationFrame(draw);
+        }, wait);
+        return;
+      }
+      lastDraw = now;
       if (start < 0) start = now;
       const progress = ((now - start) % 4000) / 4000;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -73,7 +87,11 @@ export function PetalShower({ isVisible }: { isVisible: boolean }) {
           cancelAnimationFrame(frame);
           frame = 0;
         }
-      } else if (!frame) {
+        if (budgetTimer) {
+          window.clearTimeout(budgetTimer);
+          budgetTimer = 0;
+        }
+      } else if (!frame && !budgetTimer) {
         frame = requestAnimationFrame(draw);
       }
     };
@@ -81,6 +99,7 @@ export function PetalShower({ isVisible }: { isVisible: boolean }) {
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelAnimationFrame(frame);
+      if (budgetTimer) window.clearTimeout(budgetTimer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [show, petals]);
