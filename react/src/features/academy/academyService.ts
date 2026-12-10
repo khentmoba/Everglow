@@ -10,7 +10,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { serialiseByKey } from '../../core/utils/boundedCache';
 import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
@@ -138,7 +138,7 @@ const matchesRef = () => collection(db, 'active_matches');
 
 async function loadDemoQuestions(category: string, max: number): Promise<AcademyQuestion[]> {
   try {
-    const data = (await (await fetch('/data/academy_questions_seed.json', { signal: AbortSignal.timeout(15_000) })).json()) as Array<Record<string, unknown>>;
+    const data = (await (await fetchBounded('/data/academy_questions_seed.json', undefined, 15_000)).json()) as Array<Record<string, unknown>>;
     const mapped = data
       .filter((q) => !category || q.category === category)
       .map((q, i) => questionFromMap(q, `demo_${category}_${i}`));
@@ -189,7 +189,7 @@ export const academyService = {
 
   async seedQuestions(): Promise<void> {
     try {
-      const data = (await (await fetch('/data/academy_questions_seed.json', { signal: AbortSignal.timeout(15_000) })).json()) as Array<Record<string, unknown>>;
+      const data = (await (await fetchBounded('/data/academy_questions_seed.json', undefined, 15_000)).json()) as Array<Record<string, unknown>>;
       const prepared = await Promise.all(
         data.map(async (q) => {
           const questionText = str(q.questionText);
@@ -458,12 +458,15 @@ async function generateViaMotchi(category: string, count: number, topic = ''): P
   let response: Response;
   let body: string;
   try {
-    response = await fetch(`${FUNCTIONS}/generateStudySet`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ category, count, ...(topic.trim() ? { topic: topic.trim() } : {}) }),
-      signal: AbortSignal.timeout(75_000),
-    });
+    response = await fetchBounded(
+      `${FUNCTIONS}/generateStudySet`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ category, count, ...(topic.trim() ? { topic: topic.trim() } : {}) }),
+      },
+      75_000,
+    );
     body = await response.text();
   } catch (e) {
     throw new Error(`Study generator request failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -619,11 +622,7 @@ async function opentdb(
   const rawQuery = `?${new URLSearchParams(params).toString()}`;
   const url = `${FUNCTIONS}/proxyCatalog?${new URLSearchParams({ base: 'opentdb', path: `${path}${rawQuery}` }).toString()}`;
   const token = await getIdTokenBounded(auth.currentUser);
-  const resp = await fetch(url, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  // AbortSignal.timeout covers the body stream too, so guard the read.
+  const resp = await fetchBounded(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} }, timeoutMs);
   const body = await resp.text().catch(() => '');
   return { status: resp.status, body };
 }

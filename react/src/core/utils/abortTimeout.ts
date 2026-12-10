@@ -60,3 +60,104 @@ export async function getIdTokenBounded(
     window.clearTimeout(timer);
   }
 }
+
+/**
+ * fetch() with split header/body budgets. `AbortSignal.timeout()` spans the
+ * body stream too, so a response whose headers arrive fast but whose body
+ * trickles in on flaky mobile data gets thrown away mid-body even though the
+ * server was fine. This bounds time-to-headers by `timeoutMs`, then wraps the
+ * body in an idle-timeout reader: a stall longer than `idleMs` (default =
+ * `timeoutMs`) aborts the read, while a slow-but-progressing body completes.
+ * Mirrors the server's ttfbSignal pattern (functions/common.js) and the
+ * earlier hand-rolled version in shared/utils/catalogProxy.ts.
+ */
+export async function fetchBounded(
+  url: string,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+  idleMs: number = timeoutMs,
+): Promise<Response> {
+  const controller = new AbortController();
+  const callerSignal = init?.signal;
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timeoutError = () => new DOMException('TimeoutError', 'TimeoutError');
+  const headerTimer = setTimeout(() => controller.abort(timeoutError()), timeoutMs);
+  try {
+    const resp = await fetch(url, { ...init, signal: controller.signal });
+    clearTimeout(headerTimer);
+    if (
+      !resp.body ||
+      typeof resp.body.getReader !== 'function' ||
+      resp.status === 204 ||
+      resp.status === 205 ||
+      resp.status === 304
+    ) {
+      return resp;
+    }
+    const reader = resp.body.getReader();
+    let idleTimer = 0;
+    let settled = false;
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        if (!settled) controller.abort(timeoutError());
+      }, idleMs);
+    };
+    armIdle();
+    const stream = new ReadableStream<Uint8Array>({
+      pull: async (ctrl) => {
+        if (settled) return;
+        try {
+          const { done, value } = await reader.read();
+          if (settled) return;
+          if (done) {
+            settled = true;
+            clearTimeout(idleTimer);
+            ctrl.close();
+            return;
+          }
+          armIdle();
+          if (value) ctrl.enqueue(value);
+        } catch (e) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(idleTimer);
+          ctrl.error(e);
+        }
+      },
+      cancel: async (reason) => {
+        settled = true;
+        clearTimeout(idleTimer);
+        await reader.cancel(reason).catch(() => undefined);
+      },
+    });
+    return new Response(stream, resp);
+  } finally {
+    clearTimeout(headerTimer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
+/**
+ * fetchBounded + JSON parse. Returns null on any failure (network, non-2xx,
+ * timeout, malformed JSON) so callers keep their "no data" path instead of
+ * an unhandled TimeoutError from a slow body.
+ */
+export async function fetchJsonBounded<T = unknown>(
+  url: string,
+  init: RequestInit | undefined,
+  timeoutMs: number,
+  idleMs?: number,
+): Promise<T | null> {
+  try {
+    const resp = await fetchBounded(url, init, timeoutMs, idleMs);
+    if (!resp.ok) return null;
+    return (await resp.json()) as T;
+  } catch {
+    return null;
+  }
+}

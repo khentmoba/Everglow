@@ -5,6 +5,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type DateIdeaFixture } from '../../core/agent/fixtures';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import { fetchBounded } from '../../core/utils/abortTimeout';
 import { withGetTimeout } from '../../core/utils/liveSource';
 import { quickAsk } from '../ai/aiService';
 
@@ -63,7 +64,7 @@ class DateIdeaService {
       // seeding) since the load that found the collection empty.
       const existing = await withGetTimeout(getDocs(query(collection(db, 'date_ideas'), limit(1))), 'date ideas seed check');
       if (!existing.empty) return;
-      const resp = await fetch('/data/date_ideas_seed.json', { signal: AbortSignal.timeout(15_000) });
+      const resp = await fetchBounded('/data/date_ideas_seed.json', undefined, 15_000);
       if (!resp.ok) return;
       const data = (await resp.json()) as Array<{ title?: unknown }>;
       if (!Array.isArray(data) || data.length === 0) return;

@@ -5,6 +5,57 @@ import { stripMediaToken } from '../../core/utils/mediaToken';
 
 const cacheName = 'everglow-offline-photos-v1';
 
+const BODY_IDLE_MS = 30_000;
+
+/**
+ * Wraps a Response body with an idle deadline for cache.put: each chunk
+ * resets the timer, so a slow-but-progressing photo still saves, while a
+ * stalled body (no bytes for BODY_IDLE_MS) aborts the put instead of
+ * wedging a worker slot forever. Aborting `controller` also tears down the
+ * underlying fetch.
+ */
+function boundedBody(res: Response, controller: AbortController): Response {
+  if (!res.body || typeof res.body.getReader !== 'function') return res;
+  const reader = res.body.getReader();
+  let idleTimer = 0;
+  let settled = false;
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (!settled) controller.abort(new DOMException('TimeoutError', 'TimeoutError'));
+    }, BODY_IDLE_MS);
+  };
+  armIdle();
+  const stream = new ReadableStream<Uint8Array>({
+    pull: async (ctrl) => {
+      if (settled) return;
+      try {
+        const { done, value } = await reader.read();
+        if (settled) return;
+        if (done) {
+          settled = true;
+          clearTimeout(idleTimer);
+          ctrl.close();
+          return;
+        }
+        armIdle();
+        if (value) ctrl.enqueue(value);
+      } catch (e) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(idleTimer);
+        ctrl.error(e);
+      }
+    },
+    cancel: async (reason) => {
+      settled = true;
+      clearTimeout(idleTimer);
+      await reader.cancel(reason).catch(() => undefined);
+    },
+  });
+  return new Response(stream, res);
+}
+
 function safeUrlPath(raw: string): string {
   try {
     const u = new URL(raw);
@@ -46,7 +97,10 @@ export const OfflinePhotos = {
       try {
         // The 15s budget guards the header phase only. cache.put streams
         // the body, so reusing that signal aborted legitimate slow
-        // downloads mid-put and counted them as failed saves.
+        // downloads mid-put and counted them as failed saves. The body gets
+        // its own idle deadline (see boundedBody below) so a trickling
+        // connection cannot hold a worker slot — and the whole batch —
+        // forever.
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 15_000);
         let res: Response;
@@ -56,7 +110,7 @@ export const OfflinePhotos = {
           clearTimeout(timer);
         }
         if (!res || !res.ok) throw new Error(`Offline photo fetch failed (${res?.status ?? 'no response'})`);
-        await cache.put(stripMediaToken(url), res);
+        await cache.put(stripMediaToken(url), boundedBody(res, controller));
         saved++;
       } catch (e) {
         Logger.e(`Offline photos: could not keep ${safeUrlPath(url)}`, e);

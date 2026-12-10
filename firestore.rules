@@ -56,9 +56,11 @@ service cloud.firestore {
             'accountType' in request.auth.token &&
             request.auth.token.accountType == 'member' &&
             request.auth.token.username is string &&
-            request.auth.token.username.size() >= 3 &&
-            request.auth.token.username.size() <= 24 &&
-            !(request.auth.token.username in ['khentsgdz', 'clairjassen'])
+            // Mirror functions/auth_core.js (USERNAME_RE + RESERVED_USERNAMES):
+            // the rules must not trust token minting forever. The charset also
+            // keeps usernames safe to interpolate into doc-ID regexes below.
+            request.auth.token.username.matches('^[a-zA-Z0-9_-]{3,24}$') &&
+            !request.auth.token.username.matches('(?i)^(khentsgdz|clairjassen|breyan|octagram|khent|clair|admin|system|everglow|moderator|mod)$')
           )
         );
     }

@@ -42,15 +42,31 @@ type QueuedReport = { source: string; message: string; stack: string; attempts: 
 const queue: QueuedReport[] = [];
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5_000;
+const WRITE_TIMEOUT_MS = 10_000;
+const MAX_QUEUED = 20;
 let retryScheduled = false;
 
 function scheduleRetry(): void {
   if (retryScheduled) return;
   retryScheduled = true;
-  setTimeout(() => {
-    retryScheduled = false;
-    void drainQueue();
-  }, RETRY_DELAY_MS);
+  const wait = () =>
+    setTimeout(() => {
+      retryScheduled = false;
+      void drainQueue();
+    }, RETRY_DELAY_MS);
+  // A hidden tab should not wake every few seconds just to retry a report;
+  // defer until the tab is visible again (and wake immediately if it already is).
+  if (typeof document !== 'undefined' && document.hidden) {
+    const onVisible = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', onVisible);
+      retryScheduled = false;
+      void drainQueue();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+  } else {
+    wait();
+  }
 }
 
 /** Queues one sanitized report. Bound: at most 20/hour (sliding window), one write in flight. */
@@ -63,6 +79,8 @@ export function reportError(source: string, error: unknown): void {
     reportTimes.push(now);
     const stack = error instanceof Error && error.stack ? sanitizeStack(error.stack) : '';
     queue.push({ source: sanitizeErrorText(source).slice(0, 80), message: sanitizeErrorText(errorMessage(error) || 'Unknown error'), stack, attempts: 0 });
+    // Bound the queue: a crash loop must not grow it without limit.
+    while (queue.length > MAX_QUEUED) queue.shift();
     void drainQueue();
   } catch {
     // Reporting must never throw into the crash path.
@@ -86,13 +104,18 @@ async function drainQueue(): Promise<void> {
       }
       try {
         const { db, fs: mod } = await loadFirestore();
-        await mod.addDoc(mod.collection(db, 'error_reports'), {
-          uid: user.uid,
-          source: item.source,
-          message: item.message,
-          stack: item.stack,
-          createdAt: mod.serverTimestamp(),
-        });
+        // Bound the write itself: one hung addDoc on flaky network must not
+        // wedge reporting=true forever and silence every later report.
+        await Promise.race([
+          mod.addDoc(mod.collection(db, 'error_reports'), {
+            uid: user.uid,
+            source: item.source,
+            message: item.message,
+            stack: item.stack,
+            createdAt: mod.serverTimestamp(),
+          }),
+          new Promise((_, reject) => setTimeout(() => reject(new Error('error-report write timeout')), WRITE_TIMEOUT_MS)),
+        ]);
         queue.shift();
       } catch {
         item.attempts++;
@@ -115,6 +138,13 @@ async function drainQueue(): Promise<void> {
 export function installErrorReporting(): void {
   if (installed || typeof window === 'undefined') return;
   installed = true;
+  // Clear queued reports + throttle state on sign-out: drainQueue stamps the
+  // *current* uid at write time, so a report queued under one profile would
+  // otherwise be written under the next profile's uid after an account switch.
+  window.addEventListener('everglow:logout', () => {
+    queue.length = 0;
+    reportTimes.length = 0;
+  });
   window.addEventListener('error', (event) => {
     if (event.error) reportError('window.onerror', event.error);
     else if (event.message) reportError('window.onerror', event.message);

@@ -235,9 +235,21 @@ let loadingProviders = false;
 /** Bumps whenever the Firestore list lands, like ChangeNotifier.notifyListeners. */
 export const videoSourcesRevision = new ValueNotifier(0);
 
+const PROVIDERS_RETRY_BACKOFF_MS = 30_000;
+let providersLastAttemptAt = 0;
+
 async function fetchVideoSources() {
   if (loadingProviders) return;
+  // After a failed read, do not re-fire on every getter access while offline:
+  // wait out a short backoff, then retry. A transient failure (offline at
+  // first Cinema open, cold-start timeout) must not pin the built-in
+  // defaults for the whole session — Khent's curated list should load when
+  // the network returns, without a page reload.
+  if (loadedProviders === null && providersLastAttemptAt > 0 && Date.now() - providersLastAttemptAt < PROVIDERS_RETRY_BACKOFF_MS) {
+    return;
+  }
   loadingProviders = true;
+  providersLastAttemptAt = Date.now();
   try {
     if (!AgentMode.demo) {
       const snap = await withGetTimeout(getDoc(doc(db, 'config', 'video_sources')), 'video sources config');
@@ -254,9 +266,18 @@ async function fetchVideoSources() {
         videoSourcesRevision.value += 1;
         return;
       }
+      // A successful read with no usable list pins the defaults for the
+      // session, as before — only *failed* reads retry (below).
+      loadedProviders ??= hardcodedDefaults;
+      loadingProviders = false;
+      videoSourcesRevision.value += 1;
+      return;
     }
   } catch (e) {
     Logger.e('[VideoSourceService] Firestore fetch failed', e);
+    // Leave loadedProviders null so the getter retries after the backoff.
+    loadingProviders = false;
+    return;
   }
   loadedProviders ??= hardcodedDefaults;
   loadingProviders = false;

@@ -3,7 +3,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { timestampMillis } from '../../core/utils/timestamp';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
@@ -32,7 +32,7 @@ async function catalogGet(source: 'openlibrary' | 'gutendex' | 'archive', path: 
   try {
     const token = await getIdTokenBounded(user);
     const headers: Record<string, string> = { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
-    const resp = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
+    const resp = await fetchBounded(url, { headers }, 12000);
     if (!resp.ok) {
       lastCatalogFailure = Date.now();
       return null;
@@ -516,15 +516,20 @@ export async function fetchBookText(candidates: string[]): Promise<{ text: strin
   }
   try {
     const token = (await getIdTokenBounded(auth.currentUser)) ?? '';
-    const resp = await fetch(BOOK_TEXT_PROXY, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    // Split header/body budgets: 48s to headers, then an idle deadline for
+    // the book body — a slow-but-valid full text must not be discarded.
+    const resp = await fetchBounded(
+      BOOK_TEXT_PROXY,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ urls: candidates }),
       },
-      body: JSON.stringify({ urls: candidates }),
-      signal: AbortSignal.timeout(48000),
-    });
+      48000,
+    );
     if (resp.ok) {
       const data = (await resp.json()) as { text?: string; usedUrl?: string; error?: string };
       if (data.text) {

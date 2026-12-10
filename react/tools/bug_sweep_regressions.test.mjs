@@ -311,7 +311,11 @@ test('HlsServerPlayer recovers from autoplay blocks without dragging partner bac
   assert.match(hls, /aria-label="Tap to sync and play"/);
   assert.match(hls, /if \(needsTapToSyncRef\.current \|\| roomRef\.current\.state === 'playing'\) \{[\s\S]*?return;\s*\}/);
   assert.match(hls, /if \(roomRef\.current\.state !== 'playing'\) return;/);
-  assert.match(hls, /window\.setInterval\(\(\) => \{[\s\S]*?Math\.abs\(v\.currentTime - expected\) > 3\.0/);
+  // The 5s sync interval only lives while the tab is visible (started/stopped
+  // on visibilitychange), and resyncs immediately on becoming visible again.
+  assert.match(hls, /window\.setInterval\(tick, 5000\)/);
+  assert.match(hls, /document\.hidden\) stop\(\)/);
+  assert.match(hls, /Math\.abs\(v\.currentTime - expected\) > 3\.0/);
   assert.match(page, /useState<'hub' \| 'couple'>\('couple'\)/);
 });
 

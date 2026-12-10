@@ -1090,7 +1090,8 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
               display: 'flex',
               alignItems: 'center',
               gap: 10,
-              backdropFilter: 'blur(8px)',
+              // No backdrop blur: it repaints every video frame under this
+              // strip. The 0.94-alpha background is already near-opaque.
             }}
           >
             {nextEpisode?.thumbnail && (

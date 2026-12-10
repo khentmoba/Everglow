@@ -16,7 +16,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, fetchJsonBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
@@ -222,12 +222,11 @@ export async function fetchLastfmJson(params: Record<string, string>): Promise<R
     const token = await getIdToken();
     if (!token || !isCurrentSession(gen, uid)) return null;
     try {
-      const resp = await fetch(`${functionEndpointUrl('proxyLastfm')}?${qs}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!resp.ok) return null;
-      return (await resp.json()) as Record<string, unknown>;
+      return await fetchJsonBounded<Record<string, unknown>>(
+        `${functionEndpointUrl('proxyLastfm')}?${qs}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+        12000,
+      );
     } catch (e) {
       Logger.w(`Last.fm proxy fetch failed: ${String(e)}`);
       return null;
@@ -407,12 +406,15 @@ export async function handleSpotifyCallback(code: string, state?: string | null)
       codeVerifier: verifier,
     });
     const post = (url: string) =>
-      fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body,
-        signal: AbortSignal.timeout(12000),
-      });
+      fetchBounded(
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body,
+        },
+        12000,
+      );
     const primaryUrl = functionEndpointUrl('spotifyExchange');
     const fallbackUrl =
       primaryUrl.startsWith('/api/') ? `${FUNCTIONS_BASE_URL}/spotifyExchange` : '/api/spotifyExchange';
@@ -545,12 +547,12 @@ export async function fetchSpotifyPlayback(
     const token = await getIdToken();
     if (!token || !isCurrentSession(gen, uid)) return null;
     try {
-      const resp = await fetch(`${functionEndpointUrl('spotifyCurrentlyPlaying')}${qs}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!resp.ok) return null;
-      const data = (await resp.json()) as Record<string, unknown>;
+      const data = await fetchJsonBounded<Record<string, unknown>>(
+        `${functionEndpointUrl('spotifyCurrentlyPlaying')}${qs}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+        10000,
+      );
+      if (!data) return null;
       if (data.connected !== true) {
         const res: SpotifyPlaybackResult = { connected: false, isPlaying: false, current: null, recentTracks: [] };
         if (isCurrentSession(gen, uid)) setBoundedCache(spotifyPlaybackCache, cacheKey, { at: Date.now(), value: res }, SPOTIFY_PLAYBACK_CACHE_MAX);
@@ -1051,12 +1053,12 @@ async function fetchSpotifyTrackMeta(artist: string, track: string): Promise<Tra
   if (!token) return null;
   try {
     const qs = new URLSearchParams({ artist, track, type: 'track' });
-    const resp = await fetch(`${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!resp.ok) return null;
-    const data = (await resp.json()) as Record<string, unknown>;
+    const data = await fetchJsonBounded<Record<string, unknown>>(
+      `${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      8000,
+    );
+    if (!data) return null;
     const artworkUrl = typeof data.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
     const albumName = typeof data.albumName === 'string' && data.albumName ? data.albumName : null;
     return artworkUrl || albumName ? { artworkUrl, albumName } : null;
@@ -1136,12 +1138,12 @@ export function fetchArtistImage(artist: string): Promise<string | null> {
     if (!token || !isCurrentSession(gen, uid)) return null;
     try {
       const qs = new URLSearchParams({ artist: trimmed, type: 'artist' });
-      const resp = await fetch(`${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!resp.ok) return null;
-      const data = (await resp.json()) as Record<string, unknown>;
+      const data = await fetchJsonBounded<Record<string, unknown>>(
+        `${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+        8000,
+      );
+      if (!data) return null;
       return typeof data.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
     } catch {
       return null;
