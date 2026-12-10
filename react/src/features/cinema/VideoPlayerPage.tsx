@@ -37,6 +37,7 @@ import { NetflixColors, resumeSecondsOf, type MediaItem } from './cinemaTypes';
 import { checkMovieStreamDuration, formatMinutesShort } from './movieDurationGuard';
 import {
   buildVideoSourceUrl,
+  fallbackVideoSource,
   nextEpisodeLabel,
   PlaybackProgressWriter,
   PlayerMemoryService,
@@ -207,6 +208,7 @@ class PlayerController {
   private externalTmdbId: number | undefined;
   private originalLanguage: string | undefined;
   private unsubscribers: Array<() => void> = [];
+  private initialized = false;
   onShowEpisodesSheet?: () => void;
   onShowProviderSheet?: () => void;
 
@@ -228,7 +230,7 @@ class PlayerController {
     this.p = p;
     this.rerender = rerender;
     const list = this.selectableProviders;
-    this.selectedProvider = list[0];
+    this.selectedProvider = list[0] ?? fallbackVideoSource;
     this.resolvedStartSeconds = p.startSeconds;
     this.userName = authService.currentUser ?? '';
     this.currentSeason = p.season ?? 1;
@@ -289,6 +291,10 @@ class PlayerController {
   }
 
   init() {
+    // StrictMode double-effects (and controller reuse) re-run init() on the
+    // same controller: re-registering listeners would duplicate them.
+    if (this.initialized) return;
+    this.initialized = true;
     offlineMedia.init();
     cinemaPreferences.setUser(this.userName);
     this.restoreDone = this.restorePlayerMemory();
@@ -366,7 +372,11 @@ class PlayerController {
       this.video = null;
     }
     this.iframe.src = 'about:blank';
-    this.iframe.remove();
+    // Leave the iframe in the DOM: a remount of the same controller (StrictMode
+    // double-effect / reuse) re-attaches it via mountPlayerHost instead of
+    // starting from a detached element. React removes the host subtree on
+    // real unmount; the controller is then garbage-collected with it.
+    this.initialized = false;
   }
 
   private onProvidersUpdated() {

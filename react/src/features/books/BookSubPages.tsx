@@ -60,6 +60,12 @@ export function BookDetailPage() {
   const [descExpanded, setDescExpanded] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const confirmRemoveRef = useRef<HTMLDivElement>(null);
+  const toastTimers = useRef<number[]>([]);
+
+  useEffect(() => () => {
+    for (const t of toastTimers.current) window.clearTimeout(t);
+    toastTimers.current = [];
+  }, []);
 
   useDialogFocus(confirmRemove, confirmRemoveRef, () => setConfirmRemove(false));
   const userName = currentUser ?? '';
@@ -167,7 +173,7 @@ export function BookDetailPage() {
     setActionError(false);
     void work.catch(() => {
       setActionError(true);
-      window.setTimeout(() => setActionError(false), 3000);
+      toastTimers.current.push(window.setTimeout(() => setActionError(false), 3000));
     });
   };
 
@@ -180,7 +186,7 @@ export function BookDetailPage() {
     if (navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(`${url}\n${item.title}`).then(() => {
         setShareToast(true);
-        window.setTimeout(() => setShareToast(false), 2200);
+        toastTimers.current.push(window.setTimeout(() => setShareToast(false), 2200));
       });
     }
   };
@@ -378,7 +384,7 @@ export function BookDetailPage() {
                 } else {
                   runAction(addToOurBooks(item, userName).then(() => {
                     setAddedToast(true);
-                    window.setTimeout(() => setAddedToast(false), 2600);
+                    toastTimers.current.push(window.setTimeout(() => setAddedToast(false), 2600));
                   }));
                 }
               }}

@@ -154,7 +154,10 @@ export const presenceService = {
           },
         );
     });
-    return withFirestoreTimeout(src, { label: 'presence' });
+    // The heartbeat writes every 180s, so a 90s idle window would guaranteed
+    // re-attach churn on a quiet-but-healthy presence doc; 240s waits for the
+    // next heartbeat snapshot instead.
+    return withFirestoreTimeout(src, { label: 'presence', idleMs: 240_000 });
   },
 
   startHeartbeat(uid: string, username: string): void {

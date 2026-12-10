@@ -378,7 +378,8 @@ async function handleProxyAI(req, res) {
             if (text) _personaCache = { text, ts: Date.now() };
             return text;
           }
-        } catch (_) {
+        } catch (e) {
+          console.warn('[proxyAI] persona read failed:', e.message);
         }
         return null;
       })();

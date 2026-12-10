@@ -343,11 +343,12 @@ export class TimeoutError extends Error {}
  */
 export function withFirestoreTimeout<T>(
   first: Source<T>,
-  opts: { label?: string; resubscribe?: () => Source<T>; maxAttempts?: number; retryDelay?: number } = {},
+  opts: { label?: string; resubscribe?: () => Source<T>; maxAttempts?: number; retryDelay?: number; idleMs?: number } = {},
 ): Source<T> {
   const budget = 25_000;
   const maxAttempts = Math.max(3, opts.maxAttempts ?? 2);
   const retryDelay = opts.retryDelay ?? 2000;
+  const idleMs = opts.idleMs ?? 90_000;
   const name = opts.label ?? 'stream';
   const resubscribe = opts.resubscribe ?? (() => first);
   return (l) => {
@@ -386,12 +387,12 @@ export function withFirestoreTimeout<T>(
           finishError(new TimeoutError(`${name} stalled 8 times with no data`));
           return;
         }
-        Logger.w(`[Firestore] ${name} idle 90s with no data — re-attaching…`);
+        Logger.w(`[Firestore] ${name} idle ${idleMs / 1000}s with no data — re-attaching…`);
         cancelSub();
         noteFailure();
         receivedFirst = false;
         reattach();
-      }, 90_000);
+      }, idleMs);
     };
     const cancelSub = () => {
       const u = unsub;

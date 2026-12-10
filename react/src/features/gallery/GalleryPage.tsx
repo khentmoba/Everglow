@@ -60,10 +60,21 @@ export function GalleryPage() {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [keepingOffline, setKeepingOffline] = useState(false);
   const livePhotos = useRef<MemoryPhoto[]>([]);
+  const mountedRef = useRef(true);
   const loadingOlderRef = useRef(false);
   const olderRef = useRef<MemoryPhoto[]>([]);
   olderRef.current = older;
   const olderCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+
+  // Map/Week loads may still be in flight when the user leaves; a plain
+  // cancelled-flag cleanup would also fire when setMapLoading(true) changes
+  // this effect's own deps, so guard the loads with a mounted ref instead.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadOlder = async () => {
     const live = livePhotos.current;
@@ -202,17 +213,29 @@ export function GalleryPage() {
       setMapLoading(true);
       void galleryService
         .getPhotosWithLocation(100)
-        .then(setMapPhotos)
-        .catch(() => setMapFailed(true))
-        .finally(() => setMapLoading(false));
+        .then((photos) => {
+          if (mountedRef.current) setMapPhotos(photos);
+        })
+        .catch(() => {
+          if (mountedRef.current) setMapFailed(true);
+        })
+        .finally(() => {
+          if (mountedRef.current) setMapLoading(false);
+        });
     }
     if (tab === 2 && weekPhotos == null && !weekLoading && !weekFailed) {
       setWeekLoading(true);
       void galleryService
         .getPhotosFromThisWeek()
-        .then(setWeekPhotos)
-        .catch(() => setWeekFailed(true))
-        .finally(() => setWeekLoading(false));
+        .then((photos) => {
+          if (mountedRef.current) setWeekPhotos(photos);
+        })
+        .catch(() => {
+          if (mountedRef.current) setWeekFailed(true);
+        })
+        .finally(() => {
+          if (mountedRef.current) setWeekLoading(false);
+        });
     }
   }, [tab, mapPhotos, mapLoading, mapFailed, weekPhotos, weekLoading, weekFailed]);
 

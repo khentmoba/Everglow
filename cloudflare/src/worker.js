@@ -326,7 +326,7 @@ function getEdgeCache() {
 
 function cachePut(ctx, cache, key, response) {
   if (!cache || !key || !response) return;
-  const p = Promise.resolve(cache.put(key, response)).catch(() => {});
+  const p = Promise.resolve(cache.put(key, response)).catch((e) => warnCacheFailure('put', e));
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p);
 }
 
@@ -344,6 +344,17 @@ function resolveCacheKey(params, selfOrigin) {
   return new Request(
     `https://cache.everglow.internal/resolve/v1/${path}?origin=${encodeURIComponent(selfOrigin)}`,
   );
+}
+
+// Cache failures fall back correctly (miss = re-resolve), but they are
+// invisible today: a put/match that throws every time looks like unexplained
+// slow playback with no log trail. Warn at most once a minute per context.
+const _cacheWarnAt = new Map();
+function warnCacheFailure(context, e) {
+  const now = Date.now();
+  if (now - (_cacheWarnAt.get(context) || 0) < 60_000) return;
+  _cacheWarnAt.set(context, now);
+  console.warn(`[worker] edge-cache ${context} failed:`, e?.message || e);
 }
 
 function hlsCacheKey(provider, selfOrigin, target, audioLang = '', isSub = false) {
@@ -386,9 +397,11 @@ async function prewarmPlaylists(prefetched, base, selfOrigin, sealKey, edgeCache
           },
         });
         await edgeCache.put(key, res);
-      } catch {}
+      } catch (e) {
+        warnCacheFailure('prewarm', e);
+      }
     }),
-  ).catch(() => {});
+  ).catch((e) => warnCacheFailure('prewarm', e));
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(work);
 }
 
@@ -481,7 +494,9 @@ async function handleProxyAnime(request, env, ctx) {
           const parsed = await hit.json();
           if (parsed && parsed.src) out = parsed;
         }
-      } catch {}
+      } catch (e) {
+        warnCacheFailure('match', e);
+      }
     }
 
     if (!out) {
@@ -894,7 +909,9 @@ async function handleProxyHls(request, env, ctx) {
           headers: withFreshCors(hit.headers, cors),
         });
       }
-    } catch {}
+    } catch (e) {
+      warnCacheFailure('hls-match', e);
+    }
   }
 
   const profile = resolveProviderProfile(provider, parsed.hostname, sealed.headers || null);

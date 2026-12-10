@@ -414,6 +414,43 @@ class GalleryService {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
     try {
+      // Server-side first: page newest-first by uploadedAt and collect
+      // located photos client-side until `max` is reached (or the newest
+      // `max * 2` photos are exhausted), instead of the up-to-2,000-doc
+      // fallback scan on every first Map open. A `latitude != null` query
+      // carrying an uploadedAt orderBy is invalid Firestore (the first
+      // orderBy must be on the inequality field), so the filter stays
+      // client-side; the scan below remains the fallback that also reaches
+      // older located photos beyond this page.
+      try {
+        const { db, fs } = await loadFirestore();
+        const col = fs.collection(db, COLLECTION);
+        const located: MemoryPhoto[] = [];
+        let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+        for (let page = 0; page < 2 && located.length < max; page++) {
+          const base = fs.query(col, fs.orderBy('uploadedAt', 'desc'));
+          const pageQuery = cursor
+            ? fs.query(base, fs.startAfter(cursor), fs.limit(max))
+            : fs.query(base, fs.limit(max));
+          const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
+            fs.getDocs(pageQuery),
+            'gallery located photos page',
+          );
+          const mapped = snap.docs.map(mapDoc);
+          for (const photo of mapped) {
+            if (photo.latitude != null && photo.longitude != null) located.push(photo);
+          }
+          cursor = snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] ?? null;
+          if (!cursor) break;
+        }
+        // Only short-circuit when we filled the Map or exhausted the
+        // collection. A full last page with fewer than `max` located photos
+        // means older located photos may exist beyond the newest `max * 2`
+        // — fall through to the scan below instead of dropping their pins.
+        if (located.length >= max || cursor == null) return located.slice(0, max);
+      } catch (e) {
+        Logger.e('Gallery server location query failed, falling back to scan', e);
+      }
       // Scan the capped paginated index (newest first) and collect located
       // photos, instead of filtering only the newest `max` photos: once the
       // album passes that count, older pinned memories dropped off the map.
