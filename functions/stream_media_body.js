@@ -97,7 +97,15 @@ async function resolveRasterImageStream(upstream) {
         controller.close();
         return;
       }
-      const { done, value } = await readWithIdle(reader, 15000);
+      let chunk;
+      try {
+        chunk = await readWithIdle(reader, 15000);
+      } catch (error) {
+        await reader.cancel().catch(() => {});
+        try { reader.releaseLock(); } catch (_) {}
+        throw error;
+      }
+      const { done, value } = chunk;
       if (done) {
         eof = true;
         controller.close();

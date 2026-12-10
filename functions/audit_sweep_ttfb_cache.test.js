@@ -7,7 +7,7 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { _getExternalCache, _setExternalCache, readLimitedText, ttfbSignal } = require('./common.js');
-const { resolveRasterImageStream } = require('./stream_media_body.js');
+const { resolveRasterImageStream, streamMediaBody } = require('./stream_media_body.js');
 
 test('ttfbSignal bounds headers only; body read survives past the budget', async () => {
   const server = http.createServer(async (_req, res) => {
@@ -100,6 +100,42 @@ test('raster sniff rejects a stalled generic body instead of hanging', async () 
     global.setTimeout = originalSetTimeout;
   }
   assert.equal(cancelled, true);
+});
+
+test('pull stall cancels the upstream reader instead of leaking it', async () => {
+  const { Writable } = require('node:stream');
+  let cancelled = false;
+  let released = false;
+  let reads = 0;
+  const reader = {
+    read: () => {
+      reads += 1;
+      if (reads === 1) return Promise.resolve({ done: false, value: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) });
+      return new Promise(() => {});
+    },
+    cancel: async () => {
+      cancelled = true;
+    },
+    releaseLock: () => {
+      released = true;
+    },
+  };
+  const upstream = {
+    headers: { get: () => 'application/octet-stream' },
+    body: { getReader: () => reader },
+  };
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = (fn, ms, ...args) => originalSetTimeout(fn, 50, ...args);
+  try {
+    const resolved = await resolveRasterImageStream(upstream);
+    assert.equal(resolved.contentType, 'image/jpeg');
+    const sink = new Writable({ write: (_chunk, _enc, cb) => cb() });
+    await assert.rejects(() => streamMediaBody(resolved.body, sink), /idle timeout/);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+  }
+  assert.equal(cancelled, true);
+  assert.equal(released, true);
 });
 
 test('flagged motchi body reads use the abort-safe helpers', () => {

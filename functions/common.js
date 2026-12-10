@@ -251,7 +251,10 @@ async function readLimitedText(body, maxBytes = 4 * 1024 * 1024, idleTimeoutMs =
   if (!body) return '';
   if (typeof body.getReader !== 'function') {
     const text = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleTimeoutMs);
+      const timer = setTimeout(() => {
+        body.cancel?.().catch(() => {});
+        reject(new Error('Upstream body idle timeout'));
+      }, idleTimeoutMs);
       if (typeof timer.unref === 'function') timer.unref();
       new Response(body)
         .text()
