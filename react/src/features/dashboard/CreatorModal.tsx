@@ -36,7 +36,6 @@ const inputStyle: CSSProperties = {
   background: withAlpha(AppColors.shimmerBase, 0.9),
   border: `1px solid ${Derived.border}`,
   color: AppColors.petalWhite,
-  outline: 'none',
   fontSize: 13.5,
   fontFamily: 'inherit',
   boxSizing: 'border-box',

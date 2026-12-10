@@ -212,7 +212,7 @@ function PhotoStrip({ ids, onOpen }: { ids: string[]; onOpen: (photos: MemoryPho
           onClick={() => onOpen(photos, i)}
           style={{ width: 112, height: 112, flexShrink: 0 }}
         >
-          <img src={gridPhotoUrl(p)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+          <img src={gridPhotoUrl(p)} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
         </button>
       ))}
     </div>
