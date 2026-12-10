@@ -3,6 +3,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { timestampMillis } from '../../core/utils/timestamp';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
@@ -29,7 +30,7 @@ async function catalogGet(source: 'openlibrary' | 'gutendex' | 'archive', path: 
   const rawQuery = params && Object.keys(params).length ? `?${new URLSearchParams(params).toString()}` : '';
   const url = `${CATALOG_PROXY}?${new URLSearchParams({ base: source, path: `${path}${rawQuery}` }).toString()}`;
   try {
-    const token = user ? await user.getIdToken().catch(() => null) : null;
+    const token = await getIdTokenBounded(user);
     const headers: Record<string, string> = { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
     const resp = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
     if (!resp.ok) {
@@ -514,7 +515,7 @@ export async function fetchBookText(candidates: string[]): Promise<{ text: strin
     }
   }
   try {
-    const token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => '') : '';
+    const token = (await getIdTokenBounded(auth.currentUser)) ?? '';
     const resp = await fetch(BOOK_TEXT_PROXY, {
       method: 'POST',
       headers: {

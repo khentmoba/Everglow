@@ -1,6 +1,6 @@
 'use strict';
 
-const { enforceRateLimit, getAdmin, getVerifiedUsername, httpRoute } = require('./common.js');
+const { enforceRateLimit, getAdmin, getVerifiedUsername, httpRoute, ttfbSignal } = require('./common.js');
 const { parseProjectStorageUrl, resolveGalleryDeletePath, safeUrlPath } = require('./media_proxy_core.js');
 const { streamMediaBody } = require('./stream_media_body');
 
@@ -37,14 +37,20 @@ const proxyGalleryImage = httpRoute(
     return;
   }
 
+  const ttfb = ttfbSignal(20000);
   try {
     // ci:raw-fetch-allow: targetUrl is validated by parseProjectStorageUrl above with redirect: 'error'
-    const upstream = await fetch(targetUrl, {
-      method: 'GET',
-      redirect: 'error',
-      headers: { 'Accept': 'image/*,*/*;q=0.8' },
-      signal: AbortSignal.timeout(20000),
-    });
+    let upstream;
+    try {
+      upstream = await fetch(targetUrl, {
+        method: 'GET',
+        redirect: 'error',
+        headers: { 'Accept': 'image/*,*/*;q=0.8' },
+        signal: ttfb.signal,
+      });
+    } finally {
+      ttfb.clear();
+    }
     if (!upstream.ok) {
       await upstream.body?.cancel().catch(() => {});
       res

@@ -92,20 +92,26 @@ const proxyScanlation = cappedHttps(30, async (req, res) => {
     return;
   }
 
+  const ttfb = common.ttfbSignal(12000);
   try {
     await serveCachedMangaRasterImage(
       `scanlation:img:${targetUrl}`,
-      () =>
-        common.fetchPublicUrl(targetUrl, {
-          headers: {
-            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-            'Referer': parsed.origin + '/',
-            'User-Agent': IMAGE_PROXY_USER_AGENT,
-          },
-          signal: AbortSignal.timeout(12000),
-          httpsOnly: true,
-          isAllowedUrl: isAllowedScanlationUrl,
-        }),
+      async () => {
+        try {
+          return await common.fetchPublicUrl(targetUrl, {
+            headers: {
+              'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+              'Referer': parsed.origin + '/',
+              'User-Agent': IMAGE_PROXY_USER_AGENT,
+            },
+            signal: ttfb.signal,
+            httpsOnly: true,
+            isAllowedUrl: isAllowedScanlationUrl,
+          });
+        } finally {
+          ttfb.clear();
+        }
+      },
       res,
     );
   } catch (e) {
@@ -222,18 +228,24 @@ const proxyFetchHtml = cappedHttps(20, async (req, res) => {
         let body = '';
         let status = 502;
         for (let attempt = 0; attempt < 2; attempt++) {
-          const upstream = await common.fetchPublicUrl(targetUrl, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-              Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-              Referer: parsed.origin + '/',
-              ...(serverCookie ? { Cookie: serverCookie } : {}),
-            },
-            signal: AbortSignal.timeout(10000),
-            httpsOnly: true,
-            isAllowedUrl: isAllowedHtmlUrl,
-          });
+          const ttfb = common.ttfbSignal(10000);
+          let upstream;
+          try {
+            upstream = await common.fetchPublicUrl(targetUrl, {
+              headers: {
+                'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                Referer: parsed.origin + '/',
+                ...(serverCookie ? { Cookie: serverCookie } : {}),
+              },
+              signal: ttfb.signal,
+              httpsOnly: true,
+              isAllowedUrl: isAllowedHtmlUrl,
+            });
+          } finally {
+            ttfb.clear();
+          }
           body = await common.readLimitedText(upstream.body, 4 * 1024 * 1024);
           status = upstream.status;
           if (status !== 200 || body.length > 0) break;

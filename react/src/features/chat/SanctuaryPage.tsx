@@ -219,10 +219,14 @@ export function SanctuaryPage() {
   const resetAndRetry = async () => {
     setAuthChecked(false);
     setAuthError(null);
-    try {
-      await auth.user?.getIdToken(true);
-    } catch (e) {
-      Logger.e('Token refresh failed', e);
+    if (auth.user) {
+      const forced = await Promise.race([
+        auth.user.getIdToken(true).then(() => true, () => false),
+        new Promise<boolean>((resolve) => {
+          window.setTimeout(() => resolve(false), 3000);
+        }),
+      ]);
+      if (!forced) Logger.e('Token refresh failed or timed out');
     }
     checkAuthAndConnect();
   };

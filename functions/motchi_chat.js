@@ -1191,7 +1191,8 @@ ${HTML_GAME_GUIDE}
             signal: workSignal,
           });
           if (repairResp && repairResp.ok) {
-            const repairData = await repairResp.json();
+            const repairData = await readModelJson(repairResp);
+            if (!repairData) throw new Error('Repair response body timed out');
             const repairText = repairData.choices?.[0]?.message?.content || '';
             if (repairText) {
               if (requestTrace.firstTokenMs === null) requestTrace.firstTokenMs = Date.now() - requestStartedAt;

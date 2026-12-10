@@ -89,17 +89,23 @@ const proxyCatalog = httpRoute(
   const cacheKey = `catalog:proxy:${targetUrl.toString()}`;
   try {
     if (noStore) {
-      const upstream = await common.fetchPublicUrl(targetUrl.toString(), {
-        headers: {
-          'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
-          'Accept': 'application/json',
-        },
-        signal: AbortSignal.timeout(20000),
-        httpsOnly: true,
-        isAllowedUrl: (u) =>
-          u.protocol === 'https:' &&
-          (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
-      });
+      const ttfb = common.ttfbSignal(20000);
+      let upstream;
+      try {
+        upstream = await common.fetchPublicUrl(targetUrl.toString(), {
+          headers: {
+            'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+            'Accept': 'application/json',
+          },
+          signal: ttfb.signal,
+          httpsOnly: true,
+          isAllowedUrl: (u) =>
+            u.protocol === 'https:' &&
+            (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
+        });
+      } finally {
+        ttfb.clear();
+      }
       const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
       const rawCt = (upstream.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
       const contentType =
@@ -116,17 +122,23 @@ const proxyCatalog = httpRoute(
       return;
     }
     const { entry, cacheHit } = await fetchCatalogEntry(cacheKey, async () => {
-      const upstream = await common.fetchPublicUrl(targetUrl.toString(), {
-        headers: {
-          'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
-          'Accept': 'application/json',
-        },
-        signal: AbortSignal.timeout(20000),
-        httpsOnly: true,
-        isAllowedUrl: (u) =>
-          u.protocol === 'https:' &&
-          (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
-      });
+      const ttfb = common.ttfbSignal(20000);
+      let upstream;
+      try {
+        upstream = await common.fetchPublicUrl(targetUrl.toString(), {
+          headers: {
+            'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+            'Accept': 'application/json',
+          },
+          signal: ttfb.signal,
+          httpsOnly: true,
+          isAllowedUrl: (u) =>
+            u.protocol === 'https:' &&
+            (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
+        });
+      } finally {
+        ttfb.clear();
+      }
       const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
       const rawCt = (upstream.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
       const contentType =

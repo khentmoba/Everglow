@@ -9,6 +9,7 @@ import { useAuth } from '../../core/services/auth';
 import { auth as firebaseAuth } from '../../core/services/firebaseApp';
 import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
 import { useValue } from '../../core/system/store';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -502,7 +503,7 @@ export function CinemaEpisodeDrawer({
     if (sharing) return;
     setSharing(true);
     try {
-      const idToken = await firebaseAuth.currentUser?.getIdToken();
+      const idToken = await getIdTokenBounded(firebaseAuth.currentUser);
       if (!idToken || AgentMode.demo) {
         Logger.e('[EpisodeDrawer] Discord share failed: no ID token');
         snack('Discord share failed — cinema still works');

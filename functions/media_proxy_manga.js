@@ -164,7 +164,20 @@ async function serveCachedMangaRasterImage(cacheKey, fetchUpstream, res) {
     let cacheable = true;
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), 15000);
+          if (typeof timer.unref === 'function') timer.unref();
+          reader.read().then(
+            (result) => {
+              clearTimeout(timer);
+              resolve(result);
+            },
+            (error) => {
+              clearTimeout(timer);
+              reject(error);
+            },
+          );
+        });
         if (done) break;
         if (!value || value.byteLength === 0) continue;
         const buf = Buffer.isBuffer(value) ? value : Buffer.from(value);
@@ -297,19 +310,25 @@ const proxyMangaImage = cappedHttps(30, async (req, res) => {
     return;
   }
 
+  const ttfb = common.ttfbSignal(12000);
   try {
     await serveCachedMangaRasterImage(
       `mangadex:img:${targetUrl}`,
-      () =>
-        common.fetchPublicUrl(targetUrl, {
-          headers: {
-            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-            'User-Agent': MANGADEX_USER_AGENT,
-          },
-          signal: AbortSignal.timeout(12000),
-          httpsOnly: true,
-          isAllowedUrl: isAllowedMangaDex,
-        }),
+      async () => {
+        try {
+          return await common.fetchPublicUrl(targetUrl, {
+            headers: {
+              'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+              'User-Agent': MANGADEX_USER_AGENT,
+            },
+            signal: ttfb.signal,
+            httpsOnly: true,
+            isAllowedUrl: isAllowedMangaDex,
+          });
+        } finally {
+          ttfb.clear();
+        }
+      },
       res,
     );
   } catch (e) {
@@ -371,20 +390,26 @@ const proxyMangaKakalotImage = cappedHttps(30, async (req, res) => {
     return;
   }
 
+  const ttfb = common.ttfbSignal(12000);
   try {
     await serveCachedMangaRasterImage(
       `kakalot:img:${targetUrl}`,
-      () =>
-        common.fetchPublicUrl(targetUrl, {
-          headers: {
-            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-            'Referer': 'https://mangakakalot.com/',
-            'User-Agent': IMAGE_PROXY_USER_AGENT,
-          },
-          signal: AbortSignal.timeout(12000),
-          httpsOnly: true,
-          isAllowedUrl: isAllowedKakalot,
-        }),
+      async () => {
+        try {
+          return await common.fetchPublicUrl(targetUrl, {
+            headers: {
+              'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+              'Referer': 'https://mangakakalot.com/',
+              'User-Agent': IMAGE_PROXY_USER_AGENT,
+            },
+            signal: ttfb.signal,
+            httpsOnly: true,
+            isAllowedUrl: isAllowedKakalot,
+          });
+        } finally {
+          ttfb.clear();
+        }
+      },
       res,
     );
   } catch (e) {
@@ -448,20 +473,26 @@ const proxyMangaKatana = cappedHttps(30, async (req, res) => {
     return;
   }
 
+  const ttfb = common.ttfbSignal(12000);
   try {
     await serveCachedMangaRasterImage(
       `katana:img:${targetUrl}`,
-      () =>
-        common.fetchPublicUrl(targetUrl, {
-          headers: {
-            'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
-            'Referer': 'https://mangakatana.com/',
-            'User-Agent': IMAGE_PROXY_USER_AGENT,
-          },
-          signal: AbortSignal.timeout(12000),
-          httpsOnly: true,
-          isAllowedUrl: isAllowedKatana,
-        }),
+      async () => {
+        try {
+          return await common.fetchPublicUrl(targetUrl, {
+            headers: {
+              'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+              'Referer': 'https://mangakatana.com/',
+              'User-Agent': IMAGE_PROXY_USER_AGENT,
+            },
+            signal: ttfb.signal,
+            httpsOnly: true,
+            isAllowedUrl: isAllowedKatana,
+          });
+        } finally {
+          ttfb.clear();
+        }
+      },
       res,
     );
   } catch (e) {
@@ -523,15 +554,21 @@ const proxyComick = cappedHttps(30, async (req, res) => {
     let pending = mangaApiInFlight.get(cacheKey);
     if (!pending) {
       pending = (async () => {
-        const upstream = await common.fetchPublicUrl(targetUrl, {
-          headers: {
-            'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
-            'Accept': 'application/json',
-          },
-          signal: AbortSignal.timeout(14000),
-          httpsOnly: true,
-          isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.comick.dev',
-        });
+        const ttfb = common.ttfbSignal(14000);
+        let upstream;
+        try {
+          upstream = await common.fetchPublicUrl(targetUrl, {
+            headers: {
+              'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+              'Accept': 'application/json',
+            },
+            signal: ttfb.signal,
+            httpsOnly: true,
+            isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.comick.dev',
+          });
+        } finally {
+          ttfb.clear();
+        }
         const body = await common.readLimitedText(upstream.body, 2 * 1024 * 1024);
         const contentType = safeJsonContentType(upstream.headers.get('content-type'));
         if (upstream.status === 200 && Buffer.byteLength(body, 'utf8') <= MANGA_API_MAX_CACHE_BYTES) {
@@ -608,15 +645,21 @@ const proxyMangaDex = cappedHttps(30, async (req, res) => {
     let pending = mangaApiInFlight.get(cacheKey);
     if (!pending) {
       pending = (async () => {
-        const upstream = await common.fetchPublicUrl(targetUrl, {
-          headers: {
-            'User-Agent': MANGADEX_USER_AGENT,
-            'Accept': 'application/json',
-          },
-          signal: AbortSignal.timeout(14000),
-          httpsOnly: true,
-          isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.mangadex.org',
-        });
+        const ttfb = common.ttfbSignal(14000);
+        let upstream;
+        try {
+          upstream = await common.fetchPublicUrl(targetUrl, {
+            headers: {
+              'User-Agent': MANGADEX_USER_AGENT,
+              'Accept': 'application/json',
+            },
+            signal: ttfb.signal,
+            httpsOnly: true,
+            isAllowedUrl: (u) => u.hostname.toLowerCase() === 'api.mangadex.org',
+          });
+        } finally {
+          ttfb.clear();
+        }
         const body = await common.readLimitedText(upstream.body, 2 * 1024 * 1024);
         const contentType = safeJsonContentType(upstream.headers.get('content-type'));
         if (upstream.status === 200 && Buffer.byteLength(body, 'utf8') <= MANGA_API_MAX_CACHE_BYTES) {

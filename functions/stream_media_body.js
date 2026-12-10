@@ -89,11 +89,22 @@ async function resolveRasterImageStream(upstream) {
   return { contentType, body };
 }
 
-async function streamMediaBody(body, response) {
+async function streamMediaBody(body, response, idleTimeoutMs = 30000) {
+  const source = Readable.fromWeb(body);
+  let idleTimer = null;
+  const armIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => source.destroy(new Error('Upstream body idle timeout')), idleTimeoutMs);
+    if (typeof idleTimer.unref === 'function') idleTimer.unref();
+  };
+  source.on('data', armIdleTimer);
+  armIdleTimer();
   try {
-    await pipeline(Readable.fromWeb(body), response);
+    await pipeline(source, response);
   } catch (error) {
     if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
   }
 }
 

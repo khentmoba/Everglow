@@ -4,6 +4,7 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withGetTimeout } from '../../core/utils/liveSource';
 import { resolvedSpotifyUrl } from './jukeboxPure';
 import { FUNCTIONS_BASE_URL, fetchLastfmJson, functionEndpointUrl, getIdToken, pickLastfmImageUrl, type MusicStatus } from './jukeboxService';
@@ -110,7 +111,7 @@ async function searchItunes(term: string): Promise<Record<string, unknown>[]> {
   const query = new URLSearchParams({ term, entity: 'song', media: 'music', limit: '10' }).toString();
   const url = `${FUNCTIONS_BASE_URL}/proxyCatalog?${new URLSearchParams({ base: 'itunes', path: `search?${query}` })}`;
   try {
-    const token = auth.currentUser ? await auth.currentUser.getIdToken().catch(() => null) : null;
+    const token = await getIdTokenBounded(auth.currentUser);
     const res = await fetch(url, {
       headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       signal: AbortSignal.timeout(8000),
@@ -279,7 +280,8 @@ async function refreshAccessToken(): Promise<string | null> {
   const user = auth.currentUser;
   if (!user) return null;
   try {
-    const idToken = await user.getIdToken();
+    const idToken = await getIdTokenBounded(user);
+    if (!idToken) return null;
     const resp = await fetch('/api/spotifyRefresh', {
       method: 'POST',
       headers: { Authorization: `Bearer ${idToken}` },

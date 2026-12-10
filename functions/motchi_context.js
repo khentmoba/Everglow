@@ -5,6 +5,7 @@ const { getCalendarEvents } = require('./calendar_core.js');
 const {
   getDb,
   getAdmin,
+  readJsonOrAbort,
   _getExternalCache,
   _setExternalCache,
   _EXTERNAL_CACHE_TTLS,
@@ -215,8 +216,8 @@ async function getTrendingMovies() {
       { signal: AbortSignal.timeout(8000) },
     );
     if (!res.ok) return '';
-    const data = await res.json();
-    if (!data.results?.length) return '';
+    const data = await readJsonOrAbort(res);
+    if (!data?.results?.length) return '';
     const movies = data.results.slice(0, 15).map(m =>
       `${m.title} (${(m.release_date || '').slice(0, 4)}) — ${(m.overview || '').slice(0, 200)}`
     ).join('\n');
@@ -237,8 +238,8 @@ async function getNowPlayingMovies() {
       { signal: AbortSignal.timeout(8000) },
     );
     if (!res.ok) return '';
-    const data = await res.json();
-    if (!data.results?.length) return '';
+    const data = await readJsonOrAbort(res);
+    if (!data?.results?.length) return '';
     const movies = data.results.slice(0, 12).map(m =>
       `${m.title} (${(m.release_date || '').slice(0, 4)}) — ${(m.overview || '').slice(0, 200)}`
     ).join('\n');
@@ -259,8 +260,8 @@ async function getUpcomingMovies() {
       { signal: AbortSignal.timeout(8000) },
     );
     if (!res.ok) return '';
-    const data = await res.json();
-    if (!data.results?.length) return '';
+    const data = await readJsonOrAbort(res);
+    if (!data?.results?.length) return '';
     const movies = data.results.slice(0, 12).map(m =>
       `${m.title} (${(m.release_date || '').slice(0, 4)}) — ${(m.overview || '').slice(0, 200)}`
     ).join('\n');
