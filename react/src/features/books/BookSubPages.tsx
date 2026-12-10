@@ -206,8 +206,8 @@ export function BookDetailPage() {
   }
 
   const item = state?.saved ?? searchResultToBookItem(result);
-  const inReadlist = (item.workKey === lookupWorkKey ? streamReadlistItem : undefined) ?? lookupReadlistItem;
-  const isLoved = (item.workKey === lookupWorkKey ? streamLoved : false) || lookupLoved;
+  const inReadlist = (item.workKey === lookupWorkKey ? streamReadlistItem : undefined) ?? (item.workKey === lookupWorkKey ? lookupReadlistItem : null);
+  const isLoved = (item.workKey === lookupWorkKey ? streamLoved : false) || (item.workKey === lookupWorkKey ? lookupLoved : false);
   const ourBooksKey = item.workKey || (item.iaId ? `ia:${item.iaId}` : '');
   const inOurBooks = Boolean(ourBooksKey) && ourBooks.some((b) => b.workKey === ourBooksKey);
   const hasReadable = buildReadCandidates(item).length > 0 || Boolean(item.iaId) || result.gutenbergId > 0;
@@ -416,8 +416,15 @@ export function BookDetailPage() {
             label={inReadlist ? 'Saved' : 'Save'}
             active={Boolean(inReadlist)}
             onClick={() => {
-              if (inReadlist) runAction(removeFromReadList(item.workKey, userName));
-              else runAction(saveToReadList(item, 'to-read', userName));
+              if (inReadlist) {
+                runAction(removeFromReadList(item.workKey, userName).then(() => {
+                  // Out-of-window saves leave no stream trace on delete, so
+                  // clear the one-shot lookup or Saved stays lit forever.
+                  if (!streamReadlistItem) setLookupReadlistItem(null);
+                }));
+              } else {
+                runAction(saveToReadList(item, 'to-read', userName));
+              }
             }}
           />
           {inReadlist && (
@@ -432,7 +439,13 @@ export function BookDetailPage() {
             icon={isLoved ? 'favorite' : 'favorite_border'}
             label={isLoved ? 'Loved' : 'Love'}
             active={isLoved}
-            onClick={() => runAction(toggleBookFavorite(item, userName, !isLoved))}
+            onClick={() =>
+              runAction(
+                toggleBookFavorite(item, userName, !isLoved).then(() => {
+                  if (!streamLoved) setLookupLoved(false);
+                }),
+              )
+            }
           />
           {isCoupleUser && (
             <DetailActionCircle

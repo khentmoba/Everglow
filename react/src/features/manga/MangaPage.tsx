@@ -2556,7 +2556,7 @@ export function MangaPage() {
               ) : (
                 (() => {
                   const detailBm = bookmarks.find((b) => b.slug === detail.slug);
-    const partnerDetailBm = isCoupleUser ? (partnerDetailBookmark ?? undefined) : undefined;
+    const partnerDetailBm = isCoupleUser && partnerDetailBookmark?.slug === detail.slug ? partnerDetailBookmark : undefined;
                   const isBookmarked = Boolean(detailBm?.bookmarked);
                   const hasReadingProgress = Boolean(detailBm?.lastReadChapterId);
                   const currentStatus = detailBm ? resolveLibraryStatus(detailBm) : undefined;
