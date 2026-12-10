@@ -754,7 +754,7 @@ function DesktopEpisodeTile(p: CardProps) {
 
 function SeasonDropdownButton({ seasons, onSelectSeason }: { seasons: AniListSeason[]; onSelectSeason?: (s: AniListSeason) => void }) {
   const [open, setOpen] = useState(false);
-  const current = seasons.find((s) => s.isCurrent) ?? seasons[0]!;
+  const current = seasons.find((s) => s.isCurrent) ?? seasons[0];
   return (
     <div style={{ position: 'relative' }}>
       <div
@@ -774,7 +774,7 @@ function SeasonDropdownButton({ seasons, onSelectSeason }: { seasons: AniListSea
       >
         <Icon name="layers" size={13} color={T.accentWarm} />
         <div style={{ width: 6 }} />
-        <span style={{ ...dmSansStyle({ size: 11.5, color: T.textPrimary, weight: 600 }), ...ellipsis(1), minWidth: 0 }}>{current.label}</span>
+        <span style={{ ...dmSansStyle({ size: 11.5, color: T.textPrimary, weight: 600 }), ...ellipsis(1), minWidth: 0 }}>{current?.label ?? 'Season'}</span>
         <div style={{ width: 4 }} />
         <Icon name="keyboard_arrow_down" size={14} color={T.textSecondary} />
       </div>

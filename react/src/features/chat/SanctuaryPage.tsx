@@ -641,7 +641,7 @@ export function SanctuaryPage() {
                   background: Derived.surfaceGlass,
                   border: `1px solid ${Derived.border}`,
                   boxSizing: 'border-box',
-                  boxShadow: '0 6px 16px #40000000',
+                  boxShadow: `0 6px 16px ${withAlpha(AppColors.inkDeep, 0.25)}`,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -968,7 +968,7 @@ function MessageActions({ onCopy }: { onCopy: () => void }) {
                 minWidth: 112,
                 padding: '8px 0',
                 borderRadius: 4,
-                background: '#271D1F',
+                background: AppColors.velvet,
                 boxShadow: '0 1px 3px rgba(0,0,0,0.3), 0 4px 8px 3px rgba(0,0,0,0.15)',
               }}
             >

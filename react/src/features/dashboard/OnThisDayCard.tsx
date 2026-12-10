@@ -161,7 +161,6 @@ export function OnThisDayCard() {
       alive = false;
     };
     // Mount-only: memories.length is the initial snapshot check.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (memories.length === 0) return null;
