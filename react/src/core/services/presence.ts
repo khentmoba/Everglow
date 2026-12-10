@@ -68,8 +68,10 @@ async function createSession(uid: string, username: string, gen: number): Promis
     // switch); check before writing so a stale session never shows active.
     if (gen !== sessionGen) return;
     // Deterministic per-user doc id: restarts and crash-killed tabs
-    // overwrite the same session doc instead of leaking a new orphan
-    // `presence_sessions` doc on every login (nothing reads the collection).
+    // overwrite the same session doc instead of leaking a new orphan doc.
+    // The server sweep closes and prunes these, and only needs endedAt /
+    // isActive on close, so heartbeat no longer touches this doc every 3
+    // minutes.
     const sid = uid;
     const ref = fs.doc(db, 'presence_sessions', sid);
     await fs.setDoc(ref, {
@@ -174,7 +176,6 @@ export const presenceService = {
     heartbeatTimer = window.setInterval(() => {
       if (!currentUid || (typeof document !== 'undefined' && document.hidden)) return;
       void presenceService.setOnline(currentUid, currentUsername ?? '');
-      void touchSession();
     }, HEARTBEAT_INTERVAL_MS);
 
     // The interval skips hidden tabs, so after a long hide the partner's
@@ -184,7 +185,6 @@ export const presenceService = {
       visibilityHandler = () => {
         if (document.visibilityState !== 'visible' || !currentUid) return;
         void presenceService.setOnline(currentUid, currentUsername ?? '');
-        void touchSession();
       };
       document.addEventListener('visibilitychange', visibilityHandler);
     }

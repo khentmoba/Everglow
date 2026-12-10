@@ -252,14 +252,24 @@ async function isTokenNotRevoked(rawToken, payload) {
       body: JSON.stringify({ idToken: rawToken }),
       signal: AbortSignal.timeout(5000),
     });
-    if (!res.ok) return true;
+    if (!res.ok) {
+      console.warn('[worker] revocation lookup failed; failing open for this token');
+      return true;
+    }
     const body = await res.json().catch(() => null);
     const user = body?.users?.[0];
-    if (!user) return true;
+    if (!user) {
+      console.warn('[worker] revocation lookup failed; failing open for this token');
+      return true;
+    }
     const validSinceSec = Number(user.validSince) / 1000;
-    if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) return true;
+    if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) {
+      console.warn('[worker] revocation lookup failed; failing open for this token');
+      return true;
+    }
     return payload.iat >= Math.floor(validSinceSec);
-  } catch {
+  } catch (e) {
+    console.warn('[worker] revocation lookup failed; failing open for this token', e?.message || e);
     return true;
   }
 }
@@ -396,6 +406,20 @@ async function handleProxyAnime(request, env, ctx) {
   ) {
     return jsonResponse({ error: 'Forbidden origin' }, 403, request);
   }
+  // Error-page postMessage target: the validated framing origin, so the
+  // notify script never broadcasts to '*'. Same allow-check as the 403
+  // gate above (prod allow-list, self, or localhost dev); else prod site.
+  let parentOrigin = 'https://everglow-1c6db.web.app';
+  for (const raw of [reqOrigin, reqReferer]) {
+    if (!raw) continue;
+    try {
+      const origin = new URL(raw).origin;
+      if (isAllowedOriginUrl(raw, selfOrigin)) {
+        parentOrigin = origin;
+        break;
+      }
+    } catch {}
+  }
   // Rate-limit before token verification: verifyWorkerToken loads JWKS and
   // runs an RSA signature check for uncached tokens, so checking the bucket
   // first bounds junk-token floods instead of paying a verification per
@@ -422,14 +446,14 @@ async function handleProxyAnime(request, env, ctx) {
   if (!workerAuthed) {
     return wantsJson
       ? jsonResponse({ error: 'Authentication required' }, 401, request)
-      : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true }), 401, request);
+      : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true, parentOrigin }), 401, request);
   }
   const params = validateAnimeParams(query);
   const notify = true;
   if (params.error) {
     return wantsJson
       ? jsonResponse({ error: params.error }, 400, request)
-      : htmlResponse(failHtml('Bad request', params.error, { notify }), 400, request);
+      : htmlResponse(failHtml('Bad request', params.error, { notify, parentOrigin }), 400, request);
   }
 
   const base = proxyBase(request);
@@ -438,7 +462,7 @@ async function handleProxyAnime(request, env, ctx) {
     console.warn(`[proxyAnime] ${params.source}: ${msg}`);
     return wantsJson
       ? jsonResponse({ error: msg }, 502, request)
-      : htmlResponse(failHtml('Episode unavailable', msg, { notify }), 502, request);
+      : htmlResponse(failHtml('Episode unavailable', msg, { notify, parentOrigin }), 502, request);
   };
 
   const edgeCache = getEdgeCache();

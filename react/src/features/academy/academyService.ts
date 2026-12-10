@@ -2,25 +2,9 @@
 // AcademySyncService and TriviaApiService.
 import { shuffle } from '../../shared/utils/text';
 import {
-  collection,
-  deleteDoc,
-  doc,
-  documentId,
-  getCountFromServer,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-  writeBatch,
-  type DocumentData,
-  type DocumentSnapshot,
+  collection, deleteDoc, doc, documentId, getCountFromServer, getDoc, getDocs, limit, onSnapshot, query,
+  runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
+  type DocumentData, type DocumentSnapshot,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
@@ -606,7 +590,9 @@ async function opentdb(
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     signal: AbortSignal.timeout(timeoutMs),
   });
-  return { status: resp.status, body: await resp.text() };
+  // AbortSignal.timeout covers the body stream too, so guard the read.
+  const body = await resp.text().catch(() => '');
+  return { status: resp.status, body };
 }
 
 function parseOpentdbJson(body: string): Record<string, unknown> | null {
@@ -747,15 +733,18 @@ export const academySyncService = {
       )
     ).data().count;
     if (count >= 10) return;
-    if (matchId) await updateDoc(doc(matchesRef(), matchId), { isReplenishing: true });
     try {
+      if (matchId) await updateDoc(doc(matchesRef(), matchId), { isReplenishing: true });
       const fresh = await fetchTrivia(apiCategoryId, 50);
       await saveQuestions(fresh, category, 'opentdb');
     } catch (e) {
       Logger.e('Error replenishing questions', e);
       throw e;
     } finally {
-      if (matchId) await updateDoc(doc(matchesRef(), matchId), { isReplenishing: false }).catch(() => {});
+      if (matchId)
+        await updateDoc(doc(matchesRef(), matchId), { isReplenishing: false }).catch((e) =>
+          Logger.e('Academy: isReplenishing clear failed', e),
+        );
     }
   },
 };

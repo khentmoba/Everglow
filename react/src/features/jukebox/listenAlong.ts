@@ -321,6 +321,7 @@ function armTokenRefresh() {
   if (tokenRefreshTimer != null) window.clearInterval(tokenRefreshTimer);
   tokenRefreshTimer = window.setInterval(
     async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (!auth.currentUser) {
         if (tokenRefreshTimer != null) {
           window.clearInterval(tokenRefreshTimer);

@@ -643,6 +643,7 @@ export function findMechanicalViolations({
   rules = '',
   mediaProxyFiles = [],
   functionsFiles = [],
+  cloudflareFiles = [],
   reactFiles = [],
   testToolFiles = [],
   cinemaAnimeJs,
@@ -720,6 +721,19 @@ export function findMechanicalViolations({
             `${path}:${lineIdx + 1}: auth-gated handler missing Vary: Origin, Authorization (set res.set('Vary', 'Origin, Authorization') or // ci:public-cache-ok).`,
           );
         }
+      }
+    }
+  }
+  for (const { path, content } of cloudflareFiles) {
+    const joinedContent = content.replace(/\s+/g, ' ');
+    const wildcardVars = [...joinedContent.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*['"`]\*['"`]/g)].map((m) => m[1]);
+    const pmRe = wildcardVars.length
+      ? new RegExp(`postMessage\\s*\\([\\s\\S]*?(?:['"\`]\\*['"\`]|\\b(?:${wildcardVars.join('|')})\\b)`)
+      : /postMessage\s*\([\s\S]*?['"`]\*['"`]/;
+    for (const m of content.matchAll(new RegExp(pmRe.source, 'g'))) {
+      if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:postmessage-wildcard', 3)) {
+        errors.push(`${path}: banned postMessage(..., '*') (use explicit origin or // ci:postmessage-wildcard near the call).`);
+        break;
       }
     }
   }
@@ -902,6 +916,9 @@ function checkMechanicalGuards() {
     .filter((p) => !p.replace(/\\/g, '/').endsWith('.test.js'))
     .map((p) => ({ path: p.replace(/\\/g, '/'), content: readFileSync(p, 'utf8') }));
   const mediaProxyFiles = functionsFiles.filter((f) => /\/media_proxy_[^/]*\.js$/.test(f.path));
+  const cloudflareFiles = walk('cloudflare/src', ['.js'])
+    .filter((p) => !p.replace(/\\/g, '/').endsWith('.test.js'))
+    .map((p) => ({ path: p.replace(/\\/g, '/'), content: readFileSync(p, 'utf8') }));
   const reactFiles = walk('react/src', ['.ts', '.tsx', '.css']).map((p) => ({
     path: p.replace(/\\/g, '/'),
     content: readFileSync(p, 'utf8'),
@@ -918,6 +935,7 @@ function checkMechanicalGuards() {
     rules,
     mediaProxyFiles,
     functionsFiles,
+    cloudflareFiles,
     reactFiles,
     testToolFiles,
     cinemaAnimeJs,
@@ -925,7 +943,7 @@ function checkMechanicalGuards() {
   });
   assert.equal(errors.length, 0, errors.join('\n'));
   console.log(
-    `[mechanical] OK: firestore.rules, ${functionsFiles.length} functions files, ${reactFiles.length} React files, and ${testToolFiles.length} tool scripts clean.`,
+    `[mechanical] OK: firestore.rules, ${functionsFiles.length} functions files, ${cloudflareFiles.length} cloudflare files, ${reactFiles.length} React files, and ${testToolFiles.length} tool scripts clean.`,
   );
 }
 

@@ -11,6 +11,14 @@ export type HomeRows = Record<string, MediaItem[]>;
 let session: HomeRows | null = null;
 let savedAt: number | null = null;
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    session = null;
+    savedAt = null;
+    Prefs.remove(PREFS_KEY);
+  });
+}
+
 const toJson = (m: MediaItem) => ({
   tmdbId: m.tmdbId,
   title: m.title,
