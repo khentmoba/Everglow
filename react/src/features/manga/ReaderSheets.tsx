@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { fetchBounded } from '../../core/utils/abortTimeout';
 import { copyTextToClipboard } from '../../shared/utils/clipboard';
 import { Icon } from '../../shared/widgets/Icon';
 import { chapterDisplayTitle, proxyKatanaImageUrl, type KatanaChapter } from './katanaService';
@@ -1838,7 +1839,7 @@ export function PageActionSheet({
       return;
     }
     try {
-      const res = await fetch(fetchUrl, { signal: AbortSignal.timeout(15_000) });
+      const res = await fetchBounded(fetchUrl, undefined, 15_000);
       if (!res.ok) throw new Error('fetch failed');
       const blob = await res.blob();
       const mime = blob.type.toLowerCase();

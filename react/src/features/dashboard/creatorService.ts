@@ -22,7 +22,7 @@ import { auth, db, loadStorage } from '../../core/services/firebase';
 import { probeSystemHealth, type SystemStatus } from '../../core/system/healthService';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { monthDay } from '../../shared/utils/text';
 import { prepareImages } from '../gallery/galleryService';
@@ -469,10 +469,11 @@ export const creatorService = {
     try {
       const token = await getIdTokenBounded(auth.currentUser);
       if (!token) return null;
-      const resp = await fetch('https://us-central1-everglow-1c6db.cloudfunctions.net/motchiStats', {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(10000),
-      });
+      const resp = await fetchBounded(
+        'https://us-central1-everglow-1c6db.cloudfunctions.net/motchiStats',
+        { headers: { Authorization: `Bearer ${token}` } },
+        10000,
+      );
       if (!resp.ok) return null;
       const decoded = (await resp.json()) as unknown;
       return decoded && typeof decoded === 'object' ? (decoded as Record<string, unknown>) : null;
@@ -496,10 +497,7 @@ export const creatorService = {
     let lastError = 'Could not load accounts';
     for (const url of manageAccountsUrls()) {
       try {
-        const resp = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(10_000),
-        });
+        const resp = await fetchBounded(url, { headers: { Authorization: `Bearer ${token}` } }, 10_000);
         if (!resp.ok) {
           const data = (await resp.json().catch(() => ({}))) as { error?: string };
           lastError = data.error || `HTTP ${resp.status}`;
@@ -546,15 +544,18 @@ export const creatorService = {
     let lastError = 'Could not update account';
     for (const url of manageAccountsUrls()) {
       try {
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
+        const resp = await fetchBounded(
+          url,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ action, username }),
           },
-          body: JSON.stringify({ action, username }),
-          signal: AbortSignal.timeout(10_000),
-        });
+          10_000,
+        );
         if (resp.ok) return;
         const data = (await resp.json().catch(() => ({}))) as { error?: string };
         lastError = data.error || `HTTP ${resp.status}`;

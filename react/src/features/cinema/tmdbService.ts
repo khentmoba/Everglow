@@ -3,7 +3,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, lazySource, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, TmdbImages, type MediaItem } from './cinemaTypes';
@@ -333,10 +333,7 @@ async function tmdbJson(pathWithQuery: string): Promise<Record<string, unknown> 
     try {
       const token = await getIdTokenBounded(user);
       if (!token) return null;
-      const resp = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(12000),
-      });
+      const resp = await fetchBounded(url, { headers: { Authorization: `Bearer ${token}` } }, 12000);
       if (!resp.ok) return null;
       const data = (await resp.json()) as Record<string, unknown>;
       setCachedTmdb(normalizedPath, data);

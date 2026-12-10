@@ -17,7 +17,7 @@ import {
 import { getDemoChapterPages } from './readerDemo';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { timestampMillis } from '../../core/utils/timestamp';
@@ -317,7 +317,7 @@ async function fetchHtml(url: string, cookie = ''): Promise<string | null> {
     try {
       const token = await getIdTokenBounded(user);
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
-      const res = await fetch(proxyUrl, { headers, signal: AbortSignal.timeout(9000) });
+      const res = await fetchBounded(proxyUrl, { headers }, 9000);
       if (!res.ok) return null;
       const text = (await res.text()) || null;
       if (text) {
@@ -2058,15 +2058,18 @@ export async function resolveMangaTitleHints(query: string): Promise<string[]> {
   if (pending) return pending;
   const work = (async (): Promise<string[]> => {
     try {
-      const resp = await fetch(ANILIST_GRAPHQL_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          query: MANGA_TITLE_HINTS_QUERY,
-          variables: { search: clean, perPage: 5 },
-        }),
-        signal: AbortSignal.timeout(6000),
-      });
+      const resp = await fetchBounded(
+        ANILIST_GRAPHQL_ENDPOINT,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            query: MANGA_TITLE_HINTS_QUERY,
+            variables: { search: clean, perPage: 5 },
+          }),
+        },
+        6000,
+      );
       if (!resp.ok) {
         Logger.e(`KatanaService: resolveMangaTitleHints failed (HTTP ${resp.status}) for "${clean}"`);
         return [];
@@ -2281,13 +2284,17 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
 
     let feedRespPromise: Promise<Response | null> | null = null;
     if (mangaId) {
-      feedRespPromise = fetch(
+      feedRespPromise = fetchBounded(
         `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(`/manga/${mangaId}/feed?translatedLanguage[]=en&order[chapter]=desc&limit=100&includes[]=scanlation_group`)}`,
-        { headers, signal: AbortSignal.timeout(10_000) },
+        { headers },
+        10_000,
       ).catch(() => null);
-      const resp = await fetch(
+      // fetchBounded splits header/idle-body budgets: a slow-drip detail
+      // body must complete instead of throwing into the outer catch (null).
+      const resp = await fetchBounded(
         `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(`/manga/${mangaId}?includes[]=cover_art&includes[]=author&includes[]=artist&includes[]=manga`)}`,
-        { headers, signal: AbortSignal.timeout(10_000) },
+        { headers },
+        10_000,
       );
       if (resp.ok) {
         const json = (await resp.json()) as { data?: typeof mangaData };
@@ -2296,9 +2303,10 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
     } else {
       const guessTitle = slug.replace(/\.\d+$/, '').replace(/[-_]+/g, ' ').trim();
       if (!guessTitle) return null;
-      const resp = await fetch(
+      const resp = await fetchBounded(
         `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(`/manga?title=${encodeURIComponent(guessTitle)}&limit=1&includes[]=cover_art&includes[]=author&includes[]=artist&includes[]=manga&contentRating[]=safe&contentRating[]=suggestive`)}`,
-        { headers, signal: AbortSignal.timeout(10_000) },
+        { headers },
+        10_000,
       );
       if (resp.ok) {
         const json = (await resp.json()) as { data?: Array<typeof mangaData> };
@@ -2332,9 +2340,10 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
 
     const feedResp = await (
       feedRespPromise ??
-      fetch(
+      fetchBounded(
         `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(`/manga/${mangaId}/feed?translatedLanguage[]=en&order[chapter]=desc&limit=100&includes[]=scanlation_group`)}`,
-        { headers, signal: AbortSignal.timeout(10_000) },
+        { headers },
+        10_000,
       ).catch(() => null)
     );
     const chapters: KatanaChapter[] = [];
@@ -2453,10 +2462,7 @@ async function fetchComickDetailFallback(slug: string): Promise<KatanaManga | nu
     const headers: Record<string, string> = { Accept: 'application/json' };
     const token = await getIdTokenBounded(auth.currentUser);
     if (token) headers.Authorization = `Bearer ${token}`;
-    const resp = await fetch(`${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${hid}`)}`, {
-      headers,
-      signal: AbortSignal.timeout(10_000),
-    });
+    const resp = await fetchBounded(`${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${hid}`)}`, { headers }, 10_000);
     if (!resp.ok) return null;
     const json = (await resp.json()) as {
       comic?: {
@@ -2486,9 +2492,10 @@ async function fetchComickDetailFallback(slug: string): Promise<KatanaManga | nu
     // chapters instead of null.
     let chResp: Response | null = null;
     try {
-      chResp = await fetch(
+      chResp = await fetchBounded(
         `${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${comic.hid || hid}/chapters?lang=en&limit=100`)}`,
-        { headers, signal: AbortSignal.timeout(10_000) },
+        { headers },
+        10_000,
       );
     } catch (chErr) {
       Logger.e('KatanaService: ComicK chapters fetch failed, returning detail without chapters', chErr);
@@ -4375,21 +4382,24 @@ export async function pushKatanaTrackerProgress(
     };
     const results = await Promise.allSettled(
       targets.map(async (t) => {
-        const res = await fetch(`${FUNCTIONS_BASE}/proxyCatalog?base=tracker_sync`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            provider: t.provider,
-            mediaId: t.mediaId,
-            status,
-            progress: readNum,
-            score,
-            repeat,
-            notes,
-            ...(t.token ? { trackerToken: t.token } : {}),
-          }),
-          signal: AbortSignal.timeout(12000),
-        });
+        const res = await fetchBounded(
+          `${FUNCTIONS_BASE}/proxyCatalog?base=tracker_sync`,
+          {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              provider: t.provider,
+              mediaId: t.mediaId,
+              status,
+              progress: readNum,
+              score,
+              repeat,
+              notes,
+              ...(t.token ? { trackerToken: t.token } : {}),
+            }),
+          },
+          12000,
+        );
         if (!res.ok) return false;
         const json = (await res.json()) as { synced?: boolean; ok?: boolean };
         return Boolean(json.synced || json.ok);
@@ -5404,10 +5414,7 @@ export async function searchMangaDexCatalog(
     else params.push('order[followedCount]=desc');
 
     const mdPath = `/manga?${params.join('&')}`;
-    const resp = await fetch(`${PROXY_MANGADEX_URL}?path=${encodeURIComponent(mdPath)}`, {
-      headers,
-      signal: AbortSignal.timeout(10000),
-    });
+    const resp = await fetchBounded(`${PROXY_MANGADEX_URL}?path=${encodeURIComponent(mdPath)}`, { headers }, 10000);
     if (!resp.ok) {
       return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'MangaDex catalog is temporarily unavailable.' };
     }
@@ -5587,10 +5594,7 @@ export async function searchComickCatalog(
       ckParams.push(`sort=${sortMap[opts.orderBy]}`);
     }
     const ckPath = `v1.0/search?${ckParams.join('&')}`;
-    const resp = await fetch(`${PROXY_COMICK_URL}?path=${encodeURIComponent(ckPath)}`, {
-      headers,
-      signal: AbortSignal.timeout(10000),
-    });
+    const resp = await fetchBounded(`${PROXY_COMICK_URL}?path=${encodeURIComponent(ckPath)}`, { headers }, 10000);
     if (!resp.ok) {
       return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'ComicK catalog is temporarily unavailable.' };
     }
