@@ -1,5 +1,6 @@
 // Port of lib/core/system/app_update_service.dart.
 import { useSyncExternalStore } from 'react';
+import { NetworkQualityService } from '../network/networkQuality';
 import { Logger } from './logger';
 
 export type LiveBuild = { build: string; core?: string | null };
@@ -162,7 +163,12 @@ class AppUpdateService {
       let targetCore = core ?? null;
       while (!this.applied && targetBuild != null && targetBuild !== this.bootBuild) {
         warmed = false;
-        if (targetCore) {
+        // Skip the unprompted full-bundle pre-warm on slow/save-data
+        // connections: prompt without warming (the apply fetch still runs
+        // when the user taps Update).
+        if (targetCore && NetworkQualityService.isSlowConnection) {
+          warmed = true;
+        } else if (targetCore) {
           try {
             const res = await fetch(targetCore, { signal: AbortSignal.timeout(WARM_TIMEOUT_MS) });
             warmed = res.ok;
