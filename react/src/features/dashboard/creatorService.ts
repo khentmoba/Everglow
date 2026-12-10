@@ -374,7 +374,7 @@ export const creatorService = {
         title: opts.title.trim(),
         description: (opts.description?.trim() || 'Surprise countdown for Clair').trim(),
         date: Timestamp.fromDate(opts.date),
-        type: 'date_night',
+        type: 'dateNight',
         ...(opts.createdBy ? { createdBy: opts.createdBy } : {}),
         recurring: 'none',
         attendees: ['khentsgdz', 'clairjassen'],

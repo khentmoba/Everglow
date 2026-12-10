@@ -69,13 +69,8 @@ export function GalleryPage() {
   olderRef.current = older;
   const olderCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   // Search (below) and loadOlder read the committed live list from this ref;
-  // the builder only renders, so the stream data is synced here in an effect
-  // instead of during render (a discarded concurrent render must not leave
-  // the ref holding a phantom list).
-  const [liveSnapshot, setLiveSnapshot] = useState<MemoryPhoto[] | null>(null);
-  useEffect(() => {
-    if (liveSnapshot != null) livePhotos.current = liveSnapshot;
-  }, [liveSnapshot]);
+  // EverglowStreamView's onData syncs it from the stream listener (after
+  // commit), never during render.
 
   // Map/Week loads may still be in flight when the user leaves; a plain
   // cancelled-flag cleanup would also fire when setMapLoading(true) changes
@@ -396,10 +391,10 @@ export function GalleryPage() {
                 onCta={() => setAddOpen(true)}
               />
             }
+            onData={(live) => {
+              livePhotos.current = live;
+            }}
             builder={(live) => {
-              // Sync the committed list to the ref via state+effect (see the
-              // liveSnapshot declaration); never write a ref during render.
-              if (live !== liveSnapshot) setLiveSnapshot(live);
               const liveIds = new Set(live.map((p) => p.id));
               const all = [...live, ...older.filter((p) => !liveIds.has(p.id))];
               return (

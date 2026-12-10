@@ -1,6 +1,8 @@
 // Same storage the Flutter app uses (shared_preferences on web keeps
 // JSON-encoded values in localStorage under "flutter."), so Clair stays
 // signed in when she moves from the Flutter app to this one.
+import { Logger } from './logger';
+
 const PREFIX = 'flutter.';
 
 export const Prefs = {
@@ -40,8 +42,10 @@ export const Prefs = {
         }
         for (const k of victims) localStorage.removeItem(k);
         if (victims.length > 0 && raw != null) localStorage.setItem(storageKey, raw);
+        else Logger.w(`[Prefs] could not persist ${key}; storage likely full or blocked`);
       } catch {
         // Storage blocked (private mode); nothing to keep.
+        Logger.w(`[Prefs] could not persist ${key} and eviction retry failed; storage likely full or blocked`);
       }
     }
   },

@@ -375,7 +375,7 @@ export function SanctuaryPage() {
   const sendMessage = () => {
     const words = text.trim();
     if (words === '') return;
-    const tempId = `optimistic_${Date.now()}`;
+    const tempId = `optimistic_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
     setOptimistic((list) => [
       ...list,
       {

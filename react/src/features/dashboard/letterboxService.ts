@@ -41,18 +41,70 @@ class LetterboxService {
       window.addEventListener('everglow:logout', () => {
         this.cachedNotes = [];
         this.diskCacheLength = 0;
+        this.pendingCacheNotes = null;
+        if (this.cacheWriteHandle != null) {
+          const w = window as Window & {
+            cancelIdleCallback?: (id: number) => void;
+          };
+          if (typeof w.cancelIdleCallback === 'function') w.cancelIdleCallback(this.cacheWriteHandle);
+          else window.clearTimeout(this.cacheWriteHandle);
+          this.cacheWriteHandle = null;
+        }
       });
+      window.addEventListener('pagehide', () => {
+        if (this.cacheWriteHandle != null) this.flushCacheWrite();
+      });
+    }
+  }
+
+  // Disk writes are coalesced to idle time: a full-window emission can carry
+  // 200 letters, and stringifying + writing that synchronously inside the
+  // Firestore callback janks the main thread and burns quota on every edit.
+  // The notes are captured at save time: reading this.cachedNotes at flush
+  // time could persist a small-preview emission that landed meanwhile and
+  // shrink the 200-note cache to 10.
+  private cacheWriteHandle: number | null = null;
+  private pendingCacheNotes: HiddenNote[] | null = null;
+
+  private scheduleCacheWrite() {
+    if (this.cacheWriteHandle != null) return;
+    const w = typeof window !== 'undefined'
+      ? (window as Window & {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+          cancelIdleCallback?: (id: number) => void;
+        })
+      : null;
+    if (w && typeof w.requestIdleCallback === 'function') {
+      this.cacheWriteHandle = w.requestIdleCallback(() => this.flushCacheWrite(), { timeout: 1200 });
+    } else {
+      this.cacheWriteHandle = globalThis.setTimeout(() => this.flushCacheWrite(), 300);
+    }
+  }
+
+  private flushCacheWrite() {
+    if (this.cacheWriteHandle != null) {
+      const w = window as Window & { cancelIdleCallback?: (id: number) => void };
+      if (typeof w.cancelIdleCallback === 'function') w.cancelIdleCallback(this.cacheWriteHandle);
+      else window.clearTimeout(this.cacheWriteHandle);
+      this.cacheWriteHandle = null;
+    }
+    if (this.pendingCacheNotes == null) return;
+    const notes = this.pendingCacheNotes;
+    this.pendingCacheNotes = null;
+    try {
+      Prefs.set(CACHE_KEY, JSON.stringify(notes.map((n) => ({ ...n, unlockDate: n.unlockDate.toISOString() }))));
+    } catch (e) {
+      // A corrupt cached unlockDate must not escape uncaught from the
+      // idle/pagehide callback (the old saveCache swallowed this).
+      Logger.w(`Letterbox: disk cache write failed: ${String(e)}`);
     }
   }
 
   private saveCache(notes: HiddenNote[]) {
     this.cachedNotes = notes;
     this.diskCacheLength = notes.length;
-    try {
-      Prefs.set(CACHE_KEY, JSON.stringify(notes.map((n) => ({ ...n, unlockDate: n.unlockDate.toISOString() }))));
-    } catch {
-      // ignore
-    }
+    this.pendingCacheNotes = notes;
+    this.scheduleCacheWrite();
   }
 
   notesPreview(max = 10): Source<HiddenNote[]> {
