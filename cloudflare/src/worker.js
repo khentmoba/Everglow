@@ -91,15 +91,27 @@ function hasTrustedProfile(payload) {
 }
 const FIREBASE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+// Public web API key (same value the client ships in firebaseApp.ts — not a
+// secret; Identity Toolkit lookup needs only the key plus the raw ID token).
+// Set FIREBASE_WEB_API_KEY to override. Revocation check on cache miss:
+// compare token `iat` with the account's `validSince`; fail open to
+// signature-only validity during a lookup outage, mirroring the JWKS
+// stale-key fallback below.
+const FIREBASE_WEB_API_KEY =
+  typeof process !== 'undefined' && process.env?.FIREBASE_WEB_API_KEY
+    ? process.env.FIREBASE_WEB_API_KEY
+    : '';
+const FIREBASE_WEB_API_KEY_FALLBACK = 'AIzaSyBMk0z4e-k_SAYzaLypYKJn3euwfx0fW5c';
+const IDENTITY_LOOKUP_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup';
 
 let _jwksKeys = null;
 let _jwksExpiresAt = 0;
 const _cryptoKeyCache = new Map();
 const _verifiedTokenCache = new Map();
 const VERIFIED_TOKEN_MAX = 256;
-// 45s matches functions/common.js. Manual JWKS checks cannot see Firebase
-// revocation (revokeRefreshTokens), so a revoked token can still pass here
-// until its own exp (<=1h) — accepted residual window, same as before.
+// 45s matches functions/common.js. On a cache miss the Worker also checks
+// revocation via Identity Toolkit (validSince vs iat) below, so the residual
+// window for a revoked token is the cache TTL, not the token's full hour.
 const VERIFIED_TOKEN_TTL_MS = 45_000;
 const _inFlightResolves = new Map();
 let _tokenVerifierOverride = null;
@@ -200,12 +212,17 @@ async function verifyFirebaseIdToken(token) {
       );
       _cryptoKeyCache.set(header.kid, cryptoKey);
     }
-    const valid = await crypto.subtle.verify(
+    const signatureValid = await crypto.subtle.verify(
       'RSASSA-PKCS1-v1_5',
       cryptoKey,
       base64UrlBytes(parts[2]),
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
     );
+    // Revocation: a signature check alone cannot see revokeRefreshTokens.
+    // On cache miss, compare iat with validSince via Identity Toolkit.
+    // Fail open only when the lookup itself fails (never when it confirms
+    // the token predates the revocation).
+    const valid = signatureValid && (await isTokenNotRevoked(rawToken, payload));
     if (valid) {
       if (_verifiedTokenCache.size >= VERIFIED_TOKEN_MAX) {
         for (const [k, exp] of _verifiedTokenCache) {
@@ -222,6 +239,28 @@ async function verifyFirebaseIdToken(token) {
   } catch (e) {
     console.warn('[worker] Firebase token verification error:', e?.message || e);
     return false;
+  }
+}
+
+async function isTokenNotRevoked(rawToken, payload) {
+  if (typeof payload?.iat !== 'number') return true;
+  const apiKey = FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY_FALLBACK;
+  try {
+    const res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: rawToken }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return true;
+    const body = await res.json().catch(() => null);
+    const user = body?.users?.[0];
+    if (!user) return true;
+    const validSinceSec = Number(user.validSince) / 1000;
+    if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) return true;
+    return payload.iat >= Math.floor(validSinceSec);
+  } catch {
+    return true;
   }
 }
 

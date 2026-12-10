@@ -4287,3 +4287,60 @@ test('hlsPlayerHtml handles cinesrc sync commands, emits cinesrc events, and pre
   assert.match(html, /if\(!syncMode\)tryPlay\(\);else showPausedReady\(\);/);
   assert.match(html, /startVol:Number\.isFinite\(v\.volume\)\?v\.volume:1/);
 });
+
+test('verifyFirebaseIdToken rejects tokens issued before validSince, fails open on lookup outage', async (t) => {
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify'],
+  );
+  const jwk = await crypto.subtle.exportKey('jwk', publicKey);
+  jwk.kid = 'revoke-kid';
+  jwk.alg = 'RS256';
+  jwk.use = 'sig';
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const now = Math.floor(Date.now() / 1000);
+  const revokedValidSinceMs = (now - 5) * 1000;
+  let lookupMode = 'revoked';
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [jwk] }), {
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      if (lookupMode === 'outage') throw new Error('identity toolkit unreachable');
+      if (lookupMode === 'ok') {
+        return new Response(JSON.stringify({ users: [{ localId: 'smoke-user', validSince: String((now - 3600) * 1000) }] }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ users: [{ localId: 'smoke-user', validSince: String(revokedValidSinceMs) }] }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const b64url = (input) => Buffer.from(input).toString('base64url');
+  const sign = async (payload) => {
+    const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'revoke-kid' }))}.${b64url(JSON.stringify(payload))}`;
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
+    return `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
+  };
+  const basePayload = {
+    iss: 'https://securetoken.google.com/everglow-1c6db',
+    aud: 'everglow-1c6db',
+    sub: 'smoke-user',
+    iat: now - 10,
+    exp: now + 3600,
+    username: 'khentsgdz',
+    firebase: { sign_in_provider: 'custom' },
+  };
+  assert.equal(await verifyFirebaseIdToken(await sign(basePayload)), false, 'revoked token must be rejected');
+  lookupMode = 'outage';
+  assert.equal(await verifyFirebaseIdToken(await sign({ ...basePayload, sub: 'smoke-user-2', iat: now - 9 })), true, 'lookup outage must fail open');
+  lookupMode = 'ok';
+  assert.equal(await verifyFirebaseIdToken(await sign({ ...basePayload, sub: 'smoke-user-3', iat: now - 8 })), true, 'non-revoked token must be accepted');
+});
