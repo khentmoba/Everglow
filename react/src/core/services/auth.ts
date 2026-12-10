@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
-import { timeoutSignal } from '../utils/abortTimeout';
+import { getIdTokenBounded, timeoutSignal } from '../utils/abortTimeout';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 import { sha256Hex } from '../../shared/utils/text';
@@ -113,7 +113,14 @@ class AuthService {
             try {
               onIdTokenChanged(auth, (user) => {
                 if (user) {
-                  void user.getIdToken().then((token) => setCachedMediaToken(token)).catch(() => setCachedMediaToken(null));
+                  // Bounded refresh; on failure keep the previous cached token
+                  // (still valid for a while) instead of clearing to null,
+                  // which made the media proxies reject every image with 401.
+                  void getIdTokenBounded(user, 15_000)
+                    .then((token) => {
+                      if (token) setCachedMediaToken(token);
+                    })
+                    .catch((e) => Logger.e('[AuthService] media-token refresh failed, keeping previous token', e));
                 } else {
                   setCachedMediaToken(null);
                 }

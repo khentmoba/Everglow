@@ -1251,10 +1251,15 @@ async function heartbeatProgressUnlocked(
 let watchlistMigrationPromise: Promise<number> | null = null;
 const COUPLE_USERNAMES = new Set(['khentsgdz', 'clairjassen']);
 let migrationIdentity: { uid: string; username: string } | null = null;
+// A failed scan must not re-run on every next subscription (full-collection
+// rescans on flaky data): back off for 15 minutes in-session after a failure.
+let watchlistMigrationFailedAt = 0;
+const WATCHLIST_MIGRATION_FAILURE_BACKOFF_MS = 15 * 60_000;
 if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
     watchlistMigrationPromise = null;
     migrationIdentity = null;
+    watchlistMigrationFailedAt = 0;
   });
 }
 
@@ -1279,14 +1284,24 @@ export async function migrateWatchListOwnership(): Promise<number> {
   if (watchlistMigrationPromise) return watchlistMigrationPromise;
   const lastRun = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
   if (Number.isFinite(lastRun) && lastRun > 0 && lastRun <= Date.now() && Date.now() - lastRun < WATCHLIST_MIGRATION_TTL_MS) return 0;
+  if (watchlistMigrationFailedAt > 0 && Date.now() - watchlistMigrationFailedAt < WATCHLIST_MIGRATION_FAILURE_BACKOFF_MS) return 0;
   const run = runWatchlistMigration();
   watchlistMigrationPromise = run;
-  // A failed run must not be cached for the session; clear the promise so the
-  // next caller can retry instead of reusing the rejection. Identity check:
-  // after a logout/relogin a newer run may already be in flight.
+  // A failed run must not be cached for the session; clear the promise so a
+  // later caller can retry (after the failure backoff above) instead of
+  // reusing the rejection. Identity check: after a logout/relogin a newer run
+  // may already be in flight.
   void run.finally(() => {
     const last = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
-    if (watchlistMigrationPromise === run && !(last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS)) {
+    if (last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS) {
+      watchlistMigrationFailedAt = 0;
+    } else if (watchlistMigrationPromise === run) {
+      watchlistMigrationFailedAt = Date.now();
+    }
+    if (
+      watchlistMigrationPromise === run &&
+      !(last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS)
+    ) {
       watchlistMigrationPromise = null;
     }
   });
@@ -1354,7 +1369,11 @@ async function runWatchlistMigration(): Promise<number> {
     Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
     return migrated;
   } catch (e) {
+    // No success marker on failure: the next run retries (after the in-session
+    // failure backoff in migrateWatchListOwnership). Setting the 7-day marker
+    // here would silently skip legacy docs for a week; rethrow so callers'
+    // finally handlers see the failure instead of a resolved 0.
     Logger.e('Watchlist migration error', e);
-    return 0;
+    throw e;
   }
 }
