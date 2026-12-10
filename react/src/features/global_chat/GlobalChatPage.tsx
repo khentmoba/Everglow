@@ -41,9 +41,10 @@ export function GlobalChatPage() {
   );
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  // One clientId per draft: retrying a failed/timed-out send reuses it, so
-  // the deterministic doc id dedupes instead of posting twice.
-  const pendingClientId = useRef<string | null>(null);
+  // One clientId per draft text, bound to the payload: retrying a
+  // failed/timed-out send reuses it (dedupe); editing the draft mints a new
+  // one so the corrected text is never silently discarded.
+  const pendingClientId = useRef<{ id: string; key: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
@@ -65,9 +66,11 @@ export function GlobalChatPage() {
     const text = draft.trim();
     if (!text || !myUid || !myUsername || sending) return;
     setSending(true);
-    pendingClientId.current ??= `${myUid}_${Date.now()}`;
+    if (!pendingClientId.current || pendingClientId.current.key !== text) {
+      pendingClientId.current = { id: `${myUid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, key: text };
+    }
     try {
-      await sendGlobalChatMessage({ senderUid: myUid, senderName: myUsername, text, clientId: pendingClientId.current });
+      await sendGlobalChatMessage({ senderUid: myUid, senderName: myUsername, text, clientId: pendingClientId.current.id });
       nearBottomRef.current = true;
       pendingClientId.current = null;
       setDraft('');

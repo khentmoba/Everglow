@@ -80,7 +80,9 @@ export const starlightService = {
       };
       // Deterministic id + exists-check (global-chat pattern): a 25s timeout
       // after a slow-but-landing write surfaces as failure, and a retry must
-      // not double-drop the star. Rules allow create/update alike.
+      // not double-drop the star. The check is load-bearing: starlight
+      // updates are restricted to content/updatedAt/opened/openedAt, so a
+      // setDoc on an existing doc would be permission-denied.
       if (clientId) {
         const ref = doc(db, COLLECTION, clientId);
         const existing = await withGetTimeout(getDoc(ref), 'starlight add dup-check');

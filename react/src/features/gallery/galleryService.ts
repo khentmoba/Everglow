@@ -432,66 +432,74 @@ class GalleryService {
     if (AgentMode.demo) {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
+    // Server-side first, via the indexed `hasLocation` stamp written at
+    // upload (legacy docs carry latitude/longitude but no stamp): page
+    // newest-first by uploadedAt + stamp==true until `max` located
+    // photos are reached (or the stamped set is exhausted), instead of
+    // the up-to-2,000-doc fallback scan on every first Map open of a
+    // big gallery with sparse locations. A `latitude != null` query
+    // carrying an uploadedAt orderBy is invalid Firestore (the first
+    // orderBy must be on the inequality field), so the stamp is the
+    // queryable form. Stamped results are kept and merged with the scan
+    // below: the scan only reaches the newest 2,000 docs, and it can also
+    // fail — its failure must not discard stamped pins already in hand.
+    const located: MemoryPhoto[] = [];
     try {
-      // Server-side first, via the indexed `hasLocation` stamp written at
-      // upload (legacy docs carry latitude/longitude but no stamp): page
-      // newest-first by uploadedAt + stamp==true until `max` located
-      // photos are reached (or the stamped set is exhausted), instead of
-      // the up-to-2,000-doc fallback scan on every first Map open of a
-      // big gallery with sparse locations. A `latitude != null` query
-      // carrying an uploadedAt orderBy is invalid Firestore (the first
-      // orderBy must be on the inequality field), so the stamp is the
-      // queryable form; the scan below remains the fallback that also
-      // reaches legacy unstamped located photos.
-      try {
-        const { db, fs } = await loadFirestore();
-        const col = fs.collection(db, COLLECTION);
-        const located: MemoryPhoto[] = [];
-        let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-        for (let page = 0; page < 4 && located.length < max; page++) {
-          const base = fs.query(col, fs.where('hasLocation', '==', true), fs.orderBy('uploadedAt', 'desc'));
-          const pageQuery = cursor
-            ? fs.query(base, fs.startAfter(cursor), fs.limit(max))
-            : fs.query(base, fs.limit(max));
-          const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
-            fs.getDocs(pageQuery),
-            'gallery located photos page',
-          );
-          const mapped = snap.docs.map(mapDoc);
-          for (const photo of mapped) {
-            if (photo.latitude != null && photo.longitude != null) located.push(photo);
-          }
-          cursor = snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] ?? null;
-          if (!cursor) break;
+      const { db, fs } = await loadFirestore();
+      const col = fs.collection(db, COLLECTION);
+      let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+      for (let page = 0; page < 4 && located.length < max; page++) {
+        const base = fs.query(col, fs.where('hasLocation', '==', true), fs.orderBy('uploadedAt', 'desc'));
+        const pageQuery = cursor
+          ? fs.query(base, fs.startAfter(cursor), fs.limit(max))
+          : fs.query(base, fs.limit(max));
+        const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
+          fs.getDocs(pageQuery),
+          'gallery located photos page',
+        );
+        const mapped = snap.docs.map(mapDoc);
+        for (const photo of mapped) {
+          if (photo.latitude != null && photo.longitude != null) located.push(photo);
         }
-        // Legacy located photos have no stamp, so an exhausted stamped set
-        // with fewer than `max` pins is not proof the Map is full: fall
-        // through to the scan below, which also reaches unstamped located
-        // photos. Only a full Map short-circuits the scan.
-        if (located.length >= max) return located.slice(0, max);
-      } catch (e) {
-        Logger.e('Gallery server location query failed, falling back to scan', e);
+        cursor = snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] ?? null;
+        if (!cursor) break;
       }
-      // Scan the capped paginated index (newest first) and collect located
-      // photos, instead of filtering only the newest `max` photos: once the
-      // album passes that count, older pinned memories dropped off the map.
-      // Reuse the cached search index instead of paying a fresh sequential
-      // scan (8 pages x 250 docs) on every first Map mount of the page.
-      const index = (this.searchIndex ??= this.readAllPhotos());
-      let all: MemoryPhoto[];
-      try {
-        const scanned = await index;
-        all = scanned.photos;
-        if (!scanned.complete && this.searchIndex === index) this.searchIndex = null;
-      } catch (e) {
-        if (this.searchIndex === index) this.searchIndex = null;
-        throw e;
-      }
-      return all.filter((p) => p.latitude != null && p.longitude != null).slice(0, max);
+      // Legacy located photos have no stamp, so an exhausted stamped set
+      // with fewer than `max` pins is not proof the Map is full: fall
+      // through to the scan below, which also reaches unstamped located
+      // photos. Only a full Map short-circuits the scan.
+      if (located.length >= max) return located.slice(0, max);
     } catch (e) {
-      Logger.e('Gallery getPhotosWithLocation failed', e);
+      Logger.e('Gallery server location query failed, falling back to scan', e);
+    }
+    // Scan the capped paginated index (newest first) and collect located
+    // photos, instead of filtering only the newest `max` photos: once the
+    // album passes that count, older pinned memories dropped off the map.
+    // Reuse the cached search index instead of paying a fresh sequential
+    // scan (8 pages x 250 docs) on every first Map mount of the page.
+    const index = (this.searchIndex ??= this.readAllPhotos());
+    let all: MemoryPhoto[];
+    try {
+      const scanned = await index;
+      all = scanned.photos;
+      if (!scanned.complete && this.searchIndex === index) this.searchIndex = null;
+    } catch (e) {
+      if (this.searchIndex === index) this.searchIndex = null;
+      // Stamped pins already in hand beat failing the whole Map open.
+      if (located.length > 0) {
+        Logger.e('Gallery location scan failed, returning stamped pins', e);
+        return located.slice(0, max);
+      }
       throw e;
     }
+    // Merge, stamped first (they OFTEN include pins past the scan window),
+    // deduped by id, newest first — exactly the Map's old ordering.
+    const scanLocated = all.filter((p) => p.latitude != null && p.longitude != null);
+    const byId = new Map<string, MemoryPhoto>();
+    for (const p of [...located, ...scanLocated]) if (!byId.has(p.id)) byId.set(p.id, p);
+    return [...byId.values()]
+      .sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime())
+      .slice(0, max);
   }
 
   async getPhotosFromThisWeek(): Promise<MemoryPhoto[]> {
@@ -677,13 +685,9 @@ class GalleryService {
       return;
     }
     const { db, fs } = await loadFirestore();
-    // Caption edits keep the hasLocation stamp in sync with the doc's coords.
-    const docSnap = await fs.getDoc(fs.doc(db, COLLECTION, id));
-    const data = docSnap.exists() ? docSnap.data() : {};
     await fs.updateDoc(fs.doc(db, COLLECTION, id), {
       caption,
       captionLower: caption.toLowerCase(),
-      hasLocation: data.latitude != null && data.longitude != null,
     });
     // Caption changes change search results; drop the cached fallback index.
     this.searchIndex = null;

@@ -398,6 +398,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   }, [idle, compact, draw]);
 
   const busy = useRef(false);
+  const pendingStarId = useRef<string | null>(null);
 
   const showNote = async (note: StarNote) => {
     await showDialog<null>((close) => <NoteDisplayDialog note={note} close={() => close(null)} />, {
@@ -508,8 +509,12 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     const author = auth.currentUser ?? 'unknown';
     const uid = auth.uid;
     const rollbackDrop = startDrop(trimmed, author, result.category, result.tags);
+    // One clientId per drop attempt, held in a ref until success: a retry
+    // after an ambiguous failure reuses it (dedupe), never remints.
+    pendingStarId.current ??= `star_${author}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     try {
-      await starlightService.addStar(trimmed, author, result.category, result.tags, `star_${Date.now()}`);
+      await starlightService.addStar(trimmed, author, result.category, result.tags, pendingStarId.current);
+      pendingStarId.current = null;
       if (uid) {
         try {
           await awardDaily(uid, 'star', { amount: 15, dailyCap: 3 });

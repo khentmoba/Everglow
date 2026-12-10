@@ -1,5 +1,5 @@
 // Port of lib/features/money/presentation/widgets/add_money_dialog.dart.
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { lineHeight } from '../../core/theme/paint';
@@ -120,13 +120,17 @@ function ChoiceChip({ label, selected, onSelected }: { label: string; selected: 
   );
 }
 
-function AddMoneyDialog({ onSave, close, clientId }: { onSave?: (d: MoneyDraft) => Promise<void>; close: (d: MoneyDraft | null) => void; clientId?: string }) {
+function AddMoneyDialog({ onSave, close }: { onSave?: (d: MoneyDraft) => Promise<void>; close: (d: MoneyDraft | null) => void }) {
   const [type, setType] = useState<MoneyType>('expense');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [category, setCategory] = useState('Food');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One clientId per draft, bound to the payload: retrying an ambiguous
+  // failure reuses it (dedupe); editing the draft mints a new one so the
+  // corrected amount is never silently discarded by the exists-check.
+  const pendingId = useRef<{ id: string; key: string } | null>(null);
   const categories = type === 'expense' ? MoneyCategories.expense : MoneyCategories.income;
 
   const save = async () => {
@@ -134,10 +138,14 @@ function AddMoneyDialog({ onSave, close, clientId }: { onSave?: (d: MoneyDraft) 
     const value = parseAmount(amount);
     if (value <= 0) return;
     const draft: MoneyDraft = { type, amount: value, category, note: note.trim() };
+    const key = `${draft.type}|${draft.amount}|${draft.category}|${draft.note}`;
+    if (!pendingId.current || pendingId.current.key !== key) {
+      pendingId.current = { id: `money_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, key };
+    }
     setSaving(true);
     setError(null);
     try {
-      await onSave?.({ ...draft, clientId });
+      await onSave?.({ ...draft, clientId: pendingId.current.id });
       close(draft);
     } catch {
       setSaving(false);
@@ -211,8 +219,8 @@ function AddMoneyDialog({ onSave, close, clientId }: { onSave?: (d: MoneyDraft) 
   );
 }
 
-export function showAddMoneyDialog(onSave?: (d: MoneyDraft) => Promise<void>, clientId?: string) {
-  return showDialog<MoneyDraft>((close) => <AddMoneyDialog onSave={onSave} close={close} clientId={clientId} />);
+export function showAddMoneyDialog(onSave?: (d: MoneyDraft) => Promise<void>) {
+  return showDialog<MoneyDraft>((close) => <AddMoneyDialog onSave={onSave} close={close} />);
 }
 
 function SetBudgetDialog({

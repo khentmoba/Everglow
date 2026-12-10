@@ -310,6 +310,7 @@ function mergedEventsSource(
             unsubRecurringPage2 = null;
             page2Live = false;
             recurringPage2Docs = [];
+            emit();
           }
           page2CursorId = cursor.id;
           page2Live = true;
@@ -324,6 +325,12 @@ function mergedEventsSource(
           }, (e) => {
             if (!live) return;
             Logger.e('Calendar: recurring page-2 stream failed; page 1 still live', e);
+            // Clear liveness so the tail guard does not block resubscription
+            // on the next page-1 snapshot with the same tail.
+            unsubRecurringPage2?.();
+            unsubRecurringPage2 = null;
+            page2Live = false;
+            page2CursorId = '';
             recurringPage2Docs = [];
             emit();
           });
@@ -331,7 +338,9 @@ function mergedEventsSource(
           unsubRecurringPage2?.();
           unsubRecurringPage2 = null;
           page2Live = false;
+          page2CursorId = '';
           recurringPage2Docs = [];
+          emit();
         }
       }, onError(false));
     };

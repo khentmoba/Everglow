@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { resolve } from 'node:path';
@@ -95,11 +95,20 @@ test('gallery stamped exhaustion falls through to the fallback scan', () => {
   const src = read('src/features/gallery/galleryService.ts');
   assert.match(src, /if \(located\.length >= max\) return located\.slice\(0, max\);/, 'only a full Map short-circuits');
   assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan');
+  assert.match(src, /const byId = new Map/, 'scan results merged with stamped pins, deduped by id');
+  assert.ok(!src.includes('docSnap'), 'caption edits do not gate on an unguarded pre-read');
 });
 
 test('calendar page 2 resubscribes only when the page-1 tail moved', () => {
   const src = read('src/features/calendar/calendarService.ts');
   assert.match(src, /page2CursorId === cursor\.id/, 'tail-identity guard on the page-2 listener');
+  assert.match(src, /page2CursorId = ''/, 'page-2 error handler resets liveness so resubscription is not blocked');
+});
+
+test('clientIds are payload-bound and collision-resistant', () => {
+  assert.match(read('src/features/global_chat/GlobalChatPage.tsx'), /pendingClientId\.current\.key !== text/, 'global chat remints on edit');
+  assert.match(read('src/features/money/MoneyDialogs.tsx'), /pendingId\.current\.key !== key/, 'money dialog remints on edit');
+  assert.match(read('src/features/starlight_jar/StarlightJarWidget.tsx'), /pendingStarId\.current \?\?=/, 'starlight holds its id until success');
 });
 
 test('money and starlight adds use deterministic ids with an exists-check', () => {
@@ -110,7 +119,9 @@ test('money and starlight adds use deterministic ids with an exists-check', () =
 test('error reports waiting for auth do not burn their attempt budget', () => {
   const src = read('src/core/system/errorReporting.ts');
   assert.match(src, /Waiting for auth is not a failed attempt/, 'signed-out wait is not an attempt');
-  const signedOut = src.slice(src.indexOf('!user || user.isAnonymous'), src.indexOf('loadFirestore'));
+  const start = src.indexOf('!user || user.isAnonymous');
+  const signedOut = src.slice(start, src.indexOf('loadFirestore', start));
+  assert.ok(signedOut.length > 0, 'branch slice must be non-empty (guards the vacuous-pass trap)');
   assert.ok(!signedOut.includes('item.attempts++'), 'signed-out branch must not increment attempts');
 });
 
