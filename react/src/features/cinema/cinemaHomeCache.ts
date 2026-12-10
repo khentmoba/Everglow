@@ -153,7 +153,14 @@ export const CinemaHomeCache = {
         }
       }
       writeEmptyStrikes(nextStrikes);
-      if (Object.keys(merged).length === 0) return;
+      if (Object.keys(merged).length === 0) {
+        // Total eviction must stick: clear the in-memory session and the
+        // stored rows, or read() would resurrect the struck-out rails.
+        session = null;
+        savedAt = null;
+        Prefs.remove(PREFS_KEY);
+        return;
+      }
       session = merged;
       savedAt = Date.now();
       Prefs.set(

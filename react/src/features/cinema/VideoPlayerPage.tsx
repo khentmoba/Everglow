@@ -490,7 +490,9 @@ class PlayerController {
       if (url) {
         const prevSrc = video.src;
         video.src = url;
-        if (prevSrc && prevSrc !== url) offlineMedia.revokeBlobUrl(prevSrc);
+        // Always release the previous claim (even when the deduped URL is
+        // identical: the new handout already incremented the holder count).
+        if (prevSrc) offlineMedia.revokeBlobUrl(prevSrc);
         const start = this.resolvedStartSeconds ?? item.lastPositionSeconds ?? 0;
         if (start > 0) {
           const applyStart = () => {

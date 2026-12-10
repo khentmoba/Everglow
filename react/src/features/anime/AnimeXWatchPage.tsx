@@ -312,7 +312,8 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
             st.startSeconds = savedOfflinePos;
           }
         });
-        if (prev && prev !== url) offlineMedia.revokeBlobUrl(prev);
+        // Release the previous claim (identical deduped URL included).
+        if (prev) offlineMedia.revokeBlobUrl(prev);
         return;
       }
     }
