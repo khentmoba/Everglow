@@ -3,6 +3,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
+import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, lazySource, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, TmdbImages, type MediaItem } from './cinemaTypes';
@@ -10,6 +11,22 @@ import { monthDay } from '../../shared/utils/text';
 import { agentTmdbResponse } from './tmdbAgentCatalogue';
 
 const TMDB_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyTmdb';
+
+let authReadyWait: Promise<void> | null = null;
+/** Shared auth-readiness wait: one promise per sign-in, bounded at 3s. */
+function waitForAuthReadyShared(): Promise<void> {
+  authReadyWait ??= (async () => {
+    try {
+      await Promise.race([
+        auth.authStateReady(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('auth-not-ready')), 3000)),
+      ]);
+    } catch {
+      // Bounded wait elapsed: callers fall through to the currentUser check.
+    }
+  })();
+  return authReadyWait;
+}
 
 const demoWatchlist = new Map<string, MediaItem[]>();
 const demoWatchlistChanges = new Changes<Record<string, MediaItem[]>>(() => {
@@ -298,21 +315,17 @@ async function tmdbJson(pathWithQuery: string): Promise<Record<string, unknown> 
     // refresh (flaky mobile data at first browse) pinned the spinner until
     // reload. On timeout return null — already this fetch's failure mode —
     // which also clears the dedupe entry in the finally below.
-    try {
-      await Promise.race([
-        auth.authStateReady(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('auth-not-ready')), 3000)),
-      ]);
-    } catch {
-      return null;
-    }
+    // One shared auth-ready wait (bounded) instead of racing each request
+    // against its own 3s clock: on a slow cold sign-in every rail returned
+    // null and nothing retried until remount. Feature services must not
+    // import core/services/auth (circular-init guard), so the shared wait
+    // lives here; getIdTokenBounded already bounds the token fetch below.
+    await waitForAuthReadyShared();
     const user = auth.currentUser;
     if (!user) return null;
     try {
-      const token = await Promise.race([
-        user.getIdToken(),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), 3000)),
-      ]);
+      const token = await getIdTokenBounded(user);
+      if (!token) return null;
       const resp = await fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(12000),
