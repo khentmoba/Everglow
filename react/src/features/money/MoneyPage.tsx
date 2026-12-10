@@ -29,7 +29,10 @@ const bodyMedium: CSSProperties = { ...AppTypography.bodyMedium, lineHeight: lin
 
 function quickAdd() {
   const author = authService.currentUser ?? '';
-  return showAddMoneyDialog((d) => moneyService.add({ ...d, author }));
+  return showAddMoneyDialog(
+    (d) => moneyService.add({ type: d.type, amount: d.amount, category: d.category, note: d.note, author }, d.clientId),
+    `money_${Date.now()}`,
+  );
 }
 
 function editBudget(category: string, current = 0) {

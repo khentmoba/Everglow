@@ -509,7 +509,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     const uid = auth.uid;
     const rollbackDrop = startDrop(trimmed, author, result.category, result.tags);
     try {
-      await starlightService.addStar(trimmed, author, result.category, result.tags);
+      await starlightService.addStar(trimmed, author, result.category, result.tags, `star_${Date.now()}`);
       if (uid) {
         try {
           await awardDaily(uid, 'star', { amount: 15, dailyCap: 3 });

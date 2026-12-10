@@ -204,6 +204,7 @@ function mergedEventsSource(
     let page2CapLogged = false;
     let recurringPage2Docs: DocumentSnapshot<DocumentData>[] = [];
     let page2Live = false;
+    let page2CursorId = '';
     let unsubDated: (() => void) | null = null;
     let unsubRecurring: (() => void) | null = null;
     let unsubRecurringPage2: (() => void) | null = null;
@@ -299,13 +300,18 @@ function mergedEventsSource(
         recurringReady = true;
         emit();
         if (snap.docs.length >= 100) {
+          const cursor = snap.docs[snap.docs.length - 1];
+          // Only resubscribe when the page-1 tail actually moved: most
+          // snapshots keep the same tail, and re-creating the page-2
+          // listener re-bills its docs and flickers page 2 through empty.
+          if (page2Live && page2CursorId === cursor.id) return;
           if (page2Live) {
             unsubRecurringPage2?.();
             unsubRecurringPage2 = null;
             page2Live = false;
             recurringPage2Docs = [];
           }
-          const cursor = snap.docs[snap.docs.length - 1];
+          page2CursorId = cursor.id;
           page2Live = true;
           unsubRecurringPage2 = fs.onSnapshot(recurringPageQuery(cursor), (page2) => {
             if (!live) return;

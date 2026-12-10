@@ -468,7 +468,7 @@ class GalleryService {
         // with fewer than `max` pins is not proof the Map is full: fall
         // through to the scan below, which also reaches unstamped located
         // photos. Only a full Map short-circuits the scan.
-        if (located.length >= max || cursor == null) return located.slice(0, max);
+        if (located.length >= max) return located.slice(0, max);
       } catch (e) {
         Logger.e('Gallery server location query failed, falling back to scan', e);
       }

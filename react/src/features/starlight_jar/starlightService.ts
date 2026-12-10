@@ -1,14 +1,16 @@
 // Port of lib/features/starlight_jar/data/services/starlight_service.dart and
 // domain/models/star_note.dart.
 import {
-  addDoc,
   collection,
+  doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   where,
   type DocumentData,
   type QueryDocumentSnapshot,
@@ -64,21 +66,28 @@ export const starlightService = {
   },
 
   /** Flutter ignores writes in agent mode; the jar keeps the dropped star on screen itself. */
-  async addStar(content: string, author: string, category = 'gratitude', tags: string[] = []): Promise<void> {
+  async addStar(content: string, author: string, category = 'gratitude', tags: string[] = [], clientId?: string): Promise<void> {
     if (content.trim() === '') return;
     if (AgentMode.isActive.value) return;
     try {
-      await withGetTimeout(
-        addDoc(collection(db, COLLECTION), {
-          content: content.trim(),
-          author: author.toLowerCase(),
-          timestamp: serverTimestamp(),
-          category,
-          tags,
-          monthDay: monthDay(new Date()),
-        }),
-        'starlight add',
-      );
+      const payload = {
+        content: content.trim(),
+        author: author.toLowerCase(),
+        timestamp: serverTimestamp(),
+        category,
+        tags,
+        monthDay: monthDay(new Date()),
+      };
+      // Deterministic id + exists-check (global-chat pattern): a 25s timeout
+      // after a slow-but-landing write surfaces as failure, and a retry must
+      // not double-drop the star. Rules allow create/update alike.
+      if (clientId) {
+        const ref = doc(db, COLLECTION, clientId);
+        const existing = await withGetTimeout(getDoc(ref), 'starlight add dup-check');
+        if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'starlight add');
+      } else {
+        await withGetTimeout(setDoc(doc(db, COLLECTION, `star_${Date.now()}`), payload), 'starlight add');
+      }
       Logger.i('Dropped star into jar successfully');
     } catch (e) {
       Logger.e('Error adding star', e);

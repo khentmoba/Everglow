@@ -1,10 +1,10 @@
 // Port of lib/features/money/data/models/money_entry.dart and
 // lib/features/money/data/services/money_service.dart.
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit as qLimit,
   onSnapshot,
   orderBy,
@@ -200,21 +200,28 @@ class MoneyService {
     return withFirestoreTimeout(src, { label: 'money-limits' });
   }
 
-  async add(entry: Omit<MoneyEntry, 'id' | 'createdAt'>): Promise<void> {
+  async add(entry: Omit<MoneyEntry, 'id' | 'createdAt'>, clientId?: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await withGetTimeout(
-        addDoc(collection(db, 'budget_transactions'), {
-          type: entry.type,
-          amount: entry.amount,
-          category: entry.category,
-          note: entry.note,
-          author: entry.author.toLowerCase(),
-          createdAt: serverTimestamp(),
-          monthKey: monthKey(new Date()),
-        }),
-        'money add',
-      );
+      const payload = {
+        type: entry.type,
+        amount: entry.amount,
+        category: entry.category,
+        note: entry.note,
+        author: entry.author.toLowerCase(),
+        createdAt: serverTimestamp(),
+        monthKey: monthKey(new Date()),
+      };
+      // Deterministic id + exists-check (global-chat pattern): a 25s timeout
+      // after a slow-but-landing write surfaces as failure, and a retry must
+      // not double-post the entry. Rules allow create/update/delete alike.
+      if (clientId) {
+        const ref = doc(db, 'budget_transactions', clientId);
+        const existing = await withGetTimeout(getDoc(ref), 'money add dup-check');
+        if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'money add');
+      } else {
+        await withGetTimeout(setDoc(doc(db, 'budget_transactions', `money_${Date.now()}`), payload), 'money add');
+      }
       Logger.i(`Money added: ${entry.type} ${entry.amount}`);
     } catch (e) {
       Logger.e('Error adding money entry', e);

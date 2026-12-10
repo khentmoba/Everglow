@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+﻿import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { register } from 'node:module';
 import { resolve } from 'node:path';
@@ -16,67 +16,6 @@ const read = (rel) => readFileSync(resolve(root, rel), 'utf8');
 const gcState = { docExists: false, setDocCalls: [] };
 register('./audit_fixes_loader.mjs', import.meta.url);
 
-const mockLoader = `
-export async function resolve(specifier, context, nextResolve) {
-  if (specifier === 'firebase/firestore') return { url: 'mock:firestore', shortCircuit: true };
-  if (specifier.endsWith('/agent/agentMode')) return { url: 'mock:agentMode', shortCircuit: true };
-  if (specifier.endsWith('/services/firebase')) return { url: 'mock:firebase', shortCircuit: true };
-  if (specifier.endsWith('/system/logger')) return { url: 'mock:logger', shortCircuit: true };
-  if (specifier.endsWith('/utils/liveSource')) return { url: 'mock:liveSource', shortCircuit: true };
-  if (specifier.endsWith('/utils/mediaToken')) return { url: 'mock:mediaToken', shortCircuit: true };
-  return nextResolve(specifier, context);
-}
-
-export async function load(url, context, nextLoad) {
-  if (!url.startsWith('mock:')) return { ...(await nextLoad(url, context)), shortCircuit: true };
-  if (url === 'mock:firestore') {
-    return {
-      format: 'module',
-      source: [
-        'export const addDoc = async () => ({ id: "added" });',
-        'export const collection = () => ({});',
-        'export const deleteDoc = async () => {};',
-        'export const doc = (db, col, id) => ({ col, id: id ?? null });',
-        'export const getDoc = async (ref) => ({ exists: () => globalThis.__gc.docExists, ref });',
-        'export const getDocs = async () => ({ docs: [], empty: true });',
-        'export const limit = (n) => ({ part: "limit", n });',
-        'export const onSnapshot = () => () => {};',
-        'export const orderBy = () => ({ part: "orderBy" });',
-        'export const query = (...p) => p;',
-        'export const serverTimestamp = () => ({ server: true });',
-        'export const setDoc = async (ref, payload) => { globalThis.__gc.setDocCalls.push({ ref, payload }); globalThis.__gc.docExists = true; };',
-        'export const Timestamp = { fromDate: (d) => d, now: () => new Date() };',
-        'export const writeBatch = () => ({ delete() {}, commit: async () => {} });',
-      ].join('\\n'),
-    };
-  }
-  if (url === 'mock:agentMode') {
-    return { format: 'module', source: 'export const AgentMode = { demo: false, isActive: { value: false } };' };
-  }
-  if (url === 'mock:firebase') {
-    return { format: 'module', source: 'export const db = {}; export const auth = { currentUser: null };' };
-  }
-  if (url === 'mock:logger') {
-    return { format: 'module', source: 'export const Logger = { e() {}, w() {}, i() {} };' };
-  }
-  if (url === 'mock:liveSource') {
-    return {
-      format: 'module',
-      source: [
-        'export class Changes { constructor(read) { this.read = read; } emit() {} source = () => () => {}; }',
-        'export function just(v) { return (l) => { l.data(v); return () => {}; }; }',
-        'export function snapshots() { return () => () => {}; }',
-        'export function withFirestoreTimeout(s) { return s; }',
-        'export function withGetTimeout(p) { return p; }',
-      ].join('\\n'),
-    };
-  }
-  if (url === 'mock:mediaToken') {
-    return { format: 'module', source: 'export function stripMediaToken(u) { return u; }' };
-  }
-  throw new Error(url);
-}
-`;
 
 globalThis.__gc = gcState;
 
@@ -147,9 +86,25 @@ test('calendar recurring arm pages past the first 100', () => {
   assert.match(src, /unsubRecurringPage2/, 'page-2 listener is torn down');
 });
 
-test('Motchi Today only scans legacy facts when the stamped leg is empty', () => {
+test('Motchi Today only scans legacy facts when the stamped leg is not full', () => {
   const src = read('src/features/ai/motchiTodayService.ts');
-  assert.match(src, /stamped\.docs\.length > 0/, 'legacy 300-doc scan gated on stamped emptiness');
+  assert.match(src, /stamped\.docs\.length >= 10/, 'legacy 300-doc scan gated on a full stamped page');
+});
+
+test('gallery stamped exhaustion falls through to the fallback scan', () => {
+  const src = read('src/features/gallery/galleryService.ts');
+  assert.match(src, /if \(located\.length >= max\) return located\.slice\(0, max\);/, 'only a full Map short-circuits');
+  assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan');
+});
+
+test('calendar page 2 resubscribes only when the page-1 tail moved', () => {
+  const src = read('src/features/calendar/calendarService.ts');
+  assert.match(src, /page2CursorId === cursor\.id/, 'tail-identity guard on the page-2 listener');
+});
+
+test('money and starlight adds use deterministic ids with an exists-check', () => {
+  assert.match(read('src/features/money/moneyService.ts'), /money add dup-check/);
+  assert.match(read('src/features/starlight_jar/starlightService.ts'), /starlight add dup-check/);
 });
 
 test('error reports waiting for auth do not burn their attempt budget', () => {

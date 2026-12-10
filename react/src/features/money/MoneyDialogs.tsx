@@ -10,7 +10,7 @@ import { EverglowSegmentedControl } from '../../shared/widgets/EverglowSegmented
 import { Icon } from '../../shared/widgets/Icon';
 import { MoneyCategories, type MoneyType } from './moneyService';
 
-export type MoneyDraft = { type: MoneyType; amount: number; category: string; note: string };
+export type MoneyDraft = { type: MoneyType; amount: number; category: string; note: string; clientId?: string };
 
 const parseAmount = (text: string) => Number.parseFloat(text.replaceAll(',', '')) || 0;
 const onlyAmountChars = (text: string) => text.replace(/[^0-9.,]/g, '');
@@ -120,7 +120,7 @@ function ChoiceChip({ label, selected, onSelected }: { label: string; selected: 
   );
 }
 
-function AddMoneyDialog({ onSave, close }: { onSave?: (d: MoneyDraft) => Promise<void>; close: (d: MoneyDraft | null) => void }) {
+function AddMoneyDialog({ onSave, close, clientId }: { onSave?: (d: MoneyDraft) => Promise<void>; close: (d: MoneyDraft | null) => void; clientId?: string }) {
   const [type, setType] = useState<MoneyType>('expense');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -137,7 +137,7 @@ function AddMoneyDialog({ onSave, close }: { onSave?: (d: MoneyDraft) => Promise
     setSaving(true);
     setError(null);
     try {
-      await onSave?.(draft);
+      await onSave?.({ ...draft, clientId });
       close(draft);
     } catch {
       setSaving(false);
@@ -211,8 +211,8 @@ function AddMoneyDialog({ onSave, close }: { onSave?: (d: MoneyDraft) => Promise
   );
 }
 
-export function showAddMoneyDialog(onSave?: (d: MoneyDraft) => Promise<void>) {
-  return showDialog<MoneyDraft>((close) => <AddMoneyDialog onSave={onSave} close={close} />);
+export function showAddMoneyDialog(onSave?: (d: MoneyDraft) => Promise<void>, clientId?: string) {
+  return showDialog<MoneyDraft>((close) => <AddMoneyDialog onSave={onSave} close={close} clientId={clientId} />);
 }
 
 function SetBudgetDialog({
