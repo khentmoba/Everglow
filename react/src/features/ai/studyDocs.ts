@@ -85,7 +85,10 @@ function pickPdfFile(): Promise<File | null> {
   });
 }
 
-async function extractPdfText(bytes: ArrayBuffer): Promise<string> {
+const kMaxStudyPages = 200;
+const kMaxStudyExtractChars = 600_000;
+
+async function extractPdfText(bytes: ArrayBuffer): Promise<{ text: string; truncated: boolean }> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
   let task: ReturnType<typeof pdfjs.getDocument> | undefined;
@@ -93,7 +96,10 @@ async function extractPdfText(bytes: ArrayBuffer): Promise<string> {
     task = pdfjs.getDocument({ data: new Uint8Array(bytes) });
     const pdf = await task.promise;
     let text = '';
-    for (let p = 1; p <= pdf.numPages; p++) {
+    let truncated = false;
+    const lastPage = Math.min(pdf.numPages, kMaxStudyPages);
+    if (pdf.numPages > kMaxStudyPages) truncated = true;
+    for (let p = 1; p <= lastPage; p++) {
       const page = await pdf.getPage(p);
       const content = await page.getTextContent();
       let line = '';
@@ -106,8 +112,12 @@ async function extractPdfText(bytes: ArrayBuffer): Promise<string> {
         }
       }
       text += `${line}\n`;
+      if (text.length > kMaxStudyExtractChars && (p < lastPage || lastPage < pdf.numPages)) {
+        truncated = true;
+        break;
+      }
     }
-    return text;
+    return { text, truncated };
   } catch {
     throw new StudyDocException('That file is not a readable PDF.');
   } finally {
@@ -119,11 +129,11 @@ export async function pickAndExtractPdf(): Promise<StudyDoc | null> {
   const file = await pickPdfFile();
   if (!file) return null;
   if (file.size > kMaxStudyPdfBytes) throw new StudyDocException('That PDF is over 10 MB — try a smaller one.');
-  const text = await extractPdfText(await file.arrayBuffer());
+  const { text, truncated } = await extractPdfText(await file.arrayBuffer());
   if (!text.trim()) {
     throw new StudyDocException('Motchi could not find any text in there — it may be scanned photos. Try a text-based PDF.');
   }
-  return { fileName: file.name, text: text.trim(), truncated: false };
+  return { fileName: file.name, text: text.trim(), truncated };
 }
 
 export type StudyTurn = { fromUser: boolean; text: string };
@@ -218,13 +228,13 @@ export const studyHistory = {
     try {
       if (sessionId == null) {
         payload.createdAt = serverTimestamp();
-        return (await addDoc(sessionsRef(), payload)).id;
+        return (await withGetTimeout(addDoc(sessionsRef(), payload), 'study session save')).id;
       }
-      await setDoc(doc(sessionsRef(), sessionId), payload, { merge: true });
+      await withGetTimeout(setDoc(doc(sessionsRef(), sessionId), payload, { merge: true }), 'study session save');
       return sessionId;
     } catch (e) {
       Logger.e('[StudyHistory] save failed', e);
-      return sessionId;
+      throw e;
     }
   },
 

@@ -59,6 +59,7 @@ export function GalleryPage() {
   const [olderDone, setOlderDone] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [keepingOffline, setKeepingOffline] = useState(false);
+  const [offlineProgress, setOfflineProgress] = useState(0);
   const livePhotos = useRef<MemoryPhoto[]>([]);
   const mountedRef = useRef(true);
   const loadingOlderRef = useRef(false);
@@ -164,8 +165,11 @@ export function GalleryPage() {
       return;
     }
     setKeepingOffline(true);
+    setOfflineProgress(0);
     try {
-      const kept = await OfflinePhotos.save(all.map(gridPhotoUrl));
+      const kept = await OfflinePhotos.save(all.map(gridPhotoUrl), (done) =>
+        setOfflineProgress((p) => Math.max(p, done)),
+      );
       showSnackBar(
         kept === all.length
           ? `Kept ${kept} photos on this phone`
@@ -176,6 +180,7 @@ export function GalleryPage() {
       showSnackBar("Couldn't keep photos on this phone");
     } finally {
       setKeepingOffline(false);
+      setOfflineProgress(0);
     }
   };
 
@@ -310,7 +315,9 @@ export function GalleryPage() {
                 ['--hint-size' as string]: '16px',
               }}
             />
-            <Tooltip message="Keep photos on this phone">
+            <Tooltip
+              message={keepingOffline ? `Keeping photos… ${offlineProgress} / ${livePhotos.current.length + older.length}` : 'Keep photos on this phone'}
+            >
               <button
                 type="button"
                 className="bare-button"

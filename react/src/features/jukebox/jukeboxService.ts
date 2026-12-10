@@ -20,6 +20,7 @@ import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
+import { disconnectListenAlong } from './listenAlong';
 import {
   deserializeLovedTracks,
   deserializeMusicStats,
@@ -304,11 +305,19 @@ export function spotifyTokenSource(uid: string | null): Source<SpotifyLinkState>
   );
 }
 
-/** Unlinks Spotify by deleting this user's own token doc, as spotify_auth_service.dart does. */
+/** Unlinks Spotify by deleting this user's own token doc, as spotify_auth_service.dart does. Also tears down the live Connect player, or it stays registered on the account with a refresh timer that can only fail. Teardown runs in `finally`: an offline delete can pend until reconnect, and the player must not outlive the tap. */
 export async function disconnectSpotify(): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
-  await deleteDoc(doc(db, 'spotify_tokens', uid));
+  try {
+    await deleteDoc(doc(db, 'spotify_tokens', uid));
+  } finally {
+    try {
+      disconnectListenAlong();
+    } catch (e) {
+      Logger.w(`Spotify player teardown after unlink failed: ${String(e)}`);
+    }
+  }
 }
 
 const SPOTIFY_VERIFIER_KEY = 'spotify_code_verifier';

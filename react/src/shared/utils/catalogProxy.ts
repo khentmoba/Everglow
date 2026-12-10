@@ -4,7 +4,7 @@
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
 import { auth } from '../../core/services/firebaseApp';
-import { timeoutSignal } from '../../core/utils/abortTimeout';
+import { Logger } from '../../core/system/logger';
 
 export const CATALOG_PROXY_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyCatalog';
 
@@ -33,7 +33,21 @@ export async function catalogProxyGet(
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
   const timeout = NetworkQualityService.timeoutMs(opts.timeoutMs ?? 12000);
-  return fetch(url, { headers, signal: timeoutSignal(timeout) });
+  // Bound the wait for headers only: aborting at `timeout` would also kill
+  // body streaming (AbortSignal.timeout does both), discarding slow-but-valid
+  // responses on flaky mobile data. Upstream bodies are already size- and
+  // idle-capped server-side (functions/catalog.js), so once headers arrive
+  // the body is left to finish. Mirrors the server's ttfbSignal pattern.
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(new DOMException('TimeoutError', 'TimeoutError')), timeout);
+  try {
+    return await fetch(url, { headers, signal: controller.signal });
+  } catch (e) {
+    Logger.w(`Catalog proxy fetch failed (${base}): ${String(e)}`);
+    throw e;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 /** AniZipService.fetchMappings / fetchMappingsByAnilist. */

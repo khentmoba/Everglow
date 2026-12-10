@@ -214,26 +214,36 @@ let initialization: Promise<void> | null = null;
 let currentToken = '';
 let currentTokenExpiresAt = 0;
 let tokenRefreshTimer: number | null = null;
+let playerGeneration = 0;
+
+function teardownPlayer(): void {
+  playerGeneration++;
+  if (tokenRefreshTimer != null) {
+    window.clearInterval(tokenRefreshTimer);
+    tokenRefreshTimer = null;
+  }
+  const w = window as SpotifyWindow & { _everglowSpotifyPlayer?: SpotifyPlayer & { disconnect?: () => void } };
+  try {
+    w._everglowSpotifyPlayer?.disconnect?.();
+  } catch {
+    // ignore disconnect errors
+  }
+  delete w._everglowSpotifyPlayer;
+  deviceId = null;
+  connected = false;
+  initialization = null;
+  currentToken = '';
+  currentTokenExpiresAt = 0;
+}
+
+/** Stops the in-app Spotify player and its token-refresh timer. Call when the user unlinks Spotify: deleting the token doc alone leaves the live Connect device and a timer that can only fail. */
+export function disconnectListenAlong(): void {
+  if (typeof window === 'undefined') return;
+  teardownPlayer();
+}
 
 if (typeof window !== 'undefined') {
-  window.addEventListener('everglow:logout', () => {
-    if (tokenRefreshTimer != null) {
-      window.clearInterval(tokenRefreshTimer);
-      tokenRefreshTimer = null;
-    }
-    const w = window as SpotifyWindow & { _everglowSpotifyPlayer?: SpotifyPlayer & { disconnect?: () => void } };
-    try {
-      w._everglowSpotifyPlayer?.disconnect?.();
-    } catch {
-      // ignore disconnect errors during logout
-    }
-    delete w._everglowSpotifyPlayer;
-    deviceId = null;
-    connected = false;
-    initialization = null;
-    currentToken = '';
-    currentTokenExpiresAt = 0;
-  });
+  window.addEventListener('everglow:logout', teardownPlayer);
 }
 
 function loadSdk(): Promise<void> {
@@ -340,14 +350,16 @@ function armTokenRefresh() {
 }
 
 async function initPlayer(): Promise<void> {
+  const gen = playerGeneration;
   try {
     await loadSdk();
   } catch (e) {
     Logger.e('Spotify SDK initialization failed', e);
     return;
   }
+  if (gen !== playerGeneration) return;
   const token = await getFreshAccessToken();
-  if (!token) return;
+  if (!token || gen !== playerGeneration) return;
   const w = window as SpotifyWindow & { _everglowSpotifyPlayer?: SpotifyPlayer };
   if (w._everglowSpotifyPlayer) {
     if (deviceId != null) connected = true;
@@ -365,19 +377,31 @@ async function initPlayer(): Promise<void> {
   });
   w._everglowSpotifyPlayer = player;
   player.addListener('ready', ({ device_id }) => {
+    if (gen !== playerGeneration) return;
     deviceId = device_id;
     connected = true;
     Logger.d(`Spotify device ready: ${deviceId}`);
   });
-  player.addListener('not_ready', () => (connected = false));
-  player.addListener('initialization_error', ({ message }) => Logger.w(`Spotify error: ${message}`));
+  player.addListener('not_ready', () => {
+    if (gen !== playerGeneration) return;
+    connected = false;
+  });
+  player.addListener('initialization_error', ({ message }) => {
+    if (gen !== playerGeneration) return;
+    Logger.w(`Spotify error: ${message}`);
+  });
   void player.connect().catch((e) => Logger.e('Spotify connect failed', e));
   armTokenRefresh();
 }
 
 function initSpotifyPlayer(): Promise<void> {
   if (connected) return Promise.resolve();
-  return (initialization ??= initPlayer().finally(() => (initialization = null)));
+  if (initialization) return initialization;
+  const p = initPlayer().finally(() => {
+    if (initialization === p) initialization = null;
+  });
+  initialization = p;
+  return p;
 }
 
 async function spotifyPutWithRetry(url: string, body: Record<string, unknown>, initialToken: string): Promise<Response> {

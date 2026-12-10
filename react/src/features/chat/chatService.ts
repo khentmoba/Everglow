@@ -118,11 +118,11 @@ class ChatService {
     // retries both pass the check — the UI only retries sequentially.)
     if (clientId) {
       const ref = fs.doc(db, 'sanctuary_messages', clientId);
-      const existing = await fs.getDoc(ref);
+      const existing = await withGetTimeout(fs.getDoc(ref), 'sanctuary send dup-check');
       if (existing.exists()) return;
-      await fs.setDoc(ref, payload);
+      await withGetTimeout(fs.setDoc(ref, payload), 'sanctuary send');
     } else {
-      await fs.addDoc(fs.collection(db, 'sanctuary_messages'), payload);
+      await withGetTimeout(fs.addDoc(fs.collection(db, 'sanctuary_messages'), payload), 'sanctuary send');
     }
   }
 
