@@ -208,6 +208,20 @@ function CreatorLettersTab() {
     return toDateInputValue(tomorrow);
   });
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleDelete = async (id: string, name: string) => {
+    if (deletingId) return;
+    setDeletingId(id);
+    try {
+      await creatorService.deleteHiddenNote(id);
+      showSnackBar('Letter deleted');
+    } catch {
+      showSnackBar(`Could not delete ${name} — try again.`);
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const handleSave = async () => {
     if (!title.trim() || !content.trim()) {
@@ -310,8 +324,9 @@ function CreatorLettersTab() {
             type="button"
             className="bare-button"
             aria-label={`Delete ${n.title}`}
-            onClick={() => void creatorService.deleteHiddenNote(n.id).then(() => showSnackBar('Letter deleted'))}
-            style={{ padding: 6 }}
+            disabled={deletingId === n.id}
+            onClick={() => void handleDelete(n.id, n.title)}
+            style={{ padding: 6, opacity: deletingId === n.id ? 0.5 : 1 }}
           >
             <Icon name="delete_outline" size={18} color={AppColors.roseQuartz} />
           </button>
@@ -332,6 +347,20 @@ function CreatorMemoriesTab() {
   const [existingUrls, setExistingUrls] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleDelete = async (id: string, name: string) => {
+    if (deletingId) return;
+    setDeletingId(id);
+    try {
+      await creatorService.deleteMilestone(id);
+      showSnackBar('Milestone deleted');
+    } catch {
+      showSnackBar(`Could not delete ${name} — try again.`);
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const reset = () => {
     setTitle('');
@@ -505,8 +534,9 @@ function CreatorMemoriesTab() {
               type="button"
               className="bare-button"
               aria-label={`Delete ${m.title}`}
-              onClick={() => void creatorService.deleteMilestone(m.id).then(() => showSnackBar('Milestone deleted'))}
-              style={{ padding: 6 }}
+              disabled={deletingId === m.id}
+              onClick={() => void handleDelete(m.id, m.title)}
+              style={{ padding: 6, opacity: deletingId === m.id ? 0.5 : 1 }}
             >
               <Icon name="delete_outline" size={18} color={AppColors.roseQuartz} />
             </button>
@@ -528,6 +558,19 @@ function CreatorSurprisesTab() {
   const [spotTitle, setSpotTitle] = useState('');
   const [spotNote, setSpotNote] = useState('');
   const [spotType, setSpotType] = useState<'movie' | 'tv'>('movie');
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const run = async (key: string, action: () => Promise<void>, fallback: string) => {
+    if (busy) return;
+    setBusy(key);
+    try {
+      await action();
+    } catch {
+      showSnackBar(fallback);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   return (
     <>
@@ -561,22 +604,34 @@ function CreatorSurprisesTab() {
           <button
             type="button"
             className="bare-button"
+            disabled={busy === 'whisper'}
             onClick={() => {
               if (!whisper.trim()) return;
-              void creatorService.sendGuardianWhisper(whisper).then(() => {
-                setWhisper('');
-                showSnackBar('Whisper sent to Guardian');
-              });
+              void run(
+                'whisper',
+                async () => {
+                  await creatorService.sendGuardianWhisper(whisper);
+                  setWhisper('');
+                  showSnackBar('Whisper sent to Guardian');
+                },
+                'Could not send whisper — try again.',
+              );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5 }}
+            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'whisper' ? 0.6 : 1 }}
           >
-            Send
+            {busy === 'whisper' ? 'Sending…' : 'Send'}
           </button>
         </div>
         {whispers.map((w) => (
           <div key={w.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, color: Derived.textMedium }}>
             <span style={{ flex: 1 }}>{w.content}</span>
-            <button type="button" className="bare-button" onClick={() => void creatorService.deleteGuardianWhisper(w.id)} style={{ padding: 4 }}>
+            <button
+              type="button"
+              className="bare-button"
+              disabled={busy === `whisper-delete:${w.id}`}
+              onClick={() => void run(`whisper-delete:${w.id}`, () => creatorService.deleteGuardianWhisper(w.id), 'Could not delete whisper — try again.')}
+              style={{ padding: 4, opacity: busy === `whisper-delete:${w.id}` ? 0.5 : 1 }}
+            >
               <Icon name="close" size={14} color={Derived.textMuted} />
             </button>
           </div>
@@ -592,16 +647,22 @@ function CreatorSurprisesTab() {
           <button
             type="button"
             className="bare-button"
+            disabled={busy === 'burst'}
             onClick={() => {
               if (!burst.trim()) return;
-              void creatorService.sendLoveBurst(burst, auth.currentUser ?? '').then(() => {
-                setBurst('');
-                showSnackBar('Surprise star dropped in the jar');
-              }).catch(() => showSnackBar('Could not drop the star — try again.'));
+              void run(
+                'burst',
+                async () => {
+                  await creatorService.sendLoveBurst(burst, auth.currentUser ?? '');
+                  setBurst('');
+                  showSnackBar('Surprise star dropped in the jar');
+                },
+                'Could not drop the star — try again.',
+              );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5 }}
+            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'burst' ? 0.6 : 1 }}
           >
-            Drop
+            {busy === 'burst' ? 'Dropping…' : 'Drop'}
           </button>
         </div>
       </div>
@@ -616,6 +677,7 @@ function CreatorSurprisesTab() {
           <button
             type="button"
             className="bare-button"
+            disabled={busy === 'teaser'}
             onClick={() => {
               if (!teaserTitle.trim()) return;
               const parsedTeaserDate = new Date(`${teaserDate}T18:00:00`);
@@ -623,23 +685,23 @@ function CreatorSurprisesTab() {
                 showSnackBar('Pick a valid countdown date first.');
                 return;
               }
-              void creatorService
-                .createTeaserCountdown({
-                  title: teaserTitle,
-                  date: parsedTeaserDate,
-                  createdBy: auth.currentUser ?? '',
-                })
-                .then(() => {
+              void run(
+                'teaser',
+                async () => {
+                  await creatorService.createTeaserCountdown({
+                    title: teaserTitle,
+                    date: parsedTeaserDate,
+                    createdBy: auth.currentUser ?? '',
+                  });
                   setTeaserTitle('');
                   showSnackBar('Countdown added to Calendar');
-                })
-                .catch(() => {
-                  showSnackBar('Could not save countdown.');
-                });
+                },
+                'Could not save countdown.',
+              );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5 }}
+            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'teaser' ? 0.6 : 1 }}
           >
-            Add
+            {busy === 'teaser' ? 'Adding…' : 'Add'}
           </button>
         </div>
       </div>
@@ -653,8 +715,18 @@ function CreatorSurprisesTab() {
             <button
               type="button"
               className="bare-button"
-              onClick={() => void creatorService.clearTonightFeature().then(() => showSnackBar('Spotlight cleared'))}
-              style={{ fontSize: 11.5, color: AppColors.roseQuartz }}
+              disabled={busy === 'spotlight-clear'}
+              onClick={() =>
+                void run(
+                  'spotlight-clear',
+                  async () => {
+                    await creatorService.clearTonightFeature();
+                    showSnackBar('Spotlight cleared');
+                  },
+                  'Could not clear spotlight — try again.',
+                )
+              }
+              style={{ fontSize: 11.5, color: AppColors.roseQuartz, opacity: busy === 'spotlight-clear' ? 0.5 : 1 }}
             >
               Clear
             </button>
@@ -681,25 +753,28 @@ function CreatorSurprisesTab() {
           <button
             type="button"
             className="bare-button"
+            disabled={busy === 'spotlight-set'}
             onClick={() => {
               if (!spotTitle.trim()) return;
-              void creatorService
-                .setTonightFeature({
-                  title: spotTitle,
-                  mediaType: spotType,
-                  note: spotNote,
-                  setBy: auth.currentUser ?? '',
-                })
-                .then(() => {
+              void run(
+                'spotlight-set',
+                async () => {
+                  await creatorService.setTonightFeature({
+                    title: spotTitle,
+                    mediaType: spotType,
+                    note: spotNote,
+                    setBy: auth.currentUser ?? '',
+                  });
                   setSpotTitle('');
                   setSpotNote('');
                   showSnackBar('Tonight spotlight updated');
-                })
-                .catch(() => showSnackBar('Could not update spotlight — try again.'));
+                },
+                'Could not update spotlight — try again.',
+              );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5 }}
+            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'spotlight-set' ? 0.6 : 1 }}
           >
-            Set
+            {busy === 'spotlight-set' ? 'Setting…' : 'Set'}
           </button>
         </div>
       </div>

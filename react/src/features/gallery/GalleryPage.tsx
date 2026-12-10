@@ -13,7 +13,7 @@ import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { AlertDialog, isDialogOpen, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
 import { EverglowSegmentedControl } from '../../shared/widgets/EverglowSegmentedControl';
-import { EverglowEmptyState, EverglowSkeleton, EverglowStreamView } from '../../shared/widgets/EverglowStates';
+import { EverglowEmptyState, EverglowErrorState, EverglowSkeleton, EverglowStreamView } from '../../shared/widgets/EverglowStates';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { OfflinePhotos } from './offlinePhotos';
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
@@ -42,6 +42,8 @@ export function GalleryPage() {
   const [tab, setTab] = useState<TabIdx>(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<MemoryPhoto[] | null>(null);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [searchRetryKey, setSearchRetryKey] = useState(0);
   const [searching, setSearching] = useState(false);
 
   const [mapPhotos, setMapPhotos] = useState<MemoryPhoto[] | null>(null);
@@ -196,10 +198,12 @@ export function GalleryPage() {
     const q = searchQuery.trim();
     if (!q) {
       setSearchResults(null);
+      setSearchFailed(false);
       setSearching(false);
       return;
     }
     let cancelled = false;
+    setSearchFailed(false);
     setSearching(true);
     const id = window.setTimeout(() => {
       void galleryService
@@ -208,8 +212,13 @@ export function GalleryPage() {
           if (!cancelled) setSearchResults(res);
         })
         .catch(() => {
-          // galleryService.searchPhotos already logged the failure.
-          if (!cancelled) setSearchResults([]);
+          // galleryService.searchPhotos already logged the failure; the page
+          // needs a distinct failed state so Clair sees a retry instead of a
+          // false "no results".
+          if (!cancelled) {
+            setSearchResults([]);
+            setSearchFailed(true);
+          }
         })
         .finally(() => {
           if (!cancelled) setSearching(false);
@@ -219,7 +228,7 @@ export function GalleryPage() {
       cancelled = true;
       clearTimeout(id);
     };
-  }, [searchQuery]);
+  }, [searchQuery, searchRetryKey]);
 
   useEffect(() => {
     if (tab === 1 && mapPhotos == null && !mapLoading && !mapFailed) {
@@ -354,6 +363,11 @@ export function GalleryPage() {
         ) : searchQuery.trim() ? (
           searching ? (
             <SkeletonGrid cols={cols} />
+          ) : searchFailed ? (
+            <EverglowErrorState
+              message="Could not search photos right now."
+              onRetry={() => setSearchRetryKey((k) => k + 1)}
+            />
           ) : (searchResults ?? []).length === 0 ? (
             <EverglowEmptyState icon="search_off" title="No matches" subtitle="Try a different keyword" />
           ) : (

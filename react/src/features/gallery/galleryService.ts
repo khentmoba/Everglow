@@ -610,22 +610,33 @@ class GalleryService {
       // real type (e.g. PNG/HEIC) instead of being mislabelled as JPEG.
       const contentType = blob.type.startsWith('image/') ? blob.type : 'image/jpeg';
       const task = mod.uploadBytesResumable(fileRef, blob, { contentType, cacheControl: 'public, max-age=31536000' });
-      const stop = task.on(
-        'state_changed',
-        (snap) => report(snap.bytesTransferred),
-        () => {},
-      );
-      // Deadline: offline the bare await could spin forever. Cancel the
-      // resumable task itself (a bare promise race would leave it running).
+      // Stall deadline (180s, re-armed on any progress), not an absolute cap:
+      // a slow-but-progressing large photo on mobile data must survive past
+      // 120s; a stuck or offline upload is still cancelled. Mirrors the
+      // offline-media idle-timeout pattern.
       let timer: number | undefined;
-      const deadline = new Promise<never>((_resolve, reject) => {
+      const armStall = () => {
+        if (timer !== undefined) window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           task.cancel();
-          reject(new Error('Upload timed out — check your connection and try again.'));
-        }, 120_000);
+          rejectStall(new Error('Upload stalled — check your connection and try again.'));
+        }, 180_000);
+      };
+      let rejectStall: (e: Error) => void = () => {};
+      const stall = new Promise<never>((_resolve, reject) => {
+        rejectStall = reject;
+        armStall();
       });
+      const stop = task.on(
+        'state_changed',
+        (snap) => {
+          armStall();
+          report(snap.bytesTransferred);
+        },
+        () => {},
+      );
       try {
-        await Promise.race([task, deadline]);
+        await Promise.race([task, stall]);
       } finally {
         if (timer !== undefined) window.clearTimeout(timer);
         stop();

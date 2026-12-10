@@ -23,7 +23,8 @@ import { probeSystemHealth, type SystemStatus } from '../../core/system/healthSe
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { getIdTokenBounded } from '../../core/utils/abortTimeout';
-import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { monthDay } from '../../shared/utils/text';
 import { prepareImages } from '../gallery/galleryService';
 import type { HiddenNote } from './letterboxService';
 import type { Milestone } from './milestoneService';
@@ -119,27 +120,37 @@ export const creatorService = {
 
   async saveHiddenNote(opts: { title: string; content: string; unlockDate: Date }): Promise<void> {
     if (AgentMode.demo) return;
-    await addDoc(collection(db, 'notes'), {
-      title: opts.title.trim(),
-      content: opts.content.trim(),
-      unlockDate: Timestamp.fromDate(opts.unlockDate),
-      isRead: false,
-      createdAt: serverTimestamp(),
-    });
+    await withGetTimeout(
+      addDoc(collection(db, 'notes'), {
+        title: opts.title.trim(),
+        content: opts.content.trim(),
+        unlockDate: Timestamp.fromDate(opts.unlockDate),
+        isRead: false,
+        createdAt: serverTimestamp(),
+      }),
+      'creator save letter',
+      15_000,
+      true,
+    );
   },
 
   async updateHiddenNote(opts: { id: string; title: string; content: string; unlockDate: Date }): Promise<void> {
     if (AgentMode.demo) return;
-    await updateDoc(doc(db, 'notes', opts.id), {
-      title: opts.title.trim(),
-      content: opts.content.trim(),
-      unlockDate: Timestamp.fromDate(opts.unlockDate),
-    });
+    await withGetTimeout(
+      updateDoc(doc(db, 'notes', opts.id), {
+        title: opts.title.trim(),
+        content: opts.content.trim(),
+        unlockDate: Timestamp.fromDate(opts.unlockDate),
+      }),
+      'creator update letter',
+      15_000,
+      true,
+    );
   },
 
   async deleteHiddenNote(id: string): Promise<void> {
     if (AgentMode.demo) return;
-    await deleteDoc(doc(db, 'notes', id));
+    await withGetTimeout(deleteDoc(doc(db, 'notes', id)), 'creator delete letter', 15_000, true);
   },
 
   watchMilestones(max = 50): Source<Milestone[]> {
@@ -193,23 +204,36 @@ export const creatorService = {
       const safeName = `${Date.now()}_${stem}${contentType === 'image/jpeg' ? '.jpg' : ''}`;
       const { storage, mod } = await loadStorage();
       const storageRef = mod.ref(storage, `milestones/${userId}/${safeName}`);
-      // Resumable task raced against a deadline (gallery pattern): offline
-      // the one-shot upload could hang with no way to cancel it.
+      // Resumable task raced against a stall deadline (gallery pattern):
+      // re-armed on any progress, so a slow-but-moving upload is never cut at
+      // 120s, while a stuck/offline one is cancelled instead of hanging.
       const task = mod.uploadBytesResumable(storageRef, blob, {
         contentType,
         cacheControl: 'public, max-age=31536000',
       });
       let timer: number | undefined;
-      const deadline = new Promise<never>((_resolve, reject) => {
+      const armStall = () => {
+        if (timer !== undefined) window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           task.cancel();
-          reject(new Error('Milestone image upload timed out'));
-        }, 120_000);
+          rejectStall(new Error('Milestone image upload stalled'));
+        }, 180_000);
+      };
+      let rejectStall: (e: Error) => void = () => {};
+      const stall = new Promise<never>((_resolve, reject) => {
+        rejectStall = reject;
+        armStall();
       });
+      const stop = task.on(
+        'state_changed',
+        () => armStall(),
+        () => {},
+      );
       try {
-        await Promise.race([task, deadline]);
+        await Promise.race([task, stall]);
       } finally {
         if (timer !== undefined) window.clearTimeout(timer);
+        stop();
       }
       return await mod.getDownloadURL(storageRef);
     } catch (e) {
@@ -229,15 +253,20 @@ export const creatorService = {
     author?: string;
   }): Promise<void> {
     if (AgentMode.demo) return;
-    await addDoc(collection(db, 'milestones'), {
-      title: opts.title.trim(),
-      description: opts.description.trim(),
-      date: Timestamp.fromDate(opts.date),
-      category: opts.category,
-      imageUrls: opts.imageUrls,
-      ...(opts.author ? { author: opts.author } : {}),
-      createdAt: serverTimestamp(),
-    });
+    await withGetTimeout(
+      addDoc(collection(db, 'milestones'), {
+        title: opts.title.trim(),
+        description: opts.description.trim(),
+        date: Timestamp.fromDate(opts.date),
+        category: opts.category,
+        imageUrls: opts.imageUrls,
+        ...(opts.author ? { author: opts.author } : {}),
+        createdAt: serverTimestamp(),
+      }),
+      'creator save milestone',
+      15_000,
+      true,
+    );
   },
 
   async updateMilestone(opts: {
@@ -250,19 +279,24 @@ export const creatorService = {
     author?: string;
   }): Promise<void> {
     if (AgentMode.demo) return;
-    await updateDoc(doc(db, 'milestones', opts.id), {
-      title: opts.title.trim(),
-      description: opts.description.trim(),
-      date: Timestamp.fromDate(opts.date),
-      category: opts.category,
-      imageUrls: opts.imageUrls,
-      ...(opts.author ? { author: opts.author } : {}),
-    });
+    await withGetTimeout(
+      updateDoc(doc(db, 'milestones', opts.id), {
+        title: opts.title.trim(),
+        description: opts.description.trim(),
+        date: Timestamp.fromDate(opts.date),
+        category: opts.category,
+        imageUrls: opts.imageUrls,
+        ...(opts.author ? { author: opts.author } : {}),
+      }),
+      'creator update milestone',
+      15_000,
+      true,
+    );
   },
 
   async deleteMilestone(id: string): Promise<void> {
     if (AgentMode.demo) return;
-    await deleteDoc(doc(db, 'milestones', id));
+    await withGetTimeout(deleteDoc(doc(db, 'milestones', id)), 'creator delete milestone', 15_000, true);
   },
 
   watchGuardianWhispers(max = 12): Source<GuardianWhisper[]> {
@@ -289,32 +323,43 @@ export const creatorService = {
   async sendGuardianWhisper(content: string): Promise<void> {
     const trimmed = content.trim();
     if (!trimmed || AgentMode.demo) return;
-    await addDoc(collection(db, 'guardian_messages'), {
-      content: trimmed,
-      category: 'whisper',
-      createdAt: serverTimestamp(),
-    });
+    await withGetTimeout(
+      addDoc(collection(db, 'guardian_messages'), {
+        content: trimmed,
+        category: 'whisper',
+        createdAt: serverTimestamp(),
+      }),
+      'creator send whisper',
+      15_000,
+      true,
+    );
   },
 
   async deleteGuardianWhisper(id: string): Promise<void> {
     if (AgentMode.demo) return;
-    await deleteDoc(doc(db, 'guardian_messages', id));
+    await withGetTimeout(deleteDoc(doc(db, 'guardian_messages', id)), 'creator delete whisper', 15_000, true);
   },
 
   async sendLoveBurst(message: string, author: string): Promise<void> {
     const trimmed = message.trim();
     if (!trimmed || AgentMode.demo) return;
     if (!author) throw new Error('Sign-in required before sending.');
-    await addDoc(collection(db, 'starlight_jar'), {
-      content: trimmed,
-      author,
-      timestamp: serverTimestamp(),
-      category: 'surprise',
-      tags: ['surprise', 'love_burst', 'creator'],
-      likes: 0,
-      opened: false,
-      openedAt: null,
-    });
+    await withGetTimeout(
+      addDoc(collection(db, 'starlight_jar'), {
+        content: trimmed,
+        author,
+        timestamp: serverTimestamp(),
+        category: 'surprise',
+        tags: ['surprise', 'love_burst', 'creator'],
+        monthDay: monthDay(new Date()),
+        likes: 0,
+        opened: false,
+        openedAt: null,
+      }),
+      'creator love burst',
+      15_000,
+      true,
+    );
   },
 
   async createTeaserCountdown(opts: {
@@ -324,17 +369,22 @@ export const creatorService = {
     createdBy: string;
   }): Promise<void> {
     if (!opts.title.trim() || AgentMode.demo) return;
-    await addDoc(collection(db, 'calendar_events'), {
-      title: opts.title.trim(),
-      description: (opts.description?.trim() || 'Surprise countdown for Clair').trim(),
-      date: Timestamp.fromDate(opts.date),
-      type: 'date_night',
-      ...(opts.createdBy ? { createdBy: opts.createdBy } : {}),
-      recurring: 'none',
-      attendees: ['khentsgdz', 'clairjassen'],
-      isAllDay: true,
-      createdAt: serverTimestamp(),
-    });
+    await withGetTimeout(
+      addDoc(collection(db, 'calendar_events'), {
+        title: opts.title.trim(),
+        description: (opts.description?.trim() || 'Surprise countdown for Clair').trim(),
+        date: Timestamp.fromDate(opts.date),
+        type: 'date_night',
+        ...(opts.createdBy ? { createdBy: opts.createdBy } : {}),
+        recurring: 'none',
+        attendees: ['khentsgdz', 'clairjassen'],
+        isAllDay: true,
+        createdAt: serverTimestamp(),
+      }),
+      'creator teaser countdown',
+      15_000,
+      true,
+    );
   },
 
   watchTonightFeature(): Source<TonightFeature | null> {
@@ -375,26 +425,36 @@ export const creatorService = {
     setBy: string;
   }): Promise<void> {
     if (!opts.title.trim() || AgentMode.demo) return;
-    await setDoc(
-      doc(db, 'our_cinema', 'tonight_feature'),
-      {
-        title: opts.title.trim(),
-        mediaType: opts.mediaType,
-        note: (opts.note ?? '').trim(),
-        ...(opts.setBy ? { setBy: opts.setBy } : {}),
-        active: true,
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
+    await withGetTimeout(
+      setDoc(
+        doc(db, 'our_cinema', 'tonight_feature'),
+        {
+          title: opts.title.trim(),
+          mediaType: opts.mediaType,
+          note: (opts.note ?? '').trim(),
+          ...(opts.setBy ? { setBy: opts.setBy } : {}),
+          active: true,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      ),
+      'creator spotlight set',
+      15_000,
+      true,
     );
   },
 
   async clearTonightFeature(): Promise<void> {
     if (AgentMode.demo) return;
-    await setDoc(
-      doc(db, 'our_cinema', 'tonight_feature'),
-      { active: false, updatedAt: serverTimestamp() },
-      { merge: true },
+    await withGetTimeout(
+      setDoc(
+        doc(db, 'our_cinema', 'tonight_feature'),
+        { active: false, updatedAt: serverTimestamp() },
+        { merge: true },
+      ),
+      'creator spotlight clear',
+      15_000,
+      true,
     );
   },
 
