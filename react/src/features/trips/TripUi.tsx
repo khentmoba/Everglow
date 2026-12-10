@@ -34,7 +34,7 @@ export function TripInput({
     display: 'block',
     background: 'transparent',
     border: 'none',
-    outline: 'none',
+    outline: 'none', // ci:outline-none - input sits in shell
     padding: 0,
     margin: 0,
     caretColor: AppColors.deepRose,

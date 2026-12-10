@@ -401,7 +401,7 @@ export function OurBooksPage() {
             aria-label="Add to Our Books"
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            style={{ width: '100%', maxWidth: 460, maxHeight: '80vh', overflowY: 'auto', outline: 'none', background: AppColors.shimmerBase, borderRadius: 20, padding: 20, border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.18)}` }}
+            style={{ width: '100%', maxWidth: 460, maxHeight: '80vh', overflowY: 'auto', outline: 'none', background: AppColors.shimmerBase, borderRadius: 20, padding: 20, border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.18)}` }} // ci:outline-none - scroll container
           >
             <div style={{ fontFamily: Fonts.display, fontSize: 22, fontWeight: 700 }}>Add to Our Books</div>
             <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>

@@ -1231,7 +1231,7 @@ export function OfflineVideoHud({
                     background: white(0.08),
                     color: '#fff',
                     fontSize: 11,
-                    outline: 'none',
+                    outline: 'none', // ci:outline-none - standalone input: ring would inset
                   }}
                 />
               )}

@@ -367,7 +367,6 @@ export function HlsServerPlayer({
           height: '100%',
           background: '#000',
           display: 'block',
-          outline: 'none',
           border: `1px solid ${withAlpha(AppColors.moonlight, 0.08)}`,
         }}
       >

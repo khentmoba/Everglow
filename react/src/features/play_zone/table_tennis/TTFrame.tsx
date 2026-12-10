@@ -87,7 +87,7 @@ export function WebOverlayButton({
         cursor: 'pointer',
         padding: 0,
         margin: 0,
-        outline: 'none',
+        // ci:outline-none - score button: ring would show during play
         userSelect: 'none',
         WebkitTapHighlightColor: 'transparent',
         fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',

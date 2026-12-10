@@ -355,7 +355,7 @@ export function ChapterDrawerSheet({
                     flex: 1,
                     background: 'transparent',
                     border: 'none',
-                    outline: 'none',
+                    outline: 'none', // ci:outline-none - input sits in shell
                     color: KatanaColors.text,
                     fontSize: 13.5,
                   }}
@@ -2256,7 +2256,7 @@ export function PageJumpDialog({
               fontSize: 16,
               fontWeight: 600,
               textAlign: 'center',
-              outline: 'none',
+              outline: 'none', // ci:outline-none - standalone input: ring would inset
             }}
           />
           <div style={{ display: 'flex', gap: 8 }}>

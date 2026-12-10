@@ -505,7 +505,7 @@ export function UnderlineTextField({
           height: 24,
           padding: 0,
           border: 'none',
-          outline: 'none',
+          outline: 'none', // ci:outline-none - input sits in shell
           background: 'transparent',
           ...AppTypography.bodyLarge,
           lineHeight: '24px',

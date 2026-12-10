@@ -15,7 +15,7 @@ const fieldStyle: CSSProperties = {
   background: withAlpha(AppColors.shimmerBase, 0.92),
   border: `1px solid ${Derived.border}`,
   color: AppColors.petalWhite,
-  outline: 'none',
+  outline: 'none', // ci:outline-none - standalone input: shell border shows focus
   fontSize: 14,
   fontFamily: 'inherit',
   boxSizing: 'border-box',

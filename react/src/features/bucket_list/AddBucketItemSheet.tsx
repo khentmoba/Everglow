@@ -297,7 +297,7 @@ function DreamField({
     borderRadius: AppRadius.md,
     border: 'none',
     boxShadow: `inset 0 0 0 1px ${focused ? AppColors.blushGold : withAlpha(AppColors.blushGold, 0.15)}`,
-    outline: 'none',
+    outline: 'none', // ci:outline-none - input sits in inset-ring shell
     resize: 'none',
     overflowY: 'hidden',
     textOverflow: 'ellipsis',

@@ -1060,7 +1060,7 @@ export function ComposerInput({
             width: '100%',
             background: 'transparent',
             border: 'none',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - textarea sits in focus-ring shell
             resize: 'none',
             padding: '16px 16px 4px',
             boxSizing: 'border-box',

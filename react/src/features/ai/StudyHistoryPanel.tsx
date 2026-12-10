@@ -262,7 +262,7 @@ function PanelContent({
               minWidth: 0,
               background: 'transparent',
               border: 'none',
-              outline: 'none',
+              outline: 'none', // ci:outline-none - input sits in search shell
               padding: '10px 8px',
               ...AppTypography.bodySmall,
               color: Derived.textMedium,

@@ -769,7 +769,7 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
             flex: 1,
             background: 'transparent',
             border: 'none',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - search input sits in shell
             color: AnimeXTokens.textPrimary,
             fontSize: 14,
             fontFamily: "'DM Sans', sans-serif",
@@ -1329,7 +1329,7 @@ export function AnimeXPlaylistsPage({ nav }: { nav: AnimeNavActions }) {
                 background: AnimeXTokens.bg,
                 border: `1px solid ${AnimeXTokens.border}`,
                 color: '#FFF',
-                outline: 'none',
+                outline: 'none', // ci:outline-none - standalone input: ring would inset
               }}
             />
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>

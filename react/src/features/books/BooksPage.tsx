@@ -1094,7 +1094,7 @@ export function BooksPage() {
                   tabIndex={-1}
                   onClick={(e) => e.stopPropagation()}
                   style={{
-                    width: '100%', maxHeight: '88vh', overflowY: 'auto', outline: 'none',
+                    width: '100%', maxHeight: '88vh', overflowY: 'auto', outline: 'none', // ci:outline-none
                     maxWidth: 540,
                     background: BookColors.card,
                     borderTopLeftRadius: 28,

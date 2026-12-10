@@ -638,7 +638,7 @@ function Field({
     padding,
     background: 'transparent',
     border: 'none',
-    outline: 'none',
+    outline: 'none', // ci:outline-none - textarea sits in focus-ring shell
     resize: 'none',
     ...AppTypography.outfitWhite,
     fontSize,

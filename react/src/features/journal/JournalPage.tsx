@@ -295,7 +295,7 @@ function EverglowSearchField({ value, hint, onChanged }: { value: string; hint: 
           padding: '0 0 0 4px',
           background: 'transparent',
           border: 'none',
-          outline: 'none',
+          outline: 'none', // ci:outline-none - input sits in shell
           ...AppTypography.outfitWhite,
           fontSize: 14,
           color: AppColors.petalWhite,

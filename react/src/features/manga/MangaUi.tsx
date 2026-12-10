@@ -726,7 +726,7 @@ export function KatanaHeader({
             margin: 0,
             background: 'transparent',
             border: 'none',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - input sits in shell
             textOverflow: 'ellipsis',
             ...bodyText(13.5, 500, KatanaColors.text, 1.4),
             caretColor: KatanaColors.accent,

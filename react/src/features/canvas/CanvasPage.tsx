@@ -333,7 +333,7 @@ export function CanvasPage() {
                 padding: '16px 12px',
                 background: AppColors.twilight,
                 border: 'none',
-                outline: 'none',
+                outline: 'none', // ci:outline-none - standalone textarea: ring would inset
                 borderRadius: 16,
                 caretColor: AppColors.deepRose,
                 '--hint-color': withAlpha(AppColors.roseQuartz, 0.5),

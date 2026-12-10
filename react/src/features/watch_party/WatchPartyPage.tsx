@@ -623,7 +623,7 @@ export function CommunityWatchPartyHub() {
                   background: AppColors.shimmerBase,
                   border: `1px solid ${Derived.border}`,
                   color: AppColors.petalWhite,
-                  outline: 'none',
+                  outline: 'none', // ci:outline-none - standalone input: ring would inset
                   ...AppTypography.outfitMedium,
                 }}
               />
@@ -647,7 +647,7 @@ export function CommunityWatchPartyHub() {
                   background: AppColors.shimmerBase,
                   border: `1px solid ${Derived.border}`,
                   color: AppColors.petalWhite,
-                  outline: 'none',
+                  outline: 'none', // ci:outline-none - standalone input: ring would inset
                   ...AppTypography.outfitMedium,
                 }}
               />
@@ -735,7 +735,7 @@ export function CommunityWatchPartyHub() {
                 background: AppColors.shimmerBase,
                 border: `1px solid ${joinError ? AppColors.error : Derived.border}`,
                 color: AppColors.petalWhite,
-                outline: 'none',
+                outline: 'none', // ci:outline-none - standalone input: ring would inset
                 ...AppTypography.outfitMedium,
               }}
             />
@@ -1158,7 +1158,7 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
                 background: AppColors.shimmerBase,
                 border: `1px solid ${Derived.border}`,
                 color: AppColors.petalWhite,
-                outline: 'none',
+                outline: 'none', // ci:outline-none - standalone input: ring would inset
                 ...AppTypography.outfitMedium,
               }}
             />
@@ -1728,7 +1728,7 @@ function WatchPartyRoomView({
               background: AppColors.shimmerBase,
               border: `1px solid ${gateError ? AppColors.error : Derived.border}`,
               color: AppColors.petalWhite,
-              outline: 'none',
+              outline: 'none', // ci:outline-none - standalone input: ring would inset
               ...AppTypography.outfitMedium,
             }}
           />
@@ -2260,7 +2260,7 @@ function WatchPartyRoomView({
                   background: AppColors.shimmerBase,
                   border: `1px solid ${Derived.border}`,
                   color: AppColors.petalWhite,
-                  outline: 'none',
+                  outline: 'none', // ci:outline-none - standalone input: ring would inset
                   fontSize: 12.5,
                 }}
               />

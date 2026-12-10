@@ -962,7 +962,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
             aria-label="Reading menu"
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            style={{ width: '100%', maxWidth: 540, maxHeight: '82vh', overflowY: 'auto', outline: 'none', padding: '14px 20px 28px', borderRadius: '26px 26px 0 0', background: settings.theme === 'dark' ? AppColors.inkDeep : settings.theme === 'sepia' ? ReaderPaper.sepia : ReaderPaper.light, color: theme.fg }}
+            style={{ width: '100%', maxWidth: 540, maxHeight: '82vh', overflowY: 'auto', outline: 'none', padding: '14px 20px 28px', borderRadius: '26px 26px 0 0', background: settings.theme === 'dark' ? AppColors.inkDeep : settings.theme === 'sepia' ? ReaderPaper.sepia : ReaderPaper.light, color: theme.fg }} // ci:outline-none - scroll container, not focusable control
           >
             <div style={{ width: 38, height: 4, borderRadius: 2, background: withAlpha(theme.fg, 0.2), margin: '0 auto 14px' }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
@@ -1016,7 +1016,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             style={{
-              width: '100%', maxWidth: 540, maxHeight: '85vh', overflowY: 'auto', outline: 'none',
+              width: '100%', maxWidth: 540, maxHeight: '85vh', overflowY: 'auto', outline: 'none', // ci:outline-none
               background: settings.theme === 'dark' ? AppColors.inkDeep : settings.theme === 'sepia' ? ReaderPaper.sepia : ReaderPaper.light,
               color: theme.fg, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: '14px 20px 30px',
             }}
