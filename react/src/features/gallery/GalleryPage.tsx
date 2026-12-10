@@ -10,7 +10,7 @@ import { Logger } from '../../core/system/logger';
 import { AppMotion, CssCurves, orZero } from '../../core/theme/motion';
 import { linear, Align, boxShadow, insetBorder, lineHeight } from '../../core/theme/paint';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
-import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
+import { AlertDialog, isDialogOpen, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
 import { EverglowSegmentedControl } from '../../shared/widgets/EverglowSegmentedControl';
 import { EverglowEmptyState, EverglowSkeleton, EverglowStreamView } from '../../shared/widgets/EverglowStates';
@@ -66,6 +66,14 @@ export function GalleryPage() {
   const olderRef = useRef<MemoryPhoto[]>([]);
   olderRef.current = older;
   const olderCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  // Search (below) and loadOlder read the committed live list from this ref;
+  // the builder only renders, so the stream data is synced here in an effect
+  // instead of during render (a discarded concurrent render must not leave
+  // the ref holding a phantom list).
+  const [liveSnapshot, setLiveSnapshot] = useState<MemoryPhoto[] | null>(null);
+  useEffect(() => {
+    if (liveSnapshot != null) livePhotos.current = liveSnapshot;
+  }, [liveSnapshot]);
 
   // Map/Week loads may still be in flight when the user leaves; a plain
   // cancelled-flag cleanup would also fire when setMapLoading(true) changes
@@ -375,9 +383,11 @@ export function GalleryPage() {
               />
             }
             builder={(live) => {
+              // Sync the committed list to the ref via state+effect (see the
+              // liveSnapshot declaration); never write a ref during render.
+              if (live !== liveSnapshot) setLiveSnapshot(live);
               const liveIds = new Set(live.map((p) => p.id));
               const all = [...live, ...older.filter((p) => !liveIds.has(p.id))];
-              livePhotos.current = live;
               return (
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                   <PhotoGrid photos={all} cols={cols} onOpen={(i) => setViewer({ photos: all, index: i })} />
@@ -1188,7 +1198,8 @@ export function PhotoViewerScreen({
     if (el) el.scrollLeft = initialIndex * el.clientWidth;
     const raf = requestAnimationFrame(() => setShown(true));
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') onClose();
+      // A dialog above the viewer (e.g. Delete confirm) owns Escape.
+      if (ev.key === 'Escape' && !isDialogOpen()) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
@@ -1499,7 +1510,8 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
   useEffect(() => {
     const raf = requestAnimationFrame(() => setShown(true));
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') tryClose();
+      // A dialog above the sheet owns Escape; tryClose would only snackbar.
+      if (ev.key === 'Escape' && !isDialogOpen()) tryClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
