@@ -4,7 +4,7 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withGetTimeout } from '../../core/utils/liveSource';
 import { resolvedSpotifyUrl } from './jukeboxPure';
 import { FUNCTIONS_BASE_URL, fetchLastfmJson, functionEndpointUrl, getIdToken, pickLastfmImageUrl, type MusicStatus } from './jukeboxService';
@@ -41,8 +41,7 @@ export async function resolveSpotify(status: MusicStatus): Promise<MusicStatus> 
     const token = await getIdToken();
     if (!token) return status;
     const qs = new URLSearchParams({ artist: status.artistName, track: status.trackName }).toString();
-    const get = (url: string) =>
-      fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
+    const get = (url: string) => fetchBounded(url, { headers: { Authorization: `Bearer ${token}` } }, 10000);
     const res = await get(`${functionEndpointUrl('proxySpotifySearch')}?${qs}`);
     if (res.status !== 200) return status;
     return applyResolved(status, await res.json());
@@ -112,10 +111,11 @@ async function searchItunes(term: string): Promise<Record<string, unknown>[]> {
   const url = `${FUNCTIONS_BASE_URL}/proxyCatalog?${new URLSearchParams({ base: 'itunes', path: `search?${query}` })}`;
   try {
     const token = await getIdTokenBounded(auth.currentUser);
-    const res = await fetch(url, {
-      headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      signal: AbortSignal.timeout(8000),
-    });
+    const res = await fetchBounded(
+      url,
+      { headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } },
+      8000,
+    );
     if (res.status !== 200) return [];
     const results = ((await res.json()) as Record<string, unknown>)?.results;
     return Array.isArray(results) ? results.filter((r) => r && typeof r === 'object') : [];
@@ -144,10 +144,11 @@ async function spotifyMeta(artist: string, track: string): Promise<TrackMeta | n
   if (!token) return null;
   try {
     const qs = new URLSearchParams({ artist, track }).toString();
-    const res = await fetch(`${functionEndpointUrl('proxySpotifySearch')}?${qs}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(15000),
-    });
+    const res = await fetchBounded(
+      `${functionEndpointUrl('proxySpotifySearch')}?${qs}`,
+      { headers: { Authorization: `Bearer ${token}` } },
+      15000,
+    );
     if (res.status !== 200) return null;
     const d = (await res.json()) as Record<string, unknown>;
     if (!d || !matchesTrack(d.trackName, d.artistName, track, artist)) return null;
@@ -292,11 +293,11 @@ async function refreshAccessToken(): Promise<string | null> {
   try {
     const idToken = await getIdTokenBounded(user);
     if (!idToken) return null;
-    const resp = await fetch('/api/spotifyRefresh', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${idToken}` },
-      signal: AbortSignal.timeout(10_000),
-    });
+    const resp = await fetchBounded(
+      '/api/spotifyRefresh',
+      { method: 'POST', headers: { Authorization: `Bearer ${idToken}` } },
+      10_000,
+    );
     if (resp.ok) {
       const data = (await resp.json()) as { access_token?: unknown; expires_in?: unknown };
       if (typeof data.access_token === 'string' && data.access_token) {
@@ -406,12 +407,15 @@ function initSpotifyPlayer(): Promise<void> {
 
 async function spotifyPutWithRetry(url: string, body: Record<string, unknown>, initialToken: string): Promise<Response> {
   const send = (token: string) =>
-    fetch(url, {
-      method: 'PUT',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
+    fetchBounded(
+      url,
+      {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      10_000,
+    );
   const resp = await send(initialToken);
   if (resp.status !== 401) return resp;
   const fresh = await getFreshAccessToken(true);

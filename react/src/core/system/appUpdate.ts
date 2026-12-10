@@ -1,6 +1,7 @@
 // Port of lib/core/system/app_update_service.dart.
 import { useSyncExternalStore } from 'react';
 import { NetworkQualityService } from '../network/networkQuality';
+import { fetchBounded } from '../utils/abortTimeout';
 import { Logger } from './logger';
 
 export type LiveBuild = { build: string; core?: string | null };
@@ -108,10 +109,7 @@ class AppUpdateService {
   async fetchLiveBuild(): Promise<LiveBuild | null> {
     if (!navigator.onLine) return null;
     try {
-      const res = await fetch(`/version.json?t=${Date.now()}`, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
+      const res = await fetchBounded(`/version.json?t=${Date.now()}`, { cache: 'no-store' }, FETCH_TIMEOUT_MS);
       if (!res.ok) return null;
       const body = (await res.json()) as Record<string, unknown>;
       const build = typeof body.build === 'string' && body.build ? body.build : null;

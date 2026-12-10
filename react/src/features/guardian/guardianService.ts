@@ -4,6 +4,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type GuardianMessageFixture } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
+import { fetchBounded } from '../../core/utils/abortTimeout';
 import { withGetTimeout } from '../../core/utils/liveSource';
 
 export type GuardianMessage = GuardianMessageFixture;
@@ -112,7 +113,7 @@ class GuardianService {
 
   async seedMessages(): Promise<void> {
     try {
-      const resp = await fetch('/data/guardian_messages_seed.json', { signal: AbortSignal.timeout(15_000) });
+      const resp = await fetchBounded('/data/guardian_messages_seed.json', undefined, 15_000);
       if (!resp.ok) return;
       const data = (await resp.json()) as Array<{ content?: unknown; category?: unknown }>;
       if (!Array.isArray(data) || data.length === 0) return;

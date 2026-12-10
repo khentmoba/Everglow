@@ -2308,10 +2308,31 @@ function PartyPositionLine({
   useEffect(() => {
     setSeconds(clock.expectedPosition(room));
     if (room.state !== 'playing') return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible') setSeconds(clock.expectedPosition(room));
-    }, 1000);
-    return () => window.clearInterval(id);
+    // The interval only lives while the tab is visible: a 1s wake-up every
+    // second while backgrounded is pure battery drain, and the clock is
+    // recomputed from the anchor on return, so nothing drifts.
+    let id: number | null = null;
+    const start = () => {
+      if (id !== null || document.visibilityState !== 'visible') return;
+      setSeconds(clock.expectedPosition(room));
+      id = window.setInterval(() => setSeconds(clock.expectedPosition(room)), 1000);
+    };
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') start();
+      else stop();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
   }, [room, clock]);
   const updatedBy = room.updatedBy === myUid ? 'you' : isHub ? 'room member' : 'partner';
   const stale = clock.isAnchorStale(room);

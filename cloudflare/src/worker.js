@@ -638,17 +638,31 @@ async function handleProxyAnime(request, env, ctx) {
     // Authorization header, so carry a short-lived scoped seal (10 min,
     // picker-only scope) instead of the raw Firebase ID token — the token
     // then never lands in browser history or Worker access logs.
+    // Fail closed when the seal key is missing (or sealing fails): without a
+    // scoped seal the picker URLs below would have to embed the raw verified
+    // Firebase ID token — which then lands in browser history and Worker
+    // access logs, exactly what the seal exists to prevent. Production
+    // always sets CDN_STAMP_KEY, so a missing key here is a misconfiguration;
+    // a 503 is safer than a silent token leak. wrangler dev keeps the
+    // raw-token fallback (its history/logs are the developer's own machine).
+    const isLocalDevOrigin = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(selfOrigin);
+    if (!key && !isLocalDevOrigin) {
+      console.warn('[proxyAnime] CDN_STAMP_KEY not configured — refusing to embed the raw ID token in picker URLs.');
+      return wantsJson
+        ? jsonResponse({ error: 'Stream picker misconfigured' }, 503, request)
+        : htmlResponse(failHtml('Episode unavailable', 'Stream picker is misconfigured — contact Khent.', { notify, parentOrigin }), 503, request);
+    }
     const pickerSeal = key
       ? await sealTarget(key, { a: 'picker', exp: Date.now() + 10 * 60 * 1000 }).catch((e) => {
-          console.warn('[proxyAnime] picker seal failed — URL falls back to raw ID token:', e && e.message ? e.message : e);
+          console.warn('[proxyAnime] picker seal failed — refusing to fall back to the raw ID token:', e && e.message ? e.message : e);
           return '';
         })
       : '';
-    // Fail loud when the seal key is missing: without it the picker URLs
-    // below would embed the raw verified Firebase ID token (browser
-    // history / access logs). Production always sets CDN_STAMP_KEY, so a
-    // missing key here is a misconfiguration — log it before falling back,
-    // so the token leak is visible in Worker logs instead of silent.
+    if (key && !pickerSeal && !isLocalDevOrigin) {
+      return wantsJson
+        ? jsonResponse({ error: 'Stream picker misconfigured' }, 503, request)
+        : htmlResponse(failHtml('Episode unavailable', 'Stream picker is misconfigured — contact Khent.', { notify, parentOrigin }), 503, request);
+    }
     if (!key) {
       console.warn(
         '[proxyAnime] CDN_STAMP_KEY not configured — picker URLs fall back to embedding the raw ID token (local dev only).',

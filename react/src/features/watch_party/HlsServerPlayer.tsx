@@ -208,8 +208,11 @@ export function HlsServerPlayer({
 
   useEffect(() => {
     if (!stream || room.state !== 'playing') return;
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
+    // Same lifetime pattern as the party clock: the 5s sync interval only
+    // exists while the tab is visible, so a backgrounded movie night does
+    // not wake the CPU every few seconds. Resync happens on the next tick
+    // after becoming visible again.
+    const tick = () => {
       const v = videoRef.current;
       const cur = roomRef.current;
       if (!v || cur.state !== 'playing' || v.paused || v.seeking || v.readyState < 2) return;
@@ -220,8 +223,31 @@ export function HlsServerPlayer({
       if (Math.abs(v.currentTime - expected) > 3.0) {
         syncSeek(v, expected);
       }
-    }, 5000);
-    return () => window.clearInterval(id);
+    };
+    let id: number | null = null;
+    const start = () => {
+      if (id !== null || document.hidden) return;
+      id = window.setInterval(tick, 5000);
+    };
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else {
+        start();
+        tick();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
   }, [stream, room.state, clock]);
 
   if (loading) {

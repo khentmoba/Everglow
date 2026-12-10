@@ -130,3 +130,124 @@ test('gallery stamps hasLocation at upload and queries it server-side', () => {
   assert.match(src, /hasLocation: opts\.latitude != null && opts\.longitude != null/, 'upload writes the stamp');
   assert.match(src, /where\('hasLocation', '==', true\)/, 'Map query filters on the stamp');
 });
+
+// --- 2026-12 audit sweep (bugs/perf/reliability) ---
+
+const { fetchBounded } = await import('../src/core/utils/abortTimeout.ts');
+
+test('fetchBounded: a slow-but-progressing body completes (header budget does not kill the body)', async () => {
+  const chunks = [new TextEncoder().encode('{"hel'), new TextEncoder().encode('lo":1}')];
+  let i = 0;
+  let signal = null;
+  // Model a browser fetch body: each pending read resolves with the next
+  // chunk, but if the fetch signal aborts while a read is pending, that read
+  // rejects with the abort reason — exactly what fetchBounded must survive
+  // while the body is still progressing.
+  const stream = new ReadableStream({
+    pull(ctrl) {
+      return new Promise((resolve) => {
+        const onAbort = () => {
+          ctrl.error(signal?.reason);
+          resolve();
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          if (i < chunks.length) ctrl.enqueue(chunks[i++]);
+          else ctrl.close();
+          resolve();
+        }, 5);
+      });
+    },
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    signal = init?.signal ?? null;
+    return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    // Header budget 50ms; body idle budget comfortably larger — the point is
+    // that exceeding the *header* budget while the body is still arriving
+    // does not discard the response (the header timer is cleared on headers,
+    // and each chunk resets the idle timer).
+    const resp = await fetchBounded('https://example.test/slow-body', undefined, 50, 5000);
+    assert.equal(resp.ok, true);
+    const json = await resp.json();
+    assert.deepEqual(json, { hello: 1 });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('fetchBounded: a stalled body aborts after the idle deadline', async () => {
+  let signal = null;
+  // Same browser-body model as above, but pull() never enqueues: the body
+  // stalls until the fetch signal aborts, which errors the pending read.
+  const stream = new ReadableStream({
+    pull(ctrl) {
+      return new Promise(() => {
+        signal?.addEventListener('abort', () => ctrl.error(signal.reason), { once: true });
+      });
+    },
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    signal = init?.signal ?? null;
+    return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const resp = await fetchBounded('https://example.test/stall', undefined, 1000, 60);
+    await assert.rejects(resp.json());
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('error reporting: writes are time-bounded, queue capped, cleared on logout', () => {
+  const src = read('src/core/system/errorReporting.ts');
+  assert.match(src, /WRITE_TIMEOUT_MS/, 'write timeout constant');
+  assert.match(src, /error-report write timeout/, 'write race rejects on timeout');
+  assert.match(src, /MAX_QUEUED/, 'queue cap constant');
+  assert.match(src, /queue\.length > MAX_QUEUED/, 'oldest dropped past the cap');
+  assert.match(src, /everglow:logout/, 'logout listener registered');
+  assert.match(src, /queue\.length = 0/, 'queue cleared on logout');
+  assert.match(src, /reportTimes\.length = 0/, 'throttle state cleared on logout');
+  assert.match(src, /document\.hidden/, 'retry deferred while hidden');
+});
+
+test('video sources: a failed read does not pin defaults for the session', () => {
+  const src = read('src/features/cinema/playerServices.ts');
+  assert.match(src, /PROVIDERS_RETRY_BACKOFF_MS/, 'retry backoff exists');
+  assert.match(src, /loadedProviders === null/, 'retry guard on the unpinned state');
+  assert.match(src, /Leave loadedProviders null so the getter retries/, 'catch leaves the list unpinned');
+  const catchStart = src.indexOf('} catch (e) {', src.indexOf('PROVIDERS_RETRY_BACKOFF_MS'));
+  const catchBlock = src.slice(catchStart, src.indexOf('loadedProviders ??=', catchStart));
+  assert.ok(!catchBlock.includes('loadedProviders ??= hardcodedDefaults'), 'failure path must not pin defaults');
+});
+
+test('offline photos: body gets an idle deadline so a stalled put cannot wedge the batch', () => {
+  const src = read('src/features/gallery/offlinePhotos.ts');
+  assert.match(src, /BODY_IDLE_MS/, 'idle deadline constant');
+  assert.match(src, /boundedBody\(res, controller\)/, 'put wraps the body');
+  assert.match(src, /controller\.abort\(new DOMException\('TimeoutError'/, 'idle stall aborts the fetch');
+  assert.match(src, /armIdle\(\)/, 'each chunk resets the idle timer');
+});
+
+test('worker: missing seal key fails closed instead of embedding the raw token', () => {
+  const src = readFileSync(resolve(root, '..', 'cloudflare', 'src', 'worker.js'), 'utf8');
+  assert.match(src, /refusing to embed the raw ID token in picker URLs/, 'missing-key 503 path');
+  assert.match(src, /isLocalDevOrigin/, 'raw-token fallback is local-dev only');
+  assert.match(src, /pickerSeal \|\| workerToken/, 'fallback token expression still exists for local dev');
+  // The fallback must be unreachable for non-local origins: the 503 return
+  // comes before the pickerSeal assignment.
+  const failClosed = src.indexOf('refusing to embed the raw ID token');
+  const sealAssign = src.indexOf('const pickerSeal');
+  assert.ok(failClosed > 0 && sealAssign > failClosed, 'fail-closed return precedes seal/url building');
+});
+
+test('firestore rules: member usernames mirror the server charset + reserved list', () => {
+  const src = readFileSync(resolve(root, '..', 'firestore.rules'), 'utf8');
+  assert.match(src, /matches\('\^\[a-zA-Z0-9_-\]\{3,24\}\$'\)/, 'charset mirrors USERNAME_RE');
+  assert.match(src, /khentsgdz\|clairjassen\|breyan\|octagram\|khent\|clair\|admin\|system\|everglow\|moderator\|mod/, 'reserved list mirrors auth_core');
+  assert.match(src, /\(\?i\)\^/, 'reserved check is case-insensitive');
+});
