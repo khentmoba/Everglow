@@ -293,9 +293,13 @@ export function TimelineView() {
     return () => observer.disconnect();
   }, [milestones]);
 
+  // Threshold boolean: flips once when milestones first become non-empty
+  // (cold load has no instant cache, so the scroller/count do not exist on
+  // mount — the effect must fire then), then stays stable across same-length
+  // emissions, so the interval only restarts on real empty/single transitions.
+  const autoplayReady = (milestones?.length ?? 0) > 1;
   useEffect(() => {
-    if (reduceAmbient || carouselHovered || carouselTouched || selected != null || !carouselInView) return;
-    if (milestonesLenRef.current <= 1) return;
+    if (!autoplayReady || reduceAmbient || carouselHovered || carouselTouched || selected != null || !carouselInView) return;
     let id = 0;
     const start = () => {
       if (id || document.hidden) return;
@@ -321,12 +325,11 @@ export function TimelineView() {
       stop();
       document.removeEventListener('visibilitychange', onVis);
     };
-    // milestonesLenRef tracks the count; this effect stays keyed to the
-    // autoplay conditions only, so emissions no longer restart the interval.
-  }, [reduceAmbient, carouselHovered, carouselTouched, selected, carouselInView, glideToCard]);
+  }, [autoplayReady, reduceAmbient, carouselHovered, carouselTouched, selected, carouselInView, glideToCard]);
 
   // A drag cancels any running glide and pauses autoplay until release, so
   // the next 5.5s tick can't start a new glide while Clair is holding a card.
+  const scrollerReady = milestones != null;
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
@@ -353,7 +356,9 @@ export function TimelineView() {
       window.removeEventListener('touchend', onUp);
       window.removeEventListener('touchcancel', onUp);
     };
-  }, [cancelGlide]);
+    // `scrollerReady` flips once when the scroller first mounts (cold load),
+    // then stays true — emissions no longer churn the listeners.
+  }, [cancelGlide, scrollerReady]);
 
   const handleScroll = () => {
     if (isGlidingRef.current) return;

@@ -116,11 +116,10 @@ class AuthService {
                   // Bounded refresh; on failure keep the previous cached token
                   // (still valid for a while) instead of clearing to null,
                   // which made the media proxies reject every image with 401.
-                  void getIdTokenBounded(user, 15_000)
-                    .then((token) => {
-                      if (token) setCachedMediaToken(token);
-                    })
-                    .catch((e) => Logger.e('[AuthService] media-token refresh failed, keeping previous token', e));
+                  void getIdTokenBounded(user, 15_000).then((token) => {
+                    if (token) setCachedMediaToken(token);
+                    else Logger.w('[AuthService] media-token refresh timed out/failed, keeping previous token');
+                  });
                 } else {
                   setCachedMediaToken(null);
                 }

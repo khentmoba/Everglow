@@ -1291,20 +1291,25 @@ export async function migrateWatchListOwnership(): Promise<number> {
   // later caller can retry (after the failure backoff above) instead of
   // reusing the rejection. Identity check: after a logout/relogin a newer run
   // may already be in flight.
-  void run.finally(() => {
-    const last = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
-    if (last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS) {
-      watchlistMigrationFailedAt = 0;
-    } else if (watchlistMigrationPromise === run) {
-      watchlistMigrationFailedAt = Date.now();
-    }
-    if (
-      watchlistMigrationPromise === run &&
-      !(last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS)
-    ) {
-      watchlistMigrationPromise = null;
-    }
-  });
+  // The derived finally-branch promise needs its own handler: callers catch
+  // `run` itself, not this branch, so a rethrowing migration would otherwise
+  // raise an unhandledrejection on every failure.
+  void run
+    .finally(() => {
+      const last = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
+      if (last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS) {
+        watchlistMigrationFailedAt = 0;
+      } else if (watchlistMigrationPromise === run) {
+        watchlistMigrationFailedAt = Date.now();
+      }
+      if (
+        watchlistMigrationPromise === run &&
+        !(last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS)
+      ) {
+        watchlistMigrationPromise = null;
+      }
+    })
+    .catch(() => undefined);
   return run;
 }
 
