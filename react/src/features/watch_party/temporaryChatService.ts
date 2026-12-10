@@ -91,6 +91,7 @@ export function temporaryChatStream(roomId: string): Source<TemporaryChatMessage
 
 export async function sendTemporaryChatMessage(roomId: string, text: string, sender: string, senderUid: string) {
   if (!roomId) throw new Error('TemporaryChatService.sendMessage: empty roomId');
+  if (!senderUid) throw new Error('Sign-in required before sending.');
   const trimmed = text.trim();
   if (!trimmed) return;
   const now = new Date();

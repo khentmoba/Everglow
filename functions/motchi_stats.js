@@ -17,6 +17,8 @@ const motchiStats = cappedHttps(5, async (req, res) => {
     res.status(403).json({ error: 'Couple-only' });
     return;
   }
+  const MOTCHI_STATS_USER_CAP = 200;
+  let usersTruncated = false;
   try {
     const db = getDb();
     const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -64,6 +66,13 @@ const motchiStats = cappedHttps(5, async (req, res) => {
         if (page.empty) break;
         userDocs.push(...page.docs);
         lastUser = page.docs[page.docs.length - 1];
+        if (userDocs.length >= MOTCHI_STATS_USER_CAP) {
+          if (page.size >= 100) {
+            const peek = await db.collection('users').startAfter(lastUser).limit(1).get();
+            usersTruncated = !peek.empty;
+          }
+          break;
+        }
         if (page.size < 100) break;
       }
       await Promise.all(userDocs.map(async (u) => {
@@ -83,6 +92,7 @@ const motchiStats = cappedHttps(5, async (req, res) => {
     }
     res.json({
       ...(journeys ? { journeys, journeySample: 'Latest 25 sessions; measured turns only, not a full 7-day census.' } : {}),
+      ...(usersTruncated ? { usageNote: `Usage sample capped at ${MOTCHI_STATS_USER_CAP} users.` } : {}),
       window: '7d',
       generatedAt: new Date().toISOString(),
       usage,

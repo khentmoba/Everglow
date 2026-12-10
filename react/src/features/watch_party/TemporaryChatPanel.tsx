@@ -58,7 +58,7 @@ export function TemporaryChatPanel({ roomId, myUid, partnerUid }: { roomId: stri
     setSending(true);
     setError(null);
     try {
-      await sendTemporaryChatMessage(roomId, text, auth.currentUser ?? 'Me', auth.uid ?? myUid);
+      await sendTemporaryChatMessage(roomId, text, auth.currentUser ?? '', auth.uid ?? myUid);
       setInput('');
       requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'smooth' }));
     } catch {

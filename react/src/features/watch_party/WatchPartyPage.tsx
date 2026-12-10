@@ -77,7 +77,7 @@ export function WatchPartyPage() {
         roomId={activeRoomId}
         scope={scope}
         myUid={myUid}
-        myName={auth.currentUser ?? 'member'}
+        myName={auth.currentUser ?? ''}
         isCoupleUser={auth.isCoupleUser}
         onExit={() => ((window.history.state?.idx ?? 0) > 0 ? navigate(-1) : navigate('/watch-party', { replace: true }))}
       />
@@ -1245,6 +1245,8 @@ function WatchPartyRoomView({
       showSnackBar('Could not sync with your partner — check connection');
     });
 
+  const canControlRoom = !isHub || isCoupleUser || room?.hostUid === myUid;
+
   const swapMedia = (picked: Parameters<typeof updateRoomMedia>[1]) =>
     isHub ? updateCommunityRoomMedia(roomId, picked, myUid) : updateRoomMedia(roomId, picked, myUid);
 
@@ -1353,6 +1355,7 @@ function WatchPartyRoomView({
         return;
       }
       if (Date.now() < suppressEmbedEventsUntil.current) return;
+      if (!(!isHub || isCoupleUser || currentRoom.hostUid === myUid)) return;
       if (ev.name === 'play' && currentRoom.state !== 'playing') {
         void (isHub ? updateCommunityWatchPartyRoom(roomId, {
           state: 'playing',
@@ -1398,7 +1401,7 @@ function WatchPartyRoomView({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [isEmbedMode, myUid, clock, isHub, roomId]);
+  }, [isEmbedMode, myUid, clock, isHub, roomId, isCoupleUser]);
 
   // Push remote play/pause/seek state into the CineSrc embed iframe.
   useEffect(() => {
@@ -1612,6 +1615,7 @@ function WatchPartyRoomView({
     : '';
 
   const togglePlay = () => {
+    if (!canControlRoom) return;
     const nextState = room.state === 'playing' ? 'paused' : 'playing';
     const nextTime = clock.expectedPosition(room);
     if (!isHlsMode) {
@@ -1625,6 +1629,7 @@ function WatchPartyRoomView({
   };
 
   const openMediaPicker = async () => {
+    if (!canControlRoom) return;
     try {
       const picked = await showWatchPartyMediaPicker({
         currentTitle: room.title,
@@ -1640,7 +1645,7 @@ function WatchPartyRoomView({
   };
 
   const openEpisodePicker = async () => {
-    if (!hasMedia || (room.mediaType !== 'tv' && !room.isAnime)) return;
+    if (!canControlRoom || !hasMedia || (room.mediaType !== 'tv' && !room.isAnime)) return;
     try {
       const picked = await showEpisodePicker({
         title: room.title,
@@ -1709,7 +1714,7 @@ function WatchPartyRoomView({
               : 'Pick a title'}
           </div>
         </div>
-        {hasMedia && (room.mediaType === 'tv' || room.isAnime) && (
+        {canControlRoom && hasMedia && (room.mediaType === 'tv' || room.isAnime) && (
           <button
             type="button"
             className="bare-button"
@@ -1750,6 +1755,7 @@ function WatchPartyRoomView({
           <Icon name="lock" size={14} color={AppColors.blushGold} />
           {!compact && <span>Everglow Server</span>}
         </div>
+        {canControlRoom && (
         <button
           type="button"
           className="bare-button"
@@ -1770,6 +1776,7 @@ function WatchPartyRoomView({
           <Icon name="search" size={15} color={AppColors.deepRose} />
           {!compact && <span>Pick Title</span>}
         </button>
+        )}
         <button
           type="button"
           className="bare-button"
@@ -1818,6 +1825,7 @@ function WatchPartyRoomView({
                   Pick a Cinema movie, series, or Anime to watch together on Everglow Server.
                 </div>
                 <div style={{ height: 16 }} />
+                {canControlRoom && (
                 <button
                   type="button"
                   className="bare-button"
@@ -1837,6 +1845,7 @@ function WatchPartyRoomView({
                   <Icon name="search" size={18} color={AppColors.petalWhite} />
                   <span>Choose a title</span>
                 </button>
+                )}
               </div>
             </div>
           ) : (
@@ -1854,17 +1863,19 @@ function WatchPartyRoomView({
                   <HlsServerPlayer
                     room={room}
                     clock={clock}
-                    onUserPlay={(sec) => void patchRoomQuiet({ state: 'playing', currentTime: sec, updatedBy: myUid })}
-                    onUserPause={(sec) => void patchRoomQuiet({ state: 'paused', currentTime: sec, updatedBy: myUid })}
-                    onUserSeek={(sec) => void patchRoomQuiet({ currentTime: sec, updatedBy: myUid })}
-                    onFallbackToEmbed={() =>
+                    canControlRoom={canControlRoom}
+                    onUserPlay={(sec) => { if (canControlRoom) void patchRoomQuiet({ state: 'playing', currentTime: sec, updatedBy: myUid }); }}
+                    onUserPause={(sec) => { if (canControlRoom) void patchRoomQuiet({ state: 'paused', currentTime: sec, updatedBy: myUid }); }}
+                    onUserSeek={(sec) => { if (canControlRoom) void patchRoomQuiet({ currentTime: sec, updatedBy: myUid }); }}
+                    onFallbackToEmbed={() => {
+                      if (!canControlRoom) return;
                       void patchRoomQuiet({
                         serverType: everglowEmbed?.type ?? 'embed',
                         serverName: 'Everglow Server',
                         serverHost: 'everglow',
                         updatedBy: myUid,
-                      })
-                    }
+                      });
+                    }}
                   />
                 ) : (
                   <iframe
@@ -1892,6 +1903,7 @@ function WatchPartyRoomView({
                   flexWrap: 'wrap',
                 }}
               >
+                {canControlRoom && (
                 <button
                   type="button"
                   className="bare-button"
@@ -1908,12 +1920,14 @@ function WatchPartyRoomView({
                 >
                   <Icon name={room.state === 'playing' ? 'pause' : 'play_arrow'} size={22} color="#FFFFFF" />
                 </button>
+                )}
                 <div style={{ flex: 1, minWidth: 160 }}>
                   <div style={{ ...AppTypography.outfitBold, fontSize: 13, color: AppColors.petalWhite }}>
                     {room.state === 'playing' ? 'Synced Playback: Playing' : 'Synced Playback: Paused'}
                   </div>
                   <PartyPositionLine room={room} clock={clock} myUid={myUid} isHub={isHub} />
                 </div>
+                {canControlRoom && (
                 <button
                   type="button"
                   className="bare-button"
@@ -1935,6 +1949,8 @@ function WatchPartyRoomView({
                 >
                   -15s
                 </button>
+                )}
+                {canControlRoom && (
                 <button
                   type="button"
                   className="bare-button"
@@ -1956,6 +1972,7 @@ function WatchPartyRoomView({
                 >
                   +15s
                 </button>
+                )}
               </div>
             </div>
           )}
@@ -2044,8 +2061,12 @@ function WatchPartyRoomView({
                 placeholder="Say something…"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && msgText.trim()) {
-                    void sendChat(msgText);
+                    const text = msgText;
                     setMsgText('');
+                    sendChat(text).catch(() => {
+                      setMsgText((cur) => (cur === '' ? text : cur));
+                      showSnackBar('Could not send the message — try again.');
+                    });
                   }
                 }}
                 style={{
@@ -2064,8 +2085,12 @@ function WatchPartyRoomView({
                 className="bare-button"
                 onClick={() => {
                   if (msgText.trim()) {
-                    void sendChat(msgText);
+                    const text = msgText;
                     setMsgText('');
+                    sendChat(text).catch(() => {
+                      setMsgText((cur) => (cur === '' ? text : cur));
+                      showSnackBar('Could not send the message — try again.');
+                    });
                   }
                 }}
                 style={{

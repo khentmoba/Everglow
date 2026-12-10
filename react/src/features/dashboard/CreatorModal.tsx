@@ -355,9 +355,11 @@ function CreatorMemoriesTab() {
     setSaving(true);
     try {
       const uploaded: string[] = [];
+      let droppedImages = 0;
       for (const f of files) {
-        const url = await creatorService.uploadMilestoneImage(f, auth.uid ?? 'khent');
+        const url = await creatorService.uploadMilestoneImage(f, auth.uid ?? '');
         if (url) uploaded.push(url);
+        else droppedImages++;
       }
       const imageUrls = [...existingUrls, ...uploaded];
       const payload = {
@@ -366,14 +368,14 @@ function CreatorMemoriesTab() {
         date: parsedDate,
         category,
         imageUrls,
-        author: auth.currentUser ?? 'khentsgdz',
+        author: auth.currentUser ?? '',
       };
       if (editingId) {
         await creatorService.updateMilestone({ id: editingId, ...payload });
-        showSnackBar('Milestone updated');
+        showSnackBar(droppedImages > 0 ? 'Milestone updated without photos' : 'Milestone updated');
       } else {
         await creatorService.saveMilestone(payload);
-        showSnackBar('Milestone added to timeline');
+        showSnackBar(droppedImages > 0 ? 'Milestone added without photos' : 'Milestone added to timeline');
       }
       reset();
     } catch {
@@ -586,10 +588,10 @@ function CreatorSurprisesTab() {
             className="bare-button"
             onClick={() => {
               if (!burst.trim()) return;
-              void creatorService.sendLoveBurst(burst, auth.currentUser ?? 'khentsgdz').then(() => {
+              void creatorService.sendLoveBurst(burst, auth.currentUser ?? '').then(() => {
                 setBurst('');
                 showSnackBar('Surprise star dropped in the jar');
-              });
+              }).catch(() => showSnackBar('Could not drop the star — try again.'));
             }}
             style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5 }}
           >
@@ -619,7 +621,7 @@ function CreatorSurprisesTab() {
                 .createTeaserCountdown({
                   title: teaserTitle,
                   date: parsedTeaserDate,
-                  createdBy: auth.currentUser ?? 'khentsgdz',
+                  createdBy: auth.currentUser ?? '',
                 })
                 .then(() => {
                   setTeaserTitle('');
@@ -680,13 +682,14 @@ function CreatorSurprisesTab() {
                   title: spotTitle,
                   mediaType: spotType,
                   note: spotNote,
-                  setBy: auth.currentUser ?? 'khentsgdz',
+                  setBy: auth.currentUser ?? '',
                 })
                 .then(() => {
                   setSpotTitle('');
                   setSpotNote('');
                   showSnackBar('Tonight spotlight updated');
-                });
+                })
+                .catch(() => showSnackBar('Could not update spotlight — try again.'));
             }}
             style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5 }}
           >

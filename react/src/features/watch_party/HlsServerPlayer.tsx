@@ -9,6 +9,7 @@ import { resolveWatchPartyStream, type WatchPartyClock, type WatchPartyStream } 
 export function HlsServerPlayer({
   room,
   clock,
+  canControlRoom,
   onUserPlay,
   onUserPause,
   onUserSeek,
@@ -16,6 +17,7 @@ export function HlsServerPlayer({
 }: {
   room: WatchPartyRoom;
   clock: WatchPartyClock;
+  canControlRoom: boolean;
   onUserPlay: (seconds: number) => void;
   onUserPause: (seconds: number) => void;
   onUserSeek: (seconds: number) => void;
@@ -264,6 +266,7 @@ export function HlsServerPlayer({
         <div style={{ fontSize: 12, color: Derived.textMuted, maxWidth: 340 }}>
           {error ?? 'This title is not available on the direct HLS server.'}
         </div>
+        {canControlRoom && (
         <button
           type="button"
           className="bare-button"
@@ -280,6 +283,7 @@ export function HlsServerPlayer({
         >
           Switch to Embed Sync
         </button>
+        )}
       </div>
     );
   }
@@ -288,7 +292,7 @@ export function HlsServerPlayer({
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       <video
         ref={videoRef}
-        controls
+        controls={canControlRoom || undefined}
         playsInline
         crossOrigin="anonymous"
         onLoadedMetadata={(e) => {

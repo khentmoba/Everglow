@@ -563,6 +563,7 @@ export function roomChatStream(roomId: string): Source<WatchPartyChatMessage[]> 
 export async function sendRoomChatMessage(roomId: string, senderUid: string, senderName: string, text: string): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed || !roomId) return;
+  if (!senderUid) throw new Error('Sign-in required before sending.');
   if (AgentMode.demo) {
     const prev = demoChat.get(roomId) ?? [];
     demoChat.set(roomId, [...prev, { id: `msg_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() }]);
