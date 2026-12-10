@@ -1,5 +1,5 @@
 // Port of lib/features/money/presentation/widgets/add_money_dialog.dart.
-import { useState, type CSSProperties } from 'react';
+import { useRef, useState, type CSSProperties } from 'react';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { lineHeight } from '../../core/theme/paint';
@@ -10,7 +10,7 @@ import { EverglowSegmentedControl } from '../../shared/widgets/EverglowSegmented
 import { Icon } from '../../shared/widgets/Icon';
 import { MoneyCategories, type MoneyType } from './moneyService';
 
-export type MoneyDraft = { type: MoneyType; amount: number; category: string; note: string };
+export type MoneyDraft = { type: MoneyType; amount: number; category: string; note: string; clientId?: string };
 
 const parseAmount = (text: string) => Number.parseFloat(text.replaceAll(',', '')) || 0;
 const onlyAmountChars = (text: string) => text.replace(/[^0-9.,]/g, '');
@@ -127,6 +127,10 @@ function AddMoneyDialog({ onSave, close }: { onSave?: (d: MoneyDraft) => Promise
   const [category, setCategory] = useState('Food');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // One clientId per draft, bound to the payload: retrying an ambiguous
+  // failure reuses it (dedupe); editing the draft mints a new one so the
+  // corrected amount is never silently discarded by the exists-check.
+  const pendingId = useRef<{ id: string; key: string } | null>(null);
   const categories = type === 'expense' ? MoneyCategories.expense : MoneyCategories.income;
 
   const save = async () => {
@@ -134,10 +138,14 @@ function AddMoneyDialog({ onSave, close }: { onSave?: (d: MoneyDraft) => Promise
     const value = parseAmount(amount);
     if (value <= 0) return;
     const draft: MoneyDraft = { type, amount: value, category, note: note.trim() };
+    const key = `${draft.type}|${draft.amount}|${draft.category}|${draft.note}`;
+    if (!pendingId.current || pendingId.current.key !== key) {
+      pendingId.current = { id: `money_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, key };
+    }
     setSaving(true);
     setError(null);
     try {
-      await onSave?.(draft);
+      await onSave?.({ ...draft, clientId: pendingId.current.id });
       close(draft);
     } catch {
       setSaving(false);

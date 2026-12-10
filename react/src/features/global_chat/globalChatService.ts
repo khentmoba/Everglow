@@ -1,20 +1,21 @@
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   type DocumentData,
   type QuerySnapshot,
   type Timestamp,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
-import { Changes, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export interface GlobalChatMessage {
   id: string;
@@ -82,6 +83,8 @@ export async function sendGlobalChatMessage(opts: {
   senderUid: string;
   senderName: string;
   text: string;
+  /** Deterministic doc id: a retry after an ambiguous failure (first send landed, client saw timeout) must not duplicate. */
+  clientId?: string;
 }): Promise<void> {
   const clean = opts.text.trim();
   if (!clean) return;
@@ -103,12 +106,25 @@ export async function sendGlobalChatMessage(opts: {
     demoChanges.emit();
     return;
   }
-  await addDoc(collection(db, 'global_chat_messages'), {
+  const payload = {
     senderUid: opts.senderUid,
     senderName: opts.senderName,
     text: clean,
     createdAt: serverTimestamp(),
-  });
+  };
+  // 25s deadline (sanctuary pattern): offline, a bare write hangs until the
+  // SDK reconnects and the spinner never ends. With a clientId the doc id
+  // is deterministic, so a retry after an ambiguous failure pre-checks and
+  // skips instead of duplicating (global_chat allows create only, no
+  // update, so setDoc-on-existing would be permission-denied).
+  if (opts.clientId) {
+    const ref = doc(db, 'global_chat_messages', opts.clientId);
+    const existing = await withGetTimeout(getDoc(ref), 'global chat send dup-check');
+    if (existing.exists()) return;
+    await withGetTimeout(setDoc(ref, payload), 'global chat send');
+  } else {
+    await withGetTimeout(setDoc(doc(db, 'global_chat_messages', `${opts.senderUid}_${Date.now()}`), payload), 'global chat send');
+  }
 }
 
 export async function deleteGlobalChatMessage(messageId: string): Promise<void> {
@@ -118,5 +134,5 @@ export async function deleteGlobalChatMessage(messageId: string): Promise<void> 
     demoChanges.emit();
     return;
   }
-  await deleteDoc(doc(db, 'global_chat_messages', messageId));
+  await withGetTimeout(deleteDoc(doc(db, 'global_chat_messages', messageId)), 'global chat delete');
 }

@@ -431,7 +431,10 @@ export function CanvasPage() {
           setSession((list) => [...list, s]);
           setRedo([]);
         })
-        .catch((e) => Logger.e('Canvas: stroke save failed', e));
+        .catch((e) => {
+          Logger.e('Canvas: stroke save failed', e);
+          showSnackBar("Couldn't save that stroke — check your connection and try again.");
+        });
     }
     activeRef.current = null;
     setActive(null);

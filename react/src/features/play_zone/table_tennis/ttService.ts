@@ -144,6 +144,11 @@ export const ttService = {
    * rules keep host/guest immutable after the seat claim, and both clients
    * sync lastTick from room snapshots before incrementing it. Host and
    * guest write disjoint fields, so a raced tick cannot clobber the peer.
+   * A timed-out write already consumed a server round-trip, so a second
+   * timer around it would only double-count; the bridge's failure backoff
+   * below is the real storm guard. Keeping this plain also preserves the
+   * 200ms newest-only cadence (LatestValueWriter): while a write is in
+   * flight, ticks coalesce into one pending write.
    */
   async guardedUpdate(roomId: string, localTick: number, fields: Record<string, unknown>, label: string): Promise<boolean> {
     try {
@@ -222,6 +227,8 @@ export class TTBridge {
   private pending: (() => Promise<void>) | null = null;
   private writing = false;
   private roomStatus: TTRoomStatus | null = null;
+  private writeFailures = 0;
+  private nextWriteAt = 0;
 
   connect(roomId: string, isHost: boolean) {
     clearInterval(this.timer);
@@ -235,6 +242,8 @@ export class TTBridge {
     this.running = true;
     this.lastState = '';
     this.roomStatus = null;
+    this.writeFailures = 0;
+    this.nextWriteAt = 0;
 
     const iframe = findTTIframe();
     if (iframe) post(iframe, 'START_MP', { isHost, side: isHost ? 'near' : 'far' });
@@ -270,8 +279,12 @@ export class TTBridge {
       ? `${paddle}|${ball.x}|${ball.y}|${ball.vx}|${ball.vy}|${hostScore}|${guestScore}`
       : `${guestPaddle}`;
     if (this.lastState === signature) return;
-    // Only advance lastState after a successful write (below): a failed
-    // write must retry next tick instead of freezing the peer's paddle.
+    // Failure backoff: a failing write used to retry on the very next
+    // 200ms tick forever — a steady write storm exactly when the network
+    // is worst. Wait out an exponentially backed-off window instead
+    // (1s -> 2s -> 4s -> 5s cap); the newest state still goes out the
+    // moment the window lapses.
+    if (Date.now() < this.nextWriteAt) return;
     const generation = this.generation;
     const host = this.isHost;
     this.add(async () => {
@@ -288,7 +301,19 @@ export class TTBridge {
       } else {
         ok = await ttService.guardedUpdate(roomId, tick, { guestPaddleY: guestPaddle }, 'writeGuestPaddle');
       }
-      if (ok && this.running && generation === this.generation) this.lastState = signature;
+      if (!this.running || generation !== this.generation) return;
+      if (ok) {
+        this.lastState = signature;
+        this.writeFailures = 0;
+        this.nextWriteAt = 0;
+      } else {
+        // Only advance lastState after a successful write (above): a
+        // failed write must retry after backoff instead of freezing the
+        // peer's paddle forever, without hammering Firestore meanwhile.
+        this.writeFailures += 1;
+        const backoff = Math.min(5_000, 1_000 * 2 ** (this.writeFailures - 1));
+        this.nextWriteAt = Date.now() + backoff;
+      }
     });
   }
 

@@ -1,10 +1,10 @@
 // Port of lib/features/money/data/models/money_entry.dart and
 // lib/features/money/data/services/money_service.dart.
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit as qLimit,
   onSnapshot,
   orderBy,
@@ -18,7 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, parseTimestamp, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestamp, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type MoneyType = 'expense' | 'income';
 
@@ -200,10 +200,10 @@ class MoneyService {
     return withFirestoreTimeout(src, { label: 'money-limits' });
   }
 
-  async add(entry: Omit<MoneyEntry, 'id' | 'createdAt'>): Promise<void> {
+  async add(entry: Omit<MoneyEntry, 'id' | 'createdAt'>, clientId?: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await addDoc(collection(db, 'budget_transactions'), {
+      const payload = {
         type: entry.type,
         amount: entry.amount,
         category: entry.category,
@@ -211,7 +211,17 @@ class MoneyService {
         author: entry.author.toLowerCase(),
         createdAt: serverTimestamp(),
         monthKey: monthKey(new Date()),
-      });
+      };
+      // Deterministic id + exists-check (global-chat pattern): a 25s timeout
+      // after a slow-but-landing write surfaces as failure, and a retry must
+      // not double-post the entry. Rules allow create/update/delete alike.
+      if (clientId) {
+        const ref = doc(db, 'budget_transactions', clientId);
+        const existing = await withGetTimeout(getDoc(ref), 'money add dup-check');
+        if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'money add');
+      } else {
+        await withGetTimeout(setDoc(doc(db, 'budget_transactions', `money_${Date.now()}`), payload), 'money add');
+      }
       Logger.i(`Money added: ${entry.type} ${entry.amount}`);
     } catch (e) {
       Logger.e('Error adding money entry', e);
@@ -222,7 +232,7 @@ class MoneyService {
   async delete(id: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, 'budget_transactions', id));
+      await withGetTimeout(deleteDoc(doc(db, 'budget_transactions', id)), 'money delete');
       Logger.i(`Money deleted: ${id}`);
     } catch (e) {
       Logger.e('Error deleting money entry', e);
@@ -233,7 +243,10 @@ class MoneyService {
   async setLimit(category: string, amount: number): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await setDoc(doc(db, 'budget_limits', category), { category, amount, updatedAt: serverTimestamp() });
+      await withGetTimeout(
+        setDoc(doc(db, 'budget_limits', category), { category, amount, updatedAt: serverTimestamp() }),
+        'money set limit',
+      );
       Logger.i(`Money budget set: ${category} -> ${amount}`);
     } catch (e) {
       Logger.e('Error setting budget limit', e);
@@ -244,7 +257,7 @@ class MoneyService {
   async removeLimit(category: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, 'budget_limits', category));
+      await withGetTimeout(deleteDoc(doc(db, 'budget_limits', category)), 'money remove limit');
       Logger.i(`Money budget removed: ${category}`);
     } catch (e) {
       Logger.e('Error removing budget limit', e);

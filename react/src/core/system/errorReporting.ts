@@ -77,13 +77,10 @@ async function drainQueue(): Promise<void> {
       const item = queue[0];
       const user = auth.currentUser;
       if (!user || user.isAnonymous) {
-        // Transient (signed out / restarting): keep the report until auth
-        // resolves, then write it. Bounded by MAX_ATTEMPTS.
-        item.attempts++;
-        if (item.attempts >= MAX_ATTEMPTS) {
-          queue.shift();
-          continue;
-        }
+        // Waiting for auth is not a failed attempt: a crash during a slow
+        // cold-start sign-in (>15s on a phone) used to burn its retries
+        // here and vanish before sign-in completed — exactly the reports
+        // worth keeping. Only real write failures below count.
         scheduleRetry();
         break;
       }

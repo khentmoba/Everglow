@@ -36,7 +36,10 @@ export const OfflinePhotos = {
     let nextIndex = 0;
     const saveOne = async (url: string): Promise<void> => {
       if (!url.startsWith('http')) {
-        saved++;
+        // Non-HTTP (legacy/assets) URLs are not fetched into the cache bucket
+        // the service worker serves, so they are not kept: count progress
+        // but never `saved`, or the dialog claims success for photos that
+        // still fail offline.
         onProgress?.(++done);
         return;
       }

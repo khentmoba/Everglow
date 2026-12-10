@@ -35,16 +35,22 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
   };
   const emptySnap = { docs: [] } as unknown as QuerySnapshot;
   // On-this-day facts carry a `monthDay` stamp (local MM-DD) at write time.
-  // Legacy facts without the stamp are unioned in from a bounded scan until
-  // they are backfilled, so an unstamped fact never disappears behind the
-  // stamped fast path.
+  // Legacy facts without the stamp are unioned in from a bounded scan
+  // whenever the stamped leg is not full (see fetchMemories), so an
+  // unstamped fact never disappears behind the stamped fast path.
   const monthDay = monthDayOf(now);
   const fetchMemories = async (): Promise<QuerySnapshot> => {
     const factsRef = collection(doc(db, 'ai_memories', 'shared'), 'facts');
-    const [stamped, legacy] = await Promise.all([
-      getDocs(query(factsRef, where('monthDay', '==', monthDay), limit(10))),
-      getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(300))),
-    ]);
+    const stamped = await getDocs(query(factsRef, where('monthDay', '==', monthDay), limit(10)));
+    // The legacy scan stays as the union's second leg, but only when the
+    // stamped leg did not fill its limit: a full stamped page means every
+    // today-fact was found by stamp, so the 300-doc scan is pure cost.
+    // A partial stamped page still needs the scan — unstamped legacy facts
+    // (nightly sweep backfills embeddings only, never monthDay) whose
+    // occurredAt is today are only reachable through it, and the recap
+    // filters on occurredAt, not the stamp.
+    const legacy =
+      stamped.docs.length >= 10 ? { docs: [] } : await getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(300)));
     const seen = new Set<string>();
     const docs: QuerySnapshot['docs'] = [];
     for (const d of [...stamped.docs, ...legacy.docs]) {
