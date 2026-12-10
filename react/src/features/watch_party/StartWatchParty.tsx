@@ -62,17 +62,30 @@ export async function startWatchParty(media: MediaRef, openRoom: (roomId: string
         return;
       }
     } else if (!isRoomLive(existing)) {
-      await updateWatchPartyRoom(existing.id, { active: true, state: 'paused', updatedBy: myUid });
+      try {
+        await updateWatchPartyRoom(existing.id, { active: true, state: 'paused', updatedBy: myUid });
+      } catch (e) {
+        Logger.e('StartWatchParty: room reactivation failed', e);
+        showSnackBar('Could not reopen your room — check connection');
+        return;
+      }
     }
   } else {
-    const room = await createWatchPartyRoom({
-      hostUid: myUid,
-      hostName: authService.currentUser ?? '',
-      partnerUid,
-      partnerName: authService.partnerName,
-      name: media.isAnime ? 'Anime Night' : 'Movie Night',
-      media,
-    });
+    let room: Awaited<ReturnType<typeof createWatchPartyRoom>>;
+    try {
+      room = await createWatchPartyRoom({
+        hostUid: myUid,
+        hostName: authService.currentUser ?? '',
+        partnerUid,
+        partnerName: authService.partnerName,
+        name: media.isAnime ? 'Anime Night' : 'Movie Night',
+        media,
+      });
+    } catch (e) {
+      Logger.e('StartWatchParty: room creation failed', e);
+      showSnackBar('Could not start a room — check connection');
+      return;
+    }
     roomId = room.id;
     freshChat = true;
   }

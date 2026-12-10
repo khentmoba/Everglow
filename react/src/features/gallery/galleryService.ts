@@ -324,10 +324,6 @@ class GalleryService {
         complete = false;
         break;
       }
-      if (!snap) {
-        complete = false;
-        break;
-      }
       photos.push(...snap.docs.map(mapDoc));
       cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
       if (!cursor) break;
