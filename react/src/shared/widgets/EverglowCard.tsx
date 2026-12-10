@@ -62,7 +62,7 @@ export function EverglowCard({
       style={{
         position: 'relative',
         cursor: interactive ? 'pointer' : undefined,
-        outline: 'none',
+        outline: 'none', // ci:outline-none - interactive cards draw their own focus ring
         // AnimatedContainer's transform has no alignment, so it scales from the top-left corner.
         transform: `translateY(${lift}px) scale(${scale})`,
         transformOrigin: '0 0',

@@ -623,7 +623,6 @@ export function CommunityWatchPartyHub() {
                   background: AppColors.shimmerBase,
                   border: `1px solid ${Derived.border}`,
                   color: AppColors.petalWhite,
-                  outline: 'none',
                   ...AppTypography.outfitMedium,
                 }}
               />
@@ -647,7 +646,6 @@ export function CommunityWatchPartyHub() {
                   background: AppColors.shimmerBase,
                   border: `1px solid ${Derived.border}`,
                   color: AppColors.petalWhite,
-                  outline: 'none',
                   ...AppTypography.outfitMedium,
                 }}
               />
@@ -735,7 +733,6 @@ export function CommunityWatchPartyHub() {
                 background: AppColors.shimmerBase,
                 border: `1px solid ${joinError ? AppColors.error : Derived.border}`,
                 color: AppColors.petalWhite,
-                outline: 'none',
                 ...AppTypography.outfitMedium,
               }}
             />
@@ -1158,7 +1155,6 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
                 background: AppColors.shimmerBase,
                 border: `1px solid ${Derived.border}`,
                 color: AppColors.petalWhite,
-                outline: 'none',
                 ...AppTypography.outfitMedium,
               }}
             />
@@ -1728,7 +1724,6 @@ function WatchPartyRoomView({
               background: AppColors.shimmerBase,
               border: `1px solid ${gateError ? AppColors.error : Derived.border}`,
               color: AppColors.petalWhite,
-              outline: 'none',
               ...AppTypography.outfitMedium,
             }}
           />
@@ -2260,7 +2255,6 @@ function WatchPartyRoomView({
                   background: AppColors.shimmerBase,
                   border: `1px solid ${Derived.border}`,
                   color: AppColors.petalWhite,
-                  outline: 'none',
                   fontSize: 12.5,
                 }}
               />

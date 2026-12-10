@@ -223,7 +223,7 @@ export function CinemaSearchTab({
               flex: 1,
               minWidth: 0,
               border: 'none',
-              outline: 'none',
+              outline: 'none', // ci:outline-none - input sits in search shell
               background: 'transparent',
               padding: '15px 0 15px 4px',
               ...AppTypography.outfitWhite,

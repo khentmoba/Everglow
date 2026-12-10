@@ -102,6 +102,7 @@ const FIREBASE_WEB_API_KEY =
     ? process.env.FIREBASE_WEB_API_KEY
     : '';
 const FIREBASE_WEB_API_KEY_FALLBACK = 'AIzaSyBMk0z4e-k_SAYzaLypYKJn3euwfx0fW5c';
+const FIREBASE_WEB_API_KEY_IS_FALLBACK = !FIREBASE_WEB_API_KEY;
 const IDENTITY_LOOKUP_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup';
 
 let _jwksKeys = null;
@@ -262,6 +263,9 @@ async function isTokenNotRevoked(rawToken, payload) {
   const outageUntil = revocationOutageUntilByToken.get(rawToken);
   if (outageUntil !== undefined && Date.now() < outageUntil) return failOpen;
   const apiKey = FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY_FALLBACK;
+  if (FIREBASE_WEB_API_KEY_IS_FALLBACK) {
+    console.warn('[worker] FIREBASE_WEB_API_KEY not set; using hardcoded fallback key for revocation lookup');
+  }
   const noteOutage = () => {
     if (revocationOutageUntilByToken.size >= REVOCATION_OUTAGE_MAX) {
       for (const [k, exp] of revocationOutageUntilByToken) {
@@ -814,7 +818,16 @@ async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
     return err;
   };
   if (!response.body || typeof response.body.getReader !== 'function') {
-    const text = await response.text();
+    const text = await Promise.race([
+      response.text(),
+      new Promise((_, reject) => {
+        setTimeout(() => {
+          const err = new Error('Upstream read timed out');
+          err.code = 'READ_TIMEOUT';
+          reject(err);
+        }, deadlineMs);
+      }),
+    ]);
     if (new TextEncoder().encode(text).byteLength > maxBytes) {
       throw makeTooLarge();
     }
@@ -859,7 +872,21 @@ async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
 
 async function readBytesOrPassthrough(response, maxBytes, deadlineMs = 25_000) {
   if (!response.body || typeof response.body.getReader !== 'function') {
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const bytes = new Uint8Array(await Promise.race([
+      response.arrayBuffer(),
+      new Promise((_, reject) => {
+        setTimeout(() => {
+          const err = new Error('Upstream read timed out');
+          err.code = 'READ_TIMEOUT';
+          reject(err);
+        }, deadlineMs);
+      }),
+    ]));
+    if (bytes.byteLength > maxBytes) {
+      const err = new Error('Upstream response exceeded passthrough size limit');
+      err.code = 'TOO_LARGE';
+      throw err;
+    }
     return { bytes, stream: null };
   }
   const reader = response.body.getReader();
@@ -884,13 +911,43 @@ async function readBytesOrPassthrough(response, maxBytes, deadlineMs = 25_000) {
       if (total > maxBytes) {
         let idx = 0;
         clearTimeout(deadline);
+        let passthroughTimedOut = false;
+        let idleTimer = 0;
+        const armIdle = () => {
+          clearTimeout(idleTimer);
+          idleTimer = setTimeout(() => {
+            passthroughTimedOut = true;
+            reader.cancel().catch(() => {});
+          }, deadlineMs);
+        };
         const stream = new ReadableStream({
           async pull(controller) {
             if (idx < chunks.length) {
               controller.enqueue(chunks[idx++]);
               return;
             }
-            const next = await reader.read();
+            armIdle();
+            let next;
+            try {
+              next = await reader.read();
+            } catch (e) {
+              clearTimeout(idleTimer);
+              if (passthroughTimedOut) {
+                const err = new Error('Upstream read timed out');
+                err.code = 'READ_TIMEOUT';
+                controller.error(err);
+              } else {
+                controller.error(e);
+              }
+              return;
+            }
+            clearTimeout(idleTimer);
+            if (passthroughTimedOut) {
+              const err = new Error('Upstream read timed out');
+              err.code = 'READ_TIMEOUT';
+              controller.error(err);
+              return;
+            }
             if (next.done) {
               controller.close();
               return;
@@ -898,6 +955,7 @@ async function readBytesOrPassthrough(response, maxBytes, deadlineMs = 25_000) {
             if (next.value && next.value.byteLength) controller.enqueue(next.value);
           },
           cancel(reason) {
+            clearTimeout(idleTimer);
             return reader.cancel(reason);
           },
         });

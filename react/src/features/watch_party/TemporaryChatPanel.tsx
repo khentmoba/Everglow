@@ -296,7 +296,7 @@ function ChatInput({
         minWidth: 0,
         resize: 'none',
         border: 'none',
-        outline: 'none',
+        outline: 'none', // ci:outline-none - textarea sits in focus-ring shell
         background: 'transparent',
         padding: '10px 14px',
         boxSizing: 'content-box',

@@ -220,7 +220,7 @@ function SearchBar({ value, onChange }: { value: string; onChange: (v: string) =
             padding: '0 16px 0 4px',
             background: 'transparent',
             border: 0,
-            outline: 'none',
+            outline: 'none', // ci:outline-none - input sits in shell
             ...AppTypography.outfitWhite,
             fontSize: 16,
             caretColor: AppColors.deepRose,
@@ -432,7 +432,7 @@ function AddMemoryDialog({ close }: { close: (v: MemoryFact | null) => void }) {
               background: 'transparent',
               border: 0,
               borderBottom: `1px solid ${M3Scheme.outline}`,
-              outline: 'none',
+              outline: 'none', // ci:outline-none - shell owns focus ring
               ...AppTypography.outfitWhite,
               fontSize: 16,
               lineHeight: '24px',

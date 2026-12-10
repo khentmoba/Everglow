@@ -265,7 +265,7 @@ export function EverglowGuardian() {
                   padding: '14px 18px',
                   ...AppTypography.outfitWhite,
                   fontSize: 14,
-                  outline: 'none',
+                  outline: 'none', // ci:outline-none - input sits in shell
                 }}
               />
               <button

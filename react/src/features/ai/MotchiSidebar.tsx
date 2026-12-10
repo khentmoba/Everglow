@@ -455,7 +455,7 @@ function SidebarPanel({
               minWidth: 0,
               background: 'transparent',
               border: 'none',
-              outline: 'none',
+              outline: 'none', // ci:outline-none - input sits in search shell
               padding: '8px 6px',
               ...AppTypography.bodySmall,
               color: Derived.textHigh,

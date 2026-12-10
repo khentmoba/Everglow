@@ -543,7 +543,7 @@ export function AnimeXMotchiSidebar({
                 width: '100%',
                 background: 'transparent',
                 border: 'none',
-                outline: 'none',
+                outline: 'none', // ci:outline-none - textarea sits in focus-ring shell
                 resize: 'none',
                 padding: '14px 16px 4px',
                 fontFamily: Fonts.reading,

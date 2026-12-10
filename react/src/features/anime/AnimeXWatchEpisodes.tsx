@@ -582,7 +582,7 @@ export function MobileEpisodesSection(p: EpisodesProps) {
                 minWidth: 0,
                 background: 'transparent',
                 border: 'none',
-                outline: 'none',
+                outline: 'none', // ci:outline-none - input sits in shell
                 padding: 0,
                 ...dmSansStyle({ size: 12.5, color: T.textPrimary }),
               }}
@@ -938,7 +938,7 @@ export function DesktopEpisodesSidebar(p: EpisodesProps) {
                 minWidth: 0,
                 background: 'transparent',
                 border: 'none',
-                outline: 'none',
+                outline: 'none', // ci:outline-none - input sits in shell
                 padding: 0,
                 ...dmSansStyle({ size: 12, color: T.textPrimary }),
               }}

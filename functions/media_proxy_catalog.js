@@ -74,6 +74,7 @@ const proxyCatalog = httpRoute(
     methods: ['GET'],
     rateLimit: { endpoint: 'proxyCatalog', limit: 120, windowMs: 60000 },
     auth: 'media',
+    varyAuth: true,
   },
   async (req, res) => {
 

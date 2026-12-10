@@ -12,6 +12,7 @@ const proxyGalleryImage = httpRoute(
     methods: ['GET'],
     rateLimit: { endpoint: 'proxyGalleryImage', limit: 240, windowMs: 60000 },
     auth: 'media',
+    varyAuth: true,
   },
   async (req, res, { auth: decoded }) => {
 

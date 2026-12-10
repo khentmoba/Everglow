@@ -81,7 +81,7 @@ function OutlinedField({
             minWidth: 0,
             background: 'transparent',
             border: 'none',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - input sits in shell
             padding: 0,
             caretColor: AppColors.deepRose,
             '--hint-color': hintStyle?.color ?? Derived.textDisabled,

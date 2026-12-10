@@ -259,7 +259,7 @@ function OutlinedArea({
           borderRadius: 4,
           border: 'none',
           boxShadow: `inset 0 0 0 ${focused ? 2 : 1}px ${focused ? AppColors.deepRose : M3Scheme.outline}`,
-          outline: 'none',
+          outline: 'none', // ci:outline-none - textarea sits in inset-ring shell
           resize: 'none',
           fontFamily: AppTypography.bodyMedium.fontFamily,
           fontSize: 16,

@@ -325,7 +325,6 @@ function DayCell({
           alignItems: 'center',
           justifyContent: 'center',
           cursor: 'pointer',
-          outline: 'none',
         }}
       >
         <span

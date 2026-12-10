@@ -13,6 +13,7 @@ const proxyAnimeImage = httpRoute(
     methods: ['GET'],
     rateLimit: { endpoint: 'proxyAnimeImage', limit: 240, windowMs: 60000 },
     auth: 'media',
+    varyAuth: true,
   },
   async (req, res) => {
 

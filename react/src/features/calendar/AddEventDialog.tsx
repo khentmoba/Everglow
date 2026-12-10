@@ -294,7 +294,7 @@ export function AddEventDialog({
               height: 48,
               background: 'transparent',
               border: 'none',
-              outline: 'none',
+              outline: 'none', // ci:outline-none - select sits in shell
               ...AppTypography.outfitWhite,
               fontSize: 13,
               color: AppColors.petalWhite,

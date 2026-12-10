@@ -636,7 +636,7 @@ function checkBuiltDistIfPresent(skipDist = false) {
   console.log('[dist] OK: react/dist contains required SPA, PWA, SW, and embed outputs.');
 }
 
-const OUTLINE_NONE_BASELINE_MAX = 44;
+const OUTLINE_NONE_BASELINE_MAX = 3;
 
 /** Pure mechanical-guard scanner (exported for unit tests). */
 export function findMechanicalViolations({
@@ -720,6 +720,40 @@ export function findMechanicalViolations({
           errors.push(
             `${path}:${lineIdx + 1}: auth-gated handler missing Vary: Origin, Authorization (set res.set('Vary', 'Origin, Authorization') or // ci:public-cache-ok).`,
           );
+        }
+      }
+    }
+    if (path !== 'functions/common.js') {
+      for (const m of joinedContent.matchAll(/\bhttpRoute\s*\(/g)) {
+        const braceStart = joinedContent.indexOf('{', m.index + m[0].length);
+        if (braceStart < 0) continue;
+        // Balanced-brace scan: a lazy match stops at the nested rateLimit {}.
+        let depth = 0;
+        let braceEnd = -1;
+        for (let i = braceStart; i < joinedContent.length; i++) {
+          const ch = joinedContent[i];
+          if (ch === '{') depth++;
+          else if (ch === '}') {
+            depth--;
+            if (depth === 0) { braceEnd = i; break; }
+          }
+        }
+        if (braceEnd < 0) continue;
+        const spec = joinedContent.slice(braceStart + 1, braceEnd);
+        if (spec.includes('ci:public-cache-ok')) continue;
+        const authMatch = spec.match(/\bauth\s*:\s*['"](auth|media|admin)['"]/);
+        if (!authMatch) continue;
+        const hasVaryAuth = /\bvaryAuth\s*:\s*true\b/.test(spec);
+        const hasPublic = /cache\s*:\s*['"][^'"]*public/i.test(spec);
+        const nextRoute = joinedContent.indexOf('httpRoute(', braceEnd + 1);
+        const windowEnd = nextRoute >= 0 ? nextRoute : joinedContent.length;
+        const handlerWindow = joinedContent.slice(braceEnd, windowEnd);
+        const handlerSetsVary = /res\.set\(\s*['"]Vary['"]\s*,\s*['"][^'"]*Authorization[^'"]*['"]\s*\)/.test(handlerWindow);
+        if (!hasVaryAuth && !handlerSetsVary && !hasPublic) {
+          errors.push(
+            `${path}: httpRoute auth '${authMatch[1]}' missing varyAuth or Vary: Origin, Authorization (set varyAuth: true in spec or res.set('Vary', 'Origin, Authorization') or // ci:public-cache-ok).`,
+          );
+          break;
         }
       }
     }

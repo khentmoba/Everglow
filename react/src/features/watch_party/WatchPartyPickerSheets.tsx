@@ -325,7 +325,7 @@ function WatchPartyMediaPickerSheet({
             flex: 1,
             minWidth: 0,
             border: 'none',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - input sits in shell
             background: 'transparent',
             padding: '12px 0 12px 4px',
             ...AppTypography.outfitWhite,

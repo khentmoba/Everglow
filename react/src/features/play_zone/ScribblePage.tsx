@@ -259,7 +259,7 @@ function GuessField({ value, onChange, onSubmit }: { value: string; onChange: (v
           ...text,
           width: '100%',
           border: 0,
-          outline: 'none',
+          outline: 'none', // ci:outline-none - input sits in shell
           background: 'transparent',
           padding: 0,
           caretColor: AppColors.deepRose,

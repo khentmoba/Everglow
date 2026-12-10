@@ -78,7 +78,7 @@ function MemoryCorrectionDialog({
                 background: AppColors.inkDeep,
                 color: Derived.textHigh,
                 ...AppTypography.bodyMedium,
-                outline: 'none',
+                outline: 'none', // ci:outline-none - standalone textarea: ring would inset
                 resize: 'vertical',
               }}
             />

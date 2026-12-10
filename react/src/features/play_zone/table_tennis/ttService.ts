@@ -229,6 +229,19 @@ export class TTBridge {
   private roomStatus: TTRoomStatus | null = null;
   private writeFailures = 0;
   private nextWriteAt = 0;
+  private visibilityListenerBound = false;
+  private onVisibilityChange = () => {
+    if (typeof document === 'undefined') return;
+    if (document.hidden) {
+      if (this.timer) {
+        clearInterval(this.timer);
+        this.timer = 0;
+      }
+    } else if (this.running && !this.timer) {
+      this.timer = window.setInterval(() => this.sendState(), 200);
+      this.sendState();
+    }
+  };
 
   connect(roomId: string, isHost: boolean) {
     clearInterval(this.timer);
@@ -261,6 +274,10 @@ export class TTBridge {
       },
     });
     this.timer = window.setInterval(() => this.sendState(), 200);
+    if (!this.visibilityListenerBound && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+      this.visibilityListenerBound = true;
+    }
   }
 
   private sendState() {
@@ -342,6 +359,11 @@ export class TTBridge {
     this.unsub?.();
     this.unsub = null;
     clearInterval(this.timer);
+    this.timer = 0;
+    if (this.visibilityListenerBound && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+      this.visibilityListenerBound = false;
+    }
     ++this.generation;
     this.pending = null;
     if (this.roomId != null) {

@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
-import { getIdTokenBounded, timeoutSignal } from '../utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../utils/abortTimeout';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 import { sha256Hex } from '../../shared/utils/text';
@@ -305,12 +305,15 @@ class AuthService {
     let lastError: unknown = null;
     for (const url of urls) {
       try {
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ passcode }),
-          signal: timeoutSignal(10_000),
-        });
+        const resp = await fetchBounded(
+          url,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ passcode }),
+          },
+          10_000,
+        );
         if (resp.status === 401 || resp.status === 400) return null;
         if (resp.status === 429) {
           throw new PasscodeConnectionError('HTTP 429');
@@ -376,12 +379,15 @@ class AuthService {
     let lastError: unknown = null;
     for (const url of urls) {
       try {
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: cleanUser, password, confirmPassword }),
-          signal: timeoutSignal(10_000),
-        });
+        const resp = await fetchBounded(
+          url,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: cleanUser, password, confirmPassword }),
+          },
+          10_000,
+        );
         const data = (await resp.json().catch(() => ({}))) as {
           status?: string;
           username?: string;
@@ -422,12 +428,15 @@ class AuthService {
     let lastError: unknown = null;
     for (const url of urls) {
       try {
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: cleanUser, password }),
-          signal: timeoutSignal(10_000),
-        });
+        const resp = await fetchBounded(
+          url,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username: cleanUser, password }),
+          },
+          10_000,
+        );
         const data = (await resp.json().catch(() => ({}))) as {
           token?: string;
           username?: string;
@@ -721,21 +730,37 @@ class AuthService {
     const wasAgent = this.isAgentSession;
     this.isAgentSession = false;
     this.lastAuthError = null;
+    // Every cleanup step below is bounded: a hung promise (dead network,
+    // blocked IndexedDB) must not strand the user on a dead logout button
+    // before the forced reload.
+    const bounded = async <T>(label: string, task: Promise<T>, ms = 3000): Promise<T | undefined> =>
+      Promise.race([
+        task.catch((e) => {
+          Logger.w(`Logout: ${label} failed: ${String(e)}`);
+          return undefined;
+        }),
+        new Promise<undefined>((resolve) => {
+          setTimeout(() => {
+            Logger.w(`Logout: timed out after ${ms}ms: ${label}`);
+            resolve(undefined);
+          }, ms);
+        }),
+      ]);
     try {
       const { presenceService } = await import('./presence');
-      await presenceService.stopHeartbeat();
+      await bounded('presence stopHeartbeat', presenceService.stopHeartbeat());
     } catch (e) {
       Logger.w(`Presence logout cleanup warning: ${String(e)}`);
     }
     try {
       const { notificationService } = await import('./notifications');
-      await notificationService.unregisterForLogout();
+      await bounded('FCM unregisterForLogout', notificationService.unregisterForLogout());
     } catch (e) {
       Logger.w(`FCM logout cleanup warning: ${String(e)}`);
     }
     try {
       const { auth, signOut } = await this.ensureFirebaseAuth();
-      await signOut(auth);
+      await bounded('signOut', signOut(auth));
     } catch (e) {
       Logger.w(`signOut warning: ${String(e)}`);
     }
@@ -797,19 +822,36 @@ class AuthService {
     this.isOfflineMode = false;
     await this.saveSession(null, null);
     AgentMode.clearPersistedState();
-    const { OfflinePhotos } = await import('../../features/gallery/offlinePhotos');
-    await OfflinePhotos.clear().catch((e) => Logger.e('Logout: could not clear offline photos', e));
-    const { offlineMedia } = await import('./offlineMedia');
-    await offlineMedia.clearAll().catch((e) => Logger.e('Logout: could not clear offline downloads', e));
+    try {
+      const { OfflinePhotos } = await import('../../features/gallery/offlinePhotos');
+      await bounded('OfflinePhotos.clear', OfflinePhotos.clear());
+    } catch (e) {
+      Logger.e('Logout: could not load offline photos cleanup', e);
+    }
+    try {
+      const { offlineMedia } = await import('./offlineMedia');
+      await bounded('offlineMedia.clearAll', offlineMedia.clearAll());
+    } catch (e) {
+      Logger.e('Logout: could not load offline downloads cleanup', e);
+    }
     if (typeof caches !== 'undefined') {
-      await caches.delete('everglow-private-media-v1').catch(() => undefined);
-      await caches.delete('everglow-media-img-v1').catch(() => undefined);
-      await caches.delete('everglow-manga-img-v1').catch(() => undefined);
-      await caches.delete('everglow-book-text-v1').catch(() => undefined);
+      await bounded('cache delete', Promise.all([
+        caches.delete('everglow-private-media-v1').catch(() => undefined),
+        caches.delete('everglow-media-img-v1').catch(() => undefined),
+        caches.delete('everglow-manga-img-v1').catch(() => undefined),
+        caches.delete('everglow-book-text-v1').catch(() => undefined),
+        caches.delete('everglow-offline-photos-v1').catch(() => undefined),
+        caches.delete('everglow-offline-media-v1').catch(() => undefined),
+        caches.delete('everglow-offline-manga-v1').catch(() => undefined),
+      ]));
     }
     if (!wasAgent) {
-      const { clearFirestoreCache } = await import('./firebase');
-      await clearFirestoreCache();
+      try {
+        const { clearFirestoreCache } = await import('./firebase');
+        await bounded('clearFirestoreCache', clearFirestoreCache());
+      } catch (e) {
+        Logger.e('Logout: could not clear firestore cache', e);
+      }
     }
     this.notify();
     if (!wasAgent && typeof window !== 'undefined') {

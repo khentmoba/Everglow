@@ -323,7 +323,7 @@ export function GalleryPage() {
                 padding: '12px 0 16px 4px',
                 background: 'transparent',
                 border: 'none',
-                outline: 'none',
+                outline: 'none', // ci:outline-none - input sits in shell border
                 ...AppTypography.outfitWhite,
                 fontSize: 16,
                 letterSpacing: 0.5,
@@ -1479,7 +1479,7 @@ function AddPhotoField({
             textOverflow: 'ellipsis',
             background: 'transparent',
             border: 'none',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - input sits in shell border
             ...AppTypography.outfitWhite,
             fontSize,
             lineHeight: lineHeight(fontSize, 1.5),

@@ -46,7 +46,7 @@ export function FilledField({
     paddingLeft: prefixIcon ? 4 : padding[0],
     background: 'transparent',
     border: 'none',
-    outline: 'none',
+    outline: 'none', // ci:outline-none - input sits in filled shell
     resize: 'none',
     ...AppTypography.outfitWhite,
     fontSize,

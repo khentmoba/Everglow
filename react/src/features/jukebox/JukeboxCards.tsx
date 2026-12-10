@@ -1667,7 +1667,7 @@ export function ArtistShowdownCard() {
             flex: 1,
             background: 'transparent',
             border: 'none',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - input sits in shell
             ...AppTypography.outfitMedium,
             fontSize: 13,
             color: AppColors.petalWhite,

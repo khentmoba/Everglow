@@ -196,7 +196,7 @@ export function BucketItemCard({
             display: 'flex',
             alignItems: 'flex-start',
             cursor: 'pointer',
-            outline: 'none',
+            outline: 'none', // ci:outline-none - card focus ring drawn by shell
           }}
         >
           <div style={{ width: 4, height: 58, borderRadius: AppRadius.full, background: edgeHue, flexShrink: 0 }} />
