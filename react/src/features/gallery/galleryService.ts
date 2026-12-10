@@ -309,25 +309,18 @@ class GalleryService {
         break;
       }
       const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'));
-      const pageQuery = cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize)) : fs.query(base, fs.limit(pageSize));
-      // Race the page read against the remaining deadline: withGetTimeout's
-      // 25s floor would otherwise let one hanging page blow the 8s budget
-      // and throw away the partial index.
+      const pageQuery = cursor
+        ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize))
+        : fs.query(base, fs.limit(pageSize));
+      // The read gets the remaining deadline as its own timeout (respectMs
+      // beats the 25s floor), so a timed-out page's timer dies with the race
+      // instead of lingering for the full 25s.
       let snap: QuerySnapshot<DocumentData> | null = null;
       try {
-        snap = (await Promise.race([
-          withGetTimeout(fs.getDocs(pageQuery), 'gallery search scan page'),
-          new Promise<null>((resolve) => {
-            window.setTimeout(() => resolve(null), remaining);
-          }),
-        ])) as QuerySnapshot<DocumentData> | null;
+        snap = (await withGetTimeout(fs.getDocs(pageQuery), 'gallery search scan page', remaining, true)) as QuerySnapshot<DocumentData>;
       } catch (e) {
         if (photos.length === 0) throw e;
         Logger.e('Gallery search scan page failed, returning partial index', e);
-        complete = false;
-        break;
-      }
-      if (!snap) {
         complete = false;
         break;
       }
@@ -336,16 +329,24 @@ class GalleryService {
       if (!cursor) break;
       // Last allowed page came back full: the collection may continue past
       // the cap, so the scan is incomplete unless a probe page proves
-      // otherwise. Probe once (25s read timeout is fine — this is the tail).
+      // otherwise. Probe once, but only within the remaining deadline (the
+      // probe must not blow the 8s budget either).
       if (page === maxPages - 1) {
-        try {
-          const probe = await withGetTimeout(
-            fs.getDocs(fs.query(base, fs.startAfter(cursor), fs.limit(1))),
-            'gallery search scan tail probe',
-          );
-          if (probe.docs.length > 0) complete = false;
-        } catch {
+        const probeRemaining = deadline - Date.now();
+        if (probeRemaining <= 0) {
           complete = false;
+        } else {
+          try {
+            const probe = await withGetTimeout(
+              fs.getDocs(fs.query(base, fs.startAfter(cursor), fs.limit(1))),
+              'gallery search scan tail probe',
+              probeRemaining,
+              true,
+            );
+            if (probe.docs.length > 0) complete = false;
+          } catch {
+            complete = false;
+          }
         }
         break;
       }

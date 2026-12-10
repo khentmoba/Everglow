@@ -782,7 +782,7 @@ test('handleProxyAnime rejects missing and invalid tokens with 401', async () =>
   assert.equal(badToken.status, 401);
 });
 
-test('server picker URLs carry the verified token and resolve through the gate', async () => {
+test('server picker URLs carry a scoped seal (not the raw token) and resolve through the gate', async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = mockMegavid('https://megavid.buzz/stream/master.m3u8?token=t');
   try {
@@ -792,7 +792,9 @@ test('server picker URLs carry the verified token and resolve through the gate',
     const body = await res.json();
     assert.ok(body.servers.length >= 1, 'expected server picker rows');
     for (const s of body.servers) {
-      assert.equal(new URL(s.url).searchParams.get('t'), 'test-token', s.url);
+      const t = new URL(s.url).searchParams.get('t');
+      assert.notEqual(t, 'test-token', 'picker URLs must not embed the raw Firebase ID token');
+      assert.ok(t && t.length > 20, `expected a sealed picker token in ${s.url}`);
     }
     const megavidServer = body.servers.find((s) => new URL(s.url).searchParams.get('source') === 'megavid');
     assert.ok(megavidServer, `expected a megavid picker row: ${JSON.stringify(body.servers)}`);
@@ -804,6 +806,23 @@ test('server picker URLs carry the verified token and resolve through the gate',
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('an expired picker seal is rejected', async () => {
+  // Mint a picker seal in the past via the same seal/open pair the Worker uses,
+  // then confirm proxyAnime refuses it (401) rather than resolving.
+  const { sealTarget: seal, openSeal: open } = await import('./anime.js');
+  const stale = await seal(KEY, { a: 'picker', exp: Date.now() - 1000 });
+  assert.ok(stale, 'expected a minted seal');
+  assert.equal(await open(KEY, stale), null, 'expired seal must not open');
+  const res = await handleProxyAnime(
+    new Request(
+      `${HOST}/proxyAnime?source=megavid&anilistId=21&malId=21&ep=1&audio=sub&format=json&t=${encodeURIComponent(stale)}`,
+      { headers: { Origin: 'https://everglow-1c6db.web.app' } },
+    ),
+    { CDN_STAMP_KEY: KEY },
+  );
+  assert.equal(res.status, 401);
 });
 
 test('the Worker answers format=json errors as JSON', async () => {

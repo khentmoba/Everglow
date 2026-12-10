@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { Logger } from '../../core/system/logger';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -305,7 +306,7 @@ export function BookDetailPage() {
               type="button"
               className="bare-button"
               onClick={() => {
-                void recordBookDownload(item, downloads[0][0], userName);
+                void recordBookDownload(item, downloads[0][0], userName).catch((e) => Logger.e('BookSubPages: download record failed', e));
                 window.open(downloads[0][1], '_blank', 'noopener,noreferrer');
               }}
               style={{

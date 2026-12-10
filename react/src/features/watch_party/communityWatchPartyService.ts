@@ -454,6 +454,7 @@ export async function updateCommunityRoomMedia(
     });
   } catch (e) {
     Logger.e(`CommunityWatchParty: updateMedia failed for ${roomId}`, e);
+    throw e;
   }
 }
 

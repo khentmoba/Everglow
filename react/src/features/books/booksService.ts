@@ -682,6 +682,7 @@ export async function saveCoupleGoal(goal: number): Promise<void> {
     await fs.setDoc(fs.doc(db, 'couple_prefs', 'main'), { goal }, { merge: true });
   } catch (e) {
     Logger.w(`saveCoupleGoal failed: ${String(e)}`);
+    throw e;
   }
 }
 
@@ -730,6 +731,7 @@ export async function saveReaderState(userName: string, workKey: string, state: 
     );
   } catch (e) {
     Logger.w(`saveReaderState failed: ${String(e)}`);
+    throw e;
   }
 }
 
@@ -900,6 +902,7 @@ async function recordBookDownloadUnlocked(item: BookItem, format: string, userNa
     });
   } catch (e) {
     Logger.w(`recordBookDownload failed: ${String(e)}`);
+    throw e;
   }
 }
 

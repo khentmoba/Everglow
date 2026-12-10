@@ -321,7 +321,8 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
           progressUnsub = null;
           emit();
           progressFailures += 1;
-          if (progressFailures > 5) return;
+          // No give-up cap: keep retrying at the 30s ceiling indefinitely, so
+          // a slowly-building index recovers without a page reload.
           const backoff = Math.min(30_000, 2_000 * 2 ** (progressFailures - 1));
           window.clearTimeout(progressRetryTimer);
           progressRetryTimer = window.setTimeout(subscribeProgress, backoff);
