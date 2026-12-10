@@ -265,7 +265,9 @@ class TonightService {
           (next, error) => mod.onSnapshot(ref, next, error),
           (s) => (s.exists() ? fromMap(s.data(), s.id) : null),
         ),
-        { label: 'tonight-active' },
+        // The decision changes rarely; a 90s idle window would guaranteed
+        // re-attach churn (re-reads) on a quiet-but-healthy stream.
+        { label: 'tonight-active', idleMs: 240_000 },
       );
     });
   }

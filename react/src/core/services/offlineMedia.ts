@@ -148,6 +148,17 @@ const objectUrls = new Set<string>();
 // never revoke a URL a <video> is actively playing. Pinned URLs stay live
 // until revokeObjectUrl/clearStorage reclaims them.
 const pinnedObjectUrls = new Set<string>();
+// One URL per cache key: re-requesting the same item (replay, episode
+// switch-back) returns the existing URL instead of materializing a fresh
+// full-size Blob copy and pinning another URL. Because the URL is now
+// shared across callers, each handout increments a holder count and a
+// revoke only releases the URL at zero holders — one surface unmounting
+// must never blank another surface still playing/displaying the same item.
+// Concurrent resolutions for one key share a single in-flight promise.
+const objectUrlByKey = new Map<string, string>();
+const objectUrlKeyByUrl = new Map<string, string>();
+const objectUrlHolders = new Map<string, number>();
+const objectUrlInFlight = new Map<string, Promise<string | null>>();
 // Bound the registry: each live URL pins its Blob in memory. When a new
 // unpinned URL would exceed the cap, revoke the oldest unpinned ones first
 // (insertion order) — callers re-request on demand, and a revoked in-use URL
@@ -244,6 +255,30 @@ async function saveStreamToCache(
 }
 
 async function getBlobUrl(key: string, isManga: boolean): Promise<string | null> {
+  const dedupeKey = `${isManga ? 'manga' : 'media'}:${key}`;
+  const existing = objectUrlByKey.get(dedupeKey);
+  if (existing && objectUrls.has(existing)) {
+    objectUrlHolders.set(existing, (objectUrlHolders.get(existing) ?? 0) + 1);
+    return existing;
+  }
+  if (existing) objectUrlByKey.delete(dedupeKey);
+  // Concurrent callers for one key share one resolution (one Blob, one URL).
+  const inFlight = objectUrlInFlight.get(dedupeKey);
+  if (inFlight) {
+    const shared = await inFlight;
+    if (shared && objectUrls.has(shared)) objectUrlHolders.set(shared, (objectUrlHolders.get(shared) ?? 0) + 1);
+    return shared;
+  }
+  const task = resolveBlobUrl(key, isManga, dedupeKey);
+  objectUrlInFlight.set(dedupeKey, task);
+  try {
+    return await task;
+  } finally {
+    if (objectUrlInFlight.get(dedupeKey) === task) objectUrlInFlight.delete(dedupeKey);
+  }
+}
+
+async function resolveBlobUrl(key: string, isManga: boolean, dedupeKey: string): Promise<string | null> {
   try {
     const cache = await caches.open(isManga ? MANGA_CACHE : MEDIA_CACHE);
     const reqKey = cacheKey(key, isManga);
@@ -260,8 +295,16 @@ async function getBlobUrl(key: string, isManga: boolean): Promise<string | null>
         return null;
       }
     }
+    const raced = objectUrlByKey.get(dedupeKey);
+    if (raced && objectUrls.has(raced)) {
+      objectUrlHolders.set(raced, (objectUrlHolders.get(raced) ?? 0) + 1);
+      return raced;
+    }
     const url = URL.createObjectURL(blob);
     objectUrls.add(url);
+    objectUrlByKey.set(dedupeKey, url);
+    objectUrlKeyByUrl.set(url, dedupeKey);
+    objectUrlHolders.set(url, 1);
     if (!isManga) pinnedObjectUrls.add(url);
     if (objectUrls.size > MAX_OBJECT_URLS) {
       let unpinned = 0;
@@ -277,6 +320,10 @@ async function getBlobUrl(key: string, isManga: boolean): Promise<string | null>
         if (oldest === undefined) break;
         URL.revokeObjectURL(oldest);
         objectUrls.delete(oldest);
+        objectUrlHolders.delete(oldest);
+        const evictedKey = objectUrlKeyByUrl.get(oldest);
+        objectUrlKeyByUrl.delete(oldest);
+        if (evictedKey != null && objectUrlByKey.get(evictedKey) === oldest) objectUrlByKey.delete(evictedKey);
         unpinned--;
       }
     }
@@ -303,6 +350,10 @@ async function getCachedBlobSize(key: string, isManga: boolean): Promise<number>
 
 async function deleteBlob(key: string, isManga: boolean): Promise<void> {
   try {
+    const dedupeKey = `${isManga ? 'manga' : 'media'}:${key}`;
+    const url = objectUrlByKey.get(dedupeKey);
+    if (url) forceReleaseObjectUrl(url);
+    objectUrlByKey.delete(dedupeKey);
     const cache = await caches.open(isManga ? MANGA_CACHE : MEDIA_CACHE);
     await cache.delete(cacheKey(key, isManga));
   } catch (e) {
@@ -314,6 +365,10 @@ async function clearStorage(): Promise<void> {
   for (const url of objectUrls) URL.revokeObjectURL(url);
   objectUrls.clear();
   pinnedObjectUrls.clear();
+  objectUrlByKey.clear();
+  objectUrlKeyByUrl.clear();
+  objectUrlHolders.clear();
+  objectUrlInFlight.clear();
   try {
     await caches.delete(MEDIA_CACHE);
     await caches.delete(MANGA_CACHE);
@@ -322,11 +377,27 @@ async function clearStorage(): Promise<void> {
   }
 }
 
+/** Release one holder's claim; the URL is revoked only at zero holders. */
 function revokeObjectUrl(url: string | null | undefined): void {
   if (!url || !objectUrls.has(url)) return;
+  const holders = (objectUrlHolders.get(url) ?? 1) - 1;
+  if (holders > 0) {
+    objectUrlHolders.set(url, holders);
+    return;
+  }
+  forceReleaseObjectUrl(url);
+}
+
+/** Revoke regardless of holder count (download deletion / logout wipe). */
+function forceReleaseObjectUrl(url: string): void {
+  if (!objectUrls.has(url)) return;
   URL.revokeObjectURL(url);
   objectUrls.delete(url);
   pinnedObjectUrls.delete(url);
+  objectUrlHolders.delete(url);
+  const dedupeKey = objectUrlKeyByUrl.get(url);
+  objectUrlKeyByUrl.delete(url);
+  if (dedupeKey != null && objectUrlByKey.get(dedupeKey) === url) objectUrlByKey.delete(dedupeKey);
 }
 
 async function deleteItemBlobs(item: OfflineMediaItem) {
@@ -392,6 +463,7 @@ const DEMO_SOURCE = 'https://raw.githubusercontent.com/mediaelement/mediaelement
 class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>> {
   private initialized = false;
   private lastPositionSave = 0;
+  private lastProgressSave = 0;
   private positionDirty = false;
 
   constructor() {
@@ -549,6 +621,15 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     }
   }
 
+  /** Persist download progress at most every ~5s so a tab kill mid-download
+   *  leaves a near-current resume state instead of the 5% placeholder. */
+  private persistProgressThrottled() {
+    const now = Date.now();
+    if (now - this.lastProgressSave < 5000) return;
+    this.lastProgressSave = now;
+    this.save();
+  }
+
   async startDownloadMedia(args: {
     id: string;
     type: OfflineMediaType;
@@ -655,6 +736,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
                 downloadedBytes: loaded,
                 totalBytes: denom,
               });
+              this.persistProgressThrottled();
             });
             if (controller.signal.aborted && !timedOut) return;
             if (!timedOut && ok && bytes > 0) {
@@ -820,11 +902,13 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
             }
           }
           const progress = Math.min(1, saved / args.pageUrls.length);
-          return this.putIfPresent(id, {
+          const updated = this.putIfPresent(id, {
             progress,
             downloadedPages: saved,
             downloadedBytes: total > 0 ? total : Math.round(estimated * progress),
           });
+          if (updated) this.persistProgressThrottled();
+          return updated;
         };
         try {
           const firstOk = await downloadPage(0);

@@ -444,6 +444,7 @@ class GalleryService {
     // below: the scan only reaches the newest 2,000 docs, and it can also
     // fail — its failure must not discard stamped pins already in hand.
     const located: MemoryPhoto[] = [];
+    const stampedIds = new Set<string>();
     try {
       const { db, fs } = await loadFirestore();
       const col = fs.collection(db, COLLECTION);
@@ -459,6 +460,7 @@ class GalleryService {
         );
         const mapped = snap.docs.map(mapDoc);
         for (const photo of mapped) {
+          stampedIds.add(photo.id);
           if (photo.latitude != null && photo.longitude != null) located.push(photo);
         }
         cursor = snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] ?? null;
@@ -495,6 +497,22 @@ class GalleryService {
     // Merge, stamped first (they OFTEN include pins past the scan window),
     // deduped by id, newest first — exactly the Map's old ordering.
     const scanLocated = all.filter((p) => p.latitude != null && p.longitude != null);
+    // Backfill the hasLocation stamp on legacy located docs (bounded: first
+    // 100 per open) so the stamped query above converges and the 2,000-doc
+    // scan stops firing once every located photo is stamped. Gallery
+    // updates are couple-only in firestore.rules, so no rule change needed.
+    // A failed backfill must never fail the Map open — log and move on.
+    const unstamped = scanLocated.filter((p) => !stampedIds.has(p.id)).slice(0, 100);
+    if (unstamped.length > 0) {
+      try {
+        const { db, fs } = await loadFirestore();
+        const batch = fs.writeBatch(db);
+        for (const p of unstamped) batch.update(fs.doc(db, COLLECTION, p.id), { hasLocation: true });
+        await batch.commit();
+      } catch (e) {
+        Logger.e('Gallery hasLocation backfill failed', e);
+      }
+    }
     const byId = new Map<string, MemoryPhoto>();
     for (const p of [...located, ...scanLocated]) if (!byId.has(p.id)) byId.set(p.id, p);
     return [...byId.values()]

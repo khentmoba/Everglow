@@ -189,7 +189,8 @@ export function communityRoomsStream(): Source<CommunityWatchPartyRoom[]> {
       (next, error) => onSnapshot(q, next, error),
       (snap) => snap.docs.map((d) => fromFirestoreCommunityRoom(d.data(), d.id)),
     ),
-    { label: 'community-watch-rooms' },
+    // The room list changes rarely; 240s avoids 90s re-attach re-reads.
+    { label: 'community-watch-rooms', idleMs: 240_000 },
   );
 }
 
@@ -213,7 +214,8 @@ export function communityRoomStream(roomId: string): Source<CommunityWatchPartyR
       (next, error) => onSnapshot(ref, (snap) => next(snap), error),
       (snap) => (snap.exists() ? fromFirestoreCommunityRoom(snap.data(), snap.id) : null),
     ),
-    { label: `community-watch-room-${roomId}` },
+    // A paused room is quiet for hours; 240s avoids 90s re-attach churn.
+    { label: `community-watch-room-${roomId}`, idleMs: 240_000 },
   );
 }
 
@@ -510,7 +512,8 @@ export function communityRoomChatStream(roomId: string): Source<WatchPartyChatMe
           })
           .reverse(),
     ),
-    { label: `community-watch-chat-${roomId}` },
+    // A quiet chat window re-bills its whole limit(200) on every 90s re-attach.
+    { label: `community-watch-chat-${roomId}`, idleMs: 240_000 },
   );
 }
 

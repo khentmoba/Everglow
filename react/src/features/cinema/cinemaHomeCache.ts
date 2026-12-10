@@ -6,7 +6,30 @@ import { Prefs } from '../../core/system/prefs';
 import type { MediaItem } from './cinemaTypes';
 
 const PREFS_KEY = 'cinema_home_rows_v1';
+const EMPTY_STRIKES_KEY = 'cinema_home_empty_strikes_v1';
 export type HomeRows = Record<string, MediaItem[]>;
+
+function readEmptyStrikes(): Record<string, number> {
+  try {
+    const raw = Prefs.getString(EMPTY_STRIKES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed)) if (typeof v === 'number') out[k] = v;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeEmptyStrikes(strikes: Record<string, number>): void {
+  try {
+    if (Object.keys(strikes).length === 0) Prefs.remove(EMPTY_STRIKES_KEY);
+    else Prefs.set(EMPTY_STRIKES_KEY, JSON.stringify(strikes));
+  } catch {
+    // Strike tracking is best-effort; a failed write only delays eviction.
+  }
+}
 
 let session: HomeRows | null = null;
 let savedAt: number | null = null;
@@ -16,6 +39,7 @@ if (typeof window !== 'undefined') {
     session = null;
     savedAt = null;
     Prefs.remove(PREFS_KEY);
+    Prefs.remove(EMPTY_STRIKES_KEY);
   });
 }
 
@@ -106,11 +130,37 @@ export const CinemaHomeCache = {
     }
   },
 
-  save(liveRows: HomeRows): void {
+  /**
+   * Merge live rows into the cache. `emptyKeys` are rails this load round
+   * fetched and found genuinely empty: one empty round is usually a
+   * transient auth/network null, so a key is dropped only after two
+   * consecutive empty rounds (tracked across saves, in memory + Prefs) —
+   * that clears rails that emptied server-side without blanking a rail
+   * because one fetch flaked.
+   */
+  save(liveRows: HomeRows, emptyKeys: Iterable<string> = []): void {
     try {
       const merged: HomeRows = { ...(CinemaHomeCache.read() ?? {}) };
       for (const [k, v] of Object.entries(liveRows)) if (v.length) merged[k] = v;
-      if (Object.keys(merged).length === 0) return;
+      const strikes = readEmptyStrikes();
+      const nextStrikes: Record<string, number> = {};
+      for (const key of emptyKeys) {
+        const count = (strikes[key] ?? 0) + 1;
+        if (count >= 2) {
+          delete merged[key];
+        } else {
+          nextStrikes[key] = count;
+        }
+      }
+      writeEmptyStrikes(nextStrikes);
+      if (Object.keys(merged).length === 0) {
+        // Total eviction must stick: clear the in-memory session and the
+        // stored rows, or read() would resurrect the struck-out rails.
+        session = null;
+        savedAt = null;
+        Prefs.remove(PREFS_KEY);
+        return;
+      }
       session = merged;
       savedAt = Date.now();
       Prefs.set(

@@ -396,7 +396,10 @@ export function MangaReaderView({
   const [stageScrollKey, setStageScrollKey] = useState(0);
   const [aspectLayoutTick, setAspectLayoutTick] = useState(0);
   const lastLoadKeyRef = useRef('');
-  const offlineBlobUrlsRef = useRef<Set<string>>(new Set());
+  // Blob URL -> handout count: getMangaPageUrl dedupes per key, so two
+  // concurrent loads of one chapter take two handouts of the same URL;
+  // releases must match that count or claims leak/over-release.
+  const offlineBlobUrlsRef = useRef<Map<string, number>>(new Map());
   const appendingNextRef = useRef(false);
   const prependingPrevRef = useRef(false);
   const latestProgressRef = useRef({
@@ -416,7 +419,7 @@ export function MangaReaderView({
     setDetectedPanelsByKey({});
     setPageBookmarks(loadPageBookmarks(params.slug));
     return () => {
-      offlineMedia.revokeBlobUrls(blobs);
+      for (const [url, count] of blobs) for (let i = 0; i < count; i++) offlineMedia.revokeBlobUrl(url);
       blobs.clear();
     };
   }, [params.slug]);
@@ -436,12 +439,15 @@ export function MangaReaderView({
       for (const url of seg.pages) rendered.add(url);
     }
     const stale: string[] = [];
-    for (const url of offlineBlobUrlsRef.current) {
+    for (const url of offlineBlobUrlsRef.current.keys()) {
       if (!rendered.has(url)) stale.push(url);
     }
     if (stale.length > 0) {
       const staleSet = new Set(stale);
-      offlineMedia.revokeBlobUrls(stale);
+      for (const url of stale) {
+        const count = offlineBlobUrlsRef.current.get(url) ?? 1;
+        for (let i = 0; i < count; i++) offlineMedia.revokeBlobUrl(url);
+      }
       for (const url of stale) offlineBlobUrlsRef.current.delete(url);
       for (const [key, urls] of prefetchedChapterRef.current) {
         if (urls.some((u) => staleSet.has(u))) prefetchedChapterRef.current.delete(key);
@@ -913,7 +919,10 @@ export function MangaReaderView({
           offlineItem.pageUrls.map(async (raw, i) => {
             const blobUrl = await offlineMedia.getMangaPageUrl(offlineItem.id, i + 1);
             if (blobUrl && (blobUrl.startsWith('blob:') || blobUrl.startsWith('data:'))) {
-              if (blobUrl.startsWith('blob:')) offlineBlobUrlsRef.current.add(blobUrl);
+              if (blobUrl.startsWith('blob:')) {
+                const counts = offlineBlobUrlsRef.current;
+                counts.set(blobUrl, (counts.get(blobUrl) ?? 0) + 1);
+              }
               return blobUrl;
             }
             if (blobUrl && AgentMode.demo && blobUrl.startsWith('/images/demo/')) {

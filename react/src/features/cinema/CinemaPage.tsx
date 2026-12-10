@@ -83,8 +83,7 @@ export function CinemaPage() {
   const isTablet = !isDesktop && width >= 700;
   const isWide = isDesktop || isTablet;
 
-  // useSourceState (not useSource): a dead watchlist stream must not silently
-  // empty Continue Watching / My List; the retry key re-subscribes on demand.
+  // useSourceState: a dead watchlist stream must not empty Continue/My List.
   const [watchlistRetryKey, setWatchlistRetryKey] = useState(0);
   const watchlistState = useSourceState(() => watchCinemaWatchlist(userName), [userName, watchlistRetryKey], []);
   const watchlist = watchlistState.value;
@@ -97,7 +96,7 @@ export function CinemaPage() {
   );
   const savedList = useMemo(() => watchlist.filter((m) => !m.isAnime && m.status.toLowerCase() === 'to-watch'), [watchlist]);
 
-  // The warm session cache fills the rails at once (`_applyCachedRows`).
+  // Warm session cache fills the rails at once.
   const [cached] = useState(() => CinemaHomeCache.read() ?? {});
   const [isLoadingHome, setIsLoadingHome] = useState(true);
   const [trendingGlobal, setTrendingGlobal] = useState<MediaItem[]>(cached.trendingGlobal ?? []);
@@ -117,13 +116,14 @@ export function CinemaPage() {
     setIsLoadingHome(true);
     const year = new Date().getFullYear();
     const live: Record<string, MediaItem[]> = {};
-    // `_loadRow`: a rail only changes when the fetch brings visible titles.
+    const fetchedEmpty = new Set<string>(); // rails fetched empty this round (cache drops after 2 strikes)
+    // A rail only changes when the fetch brings visible titles.
     const loadRow = async (key: string, fetch: Promise<MediaItem[]>, apply: (items: MediaItem[]) => void) => {
       try {
         const items = await fetch;
         if (!alive.current || request !== homeRequest.current) return;
         const visible = items.filter((m) => !m.isAnime);
-        if (visible.length === 0) return;
+        if (visible.length === 0) return void fetchedEmpty.add(key);
         live[key] = visible;
         apply(visible);
       } catch (e) {
@@ -171,11 +171,10 @@ export function CinemaPage() {
       }
     }
     if (!alive.current || request !== homeRequest.current) return;
-    CinemaHomeCache.save(live);
+    CinemaHomeCache.save(live, fetchedEmpty);
   }, []);
 
-  // Home rails load the first time Home is shown (initState / `_switchTab(0)`),
-  // or not at all while the cache is under ten minutes old.
+  // Home rails load on first show, or not at all while cache <10m old.
   const checkFreshness = useRef(currentTab === 0);
   useEffect(() => {
     if (currentTab !== 0 || homeRequest.current !== 0) return;
@@ -192,12 +191,11 @@ export function CinemaPage() {
     };
   }, []);
 
-  // Each tab keeps its own place; returning to Home lands where you left it.
+  // Each tab keeps its own place.
   const scrollRef = useRef<HTMLDivElement>(null);
   const [hideBack, setHideBack] = useState(false);
   const tabScroll = useRef<Record<string, number>>({});
-  // A collection is its own page inside the Browse tab, so its offset is its own
-  // too: restoring Movies' place on a TV Shows grid landed mid-list.
+  // Collections inside Browse keep their own offset.
   const scrollKey = (tab: number, browse: string | null) => (tab === 2 && browse ? `browse:${browse}` : `tab:${tab}`);
   useEffect(() => {
     const el = scrollRef.current;

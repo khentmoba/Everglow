@@ -261,7 +261,8 @@ export function roomsStream(uid: string): Source<WatchPartyRoom[]> {
       u2();
     };
   };
-  return withFirestoreTimeout(subscribe, { label: 'watch-party-rooms', resubscribe: () => subscribe });
+  // Room lists change rarely; 240s avoids 90s re-attach re-reads (mirrors presence).
+  return withFirestoreTimeout(subscribe, { label: 'watch-party-rooms', idleMs: 240_000, resubscribe: () => subscribe });
 }
 
 /** `WatchPartyService.getRooms`: a one-off read of both room queries, newest first. */
@@ -305,7 +306,8 @@ export function roomStream(roomId: string): Source<WatchPartyRoom | null> {
       (next, error) => onSnapshot(ref, (snap) => next(snap), error),
       (snap) => (snap.exists() ? fromFirestoreRoom(snap.data(), snap.id) : null),
     ),
-    { label: `watch-party-room-${roomId}` },
+    // A paused room is quiet for hours; 240s avoids 90s re-attach churn.
+    { label: `watch-party-room-${roomId}`, idleMs: 240_000 },
   );
 }
 
@@ -557,7 +559,8 @@ export function roomChatStream(roomId: string): Source<WatchPartyChatMessage[]> 
           })
           .reverse(),
     ),
-    { label: `watch-party-chat-${roomId}` },
+    // A quiet chat window re-bills its whole limit(200) on every 90s re-attach.
+    { label: `watch-party-chat-${roomId}`, idleMs: 240_000 },
   );
 }
 
