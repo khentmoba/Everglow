@@ -696,6 +696,8 @@ class AuthService {
     }
     Prefs.remove('letterbox_notes_cache_v1');
     Prefs.remove('journal_preview_cache_v1');
+    Prefs.remove('cinema_home_rows_v1');
+    Prefs.remove('everglow_offline_media_positions_v1');
     Prefs.remove('journal_pending_id');
     for (const draftKey of Prefs.keysWithPrefix('draft:')) {
       Prefs.remove(draftKey);

@@ -42,6 +42,12 @@ const STATUSES: OfflineDownloadStatus[] = ['queued', 'downloading', 'completed',
 const GB = 1024 * 1024 * 1024;
 const MB = 1024 * 1024;
 
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('everglow:logout', () => {
+    offlineMedia.clearAll().catch((e) => Logger.e('OfflineMediaService: logout cleanup failed', e));
+  });
+}
+
 export const isCinemaItem = (i: OfflineMediaItem) => i.type === 'movie' || i.type === 'tv';
 export const isEpisodeItem = (i: OfflineMediaItem) => i.type === 'tv' || i.type === 'anime';
 const isCompleted = (i: OfflineMediaItem) => i.status === 'completed';
@@ -932,6 +938,8 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       this.activeControllers.clear();
       this.mangaProxyMap.clear();
       this.value = {};
+      this.positionDirty = false;
+      Prefs.remove('everglow_offline_media_positions_v1');
       this.save();
       await clearStorage();
     } else {

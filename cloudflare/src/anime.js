@@ -2236,7 +2236,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   };
 }
 
-function failHtml(title, detail, { notify = false } = {}) {
+function failHtml(title, detail, { notify = false, parentOrigin = '' } = {}) {
   return (
     '<!DOCTYPE html><html><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -2249,7 +2249,10 @@ function failHtml(title, detail, { notify = false } = {}) {
     '<p style="font-size:12px">' + NO_SOURCE_MARKER + ' — try another server.</p></div>' +
     (notify
       ? '<script>(function(){try{if(window.parent&&window.parent!==window){' +
-        'window.parent.postMessage("animex-content-error","*");}}catch(e){}' +
+        // ci:postmessage-wildcard — '*' only when no parentOrigin is passed; worker.js passes a validated origin
+        'window.parent.postMessage("animex-content-error",' +
+        JSON.stringify(parentOrigin || '*') +
+        ');}}catch(e){}' +
         'try{if(window.EverglowPlayer&&window.EverglowPlayer.postMessage){' +
         'window.EverglowPlayer.postMessage("animex-content-error");}}catch(e){}})();</script>'
       : '') +

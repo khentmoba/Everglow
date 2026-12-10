@@ -1012,6 +1012,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     if (!st.ready || !url || !reportsProgress) return;
     const startedAt = Date.now();
     const timer = window.setInterval(() => {
+      if (document.hidden) return;
       if (playerWatchRef.current > 0) {
         window.clearInterval(timer);
         setSlowStart(false);

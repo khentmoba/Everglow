@@ -1245,8 +1245,18 @@ export async function migrateWatchListOwnership(): Promise<number> {
   if (watchlistMigrationPromise) return watchlistMigrationPromise;
   const lastRun = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
   if (Number.isFinite(lastRun) && lastRun > 0 && lastRun <= Date.now() && Date.now() - lastRun < WATCHLIST_MIGRATION_TTL_MS) return 0;
-  watchlistMigrationPromise = runWatchlistMigration();
-  return watchlistMigrationPromise;
+  const run = runWatchlistMigration();
+  watchlistMigrationPromise = run;
+  // A failed run must not be cached for the session; clear the promise so the
+  // next caller can retry instead of reusing the rejection. Identity check:
+  // after a logout/relogin a newer run may already be in flight.
+  void run.finally(() => {
+    const last = Number(Prefs.get(WATCHLIST_MIGRATION_MARKER_KEY) ?? 0);
+    if (watchlistMigrationPromise === run && !(last > 0 && Date.now() - last < WATCHLIST_MIGRATION_TTL_MS)) {
+      watchlistMigrationPromise = null;
+    }
+  });
+  return run;
 }
 
 async function runWatchlistMigration(): Promise<number> {

@@ -407,7 +407,18 @@ test('failHtml notifies only when asked, and stays marker-clean for Anime', () =
 
   const cinema = failHtml('Episode unavailable', 'No stream found', { notify: true });
   assert.ok(cinema.includes('animex-content-error'));
+  assert.ok(cinema.includes('"*"'), 'default notify target stays "*"');
   for (const code of [...cinema.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) {
+    new vm.Script(code);
+  }
+
+  const scoped = failHtml('Episode unavailable', 'No stream found', {
+    notify: true,
+    parentOrigin: 'https://everglow-1c6db.web.app',
+  });
+  assert.ok(scoped.includes('https://everglow-1c6db.web.app'), 'scoped notify targets the parent origin');
+  assert.ok(!scoped.includes('"*"'), 'scoped notify must not fall back to "*"');
+  for (const code of [...scoped.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) {
     new vm.Script(code);
   }
 });

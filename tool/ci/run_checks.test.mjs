@@ -323,6 +323,18 @@ test('guards catch split hosts, variable postMessage targets, and exported cache
     }).length,
     1,
   );
+  assert.equal(
+    findMechanicalViolations({
+      cloudflareFiles: [{ path: 'cloudflare/src/worker.js', content: "window.parent.postMessage(data, '*');" }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      cloudflareFiles: [{ path: 'cloudflare/src/worker.js', content: "window.parent.postMessage(data, 'https://everglow-1c6db.web.app');" }],
+    }).length,
+    0,
+  );
 });
 
 test('audit guards flag resurrecting bookmarks, client reader timestamps, blocking migration, logged token bodies, and missing logout clear', () => {
