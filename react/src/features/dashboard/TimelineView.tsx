@@ -329,7 +329,9 @@ export function TimelineView() {
 
   // A drag cancels any running glide and pauses autoplay until release, so
   // the next 5.5s tick can't start a new glide while Clair is holding a card.
-  const scrollerReady = milestones != null;
+  // Length>0 tracks the scroller branch exactly: [] and null both render no
+  // scroller, so this flips precisely when the node mounts/unmounts.
+  const scrollerReady = (milestones?.length ?? 0) > 0;
   useEffect(() => {
     const el = scrollerRef.current;
     if (!el) return;
