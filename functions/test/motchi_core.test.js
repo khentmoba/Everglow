@@ -170,6 +170,22 @@ test('composeTodayRecap grounds the recap in real data', () => {
   assert.ok(recap.includes('On this day'));
 });
 
+test('monthDayOf stamps PHT month-day for the Today query', () => {
+  const { monthDayOf } = require('../motchi_core.js');
+  assert.equal(monthDayOf(new Date('2026-02-14T12:00:00Z')), '02-14');
+  // Boundary: 16:30Z is already the next day in Manila (UTC+8).
+  assert.equal(monthDayOf('2026-12-03T16:30:00Z'), '12-04');
+  assert.equal(monthDayOf('2026-12-03T00:30:00Z'), '12-03');
+  // A fact stamped on its occurred date matches the recap's on-this-day filter.
+  const stamp = monthDayOf(new Date('2024-02-14T08:00:00Z'));
+  const recap = composeTodayRecap({
+    dateLabel: '2026-02-14',
+    memories: [{ fact: 'first beach trip', occurredAt: new Date('2024-02-14T08:00:00Z'), monthDay: stamp }],
+    now: '2026-02-14T12:00:00Z',
+  });
+  assert.ok(recap.includes('first beach trip'));
+});
+
 test('composeTodayRecap warns about subs renewing soon', () => {
   const recap = composeTodayRecap({
     dateLabel: '2026-09-27',

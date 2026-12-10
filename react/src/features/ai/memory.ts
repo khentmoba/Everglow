@@ -54,6 +54,15 @@ export function memoryFactFromJson(json: Record<string, unknown>, id = ''): Memo
   };
 }
 
+/**
+ * `monthDay` for a date: local month-day (`MM-DD`), matching `isOnThisDay`
+ * below and the server-side `composeTodayRecap` filter. Stored on every new
+ * fact so the Today recap can query one day instead of reading 300 facts.
+ */
+export function monthDayOf(d: Date): string {
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function isOnThisDay(f: MemoryFact, now: Date): boolean {
   const d = f.occurredAt;
   return d != null && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();

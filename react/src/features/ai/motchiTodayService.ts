@@ -4,7 +4,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { withGetTimeout } from '../../core/utils/liveSource';
-import { memoryFactFromJson, type MemoryFact, type Mood } from './memory';
+import { memoryFactFromJson, monthDayOf, type MemoryFact, type Mood } from './memory';
 
 export type TodaySnapshot = {
   date: Date;
@@ -23,7 +23,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
   if (AgentMode.demo) {
     return { date: now, moods: [], activities: [], watchlist: [], starlight: [], memories: [] };
   }
-  // Per-leg settle: one slow leg (e.g. the 300-doc memories read timing out)
+  // Per-leg settle: one slow leg (e.g. the memories read timing out)
   // must not discard the other four. Each failed leg falls back to empty.
   const leg = async <T>(p: Promise<T>, label: string, fallback: T): Promise<T> => {
     try {
@@ -34,6 +34,26 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
     }
   };
   const emptySnap = { docs: [] } as unknown as QuerySnapshot;
+  // On-this-day facts carry a `monthDay` stamp (local MM-DD) at write time.
+  // Legacy facts without the stamp are unioned in from a bounded scan until
+  // they are backfilled, so an unstamped fact never disappears behind the
+  // stamped fast path.
+  const monthDay = monthDayOf(now);
+  const fetchMemories = async (): Promise<QuerySnapshot> => {
+    const factsRef = collection(doc(db, 'ai_memories', 'shared'), 'facts');
+    const [stamped, legacy] = await Promise.all([
+      getDocs(query(factsRef, where('monthDay', '==', monthDay), limit(10))),
+      getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(300))),
+    ]);
+    const seen = new Set<string>();
+    const docs: QuerySnapshot['docs'] = [];
+    for (const d of [...stamped.docs, ...legacy.docs]) {
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
+      docs.push(d);
+    }
+    return { docs } as unknown as QuerySnapshot;
+  };
   try {
     const [moods, activity, cinema, stars, memories] = await Promise.all([
       leg(
@@ -69,10 +89,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
         emptySnap,
       ),
       leg(
-        withGetTimeout(
-          getDocs(query(collection(doc(db, 'ai_memories', 'shared'), 'facts'), orderBy('createdAt', 'desc'), limit(300))),
-          'today recap memories',
-        ),
+        withGetTimeout(fetchMemories(), 'today recap memories'),
         'memories',
         emptySnap,
       ),
