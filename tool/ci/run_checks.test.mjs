@@ -176,6 +176,40 @@ test('mechanical guards flag banned rules, proxy, React, and Playwright patterns
     }).length,
     0,
   );
+  // httpRoute Vary guard: nested rateLimit {} must not hide auth: later in spec.
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [
+        {
+          path: 'functions/media_x.js',
+          content: "const r = httpRoute({ maxInstances: 30, methods: ['GET'], rateLimit: { endpoint: 'x', limit: 240, windowMs: 60000 }, auth: 'media' }, async (req, res) => { res.json({}); });",
+        },
+      ],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [
+        {
+          path: 'functions/media_x.js',
+          content: "const r = httpRoute({ maxInstances: 30, methods: ['GET'], rateLimit: { endpoint: 'x', limit: 240, windowMs: 60000 }, auth: 'media', varyAuth: true }, async (req, res) => { res.json({}); });",
+        },
+      ],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      functionsFiles: [
+        {
+          path: 'functions/media_x.js',
+          content: "const r = httpRoute({ auth: 'media', cache: 'public, max-age=600' }, async (req, res) => { res.json({}); });",
+        },
+      ],
+    }).length,
+    0,
+  );
   assert.equal(
     findMechanicalViolations({
       reactFiles: [

@@ -381,7 +381,8 @@ export async function createCommunityWatchPartyRoom(opts: {
         throw new Error(lastError);
       }
     } catch (e) {
-      if (e instanceof Error && !/fetch|network|abort/i.test(e.message)) throw e;
+      const label = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+      if (!/fetch|network|abort|timeout/i.test(label)) throw e;
       Logger.e(`CommunityWatchParty: createRoom ${url} failed`, e);
       lastError = e instanceof Error ? e.message : String(e);
     }

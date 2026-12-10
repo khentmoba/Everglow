@@ -95,7 +95,9 @@ export function HlsServerPlayer({
       })
       .catch((e: unknown) => {
         if (!alive) return;
-        setError(e instanceof Error ? e.message : 'Stream could not be loaded');
+        const name = e instanceof Error ? e.name : '';
+        const msg = e instanceof Error ? e.message : 'Stream could not be loaded';
+        setError(name === 'TimeoutError' || msg === 'TimeoutError' ? 'Stream took too long to load — check your connection and tap retry' : msg);
         setLoading(false);
       });
     return () => {

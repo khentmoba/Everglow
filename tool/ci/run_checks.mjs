@@ -724,14 +724,30 @@ export function findMechanicalViolations({
       }
     }
     if (path !== 'functions/common.js') {
-      for (const m of joinedContent.matchAll(/\bhttpRoute\s*\(\s*\{([\s\S]*?)\}\s*,/g)) {
-        const spec = m[1];
+      for (const m of joinedContent.matchAll(/\bhttpRoute\s*\(/g)) {
+        const braceStart = joinedContent.indexOf('{', m.index + m[0].length);
+        if (braceStart < 0) continue;
+        // Balanced-brace scan: a lazy match stops at the nested rateLimit {}.
+        let depth = 0;
+        let braceEnd = -1;
+        for (let i = braceStart; i < joinedContent.length; i++) {
+          const ch = joinedContent[i];
+          if (ch === '{') depth++;
+          else if (ch === '}') {
+            depth--;
+            if (depth === 0) { braceEnd = i; break; }
+          }
+        }
+        if (braceEnd < 0) continue;
+        const spec = joinedContent.slice(braceStart + 1, braceEnd);
         if (spec.includes('ci:public-cache-ok')) continue;
         const authMatch = spec.match(/\bauth\s*:\s*['"](auth|media|admin)['"]/);
         if (!authMatch) continue;
         const hasVaryAuth = /\bvaryAuth\s*:\s*true\b/.test(spec);
         const hasPublic = /cache\s*:\s*['"][^'"]*public/i.test(spec);
-        const handlerWindow = joinedContent.slice(m.index, m.index + 4000);
+        const nextRoute = joinedContent.indexOf('httpRoute(', braceEnd + 1);
+        const windowEnd = nextRoute >= 0 ? nextRoute : joinedContent.length;
+        const handlerWindow = joinedContent.slice(braceEnd, windowEnd);
         const handlerSetsVary = /res\.set\(\s*['"]Vary['"]\s*,\s*['"][^'"]*Authorization[^'"]*['"]\s*\)/.test(handlerWindow);
         if (!hasVaryAuth && !handlerSetsVary && !hasPublic) {
           errors.push(
