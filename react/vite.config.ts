@@ -101,8 +101,11 @@ async function trimCache(cache, maxEntries) {
 function canonicalImageKey(reqUrl) {
   try {
     const u = new URL(reqUrl);
+    // Media-proxy URLs rotate ?t=; direct Storage URLs rotate ?token=.
+    // Strip both so a rotated credential reuses the cached image.
     u.searchParams.delete("t");
     u.searchParams.delete("_r");
+    u.searchParams.delete("token");
     return u.toString();
   } catch {
     return reqUrl;
@@ -202,7 +205,9 @@ self.addEventListener("fetch", (event) => {
       return;
     }
     if (PRIVATE_IMG_HOSTS.has(host) && (req.destination === "image" || url.pathname.includes("/o/"))) {
-      event.respondWith(serveCachedImage(PRIVATE_MEDIA_CACHE, req, 220));
+      // Direct Storage URLs carry a signed ?token=: canonicalize so a
+      // rotated token reuses the cached image instead of duplicating it.
+      event.respondWith(serveCachedImage(PRIVATE_MEDIA_CACHE, req, 220, canonicalImageKey(req.url)));
       return;
     }
     return;
