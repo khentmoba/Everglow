@@ -37,7 +37,20 @@ export function CalendarPage() {
   const loadingUpcoming = upcomingState.loading && upcoming.length === 0 && !loadFailed;
 
   const reload = () => setRefresh((r) => r + 1);
-  const openDaySheet = (day: Date) => void showDayDetailSheet(day, { onEventAdded: reload });
+  const openDaySheet = (day: Date) =>
+    void showDayDetailSheet(day, {
+      onEventAdded: reload,
+      // Hand the sheet the month already loaded here, so opening a day does
+      // not attach a duplicate month subscription (and flash empty while it
+      // lands). Only when this month is fully loaded: while it is still
+      // loading (or errored), monthEvents is []/stale and the sheet must
+      // subscribe itself instead of showing a false empty day. Days outside
+      // this month (upcoming list) also fall back to the sheet's own stream.
+      events:
+        day.getFullYear() === month.getFullYear() && day.getMonth() === month.getMonth() && !monthState.loading && monthState.error == null
+          ? monthEvents
+          : undefined,
+    });
   const onDaySelected = (day: Date) => {
     setSelectedDay(day);
     openDaySheet(day);

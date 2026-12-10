@@ -189,6 +189,7 @@ export function EverglowStreamView<T>({
   errorMessage = 'Could not load',
   errorIcon = 'cloud_off',
   onRetry,
+  onData,
 }: {
   source: () => Source<T>;
   sourceKey: unknown[];
@@ -201,6 +202,8 @@ export function EverglowStreamView<T>({
   errorMessage?: string;
   errorIcon?: string;
   onRetry?: () => void;
+  /** Called with every committed emission (from the listener, not during render). */
+  onData?: (data: T) => void;
 }) {
   const [state, setState] = useState<StreamState<T>>({ data: null, error: null });
   const prevKeyRef = useRef<unknown[] | null>(null);
@@ -217,7 +220,10 @@ export function EverglowStreamView<T>({
       (prevIdentity.length !== identity.length || identity.some((k, i) => !Object.is(k, prevIdentity[i])));
     setState((s) => (identityChanged ? { data: null, error: null } : { data: s.data, error: null }));
     return source()({
-      data: (data) => setState({ data, error: null }),
+      data: (data) => {
+        onData?.(data);
+        setState({ data, error: null });
+      },
       error: (error) => {
         Logger.e(label ?? 'stream', error);
         setState((s) => ({ data: isTransient(error) ? s.data : null, error }));

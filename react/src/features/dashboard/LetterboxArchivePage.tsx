@@ -101,7 +101,8 @@ export function LetterboxArchivePage() {
   };
 
   // Live first page (200 asc) plus any "load more" pages, deduped by id.
-  const combinedNotes = [...allNotes, ...extraNotes.filter((n) => !allNotes.some((a) => a.id === n.id))];
+  const allIds = new Set(allNotes.map((n) => n.id));
+  const combinedNotes = [...allNotes, ...extraNotes.filter((n) => !allIds.has(n.id))];
   const canLoadMore = !extraDone && (allNotes.length >= 200 || extraNotes.length >= 200);
   const loadMore = async () => {
     const last = combinedNotes[combinedNotes.length - 1];
@@ -109,7 +110,10 @@ export function LetterboxArchivePage() {
     setLoadingMore(true);
     try {
       const page = await letterboxService.fetchNotesAfter(last.id, last.unlockDate);
-      setExtraNotes((prev) => [...prev, ...page.filter((n) => !prev.some((p) => p.id === n.id))]);
+      setExtraNotes((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        return [...prev, ...page.filter((n) => !seen.has(n.id))];
+      });
       if (page.length < 200) setExtraDone(true);
     } catch (e) {
       Logger.e('Letterbox load more failed', e);
@@ -177,7 +181,9 @@ export function LetterboxArchivePage() {
     list = (
       <div className="no-scrollbar" style={{ flex: 1, overflowY: 'auto', padding: '8px 16px' }}>
         {notes.map((n) => (
-          <LetterListTile key={n.id} note={n} onTap={() => openNote(n)} />
+          <div key={n.id} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 118px' }}>
+            <LetterListTile note={n} onTap={() => openNote(n)} />
+          </div>
         ))}
         {loadMoreButton}
       </div>
@@ -415,7 +421,9 @@ function SearchLettersPage({
       ) : (
         <div className="no-scrollbar" style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
           {notes.map((n) => (
-            <LetterListTile key={n.id} note={n} onTap={() => onNoteTap(n)} />
+            <div key={n.id} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 118px' }}>
+              <LetterListTile note={n} onTap={() => onNoteTap(n)} />
+            </div>
           ))}
         </div>
       )}

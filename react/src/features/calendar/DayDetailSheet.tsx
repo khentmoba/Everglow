@@ -23,7 +23,10 @@ import {
 import { jm, longDate, sameDay, weekday } from './calendarUi';
 
 /** The calendar opens it on a see-through sheet over a black 20% barrier; the Journal opens it on velvet. */
-export function showDayDetailSheet(day: Date, opts: { onEventAdded?: () => void; background?: string } = {}): Promise<void> {
+export function showDayDetailSheet(
+  day: Date,
+  opts: { onEventAdded?: () => void; background?: string; events?: CalendarEvent[] } = {},
+): Promise<void> {
   return showModalBottomSheet<void>(
     (close) => (
       <DayDetailSheet
@@ -31,6 +34,7 @@ export function showDayDetailSheet(day: Date, opts: { onEventAdded?: () => void;
         background={opts.background}
         close={() => close(null)}
         onEventAdded={opts.onEventAdded ?? (() => undefined)}
+        events={opts.events}
       />
     ),
     { barrierColor: opts.background ? undefined : 'rgba(0,0,0,0.2)' },
@@ -42,18 +46,35 @@ function DayDetailSheet({
   close,
   onEventAdded,
   background,
+  events,
 }: {
   day: Date;
   close: () => void;
   onEventAdded: () => void;
   background?: string;
+  /** Month's events when the caller already holds them (CalendarPage); the sheet's own stream is only the fallback. */
+  events?: CalendarEvent[];
 }) {
   const { height } = useViewport();
   const [extent, setExtent] = useState(0.6);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ y: number; extent: number } | null>(null);
-  const all = useSource(() => calendarService.getEventsForMonth(day), [day.getFullYear(), day.getMonth()], null);
-  const dayEvents = (all ?? []).filter((e) => sameDay(e.date, day));
+  // Hooks cannot be conditional, so the stream source is a no-op when the
+  // caller passed its loaded month in: no duplicate listener, no empty flash.
+  const all = useSource(
+    () =>
+      events
+        ? () =>
+            () => undefined
+        : calendarService.getEventsForMonth(day),
+    [day.getFullYear(), day.getMonth(), events != null],
+    null,
+  );
+  // With caller-supplied events the list is a frozen snapshot: a tile deleted
+  // in this sheet would stay on screen (the parent reload behind the modal
+  // cannot reach it), so deleted ids are hidden locally at once.
+  const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(new Set());
+  const dayEvents = (events ?? all ?? []).filter((e) => sameDay(e.date, day) && !deletedIds.has(e.id));
 
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -82,6 +103,7 @@ function DayDetailSheet({
   const remove = async (ev: CalendarEvent) => {
     try {
       await calendarService.deleteEvent(ev.id);
+      setDeletedIds((prev) => new Set(prev).add(ev.id));
       onEventAdded();
     } catch {
       showSnackBar('Could not delete this event. Please try again.');

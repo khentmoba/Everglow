@@ -367,6 +367,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   .days-hero-shimmer { background: none; color: #F5C97B; }
 }
 
+@media (max-width: 600px) {
+  .days-hero-aura, .days-hero-sparkle { animation: none; will-change: auto; }
+}
+
 @keyframes manga-page-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes manga-page-slide-next { from { opacity: 0.4; transform: translateX(28px); } to { opacity: 1; transform: none; } }
 @keyframes manga-page-slide-prev { from { opacity: 0.4; transform: translateX(-28px); } to { opacity: 1; transform: none; } }

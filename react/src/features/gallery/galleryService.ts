@@ -15,6 +15,9 @@ export type MemoryPhoto = MemoryPhotoFixture & {
 };
 
 const COLLECTION = 'gallery';
+// How long a partial (deadline/page-cap-stopped) scan index stays reusable
+// for zero-hit searches before the next search re-scans.
+const PARTIAL_INDEX_TTL_MS = 5 * 60 * 1000;
 
 export function displayGalleryUrl(url: string, _thumb = false): string {
   if (!url) return '';
@@ -294,9 +297,32 @@ class GalleryService {
 
   // A photo the partner deletes stays searchable until the page is reopened (same as Flutter).
   private searchIndex: Promise<{ photos: MemoryPhoto[]; complete: boolean }> | null = null;
+  // When a deadline/page-cap-stopped scan was kept as a partial index: zero-hit
+  // searches reuse it briefly instead of re-reading up to 2,000 docs per term.
+  // Invalidated wherever searchIndex is (upload/delete/logout/clearCache).
+  private partialIndexAt = 0;
 
   clearCache(): void {
     this.searchIndex = null;
+    this.partialIndexAt = 0;
+  }
+
+  /** Keeps an incomplete scan briefly (PARTIAL_INDEX_TTL_MS); drops it once stale. */
+  private retainPartialIndex(index: Promise<{ photos: MemoryPhoto[]; complete: boolean }>): void {
+    if (this.searchIndex !== index) return;
+    if (this.partialIndexAt === 0) this.partialIndexAt = Date.now();
+  }
+
+  /** Drops a partial index past its reuse window, before a caller awaits it. */
+  private expirePartialIndexIfStale(): void {
+    if (
+      this.searchIndex != null &&
+      this.partialIndexAt !== 0 &&
+      Date.now() - this.partialIndexAt > PARTIAL_INDEX_TTL_MS
+    ) {
+      this.searchIndex = null;
+      this.partialIndexAt = 0;
+    }
   }
 
   // Fallback scan used only when the server-side prefix/tag search finds
@@ -411,16 +437,21 @@ class GalleryService {
     } catch (e) {
       Logger.e('Gallery server search failed, falling back to scan', e);
     }
+    this.expirePartialIndexIfStale();
     const index = (this.searchIndex ??= this.readAllPhotos());
     let all: MemoryPhoto[];
     try {
       const scanned = await index;
       all = scanned.photos;
       // A deadline/page-cap-stopped scan must not pin a partial index for the
-      // whole session: clear it so the next search/map load re-scans.
-      if (!scanned.complete && this.searchIndex === index) this.searchIndex = null;
+      // whole session — but dropping it immediately re-reads up to 2,000 docs
+      // on every zero-hit term. Keep it for a short window instead.
+      if (!scanned.complete) this.retainPartialIndex(index);
     } catch (e) {
-      if (this.searchIndex === index) this.searchIndex = null;
+      if (this.searchIndex === index) {
+        this.searchIndex = null;
+        this.partialIndexAt = 0;
+      }
       Logger.e('Gallery searchPhotos failed', e);
       throw e;
     }
@@ -479,14 +510,18 @@ class GalleryService {
     // album passes that count, older pinned memories dropped off the map.
     // Reuse the cached search index instead of paying a fresh sequential
     // scan (8 pages x 250 docs) on every first Map mount of the page.
+    this.expirePartialIndexIfStale();
     const index = (this.searchIndex ??= this.readAllPhotos());
     let all: MemoryPhoto[];
     try {
       const scanned = await index;
       all = scanned.photos;
-      if (!scanned.complete && this.searchIndex === index) this.searchIndex = null;
+      if (!scanned.complete) this.retainPartialIndex(index);
     } catch (e) {
-      if (this.searchIndex === index) this.searchIndex = null;
+      if (this.searchIndex === index) {
+        this.searchIndex = null;
+        this.partialIndexAt = 0;
+      }
       // Stamped pins already in hand beat failing the whole Map open.
       if (located.length > 0) {
         Logger.e('Gallery location scan failed, returning stamped pins', e);
@@ -594,6 +629,7 @@ class GalleryService {
       );
       if (existing.exists()) {
         this.searchIndex = null;
+        this.partialIndexAt = 0;
         return mapDoc(existing as QueryDocumentSnapshot<DocumentData>);
       }
     }
@@ -686,6 +722,7 @@ class GalleryService {
         const existing = await withGetTimeout(fs.getDoc(ref), 'gallery upload dup-check');
         if (existing.exists()) {
           this.searchIndex = null;
+          this.partialIndexAt = 0;
           return mapDoc(existing as QueryDocumentSnapshot<DocumentData>);
         }
         await withGetTimeout(fs.setDoc(ref, payload), 'gallery upload doc');
@@ -713,6 +750,7 @@ class GalleryService {
     }
     // A cached fallback search index would miss this new photo until logout.
     this.searchIndex = null;
+    this.partialIndexAt = 0;
     return {
       id: refDoc.id,
       imageUrl,
@@ -750,9 +788,13 @@ class GalleryService {
           complete: scanned.complete,
         }));
         derived.catch(() => {
-          if (this.searchIndex === derived) this.searchIndex = null;
+          if (this.searchIndex === derived) {
+            this.searchIndex = null;
+            this.partialIndexAt = 0;
+          }
         });
         this.searchIndex = derived;
+        this.partialIndexAt = 0;
       }
     } catch (e) {
       Logger.e(`Error deleting photo: ${photo.id}`, e);
@@ -773,6 +815,7 @@ class GalleryService {
     });
     // Caption changes change search results; drop the cached fallback index.
     this.searchIndex = null;
+    this.partialIndexAt = 0;
   }
 }
 
