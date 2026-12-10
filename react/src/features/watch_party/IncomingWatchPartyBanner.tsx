@@ -4,7 +4,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { isRoomLive, roomsStream, type WatchPartyRoom } from './watchPartyService';
 
@@ -14,8 +14,14 @@ export function IncomingWatchPartyBanner() {
   const navigate = useNavigate();
   const myUid = auth.uid ?? '';
   const enabled = !AgentMode.demo && auth.isReady && auth.isCoupleUser && myUid.length > 0;
-  const rooms = useSource(() => (enabled ? roomsStream(myUid) : null), [enabled, myUid], []);
+  const [roomsRetryKey, setRoomsRetryKey] = useState(0);
+  const { value: rooms, error: roomsError } = useSourceState(
+    () => (enabled ? roomsStream(myUid) : null),
+    [enabled, myUid, roomsRetryKey],
+    [] as WatchPartyRoom[],
+  );
   const [dismissedIds, setDismissedIds] = useState<Record<string, number>>({});
+  const [errorDismissedKey, setErrorDismissedKey] = useState(-1);
 
   const livePartnerRoom: WatchPartyRoom | null =
     rooms.find((r) => {
@@ -32,6 +38,58 @@ export function IncomingWatchPartyBanner() {
       setDismissedIds((prev) => ({ ...prev, [livePartnerRoom.id]: Date.now() }));
     }
   }, [location.pathname, livePartnerRoom]);
+
+  if (roomsError && rooms.length === 0 && errorDismissedKey !== roomsRetryKey && !location.pathname.startsWith('/watch-party')) {
+    return (
+      <div
+        role="alert"
+        style={{
+          width: 'min(100%, 420px)',
+          padding: '10px 12px',
+          borderRadius: 16,
+          background: withAlpha(AppColors.plum, 0.96),
+          border: `1px solid ${Derived.border}`,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          pointerEvents: 'auto',
+        }}
+      >
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ ...AppTypography.outfitBold, fontSize: 12.5, color: AppColors.petalWhite }}>
+            Could not check for watch parties
+          </div>
+          <div style={{ fontSize: 11.5, color: Derived.textMedium }}>Check your connection or tap retry.</div>
+        </div>
+        <button
+          type="button"
+          className="bare-button"
+          onClick={() => setRoomsRetryKey((k) => k + 1)}
+          style={{
+            minHeight: 44,
+            padding: '7px 12px',
+            borderRadius: 999,
+            background: AppColors.deepRose,
+            color: AppColors.petalWhite,
+            ...AppTypography.outfitBold,
+            fontSize: 12,
+            flexShrink: 0,
+          }}
+        >
+          Retry
+        </button>
+        <button
+          type="button"
+          className="bare-button"
+          aria-label="Dismiss watch party error"
+          onClick={() => setErrorDismissedKey(roomsRetryKey)}
+          style={{ padding: 4, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Icon name="close" size={16} color={Derived.textMuted} />
+        </button>
+      </div>
+    );
+  }
 
   if (!livePartnerRoom || location.pathname.startsWith('/watch-party')) return null;
 
