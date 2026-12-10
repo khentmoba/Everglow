@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
+import { isoDay } from '../../shared/utils/text';
 import { setBoundedCache } from './boundedCache';
 
 const SNAPSHOT_PREFIX = 'everglow:snap:v2:';
@@ -174,14 +175,8 @@ function scheduleSnapshotFlush(): void {
 if (typeof window !== 'undefined') {
   removeSnapshotsWithPrefix(LEGACY_SNAPSHOT_PREFIX);
   const now = new Date();
-  removeStaleDailySnapshots(
-    `${SNAPSHOT_PREFIX}dash:on-this-day:`,
-    `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`,
-  );
-  removeStaleDailySnapshots(
-    `${SNAPSHOT_PREFIX}dash:starlight:otd:`,
-    now.toISOString().slice(0, 10),
-  );
+  removeStaleDailySnapshots(`${SNAPSHOT_PREFIX}dash:on-this-day:`, isoDay(now));
+  removeStaleDailySnapshots(`${SNAPSHOT_PREFIX}dash:starlight:otd:`, isoDay(now));
   window.addEventListener('everglow:logout', clearInstantSnapshots);
   window.addEventListener('pagehide', flushInstantSnapshots);
 }

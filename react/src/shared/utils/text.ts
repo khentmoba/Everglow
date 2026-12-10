@@ -30,6 +30,11 @@ export function monthDay(d: Date): string {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** Local YYYY-MM-DD (never UTC: `toISOString()` flips 8h early for PHT). */
+export function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 /** 12-hour clock time like "9:05 PM". */
 export function jm(d: Date): string {
   const h = d.getHours() % 12 || 12;

@@ -145,11 +145,13 @@ export const ttService = {
    * sync lastTick from room snapshots before incrementing it. Host and
    * guest write disjoint fields, so a raced tick cannot clobber the peer.
    */
-  async guardedUpdate(roomId: string, localTick: number, fields: Record<string, unknown>, label: string) {
+  async guardedUpdate(roomId: string, localTick: number, fields: Record<string, unknown>, label: string): Promise<boolean> {
     try {
       await updateDoc(roomDoc(roomId), { ...fields, lastTick: localTick, updatedAt: serverTimestamp() });
+      return true;
     } catch (e) {
       Logger.e(`${label} failed`, e);
+      return false;
     }
   },
 
@@ -261,26 +263,32 @@ export class TTBridge {
     const ball = ttLocalState.latestBall ?? zeroBall();
     const hostScore = ttLocalState.latestHostScore;
     const guestScore = ttLocalState.latestGuestScore;
+    // Guest paddle quantized to 2dp so micro-jitter doesn't spam writes;
+    // host ball/score change every frame so dedupe mainly guards idle ticks.
+    const guestPaddle = Math.round(paddle * 100) / 100;
     const signature = this.isHost
       ? `${paddle}|${ball.x}|${ball.y}|${ball.vx}|${ball.vy}|${hostScore}|${guestScore}`
-      : `${paddle}`;
+      : `${guestPaddle}`;
     if (this.lastState === signature) return;
-    this.lastState = signature;
+    // Only advance lastState after a successful write (below): a failed
+    // write must retry next tick instead of freezing the peer's paddle.
     const generation = this.generation;
     const host = this.isHost;
     this.add(async () => {
       if (!this.running || generation !== this.generation) return;
       const tick = ++this.localTick;
+      let ok: boolean;
       if (host) {
-        await ttService.guardedUpdate(
+        ok = await ttService.guardedUpdate(
           roomId,
           tick,
           { hostPaddleY: paddle, ball: { ...ball }, hostScore, guestScore, status: 'playing' },
           'writeHostState',
         );
       } else {
-        await ttService.guardedUpdate(roomId, tick, { guestPaddleY: paddle }, 'writeGuestPaddle');
+        ok = await ttService.guardedUpdate(roomId, tick, { guestPaddleY: guestPaddle }, 'writeGuestPaddle');
       }
+      if (ok && this.running && generation === this.generation) this.lastState = signature;
     });
   }
 

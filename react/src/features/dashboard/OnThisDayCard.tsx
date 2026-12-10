@@ -10,6 +10,7 @@ import { orZero } from '../../core/theme/motion';
 import { Align, boxShadow, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
+import { isoDay } from '../../shared/utils/text';
 
 /** True when today's key already holds a completed snapshot (even an empty one). */
 function hasTodaySnapshot(key: string): boolean {
@@ -119,8 +120,7 @@ const SOURCE_ROUTE: Record<OnThisDaySource, string> = {
 };
 
 function todayCacheKey(): string {
-  const d = new Date();
-  return `dash:on-this-day:${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  return `dash:on-this-day:${isoDay(new Date())}`;
 }
 
 export function OnThisDayCard() {

@@ -225,8 +225,11 @@ export function WatchListsProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function useRawWatchLists(): WatchListsValue {
-  const shared = useContext(WatchListsContext);
+// Own subscriptions only when no provider is present. Hooks cannot be
+// conditional, so split context-only vs own-subscription into two leaves:
+// inside the provider the shelves consume context and subscribe once, in
+// the provider; standalone they subscribe here, once per shelf.
+function useOwnWatchLists(): WatchListsValue {
   const { me, partner } = useCouple();
   const ownMine = useDashboardSection<WatchMediaItem[]>(
     DASHBOARD_SNAPSHOT_KEYS.watchlist(me || 'none', DASHBOARD_WATCHLIST_LIMIT),
@@ -238,30 +241,26 @@ function useRawWatchLists(): WatchListsValue {
     () => (partner ? watchUserWatchList(partner, DASHBOARD_WATCHLIST_LIMIT) : just([])),
     [],
   );
-  return (
-    shared ?? {
-      me,
-      partner,
-      mine: ownMine.data,
-      theirs: ownTheirs.data,
-      minePhase: ownMine.phase,
-      theirsPhase: ownTheirs.phase,
-      retryMine: ownMine.retry,
-      retryTheirs: ownTheirs.retry,
-    }
-  );
+  return {
+    me,
+    partner,
+    mine: ownMine.data,
+    theirs: ownTheirs.data,
+    minePhase: ownMine.phase,
+    theirsPhase: ownTheirs.phase,
+    retryMine: ownMine.retry,
+    retryTheirs: ownTheirs.retry,
+  };
 }
 
-function useWatchLists() {
-  const data = useRawWatchLists();
-  return (keep: (m: WatchMediaItem) => boolean) =>
-    mergeByOwner(
-      [
-        { user: data.me, items: data.mine.filter(keep) },
-        { user: data.partner, items: data.theirs.filter(keep) },
-      ],
-      watchKey,
-    );
+function mergedWatchLists(data: WatchListsValue, keep: (m: WatchMediaItem) => boolean): Shared<WatchMediaItem>[] {
+  return mergeByOwner(
+    [
+      { user: data.me, items: data.mine.filter(keep) },
+      { user: data.partner, items: data.theirs.filter(keep) },
+    ],
+    watchKey,
+  );
 }
 
 const episodeLine = (m: WatchMediaItem) =>
@@ -308,8 +307,22 @@ const byRecentWatchActivity = (a: WatchMediaItem, b: WatchMediaItem) =>
   watchActivityDate(b).getTime() - watchActivityDate(a).getTime();
 
 export function CurrentlyWatchingPreview() {
+  const shared = useContext(WatchListsContext);
+  return shared ? (
+    <CurrentlyWatchingPreviewInner data={shared} />
+  ) : (
+    <CurrentlyWatchingOwn />
+  );
+}
+
+function CurrentlyWatchingOwn() {
+  const data = useOwnWatchLists();
+  return <CurrentlyWatchingPreviewInner data={data} />;
+}
+
+function CurrentlyWatchingPreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
-  const { me, partner, mine, theirs, minePhase, theirsPhase, retryMine, retryTheirs } = useRawWatchLists();
+  const { me, partner, mine, theirs, minePhase, theirsPhase, retryMine, retryTheirs } = data;
   const myWatching = mine.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity);
   const partnerWatching = partner ? theirs.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity) : [];
   const open = () => navigate('/cinema');
@@ -342,9 +355,19 @@ export function CurrentlyWatchingPreview() {
 }
 
 export function CinemaPreview() {
+  const shared = useContext(WatchListsContext);
+  return shared ? <CinemaPreviewInner data={shared} /> : <CinemaPreviewOwn />;
+}
+
+function CinemaPreviewOwn() {
+  const data = useOwnWatchLists();
+  return <CinemaPreviewInner data={data} />;
+}
+
+function CinemaPreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
-  const { minePhase, theirsPhase, retryMine, retryTheirs } = useRawWatchLists();
-  const watched = useWatchLists()((m) => isCinema(m) && isWatched(m));
+  const { minePhase, theirsPhase, retryMine, retryTheirs } = data;
+  const watched = mergedWatchLists(data, (m) => isCinema(m) && isWatched(m));
   const failed = minePhase === 'error' || theirsPhase === 'error';
   const retry = () => {
     if (minePhase === 'error') retryMine();
@@ -361,11 +384,20 @@ export function CinemaPreview() {
 }
 
 export function AnimePreview() {
+  const shared = useContext(WatchListsContext);
+  return shared ? <AnimePreviewInner data={shared} /> : <AnimePreviewOwn />;
+}
+
+function AnimePreviewOwn() {
+  const data = useOwnWatchLists();
+  return <AnimePreviewInner data={data} />;
+}
+
+function AnimePreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
-  const { minePhase, theirsPhase, retryMine, retryTheirs } = useRawWatchLists();
-  const lists = useWatchLists();
-  const watching = lists((m) => isAnime(m) && isWatching(m));
-  const done = lists((m) => isAnime(m) && isWatched(m));
+  const { minePhase, theirsPhase, retryMine, retryTheirs } = data;
+  const watching = mergedWatchLists(data, (m) => isAnime(m) && isWatching(m));
+  const done = mergedWatchLists(data, (m) => isAnime(m) && isWatched(m));
   const open = () => navigate('/anime');
   const failed = minePhase === 'error' || theirsPhase === 'error';
   const retry = () => {

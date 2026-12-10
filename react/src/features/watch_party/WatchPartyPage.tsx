@@ -276,7 +276,13 @@ export function CommunityWatchPartyHub() {
       return;
     }
     if (!isRoomLive(room) && room.hostUid === myUid) {
-      await updateCommunityWatchPartyRoom(room.id, { active: true, state: 'paused', updatedBy: myUid }).catch(() => {});
+      try {
+        await updateCommunityWatchPartyRoom(room.id, { active: true, state: 'paused', updatedBy: myUid });
+      } catch (e) {
+        Logger.e('Could not reactivate watch-party room', e);
+        showSnackBar('Could not reopen the room — check your connection');
+        return;
+      }
     }
     openHubRoom(room.id);
   };
