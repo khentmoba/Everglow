@@ -221,9 +221,11 @@ async function verifyFirebaseIdToken(token) {
     // Revocation: a signature check alone cannot see revokeRefreshTokens.
     // On cache miss, compare iat with validSince via Identity Toolkit.
     // Fail open only when the lookup itself fails (never when it confirms
-    // the token predates the revocation).
-    const valid = signatureValid && (await isTokenNotRevoked(rawToken, payload));
-    if (valid) {
+    // the token predates the revocation), and never cache a fail-open
+    // acceptance: the next request re-checks once the lookup recovers.
+    const revocation = await isTokenNotRevoked(rawToken, payload);
+    const valid = signatureValid && revocation.ok;
+    if (valid && revocation.confirmed) {
       if (_verifiedTokenCache.size >= VERIFIED_TOKEN_MAX) {
         for (const [k, exp] of _verifiedTokenCache) {
           if (nowMs >= exp) _verifiedTokenCache.delete(k);
@@ -243,7 +245,8 @@ async function verifyFirebaseIdToken(token) {
 }
 
 async function isTokenNotRevoked(rawToken, payload) {
-  if (typeof payload?.iat !== 'number') return true;
+  const failOpen = { ok: true, confirmed: false };
+  if (typeof payload?.iat !== 'number') return failOpen;
   const apiKey = FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY_FALLBACK;
   try {
     const res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
@@ -254,23 +257,23 @@ async function isTokenNotRevoked(rawToken, payload) {
     });
     if (!res.ok) {
       console.warn('[worker] revocation lookup failed; failing open for this token');
-      return true;
+      return failOpen;
     }
     const body = await res.json().catch(() => null);
     const user = body?.users?.[0];
     if (!user) {
       console.warn('[worker] revocation lookup failed; failing open for this token');
-      return true;
+      return failOpen;
     }
     const validSinceSec = Number(user.validSince) / 1000;
     if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) {
       console.warn('[worker] revocation lookup failed; failing open for this token');
-      return true;
+      return failOpen;
     }
-    return payload.iat >= Math.floor(validSinceSec);
+    return { ok: payload.iat >= Math.floor(validSinceSec), confirmed: true };
   } catch (e) {
     console.warn('[worker] revocation lookup failed; failing open for this token', e?.message || e);
-    return true;
+    return failOpen;
   }
 }
 
