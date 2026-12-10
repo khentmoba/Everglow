@@ -147,16 +147,27 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
 
   useEffect(() => {
     let observed: Element | null = null;
+    let id = 0;
+    const stop = () => {
+      if (id) {
+        window.clearInterval(id);
+        id = 0;
+      }
+    };
+    // The scroller mounts in the same commit as this canvas, so one sync
+    // usually finds it; keep polling only until it appears, then stop —
+    // a permanent 4x/second timer buys nothing.
     const sync = () => {
       const el = scrollRef.current;
       if (el !== observed) {
         observed = el;
         setScrollElVersion((n) => n + 1);
+        if (el) stop();
       }
     };
     sync();
-    const id = window.setInterval(sync, 250);
-    return () => window.clearInterval(id);
+    if (!observed) id = window.setInterval(sync, 250);
+    return stop;
   }, [scrollRef]);
 
   const scrollerEl = scrollRef.current;

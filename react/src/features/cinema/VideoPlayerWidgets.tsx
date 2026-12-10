@@ -658,11 +658,21 @@ function EpisodeTile({
   return (
     <div
       role="button"
+      className="player-focusable"
+      tabIndex={0}
       aria-label={`Play episode ${epNum}`}
       onPointerDown={() => setPressed(true)}
       onPointerUp={() => setPressed(false)}
       onPointerLeave={() => setPressed(false)}
       onClick={onTap}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          setPressed(false);
+          onTap();
+        }
+      }}
       style={{ height: expanded ? undefined : 80, padding: '5px 20px', boxSizing: 'border-box', cursor: 'pointer' }}
     >
       <div
@@ -684,6 +694,8 @@ function EpisodeTile({
               <img
                 src={stillUrl}
                 alt=""
+                loading="lazy"
+                decoding="async"
                 style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
               />
               <div

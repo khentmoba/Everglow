@@ -288,6 +288,8 @@ function CoverThumb({ url, width, height }: { url: string; width: number; height
         <img
           src={url.startsWith('assets/') ? `/${url}` : url}
           alt=""
+          loading="lazy"
+          decoding="async"
           onError={() => setFailed(true)}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
