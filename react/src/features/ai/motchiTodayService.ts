@@ -41,10 +41,13 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
   const monthDay = monthDayOf(now);
   const fetchMemories = async (): Promise<QuerySnapshot> => {
     const factsRef = collection(doc(db, 'ai_memories', 'shared'), 'facts');
-    const [stamped, legacy] = await Promise.all([
-      getDocs(query(factsRef, where('monthDay', '==', monthDay), limit(10))),
-      getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(300))),
-    ]);
+    const stamped = await getDocs(query(factsRef, where('monthDay', '==', monthDay), limit(10)));
+    // Legacy unstamped facts are only worth their 300-doc scan when the
+    // stamped fast path finds nothing for today. Every in-app writer now
+    // stamps monthDay at write time (aiMemoryRepo + both functions memory
+    // paths), so a hit here means the fallback is pure cost on every open.
+    const legacy =
+      stamped.docs.length > 0 ? { docs: [] } : await getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(300)));
     const seen = new Set<string>();
     const docs: QuerySnapshot['docs'] = [];
     for (const d of [...stamped.docs, ...legacy.docs]) {

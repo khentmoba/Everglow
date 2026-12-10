@@ -41,6 +41,9 @@ export function GlobalChatPage() {
   );
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  // One clientId per draft: retrying a failed/timed-out send reuses it, so
+  // the deterministic doc id dedupes instead of posting twice.
+  const pendingClientId = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
@@ -62,9 +65,11 @@ export function GlobalChatPage() {
     const text = draft.trim();
     if (!text || !myUid || !myUsername || sending) return;
     setSending(true);
+    pendingClientId.current ??= `${myUid}_${Date.now()}`;
     try {
-      await sendGlobalChatMessage({ senderUid: myUid, senderName: myUsername, text });
+      await sendGlobalChatMessage({ senderUid: myUid, senderName: myUsername, text, clientId: pendingClientId.current });
       nearBottomRef.current = true;
+      pendingClientId.current = null;
       setDraft('');
     } catch (err) {
       Logger.e('Global Chat send failed', err);

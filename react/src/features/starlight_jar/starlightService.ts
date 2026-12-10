@@ -68,14 +68,17 @@ export const starlightService = {
     if (content.trim() === '') return;
     if (AgentMode.isActive.value) return;
     try {
-      await addDoc(collection(db, COLLECTION), {
-        content: content.trim(),
-        author: author.toLowerCase(),
-        timestamp: serverTimestamp(),
-        category,
-        tags,
-        monthDay: monthDay(new Date()),
-      });
+      await withGetTimeout(
+        addDoc(collection(db, COLLECTION), {
+          content: content.trim(),
+          author: author.toLowerCase(),
+          timestamp: serverTimestamp(),
+          category,
+          tags,
+          monthDay: monthDay(new Date()),
+        }),
+        'starlight add',
+      );
       Logger.i('Dropped star into jar successfully');
     } catch (e) {
       Logger.e('Error adding star', e);

@@ -18,7 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, parseTimestamp, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestamp, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type MoneyType = 'expense' | 'income';
 
@@ -203,15 +203,18 @@ class MoneyService {
   async add(entry: Omit<MoneyEntry, 'id' | 'createdAt'>): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await addDoc(collection(db, 'budget_transactions'), {
-        type: entry.type,
-        amount: entry.amount,
-        category: entry.category,
-        note: entry.note,
-        author: entry.author.toLowerCase(),
-        createdAt: serverTimestamp(),
-        monthKey: monthKey(new Date()),
-      });
+      await withGetTimeout(
+        addDoc(collection(db, 'budget_transactions'), {
+          type: entry.type,
+          amount: entry.amount,
+          category: entry.category,
+          note: entry.note,
+          author: entry.author.toLowerCase(),
+          createdAt: serverTimestamp(),
+          monthKey: monthKey(new Date()),
+        }),
+        'money add',
+      );
       Logger.i(`Money added: ${entry.type} ${entry.amount}`);
     } catch (e) {
       Logger.e('Error adding money entry', e);
@@ -222,7 +225,7 @@ class MoneyService {
   async delete(id: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, 'budget_transactions', id));
+      await withGetTimeout(deleteDoc(doc(db, 'budget_transactions', id)), 'money delete');
       Logger.i(`Money deleted: ${id}`);
     } catch (e) {
       Logger.e('Error deleting money entry', e);
@@ -233,7 +236,10 @@ class MoneyService {
   async setLimit(category: string, amount: number): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await setDoc(doc(db, 'budget_limits', category), { category, amount, updatedAt: serverTimestamp() });
+      await withGetTimeout(
+        setDoc(doc(db, 'budget_limits', category), { category, amount, updatedAt: serverTimestamp() }),
+        'money set limit',
+      );
       Logger.i(`Money budget set: ${category} -> ${amount}`);
     } catch (e) {
       Logger.e('Error setting budget limit', e);
@@ -244,7 +250,7 @@ class MoneyService {
   async removeLimit(category: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, 'budget_limits', category));
+      await withGetTimeout(deleteDoc(doc(db, 'budget_limits', category)), 'money remove limit');
       Logger.i(`Money budget removed: ${category}`);
     } catch (e) {
       Logger.e('Error removing budget limit', e);

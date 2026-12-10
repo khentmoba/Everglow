@@ -433,21 +433,23 @@ class GalleryService {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
     try {
-      // Server-side first: page newest-first by uploadedAt and collect
-      // located photos client-side until `max` is reached (or the newest
-      // `max * 2` photos are exhausted), instead of the up-to-2,000-doc
-      // fallback scan on every first Map open. A `latitude != null` query
+      // Server-side first, via the indexed `hasLocation` stamp written at
+      // upload (legacy docs carry latitude/longitude but no stamp): page
+      // newest-first by uploadedAt + stamp==true until `max` located
+      // photos are reached (or the stamped set is exhausted), instead of
+      // the up-to-2,000-doc fallback scan on every first Map open of a
+      // big gallery with sparse locations. A `latitude != null` query
       // carrying an uploadedAt orderBy is invalid Firestore (the first
-      // orderBy must be on the inequality field), so the filter stays
-      // client-side; the scan below remains the fallback that also reaches
-      // older located photos beyond this page.
+      // orderBy must be on the inequality field), so the stamp is the
+      // queryable form; the scan below remains the fallback that also
+      // reaches legacy unstamped located photos.
       try {
         const { db, fs } = await loadFirestore();
         const col = fs.collection(db, COLLECTION);
         const located: MemoryPhoto[] = [];
         let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-        for (let page = 0; page < 2 && located.length < max; page++) {
-          const base = fs.query(col, fs.orderBy('uploadedAt', 'desc'));
+        for (let page = 0; page < 4 && located.length < max; page++) {
+          const base = fs.query(col, fs.where('hasLocation', '==', true), fs.orderBy('uploadedAt', 'desc'));
           const pageQuery = cursor
             ? fs.query(base, fs.startAfter(cursor), fs.limit(max))
             : fs.query(base, fs.limit(max));
@@ -462,10 +464,10 @@ class GalleryService {
           cursor = snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] ?? null;
           if (!cursor) break;
         }
-        // Only short-circuit when we filled the Map or exhausted the
-        // collection. A full last page with fewer than `max` located photos
-        // means older located photos may exist beyond the newest `max * 2`
-        // — fall through to the scan below instead of dropping their pins.
+        // Legacy located photos have no stamp, so an exhausted stamped set
+        // with fewer than `max` pins is not proof the Map is full: fall
+        // through to the scan below, which also reaches unstamped located
+        // photos. Only a full Map short-circuits the scan.
         if (located.length >= max || cursor == null) return located.slice(0, max);
       } catch (e) {
         Logger.e('Gallery server location query failed, falling back to scan', e);
@@ -602,6 +604,7 @@ class GalleryService {
       monthDay: monthDay(new Date()),
       ...(opts.latitude != null ? { latitude: opts.latitude } : {}),
       ...(opts.longitude != null ? { longitude: opts.longitude } : {}),
+      hasLocation: opts.latitude != null && opts.longitude != null,
       ...(opts.locationName ? { locationName: opts.locationName } : {}),
       ...(opts.takenAt ? { takenAt: fs.Timestamp.fromDate(opts.takenAt) } : {}),
     };
@@ -674,7 +677,14 @@ class GalleryService {
       return;
     }
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, COLLECTION, id), { caption, captionLower: caption.toLowerCase() });
+    // Caption edits keep the hasLocation stamp in sync with the doc's coords.
+    const docSnap = await fs.getDoc(fs.doc(db, COLLECTION, id));
+    const data = docSnap.exists() ? docSnap.data() : {};
+    await fs.updateDoc(fs.doc(db, COLLECTION, id), {
+      caption,
+      captionLower: caption.toLowerCase(),
+      hasLocation: data.latitude != null && data.longitude != null,
+    });
     // Caption changes change search results; drop the cached fallback index.
     this.searchIndex = null;
   }

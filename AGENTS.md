@@ -32,7 +32,7 @@ Three rules never bend:
 ## Conventions (not lint-enforced)
 
 - Use `react/src/core/theme/` tokens and `react/src/shared/widgets/` primitives — never hardcode colors.
-- Live data uses `Source` (`react/src/core/utils/liveSource.ts`) with `useSource`; services expose `subscribe()` (no state libraries). Log failures with `Logger.e` (`react/src/core/system/logger.ts`).
+- Live data uses `Source` (`react/src/core/utils/liveSource.ts`) with `useSource` / `useInstantSource` / `useSourceState`; services return `Source`s from `watch*` / `get*Stream` methods (no state libraries). Log failures with `Logger.e` (`react/src/core/system/logger.ts`).
 - Components are PascalCase `.tsx` (routed pages end in `Page`); services/helpers are camelCase `.ts`.
 
 ## How to talk

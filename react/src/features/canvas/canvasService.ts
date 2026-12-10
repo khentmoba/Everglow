@@ -63,9 +63,27 @@ export function strokeFromMap(data: DocumentData, id: string): DoodleStroke {
   };
 }
 
+export const MAX_STROKE_POINTS = 1500;
+
+/**
+ * Decimate to at most MAX_STROKE_POINTS (keep first/last, stride the rest).
+ * Firestore docs cap at 1 MiB; a long scribble through RDP at default
+ * epsilon can still exceed it, and the save then failed with the stroke
+ * already gone from the canvas. Each point is two small doubles, so
+ * 1,500 points stays far under the limit while keeping the shape.
+ */
+export function capStrokePoints(points: CanvasPoint[], max = MAX_STROKE_POINTS): CanvasPoint[] {
+  if (points.length <= max) return points;
+  const out: CanvasPoint[] = [points[0]];
+  const stride = Math.ceil((points.length - 2) / (max - 2));
+  for (let i = stride; i < points.length - 1; i += stride) out.push(points[i]);
+  out.push(points[points.length - 1]);
+  return out;
+}
+
 function strokeToMap(s: DoodleStroke) {
   return {
-    points: s.points,
+    points: capStrokePoints(s.points),
     color: s.color,
     strokeWidth: s.strokeWidth,
     canvasAspectRatio: s.canvasAspectRatio,

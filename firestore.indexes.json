@@ -187,6 +187,20 @@
       ]
     },
     {
+      "collectionGroup": "gallery",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "hasLocation",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "uploadedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "starlight_jar",
       "queryScope": "COLLECTION",
       "fields": [

@@ -187,6 +187,13 @@ function mergedEventsSource(
     fs.where('recurring', 'in', ['monthly', 'yearly']),
     fs.limit(100),
   );
+  const recurringPageQuery = (cursor: DocumentSnapshot<DocumentData>) =>
+    fs.query(
+      fs.collection(db, 'calendar_events'),
+      fs.where('recurring', 'in', ['monthly', 'yearly']),
+      fs.startAfter(cursor),
+      fs.limit(100),
+    );
   return (listener: Listener<CalendarEvent[]>) => {
     let live = true;
     let datedDocs: DocumentSnapshot<DocumentData>[] = [];
@@ -194,8 +201,12 @@ function mergedEventsSource(
     let datedReady = false;
     let recurringReady = false;
     let recurringCapLogged = false;
+    let page2CapLogged = false;
+    let recurringPage2Docs: DocumentSnapshot<DocumentData>[] = [];
+    let page2Live = false;
     let unsubDated: (() => void) | null = null;
     let unsubRecurring: (() => void) | null = null;
+    let unsubRecurringPage2: (() => void) | null = null;
     let datedRetryTimer = 0;
     let recurringRetryTimer = 0;
     let datedFailures = 0;
@@ -203,7 +214,7 @@ function mergedEventsSource(
     const emit = () => {
       if (!live || !datedReady || !recurringReady) return;
       const byId = new Map<string, DocumentSnapshot<DocumentData>>();
-      for (const d of [...datedDocs, ...recurringDocs]) byId.set(d.id, d);
+      for (const d of [...datedDocs, ...recurringDocs, ...recurringPage2Docs]) byId.set(d.id, d);
       listener.data(transform(expandDocs([...byId.values()], start, end)));
     };
     // An onSnapshot error is terminal for that listener: without resubscribing
@@ -278,14 +289,44 @@ function mergedEventsSource(
       unsubRecurring = fs.onSnapshot(recurringQuery, (snap) => {
         recurringFailures = 0;
         recurringDocs = snap.docs;
-        // At the limit the query silently drops the rest; name it in the log
-        // (once per subscription) rather than letting events vanish silently.
+        // At the limit the query silently drops the rest; page 2 (below)
+        // covers 101-200. Past 200, name the remainder in the log (once per
+        // subscription) rather than letting events vanish silently.
         if (snap.docs.length >= 100 && !recurringCapLogged) {
           recurringCapLogged = true;
-          Logger.w('Calendar: recurring query hit its 100-event cap; older recurring events may be missing');
+          Logger.w('Calendar: recurring query filled its first page; listening for a second page');
         }
         recurringReady = true;
         emit();
+        if (snap.docs.length >= 100) {
+          if (page2Live) {
+            unsubRecurringPage2?.();
+            unsubRecurringPage2 = null;
+            page2Live = false;
+            recurringPage2Docs = [];
+          }
+          const cursor = snap.docs[snap.docs.length - 1];
+          page2Live = true;
+          unsubRecurringPage2 = fs.onSnapshot(recurringPageQuery(cursor), (page2) => {
+            if (!live) return;
+            recurringPage2Docs = page2.docs;
+            if (page2.docs.length >= 100 && !page2CapLogged) {
+              page2CapLogged = true;
+              Logger.w('Calendar: recurring query hit its 200-event cap; events past 200 may be missing');
+            }
+            emit();
+          }, (e) => {
+            if (!live) return;
+            Logger.e('Calendar: recurring page-2 stream failed; page 1 still live', e);
+            recurringPage2Docs = [];
+            emit();
+          });
+        } else if (page2Live) {
+          unsubRecurringPage2?.();
+          unsubRecurringPage2 = null;
+          page2Live = false;
+          recurringPage2Docs = [];
+        }
       }, onError(false));
     };
     subscribeDated();
@@ -296,6 +337,7 @@ function mergedEventsSource(
       window.clearTimeout(recurringRetryTimer);
       unsubDated?.();
       unsubRecurring?.();
+      unsubRecurringPage2?.();
     };
   };
 }
