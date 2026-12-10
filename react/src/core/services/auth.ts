@@ -284,7 +284,16 @@ class AuthService {
     this.notify();
   }
 
+  /**
+   * Wait until the restored Firebase session settles, then warn once if the
+   * caller is still signed out. This never signs anyone in (anonymous fallback
+   * is disabled by security rules) — callers must not spin a mount animation
+   * off it for a fixed duration; await the session instead.
+   */
   async ensureAuthenticated(): Promise<void> {
+    if (!this.isAgentSession && !this.isOfflineMode && !this.hasResolvedAuthState) {
+      await this.waitForAuthReady();
+    }
     if (this.user == null && !this.isAgentSession) {
       Logger.e('Authentication required; anonymous fallback is disabled by security rules.');
     }

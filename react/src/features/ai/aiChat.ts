@@ -23,6 +23,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { ValueNotifier } from '../../core/system/store';
+import { fetchBounded } from '../../core/utils/abortTimeout';
 import { withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { AI_PROXY_URL } from './aiService';
 import {
@@ -460,29 +461,27 @@ class ConversationRepository {
   }
 
   private async summarize(systemPrompt: string, content: string): Promise<string> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-    try {
-      // Race token acquisition against the same budget: the AbortController
-      // cannot cancel a hung getIdToken(), so awaiting it inside the fetch
-      // body would leave this call hanging forever on flaky mobile data.
-      // Same pattern as aiService.ts postJsonWithTimeout.
-      const token = await Promise.race([
-        idToken(),
-        new Promise<string>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), 30000)),
-      ]);
-      const response = await fetch(AI_PROXY_URL, {
+    // Race token acquisition against the same budget: a signal cannot cancel
+    // a hung getIdToken(), so awaiting it before the fetch would leave this
+    // call hanging forever on flaky mobile data. Same pattern as
+    // aiService.ts postJsonWithTimeout. fetchBounded splits the header/idle
+    // budgets so a slow summary body is not discarded at the deadline.
+    const token = await Promise.race([
+      idToken(),
+      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), 30000)),
+    ]);
+    const response = await fetchBounded(
+      AI_PROXY_URL,
+      {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ systemPrompt, messages: [{ role: 'user', content }] }),
-        signal: controller.signal,
-      });
-      if (response.status !== 200) return '';
-      const data = (await response.json()) as Json;
-      return (typeof data.reply === 'string' ? data.reply : '').trim();
-    } finally {
-      clearTimeout(timer);
-    }
+      },
+      30000,
+    );
+    if (response.status !== 200) return '';
+    const data = (await response.json()) as Json;
+    return (typeof data.reply === 'string' ? data.reply : '').trim();
   }
 
   private async buildLLMSummary(messages: Json[]): Promise<string> {

@@ -323,8 +323,9 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
         writeInstantSnapshot(otdKey, n);
         if (n.length > 0) setOnThisDay(n);
       })
-      .catch(() => {
+      .catch((e) => {
         // Keep the snapshot already on screen; retry next mount / day roll.
+        Logger.e('StarlightJar: on-this-day load failed, keeping snapshot', e);
       });
     return () => {
       alive = false;

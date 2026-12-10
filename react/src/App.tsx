@@ -10,7 +10,6 @@ import { reportError } from './core/system/errorReporting';
 import { Logger } from './core/system/logger';
 import { useValue } from './core/system/store';
 import { AppColors } from './core/theme/colors';
-import { clearInstantSnapshots } from './core/utils/liveSource';
 import { AppUpdatePrompt } from './shared/widgets/AppUpdatePrompt';
 import { ConnectivityBanner } from './shared/widgets/ConnectivityBanner';
 import { DialogHost } from './shared/widgets/Dialogs';
@@ -29,7 +28,9 @@ class RouteErrorBoundary extends Component<
   componentDidCatch(error: Error) {
     Logger.e('[RouteErrorBoundary] route render failed', error);
     reportError('route-boundary', error);
-    clearInstantSnapshots();
+    // Not clearing instant snapshots: one page's render error must not wipe
+    // every section's zero-spinner cache. The boundary already offers
+    // reload/home; snapshots only speed up first paint.
   }
 
   componentDidUpdate(prevProps: { resetKey: string }) {

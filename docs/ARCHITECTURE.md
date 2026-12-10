@@ -170,7 +170,7 @@ assets/                         # fonts and images (Vite publicDir)
 |------|-----------|----------------|
 | HTTP proxy | `proxyBookText`, `proxyManga*`, `proxyComick`, `proxyAnimeImage`, `proxyLastfmImage`, `proxyGalleryImage`, `proxyScanlation`, `proxyFetchHtml`, `proxyWatchStream` | CORS/hotlink bypass with host allow-lists |
 | AI | `proxyAI`, `proxyAIv2` | SSE streaming, tool execution (Agnes 3.0 Flash) |
-| Ops | `health` | public liveness + Firestore reachability |
+| Ops | `health` | public, read-free liveness (Firestore reachability lives in authenticated probes) |
 | Trigger | `onNewChatMessage`, `onNewMood`, `onNewStarDrop`, `onNewWatchlistItem`, `onNewGalleryPhoto`, `onNewMilestone` | FCM partner notifications (`onWatchPartyInvite` was removed in #527) |
 | Schedule | `motchiDailyDigest`, `motchiNightRecap`, `motchiMoodCheckIn`, `motchiSpecialDayNudge`, `sweepStalePresence` | maintenance + proactive features |
 | Debug/admin | `cleanupGallery` | operational tooling (admin-only where destructive) |
@@ -561,8 +561,10 @@ deploy functions + rules + storage -> deploy Hosting -> verify site 200`
 
 ### Health monitoring
 
-- Public `GET /api/health` returns service identity, version, uptime, and a
-  Firestore reachability check.
+- Public `GET /api/health` returns service identity, version, and uptime.
+  It is intentionally read-free liveness (`checks: { firestore: 'skipped' }`):
+  the route is unauthenticated, so it must not spend a Firestore read per hit.
+  Firestore reachability is covered by authenticated probes instead.
 - Uptime monitors should alert on non-200 or `status != ok` for two
   consecutive checks.
 

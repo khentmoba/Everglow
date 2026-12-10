@@ -101,8 +101,10 @@ async function createSession(uid: string, username: string, gen: number): Promis
 async function touchSession(): Promise<void> {
   const sid = activeSessionId;
   if (!sid) return;
+  const gen = sessionGen;
   try {
     const { db, fs } = await loadFirestore();
+    if (gen !== sessionGen) return;
     await fs.setDoc(
       fs.doc(db, 'presence_sessions', sid),
       { lastSeenAt: fs.serverTimestamp(), updatedAt: fs.serverTimestamp() },
@@ -215,8 +217,12 @@ export const presenceService = {
 
   async setOnline(uid: string, username: string): Promise<void> {
     if (!uid || AgentMode.demo) return;
+    const gen = sessionGen;
     try {
       const { db, fs } = await loadFirestore();
+      // An account switch while loading Firestore must not land a stale
+      // "online" write for the previous user (same guard as createSession).
+      if (gen !== sessionGen || currentUid !== uid) return;
       await fs.setDoc(
         fs.doc(db, 'presence', uid),
         {
@@ -237,6 +243,9 @@ export const presenceService = {
     if (currentUid === uid) clearTimers();
     try {
       const { db, fs } = await loadFirestore();
+      // setOffline intentionally runs during stopHeartbeat (generation was
+      // just bumped); only discard it when the session owner changed.
+      if (currentUid != null && currentUid !== uid) return;
       await fs.setDoc(
         fs.doc(db, 'presence', uid),
         {
@@ -255,8 +264,10 @@ export const presenceService = {
   async markDoodling(uid: string): Promise<void> {
     if (uid === '' || AgentMode.demo) return;
     doodlingUid = uid;
+    const gen = sessionGen;
     try {
       const { db, fs } = await loadFirestore();
+      if (gen !== sessionGen || currentUid !== uid) return;
       await fs.setDoc(
         fs.doc(db, 'presence', uid),
         {

@@ -7,7 +7,7 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { linear, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { guardianController } from '../guardian/guardianController';
@@ -30,11 +30,15 @@ export function MoodPicker() {
   const saveError = useValue(moodController.saveError);
   const partnerName = auth.partnerName;
   const currentUser = auth.currentUser ?? '';
-  const latestMood = useSource(
+  const [moodRetryKey, setMoodRetryKey] = useState(0);
+  // useSourceState (not useSource): a dead mood stream must not read as "no
+  // mood yet" forever; the retry button re-subscribes on demand.
+  const latestMoodState = useSourceState(
     () => (currentUser ? moodService.watchLatestMood(currentUser) : null),
-    [currentUser],
+    [currentUser, moodRetryKey],
     null,
   );
+  const latestMood = latestMoodState.value;
 
   const boxWidth = Math.max(0, Math.min(360, width - 48));
   const maxHeight = Math.max(120, Math.min(600, height - 190));
@@ -84,6 +88,14 @@ export function MoodPicker() {
 
         {latestMood && isCurrentAt(latestMood, new Date()) && latestMood.acknowledgedBy != null && (
           <div style={{ paddingBottom: 12 }}>{partnerName} is here for you.</div>
+        )}
+        {latestMoodState.error != null && (
+          <div style={{ paddingBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span>Your last mood could not load.</span>
+            <button type="button" className="bare-button" onClick={() => setMoodRetryKey((k) => k + 1)} style={{ color: AppColors.blushGold, fontWeight: 700 }}>
+              Retry
+            </button>
+          </div>
         )}
 
         <div>Anything you need? Optional, just for today.</div>

@@ -7,7 +7,7 @@ import { OfflineIds, offlineMedia, useOfflineMedia, type OfflineMediaItem } from
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { KatanaFonts as Fonts } from './katanaTokens';
-import { useSource, useSourceState } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -513,10 +513,22 @@ export function MangaPage() {
   }, [themeMode]);
 
   const userName = currentUser ?? '';
-  const syncedCategories = useSource(() => watchKatanaCustomCategories(userName), [userName], localCategories);
-  const syncedRecentSearches = useSource(() => watchKatanaRecentSearches(userName), [userName], []);
-  const syncedHistory = useSource<KatanaHistoryEntry[] | null>(() => watchKatanaHistory(userName), [userName], null);
-  const syncedUserPrefs = useSource(() => watchKatanaUserPrefs(userName), [userName], null);
+  const [syncRetryKey, setSyncRetryKey] = useState(0);
+  // useSourceState (not useSource): a dead sync stream must not silently
+  // keep local-only data forever; the banner below offers a re-subscribe.
+  const syncedCategoriesState = useSourceState(() => watchKatanaCustomCategories(userName), [userName, syncRetryKey], localCategories);
+  const syncedRecentSearchesState = useSourceState(() => watchKatanaRecentSearches(userName), [userName, syncRetryKey], []);
+  const syncedHistoryState = useSourceState<KatanaHistoryEntry[] | null>(() => watchKatanaHistory(userName), [userName, syncRetryKey], null);
+  const syncedUserPrefsState = useSourceState(() => watchKatanaUserPrefs(userName), [userName, syncRetryKey], null);
+  const syncedCategories = syncedCategoriesState.value;
+  const syncedRecentSearches = syncedRecentSearchesState.value;
+  const syncedHistory = syncedHistoryState.value;
+  const syncedUserPrefs = syncedUserPrefsState.value;
+  const syncError =
+    syncedCategoriesState.error != null ||
+    syncedRecentSearchesState.error != null ||
+    syncedHistoryState.error != null ||
+    syncedUserPrefsState.error != null;
   useEffect(() => {
     if (syncedHistory !== null) setHistoryEntries(syncedHistory);
   }, [syncedHistory]);
@@ -985,11 +997,14 @@ export function MangaPage() {
     }
     return map;
   }, [bookmarks]);
-  const partnerBookmarks = useSource(
+  // useSourceState (not useSource): a dead partner stream must not read as
+  // "partner has nothing saved" forever; the sync banner covers the retry.
+  const partnerBookmarksState = useSourceState(
     () => (isCoupleUser && partnerUsername ? watchKatanaBookmarks(partnerUsername) : null),
-    [isCoupleUser, partnerUsername],
+    [isCoupleUser, partnerUsername, syncRetryKey],
     [],
   );
+  const partnerBookmarks = partnerBookmarksState.value;
 
   // Per-series downloaded chapter counts for Mihon-style cover badges
   const downloadedCounts = useMemo(() => {
@@ -2422,6 +2437,15 @@ export function MangaPage() {
         onSelectManga={openDetail}
         onSelectGenre={handleSelectGenre}
       />
+
+      {(syncError || partnerBookmarksState.error != null) && (
+        <div style={{ maxWidth: 1380, margin: '12px auto 0', padding: '0 16px' }}>
+          <KatanaErrorBanner
+            message="Some of your manga settings couldn't sync just now. Your saved copy is on screen."
+            onRetry={() => setSyncRetryKey((k) => k + 1)}
+          />
+        </div>
+      )}
 
       {isHome ? (
         <div ref={homeScrollRef} style={{ flex: 1, overflowY: 'auto' }}>

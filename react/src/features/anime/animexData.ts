@@ -4,6 +4,7 @@
 // JikanService.fetchAnimeById.
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Logger } from '../../core/system/logger';
+import { fetchBounded } from '../../core/utils/abortTimeout';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { TmdbImages, type MediaItem } from '../cinema/cinemaTypes';
 
@@ -152,12 +153,15 @@ const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
 async function postGraphQL(query: string, variables: Json): Promise<Json | null> {
   await new Promise((r) => setTimeout(r, 50));
   try {
-    const resp = await fetch(ANILIST_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ query, variables }),
-      signal: AbortSignal.timeout(20000),
-    });
+    const resp = await fetchBounded(
+      ANILIST_ENDPOINT,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query, variables }),
+      },
+      20000,
+    );
     if (resp.status === 200) {
       const body = (await resp.json()) as Json;
       if (body.errors != null) {

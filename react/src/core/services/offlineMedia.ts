@@ -3,6 +3,7 @@
 // Cache Storage buckets, so downloads made in the Flutter app still show here.
 import { useEffect } from 'react';
 import { AgentMode } from '../agent/agentMode';
+import { fetchBounded } from '../utils/abortTimeout';
 import { withMediaToken } from '../utils/mediaToken';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
@@ -1298,14 +1299,15 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       if (!blob && item.pageUrls[i - 1]) {
         try {
           const rawUrl = item.pageUrls[i - 1];
-          const res = await fetch(rawUrl.startsWith('assets/') ? `/${rawUrl}` : rawUrl, {
-            signal: AbortSignal.timeout(15_000),
-          });
+          // fetchBounded: a slow-but-progressing page body must not be
+          // discarded at a flat 15s deadline (same day as a header timeout).
+          const res = await fetchBounded(rawUrl.startsWith('assets/') ? `/${rawUrl}` : rawUrl, undefined, 15_000);
           if (res.ok) {
             const fetched = await res.blob();
             if (fetched.size > 0) blob = fetched;
           }
-        } catch {
+        } catch (e) {
+          Logger.e(`OfflineMediaService: CBZ page ${i} fetch failed (${itemId})`, e);
           blob = null;
         }
       }

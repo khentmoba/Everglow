@@ -187,8 +187,10 @@ export function TimelineView() {
 
     if (!isGlidingRef.current) {
       activeCardRef.current = nearestIdx;
+      setActiveCardIdx((prev) => (prev === nearestIdx ? prev : nearestIdx));
     }
-    setActiveCardIdx((prev) => (prev === nearestIdx ? prev : nearestIdx));
+    // While gliding, updateCardFocus runs every frame: DOM transforms above
+    // are the per-frame work; React state syncs once at glide end below.
   }, [measureSlotCenters, reduceAmbient]);
 
   const cancelGlide = useCallback(() => {
@@ -243,6 +245,9 @@ export function TimelineView() {
           glideRafRef.current = null;
           isGlidingRef.current = false;
           el.style.scrollSnapType = 'x mandatory';
+          // Sync React state once the glide lands (per-frame updates during
+          // the glide are DOM-only, above).
+          setActiveCardIdx((prev) => (prev === clamped ? prev : clamped));
           updateCardFocus();
         }
       };
@@ -264,13 +269,21 @@ export function TimelineView() {
   }, [measureSlotCenters, milestones, updateCardFocus]);
 
   useEffect(() => {
+    let resizeRaf: number | null = null;
     const onResize = () => {
-      measureSlotCenters();
-      updateCardFocus();
+      // Coalesce resize storms (mobile URL-bar show/hide) into one frame of
+      // measure+write instead of synchronous layout thrash per event.
+      if (resizeRaf != null) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null;
+        measureSlotCenters();
+        updateCardFocus();
+      });
     };
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('resize', onResize);
+      if (resizeRaf != null) cancelAnimationFrame(resizeRaf);
       cancelGlide();
       if (focusRafRef.current != null) cancelAnimationFrame(focusRafRef.current);
     };

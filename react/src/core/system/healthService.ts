@@ -1,5 +1,6 @@
 import { AgentMode } from '../agent/agentMode';
 import { ConnectivityService } from '../network/connectivity';
+import { fetchBounded } from '../utils/abortTimeout';
 
 export interface SystemStatus {
   status: 'ok' | 'degraded' | 'unreachable' | 'offline';
@@ -41,7 +42,7 @@ export async function probeSystemHealth(timeoutMs = 6000): Promise<SystemStatus>
   let lastError = 'Backend health endpoint unreachable';
   for (const endpoint of defaultHealthEndpoints()) {
     try {
-      const resp = await fetch(endpoint, { signal: AbortSignal.timeout(timeoutMs) });
+      const resp = await fetchBounded(endpoint, undefined, timeoutMs);
       if (resp.status === 200 || resp.status === 503) {
         const decoded = (await resp.json()) as unknown;
         if (decoded && typeof decoded === 'object') {

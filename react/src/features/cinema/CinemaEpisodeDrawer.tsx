@@ -327,7 +327,10 @@ export function CinemaEpisodeDrawer({
         reviewsTimer.current = null;
         if (!alive.current) return;
         void (isAnimeSourced ? Promise.resolve([]) : fetchReviews(item.tmdbId, item.mediaType))
-          .catch(() => [] as CinemaReview[])
+          .catch((e) => {
+            Logger.e(`CinemaEpisodeDrawer: reviews load failed for "${item.title}"`, e);
+            return [] as CinemaReview[];
+          })
           .then((r) => {
             if (!alive.current) return;
             setReviews(r);

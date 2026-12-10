@@ -6,7 +6,7 @@ import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { Fonts } from '../../core/theme/typography';
-import { just, useSource } from '../../core/utils/liveSource';
+import { just, useSourceState } from '../../core/utils/liveSource';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
 import { Icon } from '../../shared/widgets/Icon';
 import { canPop } from '../../shared/widgets/MaterialFields';
@@ -69,13 +69,21 @@ export function BookDetailPage() {
 
   useDialogFocus(confirmRemove, confirmRemoveRef, () => setConfirmRemove(false));
   const userName = currentUser ?? '';
-  const readlist = useSource(() => watchReadList(userName), [userName], []);
-  const favorites = useSource(() => watchBookFavorites(userName), [userName], []);
-  const ourBooks = useSource(
+  const [shelfRetryKey, setShelfRetryKey] = useState(0);
+  // useSourceState (not useSource): a dead shelf stream must not read as
+  // "not saved" forever; the retry key re-subscribes and the notice below
+  // tells Clair saved state may be stale.
+  const readlistState = useSourceState(() => watchReadList(userName), [userName, shelfRetryKey], []);
+  const favoritesState = useSourceState(() => watchBookFavorites(userName), [userName, shelfRetryKey], []);
+  const ourBooksState = useSourceState(
     () => (isCoupleUser ? watchOurBooks(300) : just([])),
-    [isCoupleUser],
+    [isCoupleUser, shelfRetryKey],
     [],
   );
+  const readlist = readlistState.value;
+  const favorites = favoritesState.value;
+  const ourBooks = ourBooksState.value;
+  const shelfError = readlistState.error != null || favoritesState.error != null || ourBooksState.error != null;
 
   useEffect(() => {
     if (state?.result) {
@@ -108,11 +116,11 @@ export function BookDetailPage() {
     let alive = true;
     void fetchBookDetails(result).then((enriched) => {
       if (alive) setResult(enriched);
-    }).catch(() => { /* keep the un-enriched result */ });
+    }).catch((e) => { Logger.e('BookSubPages: detail enrichment failed, keeping base result', e); /* keep the un-enriched result */ });
     const subj = result.subjects[0] || 'fiction';
     void fetchBooksBySubject(subj, 12).then((list) => {
       if (alive) setSimilar(list.filter((b) => b.workKey !== result.workKey).slice(0, 10));
-    }).catch(() => { /* no similar books available offline */ });
+    }).catch((e) => { Logger.e('BookSubPages: similar-books load failed', e); /* no similar books available offline */ });
     return () => {
       alive = false;
     };
@@ -221,6 +229,14 @@ export function BookDetailPage() {
       {actionError && (
         <div role="alert" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 6, padding: '10px 18px', borderRadius: 22, background: withAlpha(AppColors.error, 0.9), color: '#FFF', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
           Couldn’t save that change — try again
+        </div>
+      )}
+      {shelfError && (
+        <div role="alert" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 6, display: 'flex', alignItems: 'center', gap: 8, padding: '10px 18px', borderRadius: 22, background: withAlpha(AppColors.error, 0.9), color: '#FFF', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
+          <span>Saved lists could not load — they may be stale.</span>
+          <button type="button" className="bare-button" onClick={() => setShelfRetryKey((k) => k + 1)} style={{ color: '#FFF', fontWeight: 700, textDecoration: 'underline' }}>
+            Retry
+          </button>
         </div>
       )}
       {confirmRemove && (

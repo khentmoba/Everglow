@@ -1,7 +1,7 @@
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, type MediaItem } from '../cinema/cinemaTypes';
@@ -365,12 +365,15 @@ async function postAniList(queryStr: string, variables: Record<string, unknown>)
 
   const task = (async (): Promise<Record<string, unknown> | null> => {
     try {
-      const resp = await fetch(ANILIST_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body,
-        signal: AbortSignal.timeout(15000),
-      });
+      const resp = await fetchBounded(
+        ANILIST_ENDPOINT,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body,
+        },
+        15000,
+      );
       if (!resp.ok) return null;
       const json = (await resp.json()) as { data?: Record<string, unknown>; errors?: unknown };
       if (json.errors) return null;
@@ -409,10 +412,7 @@ async function jikanFallback(opts: {
     path = `top/anime?filter=airing&page=${opts.page ?? 1}&limit=${opts.perPage ?? 18}`;
   }
   try {
-    const resp = await fetch(`${JIKAN_PROXY}?${new URLSearchParams({ base: 'jikan', path }).toString()}`, {
-      headers,
-      signal: AbortSignal.timeout(12000),
-    });
+    const resp = await fetchBounded(`${JIKAN_PROXY}?${new URLSearchParams({ base: 'jikan', path }).toString()}`, { headers }, 12000);
     if (!resp.ok) return null;
     const json = (await resp.json()) as { data?: Record<string, unknown>[] };
     const list = json.data ?? [];
