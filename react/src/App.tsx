@@ -159,7 +159,51 @@ function AgentHudSlot() {
 }
 
 function RouteFallback() {
-  return <div style={{ position: 'fixed', inset: 0, background: AppColors.inkDeep }} aria-busy="true" />;
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    const t = window.setTimeout(() => setStalled(true), 4000);
+    return () => window.clearTimeout(t);
+  }, []);
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: AppColors.inkDeep,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 14,
+        padding: 24,
+        textAlign: 'center',
+      }}
+      aria-busy="true"
+    >
+      <div style={{ fontSize: 14, color: AppColors.petalWhite, opacity: 0.85 }}>Opening Everglow…</div>
+      {stalled && (
+        <>
+          <div style={{ fontSize: 12, color: AppColors.petalWhite, opacity: 0.65, maxWidth: 300 }}>
+            This is taking a while. If nothing loads, reload the page.
+          </div>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={() => window.location.reload()}
+            style={{
+              padding: '10px 18px',
+              borderRadius: 12,
+              background: AppColors.deepRose,
+              color: AppColors.petalWhite,
+              fontWeight: 600,
+            }}
+          >
+            Reload
+          </button>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** Computes a synchronous redirect or agent-session activation for the current location. */
@@ -227,11 +271,22 @@ function GuardedOutlet() {
   useEffect(() => {
     if (!needsAuthWait) return;
     let alive = true;
-    void authService.waitForAuthReady().then(() => {
-      if (alive) setReadyTick((t) => t + 1);
-    });
+    let timer = 0;
+    const arm = () => {
+      // waitForAuthReady races a 2.5s timeout: if it resolves by timeout
+      // while auth is still pending, re-arm instead of leaving recovery to
+      // a later auth notify() that may never come — the deep link would sit
+      // on the fallback screen indefinitely.
+      void authService.waitForAuthReady().then(() => {
+        if (!alive) return;
+        if (authService.hasResolvedAuthState) setReadyTick((t) => t + 1);
+        else timer = window.setTimeout(arm, 500);
+      });
+    };
+    arm();
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
   }, [needsAuthWait]);
 

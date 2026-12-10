@@ -140,12 +140,30 @@ class LetterboxService {
   async fetchNotesAfter(afterId: string, after: Date, limit = 200): Promise<HiddenNote[]> {
     if (AgentMode.isActive.value) return [];
     const { db, fs } = await loadFirestore();
-    let cursor: DocumentSnapshot<DocumentData> | Timestamp = fs.Timestamp.fromDate(after);
-    try {
-      const snap = await withGetTimeout(fs.getDoc(fs.doc(db, 'notes', afterId)), 'letterbox cursor');
-      if (snap.exists()) cursor = snap;
-    } catch {
-      // Fall back to the timestamp cursor below.
+    // The boundary doc must be fetched: a timestamp fallback silently skips
+    // every letter sharing this timestamp at the boundary (saved 09:00), and
+    // the archive hides the gap for the whole session. Throw instead — the
+    // caller already shows a Retry snackbar. A deleted boundary doc falls
+    // back to the newest doc at or before its timestamp (desc + limit 1),
+    // still a snapshot cursor, never a bare timestamp.
+    const boundary = await withGetTimeout(fs.getDoc(fs.doc(db, 'notes', afterId)), 'letterbox cursor');
+    let cursor: DocumentSnapshot<DocumentData>;
+    if (boundary.exists()) {
+      cursor = boundary;
+    } else {
+      const before = await withGetTimeout(
+        fs.getDocs(
+          fs.query(
+            fs.collection(db, 'notes'),
+            fs.where('unlockDate', '<=', fs.Timestamp.fromDate(after)),
+            fs.orderBy('unlockDate', 'desc'),
+            fs.limit(1),
+          ),
+        ),
+        'letterbox cursor boundary',
+      );
+      if (before.empty) throw new Error('Letterbox cursor boundary not found');
+      cursor = before.docs[0];
     }
     const q = fs.query(fs.collection(db, 'notes'), fs.orderBy('unlockDate', 'asc'), fs.startAfter(cursor), fs.limit(limit));
     const snap = await withGetTimeout(fs.getDocs(q), 'letterbox older notes');

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { DocumentData, DocumentSnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
+import { ONLINE_THRESHOLD_MS } from '../../core/services/presence';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
@@ -147,9 +148,12 @@ export function PartnerPresenceIndicator({
     );
   }
 
+  // Same threshold as isOnlineAt/Canvas: the heartbeat is 180s and hidden
+  // tabs skip beats, so a 5min window flickered the partner offline while
+  // Canvas and the server still considered them online.
   const freshOnline =
     presence.isOnline &&
-    (!presenceLoading || !presence.lastSeen || now - presence.lastSeen.getTime() < 5 * 60_000);
+    (!presenceLoading || !presence.lastSeen || now - presence.lastSeen.getTime() < ONLINE_THRESHOLD_MS);
 
   if (freshOnline) {
     return (

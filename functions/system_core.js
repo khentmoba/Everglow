@@ -1,6 +1,9 @@
 'use strict';
 
-const STALE_PRESENCE_MS = 6 * 60 * 1000;
+// Client online threshold is 9min (3 heartbeats of 180s; hidden tabs skip
+// beats). The sweeper must stay strictly beyond it so it never force-clears
+// a user the clients still show as online.
+const STALE_PRESENCE_MS = 12 * 60 * 1000;
 
 function timestampToMillis(value) {
   if (value == null) return null;

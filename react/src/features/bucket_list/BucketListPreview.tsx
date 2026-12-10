@@ -1,4 +1,5 @@
 // Bucket List preview card for the Places & Keepsakes zone.
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -13,20 +14,26 @@ const HUE = AppColors.blushGold;
 
 export function BucketListPreview() {
   const navigate = useNavigate();
-  const items = useInstantSource<BucketItem[] | null>('dash:bucket:12', () => bucketListService.watchPreview(12), [], null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  // onError + retryKey: a dead stream must surface as an error with retry,
+  // not sit on "Loading…" forever (finding 3).
+  const items = useInstantSource<BucketItem[] | null>('dash:bucket:12', () => bucketListService.watchPreview(12), [retryKey], null, () => setStreamFailed(true));
 
   const completed = items ? items.filter((i) => i.status === 'completed').length : 0;
   const total = items ? items.length : 0;
   const progress = total > 0 ? completed / total : 0;
   const wishes = items ? items.filter((i) => i.status === 'wish').slice(0, 3) : [];
 
-  const subtitle = !items
-    ? 'loading dreams…'
-    : total === 0
-      ? 'plant your first star together'
-      : completed > 0
-        ? `${completed} of ${total} fulfilled · ${Math.round(progress * 100)}%`
-        : `${total} ${total === 1 ? 'dream' : 'dreams'} wishing to come true`;
+  const subtitle = streamFailed && items == null
+    ? 'couldn’t load dreams'
+    : !items
+      ? 'loading dreams…'
+      : total === 0
+        ? 'plant your first star together'
+        : completed > 0
+          ? `${completed} of ${total} fulfilled · ${Math.round(progress * 100)}%`
+          : `${total} ${total === 1 ? 'dream' : 'dreams'} wishing to come true`;
 
   return (
     <FeatureSection
@@ -48,7 +55,25 @@ export function BucketListPreview() {
         />
       </div>
 
-      {items == null ? (
+      {streamFailed && items == null ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ ...AppTypography.outfitMuted, fontSize: 12, flex: 1 }}>Couldn’t load your bucket list.</span>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={(e) => {
+              // The card itself navigates on tap (FeatureSection onTap); a
+              // retry must stay on the card, like SectionPillLink does.
+              e.stopPropagation();
+              setStreamFailed(false);
+              setRetryKey((k) => k + 1);
+            }}
+            style={{ minHeight: 44, padding: '6px 14px', borderRadius: 999, background: withAlpha(HUE, 0.16), color: AppColors.petalWhite, ...AppTypography.outfitBold, fontSize: 12 }}
+          >
+            Retry
+          </button>
+        </div>
+      ) : items == null ? (
         <div style={{ ...AppTypography.outfitMuted, fontSize: 12 }}>Loading…</div>
       ) : wishes.length > 0 ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

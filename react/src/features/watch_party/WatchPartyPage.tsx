@@ -224,7 +224,11 @@ export function CommunityWatchPartyHub() {
   const myUid = auth.uid ?? '';
   const myUsername = auth.currentUser ?? '';
   const [roomsRetryKey, setRoomsRetryKey] = useState(0);
-  const { value: rooms, error: roomsError } = useSourceState(
+  const {
+    value: rooms,
+    error: roomsError,
+    loading: roomsLoading,
+  } = useSourceState(
     () => communityRoomsStream(),
     [roomsRetryKey],
     [] as CommunityWatchPartyRoom[],
@@ -349,7 +353,21 @@ export function CommunityWatchPartyHub() {
 
         <div style={{ height: AppSpacing.md }} />
 
-        {rooms.length === 0 && roomsError ? (
+        {roomsLoading && rooms.length === 0 ? (
+          <div
+            style={{
+              padding: 28,
+              borderRadius: AppRadius.md,
+              background: Derived.surfaceGlass,
+              border: `1px solid ${Derived.border}`,
+              textAlign: 'center',
+            }}
+          >
+            <Icon name="live_tv" size={32} color={AppColors.roseQuartz} />
+            <div style={{ height: 8 }} />
+            <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Loading watch parties…</div>
+          </div>
+        ) : rooms.length === 0 && roomsError ? (
           <div
             role="alert"
             style={{
@@ -772,7 +790,11 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
   const openRoom = useOpenWatchPartyRoom();
   const myUid = auth.uid ?? '';
   const [roomsRetryKey, setRoomsRetryKey] = useState(0);
-  const { value: rooms, error: roomsError } = useSourceState(
+  const {
+    value: rooms,
+    error: roomsError,
+    loading: roomsLoading,
+  } = useSourceState(
     () => roomsStream(myUid),
     [myUid, roomsRetryKey],
     [] as WatchPartyRoom[],
@@ -859,7 +881,21 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
 
           <div style={{ height: AppSpacing.md }} />
 
-          {rooms.length === 0 && roomsError ? (
+          {roomsLoading && rooms.length === 0 ? (
+            <div
+              style={{
+                padding: 28,
+                borderRadius: AppRadius.md,
+                background: Derived.surfaceGlass,
+                border: `1px solid ${Derived.border}`,
+                textAlign: 'center',
+              }}
+            >
+              <Icon name="live_tv" size={32} color={AppColors.roseQuartz} />
+              <div style={{ height: 8 }} />
+              <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Loading rooms…</div>
+            </div>
+          ) : rooms.length === 0 && roomsError ? (
             <div
               role="alert"
               style={{
@@ -1175,7 +1211,11 @@ function WatchPartyRoomView({
   const isHub = scope === 'hub';
   const { width } = useViewport();
   const [roomRetryKey, setRoomRetryKey] = useState(0);
-  const { value: room, error: roomError } = useSourceState<WatchPartyRoom | CommunityWatchPartyRoom | null>(
+  const {
+    value: room,
+    error: roomError,
+    loading: roomLoading,
+  } = useSourceState<WatchPartyRoom | CommunityWatchPartyRoom | null>(
     () => (isHub ? communityRoomStream(roomId) : roomStream(roomId)),
     [roomId, isHub, roomRetryKey],
     null,
@@ -1527,7 +1567,7 @@ function WatchPartyRoomView({
     );
   }
 
-  if (!room) {
+  if (!room && roomLoading) {
     return (
       <div
         style={{
@@ -1540,6 +1580,81 @@ function WatchPartyRoomView({
         }}
       >
         <span style={{ ...AppTypography.outfitMedium, color: AppColors.petalWhite }}>Connecting to room…</span>
+      </div>
+    );
+  }
+
+  if (!room) {
+    // The stream emitted a real null: this room was deleted, or the link
+    // points at a room that no longer exists (or in the other collection).
+    // Before, this fell through to the connecting screen forever.
+    return (
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          background: '#000000',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 20,
+        }}
+      >
+        <div
+          role="alert"
+          style={{
+            padding: 28,
+            borderRadius: AppRadius.md,
+            background: Derived.surfaceGlass,
+            border: `1px solid ${Derived.border}`,
+            textAlign: 'center',
+            maxWidth: 340,
+          }}
+        >
+          <Icon name="meeting_room" variant="outlined" size={32} color={AppColors.roseQuartz} />
+          <div style={{ height: 8 }} />
+          <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
+            This room has ended
+          </div>
+          <div style={{ height: 4 }} />
+          <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
+            It may have been deleted, or this link is out of date.
+          </div>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
+            <button
+              type="button"
+              className="bare-button"
+              onClick={onExit}
+              style={{
+                minHeight: 44,
+                padding: '8px 16px',
+                borderRadius: 999,
+                background: AppColors.shimmerBase,
+                color: AppColors.petalWhite,
+                ...AppTypography.outfitBold,
+                fontSize: 12.5,
+              }}
+            >
+              Back to rooms
+            </button>
+            <button
+              type="button"
+              className="bare-button"
+              onClick={() => setRoomRetryKey((k) => k + 1)}
+              style={{
+                minHeight: 44,
+                padding: '8px 16px',
+                borderRadius: 999,
+                background: AppColors.deepRose,
+                color: AppColors.petalWhite,
+                ...AppTypography.outfitBold,
+                fontSize: 12.5,
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

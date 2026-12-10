@@ -1,0 +1,49 @@
+{
+  "generatedAt": "2026-12-10T14:57:55.987Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-pending/watch-party-missing-room.png",
+      "route": "/watch-party?room=does-not-exist&scope=hub&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "2796aea128d4783612e4bf23ace6f2442b073458cb27f2681e8cf8b7f88f7a38"
+    },
+    {
+      "out": "docs/pr-proof/pr-pending/watch-party-lobby.png",
+      "route": "/watch-party?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "b64128220505abf3fdac48a817c3d35e944322193d79c13f3e551a886d0ee31b"
+    },
+    {
+      "out": "docs/pr-proof/pr-pending/global-chat.png",
+      "route": "/global-chat?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "44d9cbc1a5c656b6bebfeec5953de583cb58e6808a82592a3d22e1a99ff3061c"
+    },
+    {
+      "out": "docs/pr-proof/pr-pending/calendar.png",
+      "route": "/calendar?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "6e50148238ad57d51e7123beda242c737a3b45dfcacfa2910a9f59179153f6a2"
+    }
+  ]
+}

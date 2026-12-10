@@ -14,7 +14,13 @@ export type PresenceStatus = {
   lastDoodleAt: Date | null;
 };
 
-const ONLINE_THRESHOLD_MS = 9 * 60_000;
+/** Shared online threshold for every presence surface (header, Canvas, server sweep).
+ *  The heartbeat is 180s and is skipped while the tab is hidden, so a single missed
+ *  or delayed beat used to flip Clair's partner offline on one surface while the
+ *  others still showed them present. 9min (= 3 heartbeats) tolerates two missed
+ *  beats before anyone reads as offline; the server sweeper uses 12min so it never
+ *  force-clears a user the clients still consider online. */
+export const ONLINE_THRESHOLD_MS = 9 * 60_000;
 const DOODLE_THRESHOLD_MS = 15_000;
 const DOODLE_TOUCH_MS = 15_000;
 const HEARTBEAT_INTERVAL_MS = 180_000;

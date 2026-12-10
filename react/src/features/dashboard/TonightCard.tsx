@@ -1,4 +1,5 @@
 // Evening planner card for the Alive Today zone.
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
@@ -18,8 +19,12 @@ import { FeatureSection, SectionPillLink } from './FeatureSection';
 
 export function TonightCard() {
   const navigate = useNavigate();
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
   // Fixed snapshot key: keying by doc id orphaned one localStorage + memory entry per decision.
-  const decision = useInstantSource('dash:tonight:current', () => tonightService.watchActiveDecision(), [], null);
+  // onError + retryKey: a dead stream must not silently read as "no decision yet" —
+  // the ready state would look exactly like a healthy empty evening (finding 3).
+  const decision = useInstantSource('dash:tonight:current', () => tonightService.watchActiveDecision(), [retryKey], null, () => setStreamFailed(true));
 
   return (
     <FeatureSection
@@ -30,7 +35,31 @@ export function TonightCard() {
       onTap={() => navigate('/tonight')}
       trailing={<SectionPillLink label="Plan" hue={AppColors.roseQuartz} onTap={() => navigate('/tonight')} />}
     >
-      {!decision || decision.options.length === 0 ? (
+      {streamFailed && decision == null ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+          <span style={{ ...AppTypography.bodyMedium, lineHeight: 1.45, flex: '1 1 200px', color: withAlpha(AppColors.petalWhite, 0.8) }}>
+            Couldn’t check tonight’s picks — check your connection.
+          </span>
+          {/* Stopper: the card navigates on tap (FeatureSection onTap) and
+              EverglowButton doesn't stopPropagation — without this wrapper a
+              Retry tap would leave the card instead of retrying in place. */}
+          <span
+            onClick={(e) => e.stopPropagation()}
+            style={{ display: 'inline-flex' }}
+          >
+            <EverglowButton
+              label="Retry"
+              icon="refresh"
+              backgroundColor={AppColors.roseQuartz}
+              foregroundColor={AppColors.inkDeep}
+              onPressed={() => {
+                setStreamFailed(false);
+                setRetryKey((k) => k + 1);
+              }}
+            />
+          </span>
+        </div>
+      ) : !decision || decision.options.length === 0 ? (
         <ReadyState onStart={() => navigate('/tonight')} />
       ) : decision.status !== 'voting' && winningOption(decision) ? (
         <WinnerState decision={decision} onGo={(r) => navigate(r)} />

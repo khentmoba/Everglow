@@ -34,6 +34,7 @@ export function CalendarPage() {
   const monthEvents = monthState.value;
   const upcoming = upcomingState.value;
   const loadFailed = monthState.error != null || upcomingState.error != null;
+  const loadingUpcoming = upcomingState.loading && upcoming.length === 0 && !loadFailed;
 
   const reload = () => setRefresh((r) => r + 1);
   const openDaySheet = (day: Date) => void showDayDetailSheet(day, { onEventAdded: reload });
@@ -91,10 +92,14 @@ export function CalendarPage() {
             onMonthChanged={setMonth}
           />
           <div style={{ height: 14, flexShrink: 0 }} />
-          <UpcomingHeader count={upcoming.length} failed={loadFailed} />
+          <UpcomingHeader count={upcoming.length} failed={loadFailed} loading={loadingUpcoming} />
           <div style={{ height: 6, flexShrink: 0 }} />
           <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-            {upcoming.length === 0 && loadFailed ? (
+            {loadingUpcoming ? (
+              <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <span style={{ ...AppTypography.outfitWhite, fontSize: 13, color: AppColors.petalWhite }}>Loading your dates…</span>
+              </div>
+            ) : upcoming.length === 0 && loadFailed ? (
               // The error row above already says loading failed; also showing
               // "nothing planned" would contradict it. Keep the space quiet.
               <div style={{ flex: 1 }} />
@@ -124,7 +129,7 @@ export function CalendarPage() {
   );
 }
 
-function UpcomingHeader({ count, failed }: { count: number; failed?: boolean }) {
+function UpcomingHeader({ count, failed, loading }: { count: number; failed?: boolean; loading?: boolean }) {
   return (
     <div style={{ padding: '0 20px', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
       <HueGlyph icon="event" hue={AppColors.auroraRose} size={34} iconSize={17} />
@@ -143,7 +148,7 @@ function UpcomingHeader({ count, failed }: { count: number; failed?: boolean }) 
         </div>
         <div style={{ height: 2 }} />
         <div style={{ ...AppTypography.handwrittenBody, fontSize: 16, lineHeight: 1.1, color: withAlpha(AppColors.blushGold, 0.9) }}>
-          {count === 0 ? (failed ? 'couldn’t load your dates' : 'nothing planned yet') : 'your next dates'}
+          {count === 0 ? (loading ? 'loading your dates…' : failed ? 'couldn’t load your dates' : 'nothing planned yet') : 'your next dates'}
         </div>
       </div>
       <div style={{ flex: 1 }} />

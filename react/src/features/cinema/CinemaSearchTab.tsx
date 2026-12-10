@@ -63,7 +63,7 @@ export function CinemaSearchTab({
     stateRef.current = pending;
     setState(pending);
     try {
-      const { results } = await searchMulti(q, page, { failOnError: true });
+      const { results, totalPages } = await searchMulti(q, page, { failOnError: true });
       if (v !== version.current) return;
       const cur = stateRef.current;
       const seen = new Set(cur.results.map((m) => `${m.mediaType}:${m.tmdbId}`));
@@ -77,9 +77,10 @@ export function CinemaSearchTab({
         ...cur,
         results: [...cur.results, ...added],
         page,
-        // TMDB pages hold 20: a short page is the last one, and a page with
-        // nothing new leaves nothing to promise.
-        hasMore: results.length >= 20 && added.length > 0 && page < 500,
+        // Real TMDB page count: an exact-multiple-of-20 result set used to
+        // show one pointless extra Load More returning empty. A page with
+        // nothing new (all anime-filtered / duplicates) also ends paging.
+        hasMore: page < totalPages && added.length > 0 && page < 500,
         searching: false,
         loadingMore: false,
       });

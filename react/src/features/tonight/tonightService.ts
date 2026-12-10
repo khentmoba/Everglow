@@ -293,8 +293,11 @@ class TonightService {
         const picked = movies[Math.floor(Math.random() * movies.length)];
         return buildMovieSuggestionFromDoc(picked.id, picked.data());
       }
-    } catch {
-      // fall through
+    } catch (e) {
+      // Fallback behaviour is intended, but log it: repeated generic picks
+      // are otherwise undiagnosable (permission/index/timeout would look
+      // exactly like "no watchlist movie fits").
+      Logger.e('Tonight movie suggestion failed, using fallback', e);
     }
     return QUIET_OPTIONS[0];
   }
@@ -317,8 +320,9 @@ class TonightService {
           targetRoute: '/calendar',
         };
       }
-    } catch {
-      // fall through
+    } catch (e) {
+      // Same reasoning as fetchMovieSuggestion: fall through, but leave a trail.
+      Logger.e('Tonight date-idea suggestion failed, using fallback', e);
     }
     const title = FALLBACK_DATE_IDEAS[Math.floor(Math.random() * FALLBACK_DATE_IDEAS.length)];
     return {

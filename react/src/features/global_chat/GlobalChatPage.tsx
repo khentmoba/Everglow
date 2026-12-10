@@ -34,7 +34,11 @@ export function GlobalChatPage() {
   const myUid = auth.uid ?? '';
   const myUsername = auth.currentUser ?? '';
   const [retryKey, setRetryKey] = useState(0);
-  const { value: messages, error: streamError } = useSourceState(
+  const {
+    value: messages,
+    error: streamError,
+    loading: messagesLoading,
+  } = useSourceState(
     () => watchGlobalChat(100),
     [myUid, myUsername, retryKey],
     [],
@@ -210,7 +214,25 @@ export function GlobalChatPage() {
           boxSizing: 'border-box',
         }}
       >
-        {streamError && messages.length === 0 ? (
+        {messagesLoading && messages.length === 0 ? (
+          <div
+            style={{
+              margin: 'auto',
+              padding: 28,
+              borderRadius: AppRadius.md,
+              background: Derived.surfaceGlass,
+              border: `1px solid ${Derived.border}`,
+              textAlign: 'center',
+              maxWidth: 340,
+            }}
+          >
+            <Icon name="forum" size={32} color={AppColors.roseQuartz} />
+            <div style={{ height: 8 }} />
+            <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
+              Loading messages…
+            </div>
+          </div>
+        ) : streamError && messages.length === 0 ? (
           <div
             role="alert"
             style={{
