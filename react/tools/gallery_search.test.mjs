@@ -12,10 +12,14 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('/agent/fixtures')) return { url: 'mock:fixtures', shortCircuit: true };
   if (specifier.endsWith('/utils/liveSource')) return { url: 'mock:liveSource', shortCircuit: true };
   if (specifier.endsWith('/utils/abortTimeout')) return { url: 'mock:abortTimeout', shortCircuit: true };
+  if (specifier.endsWith('/galleryStampBackfill')) return { url: 'mock:stampBackfill', shortCircuit: true };
   return nextResolve(specifier, context);
 }
 
 export async function load(url, context, nextLoad) {
+  if (url === 'mock:stampBackfill') {
+    return { format: 'module', shortCircuit: true, source: 'export function stampFlags() { return {}; } export async function backfillGallerySearchStamps() {}' };
+  }
   if (url === 'mock:react') {
     return { format: 'module', shortCircuit: true, source: 'export function useEffect() {} export function useState(v) { return [v, () => {}]; }' };
   }

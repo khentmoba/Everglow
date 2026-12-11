@@ -114,7 +114,7 @@ export const creatorService = {
             };
           }),
       ),
-      { label: 'creator-notes' },
+      { label: 'creator-notes', idleMs: 240_000 },
     );
   },
 
@@ -181,7 +181,7 @@ export const creatorService = {
             };
           }),
       ),
-      { label: 'creator-milestones' },
+      { label: 'creator-milestones', idleMs: 240_000 },
     );
   },
 
@@ -316,7 +316,7 @@ export const creatorService = {
             };
           }),
       ),
-      { label: 'creator-whispers' },
+      { label: 'creator-whispers', idleMs: 240_000 },
     );
   },
 
@@ -414,7 +414,7 @@ export const creatorService = {
           };
         },
       ),
-      { label: 'creator-tonight-feature' },
+      { label: 'creator-tonight-feature', idleMs: 240_000 },
     );
   },
 

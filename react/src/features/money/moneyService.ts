@@ -100,6 +100,10 @@ export function spentByCategory(entries: MoneyEntry[], month: Date): Record<stri
   return out;
 }
 
+/** Live window for a month. Past this many transactions the newest-first
+ * list and its totals cover only part of the month — the page says so. */
+export const MONEY_MONTH_LIMIT = 400;
+
 const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
 function demoMoney(month: Date): MoneyEntry[] {
@@ -131,10 +135,16 @@ class MoneyService {
   watchMonth(month: Date): Source<MoneyEntry[]> {
     if (AgentMode.demo) return just(demoMoney(month));
     const subscribe: Source<MoneyEntry[]> = (l) => {
-      const MAX_MONTH_LIMIT = 1600;
+      const MAX_MONTH_LIMIT = MONEY_MONTH_LIMIT;
       let active = true;
       let capLogged = false;
       let unsub = () => {};
+      // The previous snapshot's mapped entries by id. Firestore only ships
+      // the changed docs over the wire, but snap.docs is the full window —
+      // reusing the mapped entry for unchanged docs means one edit remaps
+      // one entry instead of the whole window, and the emitted array keeps
+      // identity for untouched rows.
+      let mappedById = new Map<string, MoneyEntry>();
       const listen = () => {
         if (!active) return;
         const q = query(
@@ -155,14 +165,28 @@ class MoneyService {
               capLogged = true;
               Logger.w(`Money: month view capped at ${MAX_MONTH_LIMIT} transactions; totals may be incomplete`);
             }
+            const changed = new Set<string>();
+            for (const change of snap.docChanges()) {
+              if (change.type !== 'removed') changed.add(change.doc.id);
+            }
             const out: MoneyEntry[] = [];
+            const nextMapped = new Map<string, MoneyEntry>();
             for (const d of snap.docs) {
+              const prev = mappedById.get(d.id);
+              if (prev && !changed.has(d.id)) {
+                out.push(prev);
+                nextMapped.set(d.id, prev);
+                continue;
+              }
               try {
-                out.push(entryFromMap(d.data(), d.id));
+                const entry = entryFromMap(d.data(), d.id);
+                out.push(entry);
+                nextMapped.set(d.id, entry);
               } catch (e) {
                 Logger.e(`Money: skipping malformed entry ${d.id}`, e);
               }
             }
+            mappedById = nextMapped;
             l.data(out);
           },
           (e) => {
@@ -176,7 +200,7 @@ class MoneyService {
         unsub();
       };
     };
-    return withFirestoreTimeout(subscribe, { label: 'money-recent', maxAttempts: 3, resubscribe: () => subscribe });
+    return withFirestoreTimeout(subscribe, { label: 'money-recent', idleMs: 240_000, maxAttempts: 3, resubscribe: () => subscribe });
   }
 
   watchLimits(): Source<BudgetLimit[]> {
@@ -197,7 +221,7 @@ class MoneyService {
           ),
         (e) => l.error?.(e),
       );
-    return withFirestoreTimeout(src, { label: 'money-limits' });
+    return withFirestoreTimeout(src, { label: 'money-limits', idleMs: 240_000 });
   }
 
   async add(entry: Omit<MoneyEntry, 'id' | 'createdAt'>, clientId?: string): Promise<void> {

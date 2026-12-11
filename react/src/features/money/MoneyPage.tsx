@@ -14,6 +14,7 @@ import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { showAddMoneyDialog, showSetBudgetDialog } from './MoneyDialogs';
 import {
+  MONEY_MONTH_LIMIT,
   MoneyCategories,
   formatPeso,
   moneyService,
@@ -98,15 +99,30 @@ export function MoneyPage() {
 function MoneyBody({ entries, month }: { entries: MoneyEntry[]; month: Date }) {
   const [visible, setVisible] = useState(50);
   const [limitsRetry, setLimitsRetry] = useState(0);
-  const total = summarizeMonth(entries, month);
-  const spent = spentByCategory(entries, month);
-  const monthEntries = entries.filter(
-    (e) => e.createdAt.getFullYear() === month.getFullYear() && e.createdAt.getMonth() === month.getMonth(),
+  const total = useMemo(() => summarizeMonth(entries, month), [entries, month]);
+  const spent = useMemo(() => spentByCategory(entries, month), [entries, month]);
+  const monthEntries = useMemo(
+    () => entries.filter((e) => e.createdAt.getFullYear() === month.getFullYear() && e.createdAt.getMonth() === month.getMonth()),
+    [entries, month],
   );
   return (
     <div className="no-scrollbar" style={{ height: '100%', overflowY: 'auto', overflowX: 'hidden' }}>
       <div style={{ padding: '4px 16px 96px', display: 'flex', flexDirection: 'column' }}>
         <SummaryCard total={total} />
+        {monthEntries.length >= MONEY_MONTH_LIMIT && (
+          <>
+            <div style={{ height: 18 }} />
+            <div
+              style={{
+                ...bodySmall,
+                color: Derived.textMuted,
+                textAlign: 'center',
+              }}
+            >
+              Showing the newest {MONEY_MONTH_LIMIT} entries this month.
+            </div>
+          </>
+        )}
         <div style={{ height: 18 }} />
         <EverglowSectionHeader label="Budgets" icon="pie_chart_outline" hue={AppColors.auroraTeal} />
         <div style={{ height: 10 }} />

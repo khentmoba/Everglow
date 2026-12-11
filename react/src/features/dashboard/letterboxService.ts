@@ -144,7 +144,7 @@ class LetterboxService {
             return out;
           },
         ),
-        { label: 'letterbox-notes-preview' },
+        { label: 'letterbox-notes-preview', idleMs: 240_000 },
       );
     });
   }
@@ -178,7 +178,7 @@ class LetterboxService {
           (next, error) => fs.onSnapshot(q, next, error),
           (s) => s.docs.length,
         ),
-        { label: 'letterbox-unread-count' },
+        { label: 'letterbox-unread-count', idleMs: 240_000 },
       );
     });
   }

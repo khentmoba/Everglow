@@ -46,7 +46,7 @@ class ChatService {
             return messages.reverse();
           },
         ),
-        { label: 'sanctuary-chat' },
+        { label: 'sanctuary-chat', idleMs: 240_000 },
       );
     });
   }

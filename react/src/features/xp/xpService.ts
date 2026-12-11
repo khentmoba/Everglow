@@ -39,7 +39,7 @@ export const xpService = {
           (next, error) => fs.onSnapshot(ref, next, error),
           (s) => (s.exists() ? fromMap(uid, s.data()) : null),
         ),
-        { label: 'xp-progress' },
+        { label: 'xp-progress', idleMs: 240_000 },
       );
     });
   },
@@ -79,12 +79,22 @@ export function awardDaily(uid: string, action: string, award: XpAward): Promise
       // The caller stops waiting after 8s, but the queue (lastOp below) must
       // stay chained to the underlying transaction — otherwise the next award
       // can start while this one may still commit against stale reads.
+      // A timeout is "unknown", not failure: the transaction is not
+      // cancelled and may still land. Log the late outcome when it settles
+      // so a slow-but-committed award is never mistaken for a lost one
+      // (and no caller retries on `false` and double-awards).
       const outcome = await Promise.race([
         txnPromise,
         new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), 8000)),
       ]);
       if (outcome === 'timeout') {
-        Logger.w(`XP awardDaily timed out (${action})`);
+        Logger.w(`XP awardDaily timed out (${action}); result unknown, transaction may still commit`);
+        void txnPromise.then(
+          (late) => {
+            if (late != null) Logger.i(`XP awardDaily (${action}) committed after the 8s caller timeout`);
+          },
+          () => undefined,
+        );
         return false;
       }
       if (outcome == null) return false;

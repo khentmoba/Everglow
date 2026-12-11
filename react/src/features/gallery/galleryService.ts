@@ -7,11 +7,15 @@ import { Logger } from '../../core/system/logger';
 import { getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, withInstantCache, type Source } from '../../core/utils/liveSource';
 import { withMediaToken } from '../../core/utils/mediaToken';
+import { backfillGallerySearchStamps, stampFlags } from './galleryStampBackfill';
 
 export type MemoryPhoto = MemoryPhotoFixture & {
   latitude?: number;
   longitude?: number;
   takenAt?: Date;
+  // Search/location stamps are irregularly absent on legacy docs; the
+  // backfill stages only fields a doc is actually missing.
+  stamps?: { captionLower: boolean; tagsLower: boolean; hasLocation: boolean };
 };
 
 const COLLECTION = 'gallery';
@@ -71,6 +75,7 @@ function mapDoc(d: QueryDocumentSnapshot<DocumentData>): MemoryPhoto {
     latitude: parseCoord(data.latitude),
     longitude: parseCoord(data.longitude),
     takenAt: data.takenAt != null ? parseTs(data.takenAt) : undefined,
+    stamps: stampFlags(data),
   };
 }
 
@@ -439,10 +444,10 @@ class GalleryService {
     try {
       const scanned = await index;
       all = scanned.photos;
-      // A deadline/page-cap-stopped scan must not pin a partial index for the
-      // whole session — but dropping it immediately re-reads up to 2,000 docs
-      // on every zero-hit term. Keep it for a short window instead.
-      if (!scanned.complete) this.retainPartialIndex(index);
+      // A cached complete index never expires, so a failed first stamp
+      // commit needs this re-kick (the latch makes it a no-op after success).
+      // A partial scan instead gets the short reuse window below.
+      if (scanned.complete) void backfillGallerySearchStamps(all); else this.retainPartialIndex(index);
     } catch (e) {
       if (this.searchIndex === index) { this.searchIndex = null; this.partialIndexAt = 0; }
       Logger.e('Gallery searchPhotos failed', e);
@@ -509,7 +514,7 @@ class GalleryService {
     try {
       const scanned = await index;
       all = scanned.photos;
-      if (!scanned.complete) this.retainPartialIndex(index);
+      if (scanned.complete) void backfillGallerySearchStamps(all); else this.retainPartialIndex(index);
     } catch (e) {
       if (this.searchIndex === index) { this.searchIndex = null; this.partialIndexAt = 0; }
       // Stamped pins already in hand beat failing the whole Map open.

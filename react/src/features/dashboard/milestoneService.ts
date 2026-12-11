@@ -145,11 +145,26 @@ function parseMilestoneDate(v: unknown): Date {
   return new Date();
 }
 
+const PREFETCHED_LEAD_URLS_MAX = 200;
+const prefetchedLeadUrls = new Set<string>();
+
+clearOnLogout(prefetchedLeadUrls);
+
 export function prefetchMilestoneLeadPhotos(milestones: Milestone[], max = 6): void {
   if (typeof window === 'undefined') return;
   for (const m of milestones.slice(0, max)) {
     const lead = m.imageUrls[0];
     if (!lead) continue;
+    // This runs on every milestones emission. Without a dedupe, each one
+    // re-created the same `Image()` objects and re-decoded photos already
+    // on screen; the set is bounded and cleared on logout like the URL caches.
+    if (prefetchedLeadUrls.has(lead)) continue;
+    prefetchedLeadUrls.add(lead);
+    while (prefetchedLeadUrls.size > PREFETCHED_LEAD_URLS_MAX) {
+      const oldest = prefetchedLeadUrls.values().next().value;
+      if (oldest === undefined) break;
+      prefetchedLeadUrls.delete(oldest);
+    }
     const known = getCachedMilestoneImageUrl(lead);
     if (known) {
       const img = new Image();
@@ -205,7 +220,7 @@ class MilestoneService {
             return list;
           },
         ),
-        { label: 'milestones-preview' },
+        { label: 'milestones-preview', idleMs: 240_000 },
       );
     });
   }
