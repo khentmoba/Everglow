@@ -390,10 +390,30 @@ export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const t = window.setInterval(() => {
-      if (!document.hidden) setNow(new Date());
-    }, 60_000);
-    return () => window.clearInterval(t);
+    // The 60s clock only lives while the tab is visible; on return it
+    // re-reads the time, so the schedule day never goes stale.
+    let t: number | null = null;
+    const start = () => {
+      if (t !== null || document.visibilityState !== 'visible') return;
+      setNow(new Date());
+      t = window.setInterval(() => setNow(new Date()), 60_000);
+    };
+    const stop = () => {
+      if (t !== null) {
+        window.clearInterval(t);
+        t = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') start();
+      else stop();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
   }, []);
 
   const onlyMyList = filterChoice ?? nav.library.length > 0;

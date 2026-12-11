@@ -1353,8 +1353,11 @@ function WatchPartyRoomView({
 
   useEffect(() => {
     if (!room || room.hostUid !== myUid || room.state !== 'playing') return;
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
+    // The 10s host sync interval only lives while the tab is visible: a
+    // hidden tab firing every 10s for an early return is pure wakeup cost,
+    // and the position is recomputed from the anchor on return.
+    let id: number | null = null;
+    const tick = () => {
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.state !== 'playing') return;
       if (clock.isAnchorStale(currentRoom)) return;
@@ -1368,8 +1371,27 @@ function WatchPartyRoomView({
         Logger.e('WatchParty room patch failed', e);
         showSnackBar('Could not sync with your partner — check connection');
       });
-    }, 10_000);
-    return () => window.clearInterval(id);
+    };
+    const start = () => {
+      if (id !== null || document.visibilityState !== 'visible') return;
+      id = window.setInterval(tick, 10_000);
+    };
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') start();
+      else stop();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
     // room is read via roomRef inside the interval; deps gate interval lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room?.id, room?.hostUid, room?.state, myUid, isHub, clock, roomId]);
