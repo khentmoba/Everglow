@@ -1559,7 +1559,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     };
   }
 
-  async verifyAllMangaChaptersCache(): Promise<{
+  async verifyAllMangaChaptersCache(opts?: { force?: boolean }): Promise<{
     checked: number;
     evictedChapters: number;
     missingPages: number;
@@ -1567,13 +1567,15 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     this.init();
     // Skip chapters verified in the last 24h: Cache Storage eviction is
     // rare, and re-walking every page of every chapter at startup (the old
-    // sequential scan) competed with first paint. Explicit single-chapter
-    // verifies (reader page miss → getMangaPageUrl) and Verify/Repair taps
-    // still go through verifyMangaChapterCache directly.
+    // sequential scan) competed with first paint. Startup/mount callers
+    // keep the skip; explicit user taps (Downloads "Verify") pass
+    // `force: true` so a same-day eviction is still reported honestly.
+    // Single-chapter verifies via verifyMangaChapterCache never skip.
     const DAY_MS = 24 * 60 * 60 * 1000;
     const now = Date.now();
     const chapters = Object.values(this.value).filter((i) => {
       if (i.type !== 'manga' || !isCompleted(i)) return false;
+      if (opts?.force) return true;
       const at = i.cacheVerifiedAt ? Date.parse(i.cacheVerifiedAt) : NaN;
       return !(Number.isFinite(at) && now - at < DAY_MS);
     });

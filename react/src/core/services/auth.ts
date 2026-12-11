@@ -435,10 +435,15 @@ class AuthService {
     }
 
     const urls = functionUrls('registerAccount');
-    // Race the candidate URLs under one 12s deadline (same rationale as
-    // verifyCouplePasscode): a definitive server answer (created/conflict/
-    // invalid/rate-limited) from any URL settles immediately; transport
-    // errors wait for another URL or the deadline.
+    // Register is NOT idempotent, so it cannot use the plain first-answer
+    // race: two concurrent POSTs to the same backend can make the second
+    // answer 409 ("just taken" — by the first) before the first's 201 lands.
+    // All URLs still start together under one 12s deadline, but a success
+    // outranks a concurrent error: the first error arms a short grace
+    // (2.5s) for a pending attempt to land a 201; only when every pending
+    // attempt has settled (or the grace/deadline expires) does the error
+    // surface. Two URLs share one backend, so both answers describe the
+    // same account — a 201 anywhere means the account WAS created.
     type RegisterResult =
       | { kind: 'ok'; username: string }
       | { kind: 'error'; error: AccountAuthError }
@@ -477,22 +482,48 @@ class AuthService {
     const winner = await new Promise<RegisterResult | null>((resolve) => {
       let decided = false;
       let pending = urls.length;
+      let firstError: RegisterResult | null = null;
+      let graceTimer: number | null = null;
       const finish = (v: RegisterResult | null) => {
         if (decided) return;
         decided = true;
+        if (graceTimer != null) window.clearTimeout(graceTimer);
         resolve(v);
       };
-      setTimeout(() => finish(null), 12_000);
+      setTimeout(() => finish(firstError), 12_000);
       for (const url of urls) {
         void attempt(url).then((v) => {
           if (decided) return;
+          pending -= 1;
           if (v.kind === 'transport') {
             lastError = v.error;
-            pending -= 1;
-            if (pending === 0) finish(null);
+            if (pending === 0) finish(firstError);
             return;
           }
-          finish(v);
+          if (v.kind === 'ok') {
+            finish(v);
+            return;
+          }
+          // error: could be a phantom 409 from a concurrent duplicate POST.
+          // Keep it as the fallback, but give any still-pending attempt a
+          // short grace to produce the real 201 before surfacing it. The
+          // grace never extends past the 12s deadline above.
+          if (!firstError) firstError = v;
+          if (pending === 0) {
+            finish(firstError);
+            return;
+          }
+          if (graceTimer == null) {
+            graceTimer = window.setTimeout(() => {
+              graceTimer = null;
+              if (pending > 0) {
+                // Another attempt is still in flight: wait for it (bounded
+                // by the 12s deadline) instead of surfacing the phantom 409.
+                return;
+              }
+              finish(firstError);
+            }, 2500);
+          }
         });
       }
     });

@@ -33,7 +33,12 @@ export function listChangedFiles(rootDir = process.cwd()) {
         const trimmed = line.trim();
         if (trimmed) files.add(trimmed.replace(/\\/g, '/'));
       }
-    } catch {
+    } catch (e) {
+      // A timeout is a hung git, not "no such ref": fail loudly instead of
+      // guessing change scopes from an empty set.
+      if (e && e.code === 'ETIMEDOUT') {
+        throw new Error(`git ${args.join(' ')} timed out after 30s (hung git?)`);
+      }
       return false;
     }
     return true;

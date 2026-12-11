@@ -272,6 +272,9 @@ function GuardedOutlet() {
 
   useEffect(() => {
     if (!needsAuthWait) return;
+    // Fresh wait episode: clear a previous episode's timeout so a later
+    // deep link in this page session gets its own full wait window.
+    setAuthWaitTimedOut(false);
     let alive = true;
     let timer = 0;
     // Cap the total wait: if the auth chunk never settles (hung import on

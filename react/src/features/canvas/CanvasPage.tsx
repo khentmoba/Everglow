@@ -152,7 +152,10 @@ export function CanvasPage() {
     movePendingRef.current = false;
     const cur = activeRef.current;
     if (!cur) return;
-    setActive(cur);
+    // Shallow copy: the same object in state would bail out (React compares
+    // by identity) and the paint effect would never re-run mid-gesture.
+    // The `points` array is shared, so this adds no per-frame point copy.
+    setActive({ ...cur });
     const now = Date.now();
     // Live-sync throttle: every 250ms full-doc write kept Firestore and
     // the partner's screen busy for the whole gesture (and piled up

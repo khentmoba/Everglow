@@ -108,7 +108,7 @@ export function KatanaDownloadsView({
     if (verifyingCache) return;
     setVerifyingCache(true);
     try {
-      const res = await offlineMedia.verifyAllMangaChaptersCache();
+      const res = await offlineMedia.verifyAllMangaChaptersCache({ force: true });
       if (res.evictedChapters > 0) {
         showSnackBar(
           `Found ${res.missingPages} evicted page(s) across ${res.evictedChapters} chapter(s) — tap Repair to restore`,
