@@ -12,10 +12,36 @@ import type { MemoryPhoto } from './galleryService';
 const COLLECTION = 'gallery';
 
 let stampBackfillStarted = false;
+// Durable per-device marker that the stamp backfill has converged (a scan
+// found nothing left to stamp). While unset, searchPhotos merges the
+// fallback scan with server hits so legacy photos stay reachable; once set,
+// the bounded server search alone is authoritative. Cleared on logout.
+const STAMPS_BACKFILLED_KEY = 'gallery_search_stamps_backfilled_v1';
+
+export function galleryStampsBackfilled(): boolean {
+  try {
+    return localStorage.getItem(STAMPS_BACKFILLED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markGalleryStampsBackfilled(): void {
+  try {
+    localStorage.setItem(STAMPS_BACKFILLED_KEY, '1');
+  } catch {
+    // Storage blocked: the merge-with-scan path just stays active.
+  }
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
     stampBackfillStarted = false;
+    try {
+      localStorage.removeItem(STAMPS_BACKFILLED_KEY);
+    } catch {
+      // Storage blocked.
+    }
   });
 }
 
@@ -57,6 +83,7 @@ export async function backfillGallerySearchStamps(photos: MemoryPhoto[]): Promis
     }
     if (staged === 0) {
       stampBackfillStarted = true;
+      markGalleryStampsBackfilled();
       return;
     }
     await withGetTimeout(batch.commit(), 'gallery search stamp backfill');
