@@ -1,7 +1,7 @@
 'use strict';
 
 const net = require('node:net');
-const { isPrivateIp, readJsonOrAbort, readTextOrAbort, readLimitedText } = require('./common.js');
+const { isPrivateIp, readJsonOrAbort, readBoundedJson, readTextOrAbort, readLimitedText, ttfbSignal } = require('./common.js');
 const { computeInsights, generateTrivia, composeTodayRecap } = require('./motchi_core.js');
 const { fetchAniListAnime, fetchJikanAnime } = require('./motchi_exec_media.js');
 
@@ -118,22 +118,34 @@ async function exec_search_everglow(ctx, args) {
       (async () => {
         const k = ctx.getTmdbKey();
         if (!k) return [];
-        const r = await fetch(`https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(query)}&api_key=${k}`, { signal: AbortSignal.timeout(8000) });
+        const ttfb = ttfbSignal(8000);
+        let r;
+        try {
+          r = await fetch(`https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(query)}&api_key=${k}`, { signal: ttfb.signal });
+        } finally {
+          ttfb.clear();
+        }
         if (!r.ok) {
           await r.body?.cancel?.().catch(() => {});
           throw new Error(`TMDB ${r.status}`);
         }
-        const d = await readJsonOrAbort(r);
+        const d = await readBoundedJson(r);
         if (!d) return [];
         return (d.results || []).slice(0, 3).map(x => ({ title: x.title || x.name, year: (x.release_date || x.first_air_date || '').slice(0,4), type: x.media_type || 'movie' }));
       })(),
       (async () => {
-        const r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=3&fields=key,title,author_name,first_publish_year`, { signal: AbortSignal.timeout(8000) });
+        const ttfb = ttfbSignal(8000);
+        let r;
+        try {
+          r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=3&fields=key,title,author_name,first_publish_year`, { signal: ttfb.signal });
+        } finally {
+          ttfb.clear();
+        }
         if (!r.ok) {
           await r.body?.cancel?.().catch(() => {});
           throw new Error(`OpenLibrary ${r.status}`);
         }
-        const d = await readJsonOrAbort(r);
+        const d = await readBoundedJson(r);
         if (!d) return [];
         return (d.docs || []).slice(0, 3).map(b => ({ title: b.title, authors: (b.author_name||[]).slice(0,2).join(', '), type: 'book' }));
       })(),
@@ -149,12 +161,18 @@ async function exec_search_everglow(ctx, args) {
         const token = await ctx.getSpotifyAppToken();
         if (!token) return [];
         const url = 'https://api.spotify.com/v1/search?' + new URLSearchParams({ q: query, type: 'track', limit: '3', market: 'US' }).toString();
-        const r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: AbortSignal.timeout(8000) });
+        const ttfb = ttfbSignal(8000);
+        let r;
+        try {
+          r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: ttfb.signal });
+        } finally {
+          ttfb.clear();
+        }
         if (!r.ok) {
           await r.body?.cancel?.().catch(() => {});
           throw new Error(`Spotify ${r.status}`);
         }
-        const d = await readJsonOrAbort(r);
+        const d = await readBoundedJson(r);
         if (!d) return [];
         const items = d.tracks?.items || [];
         return items.slice(0,3).map(t=>({ title: t.name, artist: t.artists?.[0]?.name || '', type: 'track' }));

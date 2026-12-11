@@ -1,0 +1,38 @@
+{
+  "generatedAt": "2026-12-11T09:09:43.736Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-794/ai-chat-phone.png",
+      "route": "/ai?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "8856a4a157c631ee8f9309503656d4d5951d51a9d1bcf17229f1dca65caaa37d"
+    },
+    {
+      "out": "docs/pr-proof/pr-794/manga-phone.png",
+      "route": "/manga?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "914307e2f81909da16a7c27e421724ead6a1bf6bcd2d33cd158019dc14f79ed5"
+    },
+    {
+      "out": "docs/pr-proof/pr-794/cinema-phone.png",
+      "route": "/cinema?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "9bc7fb7f7a4588d78f1555030c393555a56893af3c841b782e5ddd5869399ca5"
+    }
+  ]
+}

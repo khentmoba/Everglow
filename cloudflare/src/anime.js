@@ -98,6 +98,11 @@ async function fetchT(url, init, ms, outer, consume) {
   let res;
   try {
     res = await fetch(url, { ...(init || {}), signal: ctrl.signal });
+    // Headers arrived: stop the TTFB timer so a slow-but-valid body does not
+    // share the header budget. Every current caller passes consume, and each
+    // consume callback owns its own body deadline (readLimitedTextCf /
+    // fetchSegmentHead); the outer signal still aborts during the body read.
+    clearTimeout(timer);
     if (typeof consume === 'function') {
       return await consume(res);
     }
@@ -111,19 +116,33 @@ async function fetchT(url, init, ms, outer, consume) {
   }
 }
 
-async function readLimitedTextCf(res, maxBytes) {
+async function readLimitedTextCf(res, maxBytes, idleDeadlineMs = 25_000) {
   if (!res.body || typeof res.body.getReader !== 'function') {
-    const text = await res.text();
+    const text = await Promise.race([
+      res.text(),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error('Upstream read timed out')), idleDeadlineMs);
+      }),
+    ]);
     if (enc.encode(text).byteLength > maxBytes) throw new Error('Upstream response exceeded size limit');
     return text;
   }
+  // fetchT clears its header timer once headers land; this read carries its
+  // own idle deadline so a stalled body still fails fast, while a
+  // slow-but-progressing one completes (mirrors worker.js readLimitedText).
   const reader = res.body.getReader();
   const chunks = [];
   let total = 0;
+  let timedOut = false;
+  const deadline = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => {});
+  }, idleDeadlineMs);
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      if (timedOut) break;
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
@@ -133,8 +152,10 @@ async function readLimitedTextCf(res, maxBytes) {
       chunks.push(value);
     }
   } finally {
+    clearTimeout(deadline);
     try { reader.releaseLock(); } catch {}
   }
+  if (timedOut) throw new Error('Upstream read timed out');
   const all = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.byteLength; }
@@ -1222,19 +1243,34 @@ async function fetchSegmentHead(url, timeoutMs, label, headers = megavidHeaders(
     signal,
     async (res) => {
       if (!res.ok) throw new Error(`${prefix} ${label} ${res.status}`);
+      // fetchT cleared its header timer above, so this read owns an idle
+      // deadline: a stalled segment body must fail, not hang verifyStream.
+      const SEGMENT_HEAD_IDLE_MS = 15_000;
       if (!res.body) {
-        const buf = await res.arrayBuffer();
+        const buf = await Promise.race([
+          res.arrayBuffer(),
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new Error(`${prefix} ${label} timed out`)), SEGMENT_HEAD_IDLE_MS);
+          }),
+        ]);
         if (!buf.byteLength) throw new Error(`${prefix} ${label} is empty`);
         return new Uint8Array(buf.slice(0, 1024));
       }
       const reader = res.body.getReader();
+      let timedOut = false;
+      const deadline = setTimeout(() => {
+        timedOut = true;
+        reader.cancel().catch(() => {});
+      }, SEGMENT_HEAD_IDLE_MS);
       try {
         const { done, value } = await reader.read();
+        if (timedOut) throw new Error(`${prefix} ${label} timed out`);
         if (done || !value || !value.byteLength) {
           throw new Error(`${prefix} ${label} is empty`);
         }
         return value.slice ? value.slice(0, 1024) : value;
       } finally {
+        clearTimeout(deadline);
         try {
           await reader.cancel();
         } catch {}

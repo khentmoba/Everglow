@@ -583,6 +583,21 @@ async function readJsonOrAbort(resp) {
   }
 }
 
+// Bounded JSON read for tool/search callers: byte cap + idle deadline via
+// readLimitedText, so a slow-but-valid body completes instead of being
+// discarded by a body-spanning AbortSignal.timeout, and an oversized body
+// never buffers whole. Null on abort/timeout/size failure, matching
+// readJsonOrAbort; a malformed-JSON SyntaxError still throws (parse errors
+// are a caller-visible bug, not upstream slowness).
+async function readBoundedJson(resp, maxBytes = 2 * 1024 * 1024) {
+  try {
+    return JSON.parse(await readLimitedText(resp.body, maxBytes));
+  } catch (error) {
+    if (isAbortError(error) || /idle timeout|size limit/i.test(String(error?.message || error))) return null;
+    throw error;
+  }
+}
+
 /**
  * Fetch + JSON where the AbortSignal timeout covers the body too: a body
  * that stalls past the deadline aborts the JSON read. For tool/search
@@ -711,6 +726,7 @@ module.exports = {
   ttfbSignal,
   readLimitedText,
   readJsonOrAbort,
+  readBoundedJson,
   readTextOrAbort,
   fetchModelJson,
   isAllowedBookTextUrl,

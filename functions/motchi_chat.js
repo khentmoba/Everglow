@@ -68,6 +68,21 @@ const TOOL_INVALIDATIONS = {
 let _personaCache = { text: null, ts: 0 };
 const _PERSONA_TTL_MS = 5 * 60 * 1000;
 
+// Post-reply durability bound: memory extraction + turn recording are awaited
+// before the response ends so the runtime cannot freeze them away, but never
+// longer than this — a stuck Firestore write must not hold the reply open.
+const POST_REPLY_DEADLINE_MS = 8000;
+async function withPostReplyDeadline(tasks) {
+  if (!tasks.length) return;
+  let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(resolve, POST_REPLY_DEADLINE_MS);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  await Promise.race([Promise.allSettled(tasks), deadline]);
+  clearTimeout(timer);
+}
+
 function stripArtifactsForChecks(text) {
   let out = stripMemoryCitations(text);
   out = out.replace(/```[ \t]*(quiz[\s_-]*json|quiz|flashcards?[\s_-]*json|flashcards?|html[\s_-]*artifacts?|html|everglow-link)[ \t]*\n?[\s\S]*?```/gi, '');
@@ -715,7 +730,9 @@ ${HTML_GAME_GUIDE}
     }
     try {
       if (typeof logToolCall === 'function') {
-        logToolCall(fastPath.tool, caller, fpResult, Date.now() - fpStarted).catch(() => {});
+        // Awaited: a fire-and-forget write after the response can be frozen
+        // away by the Functions runtime before it lands.
+        await logToolCall(fastPath.tool, caller, fpResult, Date.now() - fpStarted).catch(() => {});
       }
     } catch (_) {}
     turnTools.push({
@@ -950,14 +967,15 @@ ${HTML_GAME_GUIDE}
             requestTrace.firstTokenMs = Date.now() - requestStartedAt;
             sendEvent({ content: fallbackReply });
             sendEvent({ tool_result: { tool: 'reply_details', ...replyDetails(_streamedFinalReply, true) } });
-            recordMotchiTurn({
+            // Awaited (bounded) so this error turn survives the response.
+            await withPostReplyDeadline([recordMotchiTurn({
               sessionId, caller, feature: feature || 'assistant',
               userMessage: lastUserMessage, assistantReply: fallbackReply,
               tools: turnTools, model, requestTrace,
               durationMs: Date.now() - requestStartedAt,
               error: lastFetchError || `Provider HTTP ${streamResp?.status}`,
               temporary: Boolean(temporary),
-            }).catch(() => {});
+            }).catch(() => {})]);
             sendEvent({ tool_status: 'done' });
             sendEvent('[DONE]');
             stopKeepalive(); stopHeartbeat();
@@ -1213,12 +1231,15 @@ ${HTML_GAME_GUIDE}
       sendEvent({ tool_result: { tool: 'reply_details', ...replyDetails(_streamedFinalReply, _hitLengthLimit || streamInterrupted) } });
       sendEvent({ tool_status: 'done' });
       sendEvent('[DONE]');
+      // Durability: post-reply writes are awaited (allSettled, bounded) before
+      // the response ends — the runtime may freeze the instance afterwards.
+      const postReplyTasks = [];
       try {
         if (_streamedFinalReply.trim()) {
           const checkText = stripArtifactsForChecks(_streamedFinalReply);
           const canSaveMemories = !temporary && !workSignal.aborted;
           if (canSaveMemories && checkText && !_rememberSaved && shouldExtractMemory(lastUserMessage, checkText)) {
-            serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch(() => {});
+            postReplyTasks.push(serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch(() => {}));
           }
           if (!temporary && !workSignal.aborted && checkText) checkHallucinations(checkText).catch(() => {});
         }
@@ -1226,7 +1247,7 @@ ${HTML_GAME_GUIDE}
         console.warn('proxyAI post-reply tasks error:', postErr.message);
       }
 
-      recordMotchiTurn({
+      postReplyTasks.push(recordMotchiTurn({
         sessionId,
         caller,
         feature: feature || 'assistant',
@@ -1240,7 +1261,8 @@ ${HTML_GAME_GUIDE}
         error: null,
         imageCount: (messages.filter((m) => m && m.role === 'user').pop()?.imageUrls || []).length,
         temporary: Boolean(temporary),
-      }).catch(() => {});
+      }).catch(() => {}));
+      await withPostReplyDeadline(postReplyTasks);
     } catch (e) {
       console.warn('proxyAI streaming error:', e.message);
       sendEvent({ tool_result: { tool: 'reply_details', ...replyDetails(_streamedFinalReply, true) } });
@@ -1248,7 +1270,8 @@ ${HTML_GAME_GUIDE}
         sendEvent({ error: 'Motchi got distracted and lost her train of thought. Try asking again?' });
       }
       sendEvent('[DONE]');
-      recordMotchiTurn({
+      // Awaited (bounded) so the error turn is durable before res.end().
+      await withPostReplyDeadline([recordMotchiTurn({
         sessionId,
         caller,
         feature: feature || 'assistant',
@@ -1262,7 +1285,7 @@ ${HTML_GAME_GUIDE}
         error: e.message,
         imageCount: (messages.filter((m) => m && m.role === 'user').pop()?.imageUrls || []).length,
         temporary: Boolean(temporary),
-      }).catch(() => {});
+      }).catch(() => {})]);
     } finally {
       stopKeepalive();
       stopHeartbeat();
@@ -1375,8 +1398,10 @@ ${HTML_GAME_GUIDE}
 
   const details = replyDetails(nsReply, nsInterrupted);
   const reply = stripMemoryCitations(nsReply).trim();
-  res.json({ reply, reasoning: nsReasoning, model: nsModel, details });
-  recordMotchiTurn({
+  // Start the durable writes BEFORE res.json flushes the response, then await
+  // them bounded — a fire-and-forget write after the reply can be frozen away
+  // by the Functions runtime once the handler returns.
+  const nsTasks = [recordMotchiTurn({
     sessionId,
     caller,
     feature: feature || 'assistant',
@@ -1390,15 +1415,17 @@ ${HTML_GAME_GUIDE}
     error: null,
     imageCount: (messages.filter((m) => m && m.role === 'user').pop()?.imageUrls || []).length,
     temporary: Boolean(temporary),
-  }).catch(() => {});
+  }).catch(() => {})];
   if (reply) {
     const checkText = stripArtifactsForChecks(reply);
     const canSaveMemories = !temporary && !workSignal.aborted;
     if (canSaveMemories && checkText && !_nsRememberSaved && shouldExtractMemory(lastUserMessage, checkText)) {
-      serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch(() => {});
+      nsTasks.push(serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch(() => {}));
     }
     if (canSaveMemories && checkText) checkHallucinations(checkText).catch(() => {});
   }
+  res.json({ reply, reasoning: nsReasoning, model: nsModel, details });
+  await withPostReplyDeadline(nsTasks);
   } finally {
     stopKeepalive();
     stopHeartbeat();

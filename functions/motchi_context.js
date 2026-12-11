@@ -5,7 +5,8 @@ const { getCalendarEvents } = require('./calendar_core.js');
 const {
   getDb,
   getAdmin,
-  readJsonOrAbort,
+  readBoundedJson,
+  ttfbSignal,
   _getExternalCache,
   _setExternalCache,
   _EXTERNAL_CACHE_TTLS,
@@ -220,12 +221,18 @@ async function getTrendingMovies() {
   if (cached) return cached;
   try {
     const key = getTmdbKey();
-    const res = await fetch(
-      `https://api.themoviedb.org/3/trending/movie/week?api_key=${key}`,
-      { signal: AbortSignal.timeout(8000) },
-    );
+    const ttfb = ttfbSignal(8000);
+    let res;
+    try {
+      res = await fetch(
+        `https://api.themoviedb.org/3/trending/movie/week?api_key=${key}`,
+        { signal: ttfb.signal },
+      );
+    } finally {
+      ttfb.clear();
+    }
     if (!res.ok) return '';
-    const data = await readJsonOrAbort(res);
+    const data = await readBoundedJson(res);
     if (!data?.results?.length) return '';
     const movies = data.results.slice(0, 15).map(m =>
       `${m.title} (${(m.release_date || '').slice(0, 4)}) — ${(m.overview || '').slice(0, 200)}`
@@ -242,12 +249,18 @@ async function getNowPlayingMovies() {
   if (cached) return cached;
   try {
     const key = getTmdbKey();
-    const res = await fetch(
-      `https://api.themoviedb.org/3/movie/now_playing?api_key=${key}&region=PH`,
-      { signal: AbortSignal.timeout(8000) },
-    );
+    const ttfb = ttfbSignal(8000);
+    let res;
+    try {
+      res = await fetch(
+        `https://api.themoviedb.org/3/movie/now_playing?api_key=${key}&region=PH`,
+        { signal: ttfb.signal },
+      );
+    } finally {
+      ttfb.clear();
+    }
     if (!res.ok) return '';
-    const data = await readJsonOrAbort(res);
+    const data = await readBoundedJson(res);
     if (!data?.results?.length) return '';
     const movies = data.results.slice(0, 12).map(m =>
       `${m.title} (${(m.release_date || '').slice(0, 4)}) — ${(m.overview || '').slice(0, 200)}`
@@ -264,12 +277,18 @@ async function getUpcomingMovies() {
   if (cached) return cached;
   try {
     const key = getTmdbKey();
-    const res = await fetch(
-      `https://api.themoviedb.org/3/movie/upcoming?api_key=${key}&region=PH`,
-      { signal: AbortSignal.timeout(8000) },
-    );
+    const ttfb = ttfbSignal(8000);
+    let res;
+    try {
+      res = await fetch(
+        `https://api.themoviedb.org/3/movie/upcoming?api_key=${key}&region=PH`,
+        { signal: ttfb.signal },
+      );
+    } finally {
+      ttfb.clear();
+    }
     if (!res.ok) return '';
-    const data = await readJsonOrAbort(res);
+    const data = await readBoundedJson(res);
     if (!data?.results?.length) return '';
     const movies = data.results.slice(0, 12).map(m =>
       `${m.title} (${(m.release_date || '').slice(0, 4)}) — ${(m.overview || '').slice(0, 200)}`

@@ -1,6 +1,6 @@
 'use strict';
 
-const { applyCors, getAdmin, getVerifiedUsername, requireAuth, enforceRateLimit, cappedHttps, readJsonOrAbort } = require('./common.js');
+const { applyCors, getAdmin, getVerifiedUsername, requireAuth, enforceRateLimit, cappedHttps, readJsonOrAbort, readBoundedJson, ttfbSignal } = require('./common.js');
 
 const COUPLE_USERS = new Set(['khentsgdz', 'clairjassen']);
 async function requireCoupleUser(decoded, res) {
@@ -404,15 +404,23 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
       }
     }
     const authHeaders = { 'Authorization': 'Bearer ' + token };
-    const [r, recentResp] = await Promise.all([
-      fetch('https://api.spotify.com/v1/me/player/currently-playing', { headers: authHeaders, signal: AbortSignal.timeout(8000) }),
+    // Header-budget only (ttfbSignal, cleared once headers land): a slow body
+    // is read by readBoundedJson's idle deadline instead of being aborted.
+    const nowTtfb = ttfbSignal(8000);
+    const recentTtfb = ttfbSignal(8000);
+    const headerFetches = [
+      fetch('https://api.spotify.com/v1/me/player/currently-playing', { headers: authHeaders, signal: nowTtfb.signal })
+        .finally(() => nowTtfb.clear()),
       includeRecent
-        ? fetch('https://api.spotify.com/v1/me/player/recently-played?limit=50', { headers: authHeaders, signal: AbortSignal.timeout(8000) }).catch(() => null)
+        ? fetch('https://api.spotify.com/v1/me/player/recently-played?limit=50', { headers: authHeaders, signal: recentTtfb.signal })
+            .catch(() => null)
+            .finally(() => recentTtfb.clear())
         : Promise.resolve(null),
-    ]);
+    ];
+    const [r, recentResp] = await Promise.all(headerFetches);
     let recentTracks = [];
     if (recentResp && recentResp.ok) {
-      const recentData = await recentResp.json().catch(() => null);
+      const recentData = await readBoundedJson(recentResp).catch(() => null);
       recentTracks = _mapSpotifyRecentItems(recentData && recentData.items);
     } else if (recentResp) {
       await recentResp.body?.cancel?.().catch(() => {});
@@ -434,7 +442,7 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
       res.status(r.status).json({ error: 'Spotify API ' + r.status });
       return;
     }
-    const data = await readJsonOrAbort(r);
+    const data = await readBoundedJson(r);
     if (data == null) { res.status(502).json({ error: 'Spotify playback lookup failed' }); return; }
     const mapped = _mapSpotifyTrack(data.item, { isPlaying: !!data.is_playing, timestamp: Date.now() });
     if (!mapped) { res.json({ connected: true, isPlaying: !!data.is_playing, ...extra }); return; }

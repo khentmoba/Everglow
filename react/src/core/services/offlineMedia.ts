@@ -207,7 +207,11 @@ async function assemblePartsIntoCache(
 ): Promise<boolean> {
   try {
     const cache = await caches.open(MEDIA_CACHE);
-    const parts: Blob[] = [];
+    // Sum part sizes from their Content-Length headers first: a missing or
+    // empty part would make the assembly silently short, so fail retryably
+    // (parts kept for resume) instead of marking a short file completed.
+    // This also yields the total without materializing any Blob.
+    let totalBytes = 0;
     let anyPart = false;
     let missingAny = false;
     for (let i = 0; i < partCount; i++) {
@@ -216,12 +220,12 @@ async function assemblePartsIntoCache(
         missingAny = true;
         continue;
       }
-      const blob = await res.blob();
-      if (!blob || blob.size <= 0) {
+      const size = Number(res.headers.get('content-length')) || 0;
+      if (size <= 0) {
         missingAny = true;
         continue;
       }
-      parts.push(blob);
+      totalBytes += size;
       anyPart = true;
     }
     if (!anyPart) {
@@ -236,24 +240,65 @@ async function assemblePartsIntoCache(
       }
       return true;
     }
-    // Some parts exist but at least one is missing/empty: assembly would be
-    // silently short, so fail retryably instead of marking completed.
     if (missingAny) return false;
-    const whole = new Blob(parts as BlobPart[], { type: mimeType });
     // Never mark a short/corrupt assembly completed: the caller falls
     // through to failed-with-parts-kept so a retry resumes instead.
-    if (expectedBytes != null && expectedBytes > 0 && whole.size !== expectedBytes) {
+    if (expectedBytes != null && expectedBytes > 0 && totalBytes !== expectedBytes) {
       Logger.e(
-        `OfflineMediaStorage: assembled size ${whole.size} != expected ${expectedBytes} for ${key}; keeping parts for retry`,
+        `OfflineMediaStorage: assembled size ${totalBytes} != expected ${expectedBytes} for ${key}; keeping parts for retry`,
       );
       return false;
     }
+    // Stream the parts into the main entry one at a time instead of holding
+    // every part Blob plus a whole-file Blob in memory at once (the old
+    // assembly peaked at ~2x the file size and could OOM the tab on Clair's
+    // phone even though the download itself succeeded). Peak memory is now
+    // one part at a time; peak storage stays ~2x only until parts delete.
+    let partIndex = 0;
+    let streamFailed = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        if (streamFailed) return;
+        while (partIndex < partCount) {
+          const idx = partIndex;
+          partIndex++;
+          try {
+            const res = await cache.match(cacheKey(partKey(key, idx), false));
+            // A part vanishing after the size pre-pass must fail the put
+            // (parts kept for retry), never enqueue a silently short file.
+            if (!res) throw new Error(`OfflineMediaStorage: part ${idx} of ${key} missing during assembly`);
+            const reader = res.body?.getReader();
+            if (!reader) {
+              const blob = await res.blob();
+              if (!blob || blob.size <= 0) throw new Error(`OfflineMediaStorage: part ${idx} of ${key} unreadable during assembly`);
+              controller.enqueue(new Uint8Array(await blob.arrayBuffer()));
+              continue;
+            }
+            try {
+              for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (value && value.byteLength) controller.enqueue(value);
+              }
+            } finally {
+              try { reader.releaseLock(); } catch { /* lock already released */ }
+            }
+          } catch (e) {
+            streamFailed = true;
+            controller.error(e);
+            return;
+          }
+          return;
+        }
+        controller.close();
+      },
+    });
     await cache.put(
       cacheKey(key, false),
-      new Response(whole, {
+      new Response(stream, {
         status: 200,
         statusText: 'OK',
-        headers: { 'Content-Type': mimeType, 'Content-Length': String(whole.size) },
+        headers: { 'Content-Type': mimeType, 'Content-Length': String(totalBytes) },
       }),
     );
     // Parts are redundant once the main blob exists: delete them so a
@@ -280,6 +325,10 @@ async function saveStreamToCacheParts(
   // bytes instead of regressing the resume point to baseBytes.
   let storedBytes = baseBytes;
   let partIndex = Math.floor(baseBytes / PART_SIZE);
+  // Set once the reader path starts: every exit (success, flush failure,
+  // throw) must cancel/release it, or a failed download keeps streaming a
+  // large file in the background while the UI already shows "failed".
+  let releaseReader: (() => Promise<void>) | null = null;
   try {
     if (!res.body || typeof res.body.getReader !== 'function') {
       const blob = await res.blob();
@@ -301,6 +350,10 @@ async function saveStreamToCacheParts(
     const contentLength = Number(res.headers.get('content-length')) || 0;
     const total = baseBytes + contentLength;
     const reader = res.body.getReader();
+    releaseReader = async () => {
+      try { await reader.cancel(); } catch { /* already done/cancelled */ }
+      try { reader.releaseLock(); } catch { /* lock already released */ }
+    };
     let loaded = baseBytes;
     let lastReportAt = 0;
     const report = () => {
@@ -399,6 +452,8 @@ async function saveStreamToCacheParts(
   } catch (e) {
     Logger.e(`OfflineMediaStorage: could not stream media ${key}`, e);
     return { ok: false, bytes: storedBytes, parts: partIndex };
+  } finally {
+    if (releaseReader) await releaseReader();
   }
 }
 
@@ -1120,9 +1175,11 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
                 const pageController = new AbortController();
                 const onParentAbort = () => pageController.abort();
                 controller.signal.addEventListener('abort', onParentAbort, { once: true });
-                const timer = setTimeout(() => pageController.abort(), 15000);
+                // fetchBounded splits the budgets: 15s to headers, then a
+                // 15s idle deadline — a slow-but-progressing page body is
+                // not thrown away mid-read by one absolute timer.
                 try {
-                  const res = await fetch(src, { signal: pageController.signal });
+                  const res = await fetchBounded(src, { signal: pageController.signal }, 15000);
                   lastStatus = res.status;
                   if (res.ok) {
                     blob = await res.blob();
@@ -1133,7 +1190,6 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
                 } catch {
                   blob = null;
                 } finally {
-                  clearTimeout(timer);
                   controller.signal.removeEventListener('abort', onParentAbort);
                 }
                 if (blob && blob.size > 0) break;

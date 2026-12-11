@@ -403,7 +403,9 @@ test('offline media downloads persist parts and resume with a verified Range', (
   // Round-2 review: exact-size parts, verified assembly size, restart
   // accounting, and position-preserving cinema retry.
   assert.match(src, /const flushExactPart = async/);
-  assert.match(src, /whole\.size !== expectedBytes/);
+  // Streaming assembly verifies the summed part sizes against the expected
+  // total (no whole-file Blob is materialized anymore).
+  assert.match(src, /totalBytes !== expectedBytes/);
   assert.match(src, /partsDeletedForRestart/);
   const player = read('src/features/cinema/VideoPlayerPage.tsx');
   assert.match(player, /this\.positionSeconds \|\| retryItem\.lastPositionSeconds/);
