@@ -154,7 +154,10 @@ export function CinemaPage() {
     for (let i = 0; i < DISCOVERY_SHELVES.length; i += BATCH_SIZE) {
       if (!alive.current || request !== homeRequest.current) return;
       const slice = DISCOVERY_SHELVES.slice(i, i + BATCH_SIZE);
-      const batchUpdates: Record<string, MediaItem[]> = {};
+      // Apply each shelf as it settles instead of batching: a fast shelf in a
+      // batch used to wait for its slowest sibling (up to the 12s fetch
+      // timeout) before any posters appeared. The batch loop stays only as a
+      // concurrency limiter.
       await Promise.all(
         slice.map((shelf) =>
           loadRow(
@@ -167,15 +170,12 @@ export function CinemaPage() {
               voteCountGte: shelf.genre == null ? 1000 : 100,
             }).then((r) => r.results),
             (items) => {
-              batchUpdates[shelf.title] = items;
+              if (!alive.current || request !== homeRequest.current) return;
+              setDiscoveryRows((rows) => ({ ...rows, [shelf.title]: items }));
             },
           ),
         ),
       );
-      if (!alive.current || request !== homeRequest.current) return;
-      if (Object.keys(batchUpdates).length > 0) {
-        setDiscoveryRows((rows) => ({ ...rows, ...batchUpdates }));
-      }
     }
     if (!alive.current || request !== homeRequest.current) return;
     CinemaHomeCache.save(live, fetchedEmpty);

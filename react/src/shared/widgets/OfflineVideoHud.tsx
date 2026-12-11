@@ -1,6 +1,6 @@
 // Custom player controls overlaid on an HTMLVideoElement (offline or direct
 // playback) so saved episodes match the Everglow streaming shell.
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { lineHeight } from '../../core/theme/paint';
@@ -104,6 +104,11 @@ export function OfflineVideoHud({
   const [seekFlash, setSeekFlash] = useState<string | null>(null);
   const [, bump] = useState(0);
 
+  // Throttled playback refresh: scrubber/time/stats follow a ~1Hz React
+  // re-render (plus immediate renders on play/pause/seek), never
+  // per-timeupdate (~4×/s whole-tree).
+  const lastRefreshAt = useRef(0);
+
   const hideTimer = useRef<number | null>(null);
   const flashTimer = useRef<number | null>(null);
   const chainTimer = useRef<number | null>(null);
@@ -177,23 +182,36 @@ export function OfflineVideoHud({
     }
     setSelectedTrack(active);
 
-    const refresh = () => bump((n) => n + 1);
+    // Playback refresh, throttled to ~1Hz for timeupdate; immediate for
+    // discrete transitions. Position/duration are read from the element at
+    // render time, so a 1Hz cadence keeps the scrubber and time honest
+    // without re-rendering the whole HUD subtree ~4×/s during playback.
+    const refresh = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRefreshAt.current < 900) return;
+      lastRefreshAt.current = now;
+      bump((n) => n + 1);
+    };
     const onPlay = () => {
-      refresh();
+      refresh(true);
       scheduleHide();
     };
     const onPause = () => {
       clearTimer(hideTimer);
       setHudVisible(true);
-      refresh();
+      refresh(true);
     };
+    const onTimeUpdate = () => refresh();
+    const onDiscrete = () => refresh(true);
+    const onMeta = () => refresh(true);
 
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
-    video.addEventListener('timeupdate', refresh);
-    video.addEventListener('volumechange', refresh);
-    video.addEventListener('ratechange', refresh);
-    video.addEventListener('loadedmetadata', refresh);
+    video.addEventListener('seeked', onDiscrete);
+    video.addEventListener('timeupdate', onTimeUpdate);
+    video.addEventListener('volumechange', onDiscrete);
+    video.addEventListener('ratechange', onDiscrete);
+    video.addEventListener('loadedmetadata', onMeta);
     const onTracksChanged = () => {
       let cur = -1;
       for (let i = 0; i < (video.textTracks?.length ?? 0); i++) {
@@ -203,7 +221,7 @@ export function OfflineVideoHud({
         }
       }
       setSelectedTrack(cur);
-      refresh();
+      refresh(true);
     };
     video.textTracks?.addEventListener?.('addtrack', onTracksChanged);
     video.textTracks?.addEventListener?.('removetrack', onTracksChanged);
@@ -214,10 +232,11 @@ export function OfflineVideoHud({
     return () => {
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
-      video.removeEventListener('timeupdate', refresh);
-      video.removeEventListener('volumechange', refresh);
-      video.removeEventListener('ratechange', refresh);
-      video.removeEventListener('loadedmetadata', refresh);
+      video.removeEventListener('seeked', onDiscrete);
+      video.removeEventListener('timeupdate', onTimeUpdate);
+      video.removeEventListener('volumechange', onDiscrete);
+      video.removeEventListener('ratechange', onDiscrete);
+      video.removeEventListener('loadedmetadata', onMeta);
       video.textTracks?.removeEventListener?.('addtrack', onTracksChanged);
       video.textTracks?.removeEventListener?.('removetrack', onTracksChanged);
       video.textTracks?.removeEventListener?.('change', onTracksChanged);
@@ -1407,7 +1426,7 @@ export function OfflineVideoHud({
   );
 }
 
-function GestureZone({
+const GestureZone = memo(function GestureZone({
   isRight,
   locked,
   duration,
@@ -1611,7 +1630,7 @@ function GestureZone({
       style={{ flex: 1, height: '100%', touchAction: 'none' }}
     />
   );
-}
+});
 
 function SheetShell({
   title,

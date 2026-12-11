@@ -678,6 +678,7 @@ export function defaultMangaPageProxy(raw: string): string {
 }
 
 const PREFS_KEY = 'everglow_offline_media_items_v1';
+const PROGRESS_PREFS_KEY = 'everglow_offline_media_progress_v1';
 const DEMO_SOURCE = 'https://raw.githubusercontent.com/mediaelement/mediaelement-files/master/big_buck_bunny.mp4';
 
 class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>> {
@@ -734,6 +735,28 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       }
     } catch (e) {
       Logger.e('OfflineMediaService: could not load stored playback positions', e);
+    }
+    // Restore incremental download progress saved without the full registry.
+    try {
+      const rawProgress = Prefs.getString(PROGRESS_PREFS_KEY);
+      if (rawProgress) {
+        const progress = JSON.parse(rawProgress) as Record<string, { progress?: unknown; downloadedBytes?: unknown; totalBytes?: unknown; resumeBytes?: unknown }>;
+        for (const [id, p] of Object.entries(progress)) {
+          // Skip terminal items: completion wrote the registry (progress 1)
+          // but never refreshed this map, so a stale ≤0.99 entry must not
+          // regress a completed/failed download on the next init.
+          if (!items[id] || !p || items[id].status === 'completed' || items[id].status === 'failed') continue;
+          items[id] = {
+            ...items[id],
+            ...(typeof p.progress === 'number' ? { progress: p.progress } : {}),
+            ...(typeof p.downloadedBytes === 'number' ? { downloadedBytes: p.downloadedBytes } : {}),
+            ...(typeof p.totalBytes === 'number' ? { totalBytes: p.totalBytes } : {}),
+            ...(p.resumeBytes === null ? { resumeBytes: undefined } : typeof p.resumeBytes === 'number' ? { resumeBytes: p.resumeBytes } : {}),
+          };
+        }
+      }
+    } catch (e) {
+      Logger.e('OfflineMediaService: could not load stored download progress', e);
     }
     this.value = items;
     // Startup work (manga verification, download auto-resume) must not
@@ -904,12 +927,30 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
   }
 
   /** Persist download progress at most every ~5s so a tab kill mid-download
-   *  leaves a near-current resume state instead of the 5% placeholder. */
+   *  leaves a near-current resume state instead of the 5% placeholder.
+   *  Writes only the small progress map (the full registry stringify here
+   *  re-serialized every item's pageUrls every 5s). */
   private persistProgressThrottled() {
     const now = Date.now();
     if (now - this.lastProgressSave < 5000) return;
     this.lastProgressSave = now;
-    this.save();
+    if (AgentMode.demo) return;
+    try {
+      const progress: Record<string, { progress: number; downloadedBytes: number; totalBytes: number; resumeBytes: number | null }> = {};
+      for (const item of Object.values(this.value)) {
+        if (item.status === 'downloading' || item.status === 'paused') {
+          progress[item.id] = {
+            progress: item.progress,
+            downloadedBytes: item.downloadedBytes,
+            totalBytes: item.totalBytes,
+            resumeBytes: item.resumeBytes ?? null,
+          };
+        }
+      }
+      Prefs.set(PROGRESS_PREFS_KEY, JSON.stringify(progress));
+    } catch (e) {
+      Logger.e('OfflineMediaService: could not persist download progress', e);
+    }
   }
 
   async startDownloadMedia(args: {
@@ -1464,7 +1505,10 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       this.positionDirty = false;
       this.value = { ...this.value };
     }
-    this.save();
+    // Positions + progress maps are cheap; the full registry write is only
+    // needed for registry mutations, not on every player dispose.
+    this.savePlaybackPositions();
+    this.persistProgressThrottled();
   }
 
   async getPlayableUrl(item: OfflineMediaItem): Promise<string | null> {

@@ -62,13 +62,19 @@ export function compare(before, after) {
   const was = new Map(before.map((r) => [r.name, r.played]));
   for (const r of after) {
     if (r.played) continue;
-    if (was.get(r.name)) failures.push(`${r.name}: played before, plays nothing now`);
+    // A 401 means Worker auth is broken, not an upstream outage. Never let
+    // "failed before and after" hide it.
+    if (/401/.test(String(r.why || ''))) failures.push(`${r.name}: authentication rejected (401) — ${r.why || ''}`);
+    else if (was.get(r.name)) failures.push(`${r.name}: played before, plays nothing now`);
     else outages.push(`${r.name}: no stream played, before or after`);
   }
   const rowsBefore = rowsPlayed(before);
+  const rowWhy = new Map();
+  for (const r of after) for (const row of r.rows) if (row.why && /401/.test(String(row.why))) rowWhy.set(row.id, row.why);
   for (const [id, played] of rowsPlayed(after)) {
     if (played) continue;
-    if (!rowsBefore.has(id)) failures.push(`server ${id}: new, and played none of the titles it was listed for`);
+    if (rowWhy.has(id)) failures.push(`server ${id}: authentication rejected (401) — ${rowWhy.get(id)}`);
+    else if (!rowsBefore.has(id)) failures.push(`server ${id}: new, and played none of the titles it was listed for`);
     else if (rowsBefore.get(id)) failures.push(`server ${id}: played before, plays nothing now`);
     else outages.push(`server ${id}: played nothing, before or after`);
   }
@@ -97,7 +103,11 @@ async function mintSmokeIdToken() {
     iat: now,
     exp: now + 3600,
     uid: 'everglow-smoke',
-    claims: {},
+    // The Worker requires a trusted Everglow profile (hasTrustedProfile in
+    // worker.js); an empty-claims token always 401s, so the smoke gate could
+    // never authenticate. Mirror the couple profile the real smoke secret
+    // mints for — this token is only ever used against the smoke Worker.
+    claims: { username: 'khentsgdz', accountType: 'member' },
   }))}`;
   const signer = createSign('RSA-SHA256');
   signer.update(unsigned);
@@ -113,14 +123,25 @@ async function mintSmokeIdToken() {
   return body.idToken || null;
 }
 
+let smokeAuthFailed = false;
+
 async function smokeAuthHeaders() {
   try {
     smokeTokenPromise ??= mintSmokeIdToken();
     const token = await smokeTokenPromise;
-    return token ? {Authorization: `Bearer ${token}`} : {};
+    if (!token) {
+      // No service account configured: auth is unavailable, so every case
+      // will 401. Record it so the caller can fail the run instead of
+      // reporting cases as "played before and after" outages.
+      smokeAuthFailed = true;
+      console.warn('[smoke] no smoke ID token available (FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB unset or invalid); requests will go unauthenticated and 401');
+      return {};
+    }
+    return {Authorization: `Bearer ${token}`};
   } catch (e) {
     console.warn(`[smoke] could not mint ID token (${e.message}); continuing unauthenticated`);
     smokeTokenPromise = null;
+    smokeAuthFailed = true;
     return {};
   }
 }
@@ -136,6 +157,10 @@ async function plays(origin, query, bounds = {}, deadlineAt = 0) {
     const url = new URL('/proxyAnime', origin);
     for (const [k, v] of Object.entries({...query, format: 'json'})) url.searchParams.set(k, v);
     const res = await fetchWithTimeout(url, deadlineAt);
+    // A 401 here means Worker auth itself is broken (or our smoke token is
+    // not trusted). That is a Worker bug, never an upstream outage, so the
+    // reason string must not match isUpstreamOutageReason's 50x pattern.
+    if (res.status === 401) return {ok: false, why: 'resolve 401 (auth)'};
     if (res.status !== 200) return {ok: false, why: `resolve ${res.status}`};
     const body = await res.json();
     if (!body.src) return {ok: false, why: 'no src'};
@@ -153,6 +178,7 @@ async function plays(origin, query, bounds = {}, deadlineAt = 0) {
 
 export async function collect(origin, log = console.log, {deadlineMs = OVERALL_DEADLINE_MS} = {}) {
   const deadlineAt = Date.now() + deadlineMs;
+  smokeAuthFailed = false;
   const results = [];
   for (const c of CASES) {
     if (Date.now() >= deadlineAt) {
@@ -172,6 +198,9 @@ export async function collect(origin, log = console.log, {deadlineMs = OVERALL_D
     }));
     results.push({name: c.name, played: first.ok, why: first.ok ? undefined : first.why, rows});
   }
+  // Tag every result when auth was unavailable so judge()/compare() can
+  // never classify a run of 401s as an upstream outage.
+  if (smokeAuthFailed) for (const r of results) if (!r.played) r.why = `${r.why || ''} (no smoke auth)`.trim();
   return results;
 }
 

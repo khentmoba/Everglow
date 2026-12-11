@@ -254,9 +254,11 @@ async function capture(opts) {
     });
   }
 
-  const server = await serve(opts.dist, 0);
-  const chrome = await launch(0, { extraFlags: ['--mute-audio'] });
+  let server = null;
+  let chrome = null;
   try {
+    server = await serve(opts.dist, 0);
+    chrome = await launch(0, { extraFlags: ['--mute-audio'] });
     const { cdp } = chrome;
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
@@ -285,9 +287,9 @@ async function capture(opts) {
       console.log(`[proof] wrote metadata ${metaPath}`);
     }
   } finally {
-    server.closeAllConnections?.();
-    server.close();
-    await stop(chrome);
+    server?.closeAllConnections?.();
+    server?.close();
+    if (chrome) await stop(chrome);
   }
 }
 

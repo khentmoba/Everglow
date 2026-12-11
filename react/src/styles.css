@@ -21,19 +21,22 @@
 @font-face { font-family: 'DM Sans'; src: url('./assets/fonts/DMSans-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Bebas Neue'; src: url('./assets/fonts/BebasNeue-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 
-/* Material Icons (subsetted WOFF2-only, ~4.2x smaller than full iconfont). */
+/* Material Icons (subsetted WOFF2-only, ~4.2x smaller than full iconfont).
+   font-display: block (not swap): the ligature word itself must never render
+   as visible text before the glyphs arrive — a brief invisible period on
+   first paint beats flashing words like "home" on a phone. */
 @font-face {
   font-family: "Material Icons Round";
   font-style: normal;
   font-weight: 400;
-  font-display: swap;
+  font-display: block;
   src: url("./assets/fonts/material-icons-round.woff2") format("woff2");
 }
 @font-face {
   font-family: "Material Icons Outlined";
   font-style: normal;
   font-weight: 400;
-  font-display: swap;
+  font-display: block;
   src: url("./assets/fonts/material-icons-outlined.woff2") format("woff2");
 }
 .material-icons-round,

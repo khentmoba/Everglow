@@ -474,7 +474,7 @@ function webShellPlugin(): Plugin {
           if (hit) routeChunkMap[route] = `/assets/${hit}`;
         }
         const preloadScript = `<script>window.__EVERGLOW_BUILD__=${JSON.stringify(build)};</script><script>(function(){var m=${JSON.stringify(routeChunkMap)};var p=location.pathname;var q=new URLSearchParams(location.search);var a=(q.get('agent')||q.get('demo')||'').toLowerCase().trim();if(p==='/'&&a&&m['/'+a])p='/'+a;var h=m[p];if(!h)return;var l=document.createElement('link');l.rel='modulepreload';l.href=h;document.head.appendChild(l);})();</script>`;
-        const criticalFonts = assetFiles.filter((n) => /^(?:Outfit-Medium|material-icons-round)-.*\.woff2$/.test(n));
+        const criticalFonts = assetFiles.filter((n) => /^(?:Outfit-Medium|material-icons-round|material-icons-outlined)-.*\.woff2$/.test(n));
         const fontPreloads = criticalFonts
           .map((n) => `<link rel="preload" as="font" type="font/woff2" href="/assets/${n}" crossorigin>`)
           .join('\n    ');

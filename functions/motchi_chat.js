@@ -732,7 +732,7 @@ ${HTML_GAME_GUIDE}
       if (typeof logToolCall === 'function') {
         // Awaited: a fire-and-forget write after the response can be frozen
         // away by the Functions runtime before it lands.
-        await logToolCall(fastPath.tool, caller, fpResult, Date.now() - fpStarted).catch(() => {});
+        await logToolCall(fastPath.tool, caller, fpResult, Date.now() - fpStarted).catch((e) => console.warn('[motchi] logToolCall failed', e?.message || e));
       }
     } catch (_) {}
     turnTools.push({
@@ -1239,9 +1239,9 @@ ${HTML_GAME_GUIDE}
           const checkText = stripArtifactsForChecks(_streamedFinalReply);
           const canSaveMemories = !temporary && !workSignal.aborted;
           if (canSaveMemories && checkText && !_rememberSaved && shouldExtractMemory(lastUserMessage, checkText)) {
-            postReplyTasks.push(serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch(() => {}));
+            postReplyTasks.push(serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch((e) => console.warn('[motchi] memory extract failed', e?.message || e)));
           }
-          if (!temporary && !workSignal.aborted && checkText) checkHallucinations(checkText).catch(() => {});
+          if (!temporary && !workSignal.aborted && checkText) checkHallucinations(checkText).catch((e) => console.warn('[motchi] hallucination check failed', e?.message || e));
         }
       } catch (postErr) {
         console.warn('proxyAI post-reply tasks error:', postErr.message);
@@ -1420,9 +1420,9 @@ ${HTML_GAME_GUIDE}
     const checkText = stripArtifactsForChecks(reply);
     const canSaveMemories = !temporary && !workSignal.aborted;
     if (canSaveMemories && checkText && !_nsRememberSaved && shouldExtractMemory(lastUserMessage, checkText)) {
-      nsTasks.push(serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch(() => {}));
+      nsTasks.push(serverExtractAndSaveMemory(lastUserMessage, checkText, caller).catch((e) => console.warn('[motchi] memory extract failed', e?.message || e)));
     }
-    if (canSaveMemories && checkText) checkHallucinations(checkText).catch(() => {});
+    if (canSaveMemories && checkText) checkHallucinations(checkText).catch((e) => console.warn('[motchi] hallucination check failed', e?.message || e));
   }
   res.json({ reply, reasoning: nsReasoning, model: nsModel, details });
   await withPostReplyDeadline(nsTasks);

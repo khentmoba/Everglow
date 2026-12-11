@@ -192,16 +192,28 @@ class LetterboxService {
             if (!cancelled) listener.error?.(e);
           }
         };
-        void emitCount();
+        // Guard the initial emit too: the wrapper re-attaches on its idle
+        // watchdog regardless of visibility, and the visibilitychange
+        // handler below covers the refresh-on-return case.
+        if (document.visibilityState === 'visible') void emitCount();
         // Refresh on a slow cadence so the badge does not need a snapshot
         // subscription (which would download every matching doc just to
         // count them). The wrapper's idle re-attach also rebuilds this
         // source with a fresh "now", so unlocks surface within the idle
-        // window as well.
-        timer = window.setInterval(() => void emitCount(), 60_000);
+        // window as well. A hidden tab skips ticks (CODING_STANDARDS: pause
+        // background work when hidden) and re-counts on visibility return.
+        const tick = () => {
+          if (document.visibilityState === 'visible') void emitCount();
+        };
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') void emitCount();
+        };
+        timer = window.setInterval(tick, 60_000);
+        document.addEventListener('visibilitychange', onVisible);
         return () => {
           cancelled = true;
           window.clearInterval(timer);
+          document.removeEventListener('visibilitychange', onVisible);
         };
       };
       return withFirestoreTimeout(raw(), { label: 'letterbox-unread-count', idleMs: 240_000, resubscribe: raw });

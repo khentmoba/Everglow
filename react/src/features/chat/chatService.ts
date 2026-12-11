@@ -69,9 +69,14 @@ class ChatService {
         .map((m) => ({ ...m }));
     }
     const { db, fs } = await loadFirestore();
+    // Boundary read gets a short respecting budget, not the 25s floor: a
+    // slow-but-valid boundary plus a slow page query stacks to ~50s of
+    // spinner for one "load older" tap.
     const boundary = await withGetTimeout(
       fs.getDoc(fs.doc(db, 'sanctuary_messages', before.id)),
       'sanctuary older messages boundary',
+      4000,
+      true,
     );
     const base = fs.query(fs.collection(db, 'sanctuary_messages'), fs.orderBy('timestamp', 'desc'));
     // The boundary doc came from the live window moments ago and chat has no

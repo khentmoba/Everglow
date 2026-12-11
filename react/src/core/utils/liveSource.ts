@@ -418,6 +418,7 @@ export function withFirestoreTimeout<T>(
       if (settled) return;
       settled = true;
       cancelTimers();
+      cancelSub();
       l.done?.();
     };
     const reattach = () => {

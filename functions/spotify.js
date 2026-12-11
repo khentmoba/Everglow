@@ -1,6 +1,6 @@
 'use strict';
 
-const { applyCors, getAdmin, getVerifiedUsername, requireAuth, enforceRateLimit, cappedHttps, readJsonOrAbort, readBoundedJson, ttfbSignal } = require('./common.js');
+const { applyCors, getAdmin, getVerifiedUsername, requireAuth, enforceRateLimit, cappedHttps, readBoundedJson, ttfbSignal } = require('./common.js');
 
 const COUPLE_USERS = new Set(['khentsgdz', 'clairjassen']);
 async function requireCoupleUser(decoded, res) {
@@ -33,19 +33,24 @@ async function _getSpotifyAppToken() {
   const basic = Buffer.from(id + ':' + secret).toString('base64');
   const task = (async () => {
     let res;
+    // Headers bounded by ttfbSignal; body read bounded by readBoundedJson, so
+    // a slow-but-valid token body is not discarded by a body-spanning timeout.
+    const ttfb = ttfbSignal(10000);
     try {
       res = await fetch('https://accounts.spotify.com/api/token', {
         method: 'POST',
         headers: { 'Authorization': 'Basic ' + basic, 'Content-Type': 'application/x-www-form-urlencoded' },
         body: 'grant_type=client_credentials',
-        signal: AbortSignal.timeout(10000),
+        signal: ttfb.signal,
       });
     } catch (e) {
+      ttfb.clear();
       console.warn('[spotify] token fetch failed', e?.message || e);
       return null;
     }
+    ttfb.clear();
     if (!res.ok) { console.warn('[spotify] token error', res.status); return null; }
-    const data = await readJsonOrAbort(res);
+    const data = await readBoundedJson(res);
     if (!data || typeof data.access_token !== 'string' || !data.access_token) return null;
     const expiresInSec = _normExpiresIn(data);
     _spotifyTokenCache = { token: data.access_token, expiresAt: Date.now() + (expiresInSec * 1000) };
@@ -98,13 +103,15 @@ const proxySpotifySearch = cappedHttps(20, async (req, res) => {
     if (type === 'artist') {
       const name = artist || query;
       const url = 'https://api.spotify.com/v1/search?' + new URLSearchParams({ q: name, type: 'artist', limit: '5', market: 'US' }).toString();
-      const r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: AbortSignal.timeout(10000) });
+      const ttfb = ttfbSignal(10000);
+      const r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: ttfb.signal }).catch((e) => { ttfb.clear(); throw e; });
+      ttfb.clear();
       if (!r.ok) {
         await r.body?.cancel?.().catch(() => {});
         res.status(r.status).json({ error: 'Spotify search failed ' + r.status });
         return;
       }
-      const data = await readJsonOrAbort(r);
+      const data = await readBoundedJson(r);
       if (data == null) { res.status(502).json({ error: 'Spotify search failed' }); return; }
       const items = data.artists && data.artists.items;
       if (!Array.isArray(items) || items.length === 0) { res.json({ artistId: null, query: name }); return; }
@@ -126,13 +133,15 @@ const proxySpotifySearch = cappedHttps(20, async (req, res) => {
       return;
     }
     const url = 'https://api.spotify.com/v1/search?' + new URLSearchParams({ q: query, type: 'track', limit: '5', market: 'US' }).toString();
-    const r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: AbortSignal.timeout(10000) });
+    const ttfb = ttfbSignal(10000);
+    const r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: ttfb.signal }).catch((e) => { ttfb.clear(); throw e; });
+    ttfb.clear();
     if (!r.ok) {
       await r.body?.cancel?.().catch(() => {});
       res.status(r.status).json({ error: 'Spotify search failed ' + r.status });
       return;
     }
-    const data = await readJsonOrAbort(r);
+    const data = await readBoundedJson(r);
     if (data == null) { res.status(502).json({ error: 'Spotify search failed' }); return; }
     const items = data.tracks && data.tracks.items;
     if (!Array.isArray(items) || items.length === 0) { res.json({ trackId: null, query }); return; }
@@ -186,7 +195,9 @@ const spotifyExchange = cappedHttps(10, async (req, res) => {
       client_id: id,
     });
     const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-    const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
+    const ttfb = ttfbSignal(10000);
+    const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: ttfb.signal }).catch((e) => { ttfb.clear(); throw e; });
+    ttfb.clear();
     if (!r.ok) {
       await r.body?.cancel?.().catch(() => {});
       console.warn('[spotifyExchange]', r.status);
@@ -194,7 +205,7 @@ const spotifyExchange = cappedHttps(10, async (req, res) => {
       res.status(status).json({ error: 'Spotify token exchange failed' });
       return;
     }
-    const data = await readJsonOrAbort(r);
+    const data = await readBoundedJson(r);
     if (data == null) {
       console.warn('[spotifyExchange] token body aborted');
       res.status(502).json({ error: 'Spotify token exchange failed' });
@@ -209,8 +220,10 @@ const spotifyExchange = cappedHttps(10, async (req, res) => {
     const scope = typeof data.scope === 'string' ? data.scope : '';
     let profile = null;
     try {
-      const pr = await fetch('https://api.spotify.com/v1/me', { headers: { 'Authorization': 'Bearer ' + data.access_token }, signal: AbortSignal.timeout(8000) });
-      if (pr.ok) profile = await readJsonOrAbort(pr);
+      const prTtfb = ttfbSignal(8000);
+      const pr = await fetch('https://api.spotify.com/v1/me', { headers: { 'Authorization': 'Bearer ' + data.access_token }, signal: prTtfb.signal }).catch((e) => { prTtfb.clear(); throw e; });
+      prTtfb.clear();
+      if (pr.ok) profile = await readBoundedJson(pr);
       else await pr.body?.cancel?.().catch(() => {});
     } catch (_) {}
     const doc = {
@@ -254,7 +267,9 @@ const spotifyRefresh = cappedHttps(10, async (req, res) => {
       const rt = snap.data().refresh_token;
       const params = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: id });
       const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-      const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
+      const ttfb = ttfbSignal(10000);
+      const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: ttfb.signal }).catch((e) => { ttfb.clear(); throw e; });
+      ttfb.clear();
     if (!r.ok) {
       await r.body?.cancel?.().catch(() => {});
       console.warn('[spotifyRefresh]', r.status);
@@ -262,7 +277,7 @@ const spotifyRefresh = cappedHttps(10, async (req, res) => {
       res.status(status).json({ error: 'Spotify token refresh failed' });
       return;
     }
-    const data = await readJsonOrAbort(r);
+    const data = await readBoundedJson(r);
     if (data == null) {
       console.warn('[spotifyRefresh] token body aborted');
       res.status(502).json({ error: 'Spotify token refresh failed' });
@@ -362,9 +377,11 @@ const spotifyCurrentlyPlaying = cappedHttps(20, async (req, res) => {
         try {
           const params = new URLSearchParams({ grant_type: 'refresh_token', refresh_token: rt, client_id: id });
           const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
-          const rr = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: AbortSignal.timeout(10000) });
+          const rrTtfb = ttfbSignal(10000);
+          const rr = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', headers, body: params.toString(), signal: rrTtfb.signal }).catch((e) => { rrTtfb.clear(); throw e; });
+          rrTtfb.clear();
           if (rr.ok) {
-            const dd = await readJsonOrAbort(rr);
+            const dd = await readBoundedJson(rr);
             if (dd && typeof dd.access_token === 'string' && dd.access_token) {
               const expiresInSec = _normExpiresIn(dd);
               const refreshToken = typeof dd.refresh_token === 'string' && dd.refresh_token ? dd.refresh_token : null;
