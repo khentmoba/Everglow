@@ -73,77 +73,18 @@ test('index re-exports the schedules group without renaming', () => {
   }
 });
 
-function fakeDb(canned) {
-  const makeQuery = (docs) => {
-    const q = {
-      docs: docs.map((data) => ({ data: () => data })),
-      get empty() { return this.docs.length === 0; },
-    };
-    q.where = () => q;
-    q.orderBy = () => q;
-    q.limit = () => q;
-    q.get = async () => ({ docs: q.docs, empty: q.docs.length === 0 });
-    return q;
-  };
-  return {
-    collection: (name) => makeQuery(canned[name] || []),
-  };
-}
-
-test('collectRecapData maps snapshots with generous fallbacks', async () => {
-  const db = fakeDb({
-    moods: [{ uid: 'khentsgdz', mood: 'happy' }, { username: 'clairjassen', moodLabel: 'calm' }, { username: 'khentsgdz', moodScore: 4, moodEmoji: '😊' }, {}],
-    recent_activity: [{ activity: 'Movie night' }, { description: 'Cooked dinner' }, {}],
-    starlight_jar: [{ content: 'I love our mornings' }, {}],
-    watch_list: [{ title: 'Interstellar' }, {}],
-    ai_memories: [],
-  });
-  const factsQuery = (() => {
-    const docs = [{ fact: 'Khent prefers black coffee' }, {}].map((data) => ({ data: () => data }));
-    return { orderBy: () => ({ limit: () => ({ get: async () => ({ docs, empty: false }) }) }) };
-  })();
-  const origCollection = db.collection;
-  db.collection = (name) => (name === 'ai_memories'
-    ? { doc: () => ({ collection: () => factsQuery }) }
-    : origCollection(name));
-
-  const { recapData, snaps } = await schedules.collectRecapData(db, {
-    dateLabel: '2026-09-16',
-    moodsQuery: db.collection('moods').where('date', '==', '2026-09-16'),
-  });
-  assert.equal(recapData.dateLabel, '2026-09-16');
-  assert.deepEqual(recapData.moods[0], { uid: 'khentsgdz', mood: 'happy' });
-  assert.deepEqual(recapData.moods[1], { uid: 'clairjassen', mood: 'calm' });
-  assert.deepEqual(recapData.moods[2], { uid: 'khentsgdz', mood: '😊' });
-  assert.deepEqual(recapData.moods[3], { uid: 'someone', mood: 'okay' });
-  assert.deepEqual(recapData.activities, ['Movie night', 'Cooked dinner']);
-  assert.deepEqual(recapData.starlight, ['I love our mornings']);
-  assert.deepEqual(recapData.watchlist, ['Interstellar']);
-  assert.equal(recapData.memories[0].fact, 'Khent prefers black coffee');
-  assert.ok(snaps.moodsSnap && snaps.activitySnap && snaps.starSnap);
-});
-
-test('collectRecapData skips the watchlist when asked', async () => {
-  const db = fakeDb({});
-  db.collection = (name) => {
-    if (name === 'ai_memories') {
-      return { doc: () => ({ collection: () => ({ orderBy: () => ({ limit: () => ({ get: async () => ({ docs: [], empty: true }) }) }) }) }) };
-    }
-    const q = { docs: [], empty: true };
-    q.where = () => q;
-    q.orderBy = () => q;
-    q.limit = () => q;
-    q.get = async () => ({ docs: [], empty: true });
-    return q;
-  };
-  const { recapData, snaps } = await schedules.collectRecapData(db, {
-    dateLabel: 'tonight',
-    moodsQuery: db.collection('moods'),
-    includeWatchlist: false,
-  });
-  assert.deepEqual(recapData.watchlist, []);
-  assert.equal(snaps.watchSnap, null);
-  assert.deepEqual(recapData.moods, []);
+test('scheduled push bodies never carry private note, habit, or reminder text', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'motchi_schedules.js'), 'utf8');
+  assert.ok(src.includes("body: 'Open Everglow to read your morning digest'"));
+  assert.ok(src.includes("body: 'Open Everglow to read your night recap'"));
+  assert.ok(src.includes("body: 'Open Everglow to read your weekly recap'"));
+  assert.ok(src.includes("body: 'Log it today? Motchi is cheering you on!'"));
+  assert.ok(src.includes("body: 'Open Everglow to see your reminder'"));
+  assert.ok(src.includes("title: 'A bucket dream is due soon!'"));
+  assert.ok(src.includes("title: 'You have plans tomorrow'"));
+  assert.ok(!src.includes('digest.slice'), 'digest text must not reach the lock screen');
+  assert.ok(!src.includes('recap.slice'), 'recap text must not reach the lock screen');
+  assert.ok(!src.includes('data.title'), 'reminder title must not reach the lock screen');
 });
 
 test('isNegativeMoodDoc matches app moodScore <= 2 and legacy mood labels', () => {

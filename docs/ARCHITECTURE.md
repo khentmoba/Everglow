@@ -305,8 +305,8 @@ and documented by collection:
 
 | Collection | Read contract | Write contract |
 |------------|---------------|----------------|
-| `users/{uid}` | authenticated, own or couple-shared docs | self-write only via `_syncUserDoc` |
-| `presence/{uid}` | authenticated | self-write heartbeat; sweeper owns offline flip |
+| `users/{uid}` | couple/owner | self-write only via `_syncUserDoc` |
+| `presence/{uid}` | couple/owner | self-write heartbeat; sweeper owns offline flip |
 | `moods` | couple only, latest per user via `username + timestamp desc` | couple only; validated fields |
 | `sanctuary_messages` | authenticated couple user | authenticated couple user |
 | `watch_party_rooms/{roomId}` | host or partner | host/partner, fixed uid pair |
@@ -479,7 +479,7 @@ device; logout clears the personal items.
 | Manga catalog API proxies | `Cache-Control: private, max-age=180` |
 | Manga image proxy | `Cache-Control: private, max-age=604800, stale-while-revalidate=2592000` |
 | Gallery proxy | `max-age=3600` |
-| proxyCatalog (`media_proxy_catalog.js`) | `Cache-Control: public, max-age=300` on 200s (`private, no-store` otherwise) |
+| proxyCatalog (`media_proxy_catalog.js`) | `Cache-Control: private, max-age=300` on 200s (`private, no-store` otherwise) |
 | Catalog endpoints (`catalog.js`) | `Cache-Control: private, max-age=300` on 200s |
 | Health | `no-store` |
 | AI streams | never cached |

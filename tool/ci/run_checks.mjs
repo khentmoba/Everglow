@@ -791,7 +791,7 @@ export function findMechanicalViolations({
     {
       path: 'react/src/features/manga/katanaService.ts',
       pattern: /updatedAt:\s*(?:Date\.now\(\)|mod\.Timestamp\.now\(\))/,
-      message: 'manga reader_state updatedAt must be a server timestamp, not the writer device clock.',
+      message: 'manga meta updatedAt must be a server timestamp, not the writer device clock.',
     },
   ];
 

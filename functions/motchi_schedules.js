@@ -4,136 +4,20 @@ const { getCalendarEvents } = require('./calendar_core.js');
 
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
-const { getAdmin, getDb, readJsonOrAbort: readModelJson } = require('./common.js');
-const { composeTodayRecap, simpleEmbedding, needsEmbeddingBackfill, findDuplicateGroups, phtDateString, phtDayBounds } = require('./motchi_core.js');
+const { getAdmin, getDb } = require('./common.js');
+const { simpleEmbedding, needsEmbeddingBackfill, findDuplicateGroups, phtDateString, phtDayBounds } = require('./motchi_core.js');
 const { sendFCMToUser: sendPushToUser, sendFCMToBoth: sendPushToBoth } = require('./triggers.js');
 const sendFCMToUser = (uid, payload) => sendPushToUser(uid, { ...payload, motchi: true });
 const sendFCMToBoth = (payload) => sendPushToBoth({ ...payload, motchi: true });
-const { subNextRenewal } = require('./motchi_exec_planning.js');
-
-function subsRenewingSoon(subsSnap) {
-  if (!subsSnap || subsSnap.empty) return [];
-  const now = new Date();
-  const today = new Date(phtDateString(now.getTime()));
-  return subsSnap.docs
-    .map((d) => {
-      const v = d.data() || {};
-      const stored = v.renewalDate?.toDate?.() instanceof Date ? v.renewalDate.toDate() : null;
-      const next = subNextRenewal(stored, v.cycle === 'yearly' ? 'yearly' : 'monthly', now);
-      return { name: v.name || 'Subscription', price: Number(v.price) || 0, daysUntil: Math.round((next - today) / 86400000) };
-    })
-    .filter((s) => s.daysUntil <= 7)
-    .sort((a, b) => a.daysUntil - b.daysUntil);
-}
-
-async function collectRecapData(db, {
-  dateLabel,
-  moodsQuery,
-  activityLimit = 5,
-  starlightLimit = 3,
-  includeWatchlist = true,
-}) {
-  const jobs = [
-    moodsQuery.get(),
-    db.collection('recent_activity').orderBy('timestamp', 'desc').limit(activityLimit).get(),
-    db.collection('starlight_jar').orderBy('timestamp', 'desc').limit(starlightLimit).get(),
-    db.collection('ai_memories').doc('shared').collection('facts').orderBy('createdAt', 'desc').limit(150).get(),
-    db.collection('subscriptions').limit(20).get(),
-  ];
-  if (includeWatchlist) jobs.push(db.collection('watch_list').where('userName', 'in', ['khentsgdz', 'clairjassen']).limit(5).get());
-  const [moodsSnap, activitySnap, starSnap, memorySnap, subsSnap, watchSnap] = await Promise.all(jobs);
-  return {
-    recapData: {
-      dateLabel,
-      moods: moodsSnap.docs.map((d) => ({
-        uid: d.data().uid || d.data().username || 'someone',
-        mood: d.data().mood || d.data().moodEmoji || d.data().moodLabel || 'okay',
-      })),
-      activities: activitySnap.docs.map((d) => d.data().activity || d.data().description || '').filter(Boolean),
-      starlight: starSnap.docs.map((d) => d.data().content || '').filter(Boolean),
-      watchlist: watchSnap ? watchSnap.docs.map((d) => d.data().title || '').filter(Boolean) : [],
-      memories: memorySnap.docs.map((d) => {
-        const data = d.data();
-        return {
-          fact: data.fact || '',
-          occurredAt: data.occurredAt?.toDate?.() || null,
-        };
-      }),
-      subs: subsRenewingSoon(subsSnap),
-    },
-    snaps: { moodsSnap, activitySnap, starSnap, memorySnap, watchSnap: watchSnap || null },
-  };
-}
-
 const motchiDailyDigest = onSchedule({
   schedule: '0 8 * * *',
   timeZone: 'Asia/Manila',
   region: 'us-central1',
 }, async () => {
   try {
-  const db = getDb();
-  const today = phtDateString();
-
-  const { recapData, snaps } = await collectRecapData(db, {
-    dateLabel: today,
-    moodsQuery: db.collection('moods').where('date', '==', today).limit(10),
-  });
-  const { moodsSnap, activitySnap, starSnap } = snaps;
-
-  const _cutoff = Date.now() - 36 * 60 * 60 * 1000;
-  const _freshActivity = activitySnap.docs.some((d) => {
-    const t = d.data().timestamp;
-    const ms = t?.toMillis?.() ?? t?.toDate?.()?.getTime?.() ?? 0;
-    return ms > _cutoff;
-  });
-  const _quietDay = moodsSnap.empty && starSnap.empty && !_freshActivity;
-  if (_quietDay) console.log('[motchiDailyDigest] quiet day — skipping LLM polish');
-
-  let digest = composeTodayRecap(recapData);
-  try {
-    const apiKey = process.env.AGNES_API_KEY;
-    if (apiKey && !_quietDay) {
-      const dataBlob = JSON.stringify(recapData).slice(0, 6000);
-      const resp = await fetch('https://apihub.agnes-ai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: 'agnes-3.0-flash',
-          messages: [
-            {
-              role: 'system',
-              content: 'You are Motchi 🍡, a warm white cat companion for Khent and Clair. Write a short 2-3 sentence morning digest in their voice: reference real details from the data, stay warm, and do not list raw fields.',
-            },
-            {
-              role: 'user',
-              content: `Morning data for ${today}:\n${dataBlob}`,
-            },
-          ],
-          max_tokens: 300,
-          temperature: 0.7,
-          stream: false,
-          chat_template_kwargs: { enable_thinking: false },
-        }),
-        signal: AbortSignal.timeout(30000),
-      });
-      if (resp.ok) {
-        const body = await readModelJson(resp);
-        const text = (body?.choices?.[0]?.message?.content || '').trim();
-        if (text) digest = text;
-      } else {
-        await resp.body?.cancel?.().catch(() => {});
-      }
-    }
-  } catch (e) {
-    console.warn('motchiDailyDigest LLM failed, using fallback:', e.message);
-  }
-
   await sendFCMToBoth({
     title: '🍡 Motchi\'s Morning Digest',
-    body: digest.slice(0, 240),
+    body: 'Open Everglow to read your morning digest',
     data: { type: 'daily_digest' },
   });
   } catch (e) {
@@ -147,19 +31,9 @@ const motchiNightRecap = onSchedule({
   region: 'us-central1',
 }, async () => {
   try {
-  const db = getDb();
-  const today = phtDateString();
-  const { recapData } = await collectRecapData(db, {
-    dateLabel: today,
-    moodsQuery: db.collection('moods').where('date', '==', today).limit(10),
-    includeWatchlist: false,
-  });
-
-  const recap = composeTodayRecap(recapData);
-
   await sendFCMToBoth({
     title: '🌙 Motchi\'s Night Recap',
-    body: recap.slice(0, 240),
+    body: 'Open Everglow to read your night recap',
     data: { type: 'night_recap' },
   });
   } catch (e) {
@@ -261,7 +135,7 @@ const motchiSmartNudge = onSchedule({
           const owner = h.createdBy || 'khentsgdz';
           const delivered = await sendFCMToUser(owner, {
             title: `Keep your ${h.streak}-day streak!`,
-            body: `Don't break your "${h.title}" streak — log it today? Motchi is cheering you on!`,
+            body: 'Log it today? Motchi is cheering you on!',
             data: { type: 'habit_streak', habitId: doc.id },
           });
           if (!delivered) continue;
@@ -279,9 +153,8 @@ const motchiSmartNudge = onSchedule({
         return diff >= 0 && diff <= 2;
       });
       if (dueSoon.length > 0 && !logged.bucket) {
-        const item = dueSoon[0].data();
         const delivered = await sendFCMToBoth({
-          title: `"${item.title}" is due soon!`,
+          title: 'A bucket dream is due soon!',
           body: `Your bucket dream is around the corner — want to plan it? Motchi remembers!`,
           data: { type: 'bucket_due' },
         });
@@ -314,9 +187,8 @@ const motchiSmartNudge = onSchedule({
       const { start: startTomorrow, end: endTomorrow } = phtDayBounds(now.getTime() + 24 * 60 * 60 * 1000);
       const events = await getCalendarEvents(db, getAdmin().firestore.Timestamp, startTomorrow, endTomorrow, 3);
       if (events.length && !logged.calendar) {
-        const titles = events.map(event => event.title || 'Untitled').join(', ');
         const delivered = await sendFCMToBoth({
-          title: `Tomorrow: ${titles}`,
+          title: 'You have plans tomorrow',
           body: 'Motchi sees you have plans — sleep well and enjoy tomorrow together!',
           data: { type: 'calendar_preview' },
         });
@@ -337,62 +209,10 @@ const motchiWeeklyRecap = onSchedule({
   timeZone: 'Asia/Manila',
   region: 'us-central1',
 }, async () => {
-  const db = getDb();
-  const now = new Date();
-  const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-  const todayStr = phtDateString(now.getTime());
-  const weekStartStr = phtDateString(weekAgo.getTime());
   try {
-    const { recapData, snaps } = await collectRecapData(db, {
-      dateLabel: `${weekStartStr} to ${todayStr}`,
-      moodsQuery: db.collection('moods').where('timestamp', '>=', weekAgo).limit(50),
-      activityLimit: 10,
-      starlightLimit: 5,
-    });
-    const { moodsSnap, activitySnap, starSnap } = snaps;
-    let recap = composeTodayRecap(recapData);
-    const _wCutoff = Date.now() - 8 * 24 * 60 * 60 * 1000;
-    const _wFresh = activitySnap.docs.some((d) => {
-      const t = d.data().timestamp;
-      const ms = t?.toMillis?.() ?? t?.toDate?.()?.getTime?.() ?? 0;
-      return ms > _wCutoff;
-    });
-    const _quietWeek = moodsSnap.empty && starSnap.empty && !_wFresh && recapData.activities.length === 0;
-    if (_quietWeek) console.log('[motchiWeeklyRecap] quiet week — skipping LLM polish');
-    try {
-      const apiKey = process.env.AGNES_API_KEY;
-      if (apiKey && !_quietWeek) {
-        const dataBlob = JSON.stringify(recapData).slice(0, 6000);
-        const resp = await fetch('https://apihub.agnes-ai.com/v1/chat/completions', {
-          method: 'POST',
-          headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: 'agnes-3.0-flash',
-            messages: [
-              { role: 'system', content: 'You are Motchi 🍡, a warm white cat companion for Khent and Clair. Write a cozy 3-4 sentence weekly recap for their week — reference real moods, activities, starlight notes, and watchlist naturally. Stay warm, celebrate their rhythm, and don\'t list raw fields.' },
-              { role: 'user', content: `Week ${weekStartStr} to ${todayStr} data:\n${dataBlob}` },
-            ],
-            max_tokens: 400,
-            temperature: 0.7,
-            stream: false,
-            chat_template_kwargs: { enable_thinking: false },
-          }),
-          signal: AbortSignal.timeout(30000),
-        });
-        if (resp.ok) {
-          const body = await readModelJson(resp);
-          const text = (body?.choices?.[0]?.message?.content || '').trim();
-          if (text) recap = text;
-        } else {
-          await resp.body?.cancel?.().catch(() => {});
-        }
-      }
-    } catch (e) {
-      console.warn('motchiWeeklyRecap LLM failed, using fallback:', e.message);
-    }
     await sendFCMToBoth({
       title: '📅 Motchi\'s Weekly Recap',
-      body: recap.slice(0, 240),
+      body: 'Open Everglow to read your weekly recap',
       data: { type: 'weekly_recap' },
     });
   } catch (e) {
@@ -465,9 +285,6 @@ const motchiReminderChecker = onSchedule({
       const due = ts.toDate();
       if (due > now.toDate()) return;
       const createdBy = (data.createdBy || '').toString().toLowerCase();
-      const title = (data.title || 'Reminder').toString().slice(0, 120);
-      const note = (data.note || '').toString().slice(0, 180);
-      const body = note ? `${title} — ${note}` : title;
       const partnerMap = { khentsgdz: 'clairjassen', clairjassen: 'khentsgdz' };
       const notifiedUsers = Array.isArray(data.notifiedUsers) ? data.notifiedUsers : [];
       const recipients = createdBy ? [createdBy, partnerMap[createdBy]].filter(Boolean) : [];
@@ -478,8 +295,8 @@ const motchiReminderChecker = onSchedule({
         const delivered = await sendFCMToUser(recipient, {
           title: isCreator ? '⏰ Motchi Reminder'
             : `⏰ Reminder for ${createdBy === 'khentsgdz' ? 'Khent' : 'Clair'}`,
-          body: body.slice(0, 240),
-          data: { type: isCreator ? 'reminder' : 'reminder_shared', reminderId: doc.id, title,
+          body: 'Open Everglow to see your reminder',
+          data: { type: isCreator ? 'reminder' : 'reminder_shared', reminderId: doc.id,
             ...(isCreator ? {} : { for: createdBy }) },
         });
         if (!delivered) {
@@ -612,7 +429,5 @@ module.exports = {
   motchiSpecialDayNudge,
   motchiReminderChecker,
   motchiMemorySweep,
-  collectRecapData,
-  subsRenewingSoon,
   isNegativeMoodDoc,
 };

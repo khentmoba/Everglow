@@ -71,7 +71,7 @@ test('readJsonOrAbort parses valid JSON and rethrows non-abort parse errors', as
 });
 
 test('timed backend body reads wire the abort-safe helpers', () => {
-  for (const file of ['motchi_chat.js', 'motchi_study.js', 'motchi_memory.js', 'motchi_schedules.js']) {
+  for (const file of ['motchi_chat.js', 'motchi_study.js', 'motchi_memory.js']) {
     const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
     assert.match(src, /readJsonOrAbort:\s*readModelJson/, `${file} must import readJsonOrAbort`);
   }

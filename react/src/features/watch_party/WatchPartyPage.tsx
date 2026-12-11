@@ -827,17 +827,7 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
   return (
     <>
       {!auth.isCoupleUser ? (
-        <div
-          style={{
-            padding: 24,
-            borderRadius: AppRadius.md,
-            background: Derived.surfaceGlass,
-            border: `1px solid ${Derived.border}`,
-            textAlign: 'center',
-          }}
-        >
-          <div style={{ ...AppTypography.outfitHeading, fontSize: 16 }}>Watch Together is for Khent &amp; Clair</div>
-        </div>
+        <CommunityWatchPartyHub />
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
           {!embedded && (

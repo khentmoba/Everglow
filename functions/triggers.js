@@ -149,7 +149,9 @@ const onNewMood = functions.firestore
 
     const partnerUid = PARTNER_UID[uid];
     const userName = USER_DISPLAY[uid] || 'Someone';
-    const emoji = data.moodEmoji || data.mood || '💭';
+    const KNOWN_MOODS = new Set(['😊', '😄', '🥰', '😌', '😐', '😔', '😢', '😤']);
+    const moodEmoji = String(data.moodEmoji || '');
+    const emoji = KNOWN_MOODS.has(moodEmoji) ? moodEmoji : '💭';
 
     await sendFCMToUser(partnerUid, {
       title: `💕 ${userName} shared their mood`,
