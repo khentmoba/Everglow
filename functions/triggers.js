@@ -149,7 +149,7 @@ const onNewMood = functions.firestore
 
     const partnerUid = PARTNER_UID[uid];
     const userName = USER_DISPLAY[uid] || 'Someone';
-    const KNOWN_MOODS = new Set(['😊', '😄', '🥰', '😌', '😐', '😔', '😢', '😤']);
+    const KNOWN_MOODS = new Set(['💜', '☁️', '🌸', '💖', '✨', '😊', '😄', '🥰', '😌', '😐', '😔', '😢', '😤']);
     const moodEmoji = String(data.moodEmoji || '');
     const emoji = KNOWN_MOODS.has(moodEmoji) ? moodEmoji : '💭';
 
