@@ -5,6 +5,7 @@ import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 import { sha256Hex } from '../../shared/utils/text';
 import { app, auth, loadFirestore } from './firebaseApp';
+import { withGetTimeout } from '../utils/liveSource';
 
 const COUPLE = new Set(['khentsgdz', 'clairjassen']);
 export const FCM_TOKEN_STORAGE_KEY = 'fcm_device_token';
@@ -253,21 +254,29 @@ class NotificationService {
 
   private async writeToken(id: PushIdentity, token: string): Promise<void> {
     const { ref, fs } = await this.deviceDoc(id.username, token);
-    await fs.setDoc(
-      ref,
-      {
-        token,
-        uid: id.uid,
-        updatedAt: fs.serverTimestamp(),
-        platform: 'TargetPlatform.web',
-      },
-      { merge: true },
+    // Bounded: an unbounded write wedges the serialised enqueue chain forever,
+    // including logout unregister. The underlying write may still land after
+    // we give up; the next sync/refresh rewrites it idempotently.
+    await withGetTimeout(
+      fs.setDoc(
+        ref,
+        {
+          token,
+          uid: id.uid,
+          updatedAt: fs.serverTimestamp(),
+          platform: 'TargetPlatform.web',
+        },
+        { merge: true },
+      ),
+      'FCM token write',
+      15_000,
+      true,
     );
   }
 
   private async removeToken(username: string, token: string): Promise<void> {
     const { ref, fs } = await this.deviceDoc(username, token);
-    await fs.deleteDoc(ref);
+    await withGetTimeout(fs.deleteDoc(ref), 'FCM token delete', 15_000, true);
   }
 
   private async registerToken(id: PushIdentity, token: string, generation: number): Promise<void> {

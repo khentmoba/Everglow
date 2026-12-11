@@ -601,7 +601,14 @@ async function recordSeen(ids: string[]): Promise<void> {
       }
       unique.reverse();
       const trimmed = unique.length > MAX_SEEN_IDS ? unique.slice(unique.length - MAX_SEEN_IDS) : unique;
-      await setDoc(progressRef(uid), { seenIds: trimmed, updatedAt: serverTimestamp() }, { merge: true });
+      // Bounded: this runs inside the serialised seen-ids chain, so one hung
+      // write blocks every later recordSeen call for the session.
+      await withGetTimeout(
+        setDoc(progressRef(uid), { seenIds: trimmed, updatedAt: serverTimestamp() }, { merge: true }),
+        'academy seen-ids write',
+        15_000,
+        true,
+      );
     });
   } catch (e) {
     Logger.e('Error recording seen ids', e);
@@ -728,16 +735,23 @@ export const studySetService = {
       const best = { ...((snap.data()?.bestByCategory as Record<string, unknown>) ?? {}) };
       const prev = typeof best[category] === 'number' ? Math.trunc(best[category] as number) : 0;
       const isBest = score > prev;
-      await setDoc(
-        ref,
-        {
-          bestByCategory: { ...best, [category]: isBest ? score : prev },
-          lastCategory: category,
-          lastScore: score,
-          lastTotal: total,
-          lastPlayedAt: serverTimestamp(),
-        },
-        { merge: true },
+      // Bounded: the caller awaits this before showing the finished view, so
+      // a hung offline write would strand the user on the final question.
+      await withGetTimeout(
+        setDoc(
+          ref,
+          {
+            bestByCategory: { ...best, [category]: isBest ? score : prev },
+            lastCategory: category,
+            lastScore: score,
+            lastTotal: total,
+            lastPlayedAt: serverTimestamp(),
+          },
+          { merge: true },
+        ),
+        'academy solo result write',
+        15_000,
+        true,
       );
       return isBest;
     } catch (e) {
@@ -928,7 +942,8 @@ export const academySyncService = {
     ).data().count;
     if (count >= 10) return;
     try {
-      if (matchId) await updateDoc(doc(matchesRef(), matchId), { isReplenishing: true });
+      if (matchId)
+        await withGetTimeout(updateDoc(doc(matchesRef(), matchId), { isReplenishing: true }), 'academy replenish flag set', 15_000, true);
       const fresh = await fetchTrivia(apiCategoryId, 50);
       await saveQuestions(fresh, category, 'opentdb');
     } catch (e) {
@@ -936,8 +951,8 @@ export const academySyncService = {
       throw e;
     } finally {
       if (matchId)
-        await updateDoc(doc(matchesRef(), matchId), { isReplenishing: false }).catch((e) =>
-          Logger.e('Academy: isReplenishing clear failed', e),
+        await withGetTimeout(updateDoc(doc(matchesRef(), matchId), { isReplenishing: false }), 'academy replenish flag clear', 15_000, true).catch(
+          (e) => Logger.e('Academy: isReplenishing clear failed', e),
         );
     }
   },

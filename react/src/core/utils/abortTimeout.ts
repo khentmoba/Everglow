@@ -80,6 +80,9 @@ export async function fetchBounded(
   const controller = new AbortController();
   const callerSignal = init?.signal;
   const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  // Detached only once the wrapped body settles (done/error/cancel), not when
+  // headers land: a caller abort mid-body must still stop the download.
+  const detachCallerListener = () => callerSignal?.removeEventListener('abort', onCallerAbort);
   if (callerSignal) {
     if (callerSignal.aborted) controller.abort(callerSignal.reason);
     else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
@@ -96,6 +99,7 @@ export async function fetchBounded(
       resp.status === 205 ||
       resp.status === 304
     ) {
+      detachCallerListener();
       return resp;
     }
     const reader = resp.body.getReader();
@@ -117,6 +121,7 @@ export async function fetchBounded(
           if (done) {
             settled = true;
             clearTimeout(idleTimer);
+            detachCallerListener();
             ctrl.close();
             return;
           }
@@ -126,19 +131,22 @@ export async function fetchBounded(
           if (settled) return;
           settled = true;
           clearTimeout(idleTimer);
+          detachCallerListener();
           ctrl.error(e);
         }
       },
       cancel: async (reason) => {
         settled = true;
         clearTimeout(idleTimer);
+        detachCallerListener();
         await reader.cancel(reason).catch(() => undefined);
       },
     });
     return new Response(stream, resp);
   } finally {
     clearTimeout(headerTimer);
-    callerSignal?.removeEventListener('abort', onCallerAbort);
+    // Not detachCallerListener(): on the wrapped-stream path the listener
+    // must survive here and detach when the body settles (see above).
   }
 }
 
