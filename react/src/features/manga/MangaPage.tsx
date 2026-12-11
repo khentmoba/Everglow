@@ -5395,11 +5395,13 @@ export function MangaPage() {
                                     className="bare-button"
                                     onClick={() => {
                                       const nextScore = active ? null : n;
-                                      void saveKatanaTrackerData(detail, userName, { userScore: nextScore }).then(() => {
-                                        if ((detailBm?.anilistId || detailBm?.malId || detailBm?.kitsuId) && trackerTokens.autoPushTrackers !== false) {
-                                          void pushKatanaTrackerProgress(detail, userName, { userScore: nextScore });
-                                        }
-                                      });
+                                      void saveKatanaTrackerData(detail, userName, { userScore: nextScore })
+                                        .then(() => {
+                                          if ((detailBm?.anilistId || detailBm?.malId || detailBm?.kitsuId) && trackerTokens.autoPushTrackers !== false) {
+                                            void pushKatanaTrackerProgress(detail, userName, { userScore: nextScore });
+                                          }
+                                        })
+                                        .catch((e) => Logger.e('Manga: tracker score save failed', e));
                                     }}
                                     style={{
                                       minWidth: 40,

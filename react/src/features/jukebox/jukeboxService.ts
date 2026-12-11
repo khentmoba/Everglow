@@ -310,8 +310,12 @@ export async function disconnectSpotify(): Promise<void> {
   if (!uid) return;
   try {
     // Bounded so the teardown in `finally` always runs promptly; an
-    // unbounded delete can pend offline until reconnect.
+    // unbounded delete can pend offline until reconnect. Logged, not
+    // rethrown: the sole caller fire-and-forgets, and a timeout rejection
+    // would otherwise reach the global unhandled-rejection reporter.
     await withGetTimeout(deleteDoc(doc(db, 'spotify_tokens', uid)), 'spotify unlink token delete', 15_000, true);
+  } catch (e) {
+    Logger.e('Spotify unlink token delete failed; player torn down anyway', e);
   } finally {
     try {
       disconnectListenAlong();
