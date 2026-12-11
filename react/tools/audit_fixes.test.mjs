@@ -83,7 +83,10 @@ test('calendar recurring arm pages past the first 100', () => {
   const src = read('src/features/calendar/calendarService.ts');
   assert.match(src, /recurringPageQuery/, 'page-2 query factory');
   assert.match(src, /startAfter\(cursor\)/, 'page 2 starts after page 1 tail');
-  assert.match(src, /unsubRecurringPage2/, 'page-2 listener is torn down');
+  // Page-2 listener lifecycle lives in the extracted helper module.
+  const page2 = read('src/features/calendar/calendarPage2.ts');
+  assert.match(page2, /unsubRecurring/, 'page-2 listener is torn down');
+  assert.match(page2, /dispose/, 'page-2 teardown on unsubscribe');
 });
 
 test('Motchi Today only scans legacy facts when the stamped leg is not full', () => {

@@ -7,6 +7,7 @@ import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
 import { Changes, just, lazySource, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, withGetTimeout, type Listener, type Source } from '../../core/utils/liveSource';
+import { createCalendarPage2 } from './calendarPage2';
 
 export type { CalendarEventType };
 
@@ -213,7 +214,6 @@ function mergedEventsSource(
     let datedReady = false;
     let recurringReady = false;
     let recurringCapLogged = false;
-    let page2CapLogged = false;
     let recurringPage2Docs: DocumentSnapshot<DocumentData>[] = [];
     let page2Live = false;
     let page2CursorId = '';
@@ -221,11 +221,8 @@ function mergedEventsSource(
     let datedPage2Live = false;
     let datedPage2CursorId = '';
     let datedCapLogged = false;
-    let datedPage2CapLogged = false;
     let unsubDated: (() => void) | null = null;
     let unsubRecurring: (() => void) | null = null;
-    let unsubRecurringPage2: (() => void) | null = null;
-    let unsubDatedPage2: (() => void) | null = null;
     let datedRetryTimer = 0;
     let recurringRetryTimer = 0;
     let datedFailures = 0;
@@ -292,6 +289,20 @@ function mergedEventsSource(
       }
       scheduleRetry(isDated);
     };
+    // Page-2 listeners (retry with backoff; see calendarPage2.ts).
+    const page2 = createCalendarPage2({
+      live: () => live,
+      emit,
+      onDatedPage2: (docs) => {
+        datedPage2Docs = docs;
+      },
+      onRecurringPage2: (docs) => {
+        recurringPage2Docs = docs;
+      },
+      datedPage2Query,
+      recurringPageQuery,
+      fs: fs as typeof import('firebase/firestore'),
+    });
     const subscribeDated = () => {
       if (!live) return;
       unsubDated?.();
@@ -309,36 +320,17 @@ function mergedEventsSource(
         if (snap.docs.length >= 100) {
           const cursor = snap.docs[snap.docs.length - 1];
           if (datedPage2Live && datedPage2CursorId === cursor.id) return;
+          page2.clearDatedRetry();
           if (datedPage2Live) {
-            unsubDatedPage2?.();
-            unsubDatedPage2 = null;
             datedPage2Live = false;
             datedPage2Docs = [];
             emit();
           }
           datedPage2CursorId = cursor.id;
           datedPage2Live = true;
-          unsubDatedPage2 = fs.onSnapshot(datedPage2Query(cursor), (page2) => {
-            if (!live) return;
-            datedPage2Docs = page2.docs;
-            if (page2.docs.length >= 100 && !datedPage2CapLogged) {
-              datedPage2CapLogged = true;
-              Logger.w('Calendar: dated query hit its 200-event cap; events past 200 may be missing');
-            }
-            emit();
-          }, (e) => {
-            if (!live) return;
-            Logger.e('Calendar: dated page-2 stream failed; page 1 still live', e);
-            unsubDatedPage2?.();
-            unsubDatedPage2 = null;
-            datedPage2Live = false;
-            datedPage2CursorId = '';
-            datedPage2Docs = [];
-            emit();
-          });
+          page2.subscribeDated(cursor);
         } else if (datedPage2Live) {
-          unsubDatedPage2?.();
-          unsubDatedPage2 = null;
+          page2.clearDatedRetry();
           datedPage2Live = false;
           datedPage2CursorId = '';
           datedPage2Docs = [];
@@ -367,38 +359,17 @@ function mergedEventsSource(
           // snapshots keep the same tail, and re-creating the page-2
           // listener re-bills its docs and flickers page 2 through empty.
           if (page2Live && page2CursorId === cursor.id) return;
+          page2.clearRecurringRetry();
           if (page2Live) {
-            unsubRecurringPage2?.();
-            unsubRecurringPage2 = null;
             page2Live = false;
             recurringPage2Docs = [];
             emit();
           }
           page2CursorId = cursor.id;
           page2Live = true;
-          unsubRecurringPage2 = fs.onSnapshot(recurringPageQuery(cursor), (page2) => {
-            if (!live) return;
-            recurringPage2Docs = page2.docs;
-            if (page2.docs.length >= 100 && !page2CapLogged) {
-              page2CapLogged = true;
-              Logger.w('Calendar: recurring query hit its 200-event cap; events past 200 may be missing');
-            }
-            emit();
-          }, (e) => {
-            if (!live) return;
-            Logger.e('Calendar: recurring page-2 stream failed; page 1 still live', e);
-            // Clear liveness so the tail guard does not block resubscription
-            // on the next page-1 snapshot with the same tail.
-            unsubRecurringPage2?.();
-            unsubRecurringPage2 = null;
-            page2Live = false;
-            page2CursorId = '';
-            recurringPage2Docs = [];
-            emit();
-          });
+          page2.subscribeRecurring(cursor);
         } else if (page2Live) {
-          unsubRecurringPage2?.();
-          unsubRecurringPage2 = null;
+          page2.clearRecurringRetry();
           page2Live = false;
           page2CursorId = '';
           recurringPage2Docs = [];
@@ -410,12 +381,11 @@ function mergedEventsSource(
     subscribeRecurring();
     return () => {
       live = false;
+      page2.dispose();
       window.clearTimeout(datedRetryTimer);
       window.clearTimeout(recurringRetryTimer);
       unsubDated?.();
       unsubRecurring?.();
-      unsubRecurringPage2?.();
-      unsubDatedPage2?.();
     };
   };
 }
