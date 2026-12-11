@@ -132,11 +132,10 @@ const onNewChatMessage = functions.firestore
 
     const partnerUid = PARTNER_UID[sender];
     const senderName = USER_DISPLAY[sender] || 'Someone';
-    const preview = (data.text || '').slice(0, 120);
 
     await sendFCMToUser(partnerUid, {
       title: `💌 New message from ${senderName}`,
-      body: preview || 'Sent you a message',
+      body: 'Open Everglow to read it',
       data: { type: 'chat_message', sender },
     });
   });
@@ -150,7 +149,9 @@ const onNewMood = functions.firestore
 
     const partnerUid = PARTNER_UID[uid];
     const userName = USER_DISPLAY[uid] || 'Someone';
-    const emoji = data.moodEmoji || data.mood || '💭';
+    const KNOWN_MOODS = new Set(['💜', '☁️', '🌸', '💖', '✨', '😊', '😄', '🥰', '😌', '😐', '😔', '😢', '😤']);
+    const moodEmoji = String(data.moodEmoji || '');
+    const emoji = KNOWN_MOODS.has(moodEmoji) ? moodEmoji : '💭';
 
     await sendFCMToUser(partnerUid, {
       title: `💕 ${userName} shared their mood`,
@@ -182,7 +183,7 @@ const onNewWatchlistItem = functions.firestore
 
     await sendFCMToUser(PARTNER_UID[uid], {
       title: '🍿 New watchlist item',
-      body: data.title || 'Something new to watch together',
+      body: 'Something new to watch together',
       data: { type: 'watchlist_update' },
     });
   });
@@ -196,20 +197,17 @@ const onNewGalleryPhoto = functions.firestore
 
     await sendFCMToUser(PARTNER_UID[uid], {
       title: `📸 ${USER_DISPLAY[uid] || 'Someone'} added a photo`,
-      body: data.caption || 'A new memory was added to the gallery',
+      body: 'A new memory was added to the gallery',
       data: { type: 'gallery_photo' },
     });
   });
 
 const onNewMilestone = functions.firestore
   .document('milestones/{milestoneId}')
-  .onCreate(async (snap) => {
-    const data = snap.data();
-    const title = data.title || 'New milestone';
-
+  .onCreate(async (_snap) => {
     await sendFCMToBoth({
       title: '🎉 Milestone reached!',
-      body: title,
+      body: 'Open Everglow to celebrate',
       data: { type: 'milestone' },
     });
   });

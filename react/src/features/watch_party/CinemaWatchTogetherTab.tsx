@@ -61,7 +61,7 @@ export function CinemaWatchTogetherTab({
               fontWeight: 500,
             }}
           >
-            {isCouple ? 'Start a movie night or resume what you were watching.' : 'Available for the couple profile.'}
+            {isCouple ? 'Start a movie night or resume what you were watching.' : 'Browse open rooms or start your own.'}
           </div>
         </div>
         {!isCouple && (
@@ -78,7 +78,7 @@ export function CinemaWatchTogetherTab({
               color: NetflixColors.textPrimary,
             }}
           >
-            COUPLE ONLY
+            LIVE LOBBY
           </div>
         )}
       </div>

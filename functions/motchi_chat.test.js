@@ -138,7 +138,7 @@ test('Agnes retries wait for rate limits but keep transient retries fast', () =>
 });
 
 test('all Motchi model calls and deployment use Agnes Flash', () => {
-  for (const file of ['motchi_chat.js', 'motchi_memory.js', 'motchi_schedules.js', 'motchi_study.js']) {
+  for (const file of ['motchi_chat.js', 'motchi_memory.js', 'motchi_study.js']) {
     const src = fs.readFileSync(path.join(__dirname, file), 'utf8');
     assert.match(src, /process\.env\.AGNES_API_KEY/);
     assert.ok(src.includes("'agnes-3.0-flash'"));

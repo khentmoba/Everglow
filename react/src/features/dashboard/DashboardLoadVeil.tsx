@@ -1,5 +1,5 @@
 // Port of lib/features/dashboard/presentation/widgets/dashboard_load_veil.dart.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Curves, motionReduced, orZero } from '../../core/theme/motion';
 import { letterSpacing, linear } from '../../core/theme/paint';
@@ -39,8 +39,12 @@ export function DashboardLoadVeil({
   onComplete?: () => void;
   duration?: number;
 }) {
-  const [progress, setProgress] = useState(0.01);
   const [rendered, setRendered] = useState(visible);
+  const pctRef = useRef<HTMLSpanElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lastPct = useRef(1);
 
   useEffect(() => {
     if (visible) setRendered(true);
@@ -50,10 +54,23 @@ export function DashboardLoadVeil({
     }
   }, [visible]);
 
+  const writePct = (pct: number) => {
+    if (pct === lastPct.current) return;
+    lastPct.current = pct;
+    if (pctRef.current) pctRef.current.textContent = `${pct}%`;
+    if (barRef.current) barRef.current.style.width = `${pct}%`;
+    if (labelRef.current) labelRef.current.textContent = labelForPercent(pct);
+    const root = rootRef.current;
+    if (root) {
+      root.dataset.pct = String(pct);
+      root.setAttribute('aria-label', `Loading your story, ${pct}%`);
+    }
+  };
+
   useEffect(() => {
     if (!visible) return;
     if (motionReduced()) {
-      setProgress(1);
+      writePct(100);
       const t = window.setTimeout(() => {
         onComplete?.();
         onSkip?.();
@@ -67,7 +84,7 @@ export function DashboardLoadVeil({
     const tick = (now: number) => {
       const raw = Math.min(1, (now - start) / dur);
       const eased = Curves.easeInOutCubic(raw);
-      setProgress(Math.max(0.01, eased));
+      writePct(Math.min(100, Math.max(1, Math.round(Math.max(0.01, eased) * 100))));
       if (raw < 1) {
         raf = requestAnimationFrame(tick);
       } else {
@@ -86,11 +103,13 @@ export function DashboardLoadVeil({
 
   if (!rendered) return null;
 
-  const pct = Math.min(100, Math.max(1, Math.round((visible ? progress : 1) * 100)));
+  const pct = Math.min(100, Math.max(1, Math.round((visible ? lastPct.current / 100 : 1) * 100)));
   const label = labelForPercent(pct);
 
   return (
     <div
+      ref={rootRef}
+      data-pct={pct}
       aria-label={`Loading your story, ${pct}%`}
       style={{
         position: 'fixed',
@@ -128,7 +147,7 @@ export function DashboardLoadVeil({
             fontVariantNumeric: 'tabular-nums',
           }}
         >
-          {pct}%
+        <span ref={pctRef}>{pct}%</span>
         </div>
         <div style={{ height: 10 }} />
         <div
@@ -141,6 +160,7 @@ export function DashboardLoadVeil({
           }}
         >
           <div
+            ref={barRef}
             style={{
               width: `${pct}%`,
               height: '100%',
@@ -150,6 +170,7 @@ export function DashboardLoadVeil({
         </div>
         <div style={{ height: 8 }} />
         <div
+          ref={labelRef}
           style={{
             color: withAlpha(AppColors.petalWhite, 0.45),
             fontSize: 10,

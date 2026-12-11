@@ -133,9 +133,11 @@ export function boxShadow(shadows: BoxShadow[]): string {
 }
 
 /**
- * Styles for one Flutter shadow drawn as its own blurred layer, for boxes
- * that are see-through (Flutter shows the shadow under them).
- * Place it absolutely inside the box's positioned parent.
+ * Styles for one Flutter shadow drawn as its own layer, for boxes that are
+ * see-through (Flutter shows the shadow under them). Place it absolutely
+ * inside the box's positioned parent. Below tablet width the blur pass is
+ * dropped (a solid translucent layer) instead: re-rastering a full-card
+ * `filter: blur()` every scroll frame costs real phones their scroll.
  */
 export function shadowLayer(
   s: BoxShadow,
@@ -143,6 +145,8 @@ export function shadowLayer(
 ): CSSProperties {
   const spread = s.spread ?? 0;
   const [x, y] = s.offset ?? [0, 0];
+  const cramped =
+    typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) < 600;
   return {
     position: 'absolute',
     left: x - spread,
@@ -151,7 +155,7 @@ export function shadowLayer(
     bottom: -y - spread,
     background: s.color,
     borderRadius: shape.circle ? '50%' : shape.radius,
-    filter: s.blur ? `blur(${sigma(s.blur).toFixed(3)}px)` : undefined,
+    filter: !cramped && s.blur ? `blur(${sigma(s.blur).toFixed(3)}px)` : undefined,
     pointerEvents: 'none',
   };
 }

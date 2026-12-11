@@ -231,8 +231,9 @@ sequenceDiagram
 
 All four profiles' codes are verified server-side (`verifyPasscode` Cloud
 Function), which returns a custom token; no credentials ship in the client. The user document is the root of access:
-security rules grant sanctuary access to authenticated users with a
-`users/{uid}` document.
+security rules grant sanctuary access only to the couple: the token
+must be a server-signed custom token whose `username` claim is
+`khentsgdz` or `clairjassen`, matching the `users/{uid}` document.
 
 ### 5.3 Realtime couple data (chat, presence, mood)
 
@@ -304,9 +305,9 @@ and documented by collection:
 
 | Collection | Read contract | Write contract |
 |------------|---------------|----------------|
-| `users/{uid}` | authenticated, own or couple-shared docs | self-write only via `_syncUserDoc` |
-| `presence/{uid}` | authenticated | self-write heartbeat; sweeper owns offline flip |
-| `moods` | authenticated, latest per user via `username + timestamp desc` | authenticated create; validated fields |
+| `users/{uid}` | couple/owner | self-write only via `_syncUserDoc` |
+| `presence/{uid}` | couple/owner | self-write heartbeat; sweeper owns offline flip |
+| `moods` | couple only, latest per user via `username + timestamp desc` | couple only; validated fields |
 | `sanctuary_messages` | authenticated couple user | authenticated couple user |
 | `watch_party_rooms/{roomId}` | host or partner | host/partner, fixed uid pair |
 | `voice_rooms/{roomId}` | caller or callee | caller/callee, bounded SDP strings |
@@ -329,7 +330,7 @@ token verified when present, allow-listed upstream hosts, bounded timeouts.
 | `/api/health` | GET | none | `{status, service, version, time, uptimeSeconds, checks}` |
 | `/api/proxyAI` | POST | `{messages, feature}` | SSE stream of `{reasoning, content}` deltas |
 | `/api/proxyBookText` | POST | `{urls: string[]}` | `{text, usedUrl, attempted}` |
-| `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: public, max-age=604800, stale-while-revalidate=2592000` |
+| `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: private, max-age=604800, stale-while-revalidate=2592000` |
 | `/api/cleanupGallery` | POST | `{confirm: true}` | `{deleted}` (Khent only; no hosting rewrite — direct function URL only) |
 
 Errors follow `{error: string}` with conventional status codes: `400` shape,
@@ -476,9 +477,9 @@ device; logout clears the personal items.
 | Surface | Policy |
 |---------|--------|
 | Manga catalog API proxies | `Cache-Control: private, max-age=180` |
-| Manga image proxy | `Cache-Control: public, max-age=604800, stale-while-revalidate=2592000` |
+| Manga image proxy | `Cache-Control: private, max-age=604800, stale-while-revalidate=2592000` |
 | Gallery proxy | `max-age=3600` |
-| proxyCatalog (`media_proxy_catalog.js`) | `Cache-Control: public, max-age=300` on 200s (`private, no-store` otherwise) |
+| proxyCatalog (`media_proxy_catalog.js`) | `Cache-Control: private, max-age=300` on 200s (`private, no-store` otherwise) |
 | Catalog endpoints (`catalog.js`) | `Cache-Control: private, max-age=300` on 200s |
 | Health | `no-store` |
 | AI streams | never cached |
