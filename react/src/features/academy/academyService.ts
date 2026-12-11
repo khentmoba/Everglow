@@ -11,7 +11,7 @@ import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
-import { serialiseByKey } from '../../core/utils/boundedCache';
+import { clearOnLogout, logoutEpochNow, serialiseByKey } from '../../core/utils/boundedCache';
 import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type AcademyQuestion = {
@@ -581,16 +581,28 @@ async function readSeenIds(): Promise<Set<string>> {
 }
 
 const seenChains = new Map<string, Promise<unknown>>();
+clearOnLogout(seenChains);
+
+// Same stale-write guard as the cinema/books chains: capture the logout
+// epoch + UID at enqueue time and bail if either changes across an await
+// (checked again after the read, before the write).
+function seenGuard(): () => boolean {
+  const epoch = logoutEpochNow();
+  const uid = auth.currentUser?.uid ?? '';
+  return () => epoch !== logoutEpochNow() || (auth.currentUser?.uid ?? '') !== uid;
+}
 
 async function recordSeen(ids: string[]): Promise<void> {
   // Demo: skip real progress writes (mirrors watchSoloStats' demo branch).
   if (AgentMode.demo) return;
   const uid = auth.currentUser?.uid;
   if (!uid) return;
+  const guard = seenGuard();
   try {
     await serialiseByKey(seenChains, `seen:${uid}`, async () => {
-      if (auth.currentUser?.uid !== uid) return;
+      if (guard()) return;
       const next = [...(await readSeenIds()), ...ids];
+      if (guard()) return;
       const unique: string[] = [];
       const seenNow = new Set<string>();
       for (let i = next.length - 1; i >= 0; i--) {

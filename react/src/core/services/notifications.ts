@@ -181,7 +181,12 @@ class NotificationService {
     if (AgentMode.demo) return null;
     const user = auth.currentUser;
     if (!user) return null;
-    const result = await user.getIdTokenResult();
+    // Bound the token read like every other token path (getIdTokenBounded):
+    // a hung refresh on flaky mobile data must not hold sync/unregister
+    // open forever. A timeout THROWS (distinct from an authoritative null
+    // identity): syncAuthSession aborts the sync on failure instead of
+    // treating it as signed-out and deregistering a valid device.
+    const result = await withGetTimeout(user.getIdTokenResult(), 'push identity', 5_000, true);
     const firebase = result.claims['firebase'] as Record<string, unknown> | undefined;
     const username = result.claims['username'];
     if (
@@ -339,7 +344,10 @@ class NotificationService {
     try {
       if (enabled) identity = await this.verifiedIdentity();
     } catch (e) {
-      Logger.e('FCM auth identity check failed', e);
+      // Identity unknown (timeout/stuck read), NOT signed-out: abort the
+      // sync, keep activeIdentity/registration, retry on the next sync.
+      Logger.e('FCM auth identity check failed; keeping prior registration', e);
+      return;
     }
     if (generation !== this.sessionGeneration) return;
 
@@ -369,7 +377,12 @@ class NotificationService {
     const previous = this.activeIdentity;
     this.activeIdentity = null;
     await this.enqueue(async () => {
-      const id = this.registeredIdentity ?? previous ?? (await this.verifiedIdentity());
+      // verifiedIdentity may throw on a stuck token read: fall back to the
+      // in-memory identity (or none) instead of wedging the logout queue.
+      const id =
+        this.registeredIdentity ??
+        previous ??
+        (await this.verifiedIdentity().catch(() => null));
       const token = id ? (this.registeredToken ?? Prefs.getString(TOKEN_STORAGE_KEY)) : null;
       if (id && token) {
         await this.removeToken(id.username, token);

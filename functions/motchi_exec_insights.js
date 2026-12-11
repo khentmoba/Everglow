@@ -1,7 +1,7 @@
 'use strict';
 
 const net = require('node:net');
-const { isPrivateIp, readJsonOrAbort, readBoundedJson, readTextOrAbort, readLimitedText, ttfbSignal } = require('./common.js');
+const { isPrivateIp, readBoundedJson, readTextOrAbort, readLimitedText, ttfbSignal } = require('./common.js');
 const { computeInsights, generateTrivia, composeTodayRecap } = require('./motchi_core.js');
 const { fetchAniListAnime, fetchJikanAnime } = require('./motchi_exec_media.js');
 
@@ -267,14 +267,22 @@ function parseFreeSearch(html, limit) {
 }
 
 async function freeSearch(query, limit) {
+  const ttfb = ttfbSignal(6000);
+  let res;
   try {
-    const res = await fetch(FREE_SEARCH_URL + encodeURIComponent(query), {
+    res = await fetch(FREE_SEARCH_URL + encodeURIComponent(query), {
       headers: {
         'User-Agent': FREE_BROWSER_UA,
         'Accept-Language': 'en-US,en;q=0.9',
       },
-      signal: AbortSignal.timeout(6000),
+      signal: ttfb.signal,
     });
+  } catch (_) {
+    ttfb.clear();
+    return [];
+  }
+  ttfb.clear();
+  try {
     if (!res.ok) {
       await res.body?.cancel?.().catch(() => {});
       return [];
@@ -309,9 +317,26 @@ async function readBodyPrefix(res, maxBytes) {
   const reader = body.getReader();
   const chunks = [];
   let total = 0;
+  // Idle deadline mirroring readLimitedText: the TTFB split removed the
+  // body-spanning timeout, so without this a stalled body hangs the read
+  // until the platform timeout instead of failing over.
+  const idleMs = 6000;
   try {
     while (total < maxBytes) {
-      const { done, value } = await reader.read();
+      const { done, value } = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleMs);
+        if (typeof timer.unref === 'function') timer.unref();
+        reader.read().then(
+          (result) => {
+            clearTimeout(timer);
+            resolve(result);
+          },
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+      });
       if (done) break;
       if (!value) continue;
       const remaining = maxBytes - total;
@@ -328,13 +353,19 @@ async function readBodyPrefix(res, maxBytes) {
 
 async function freeReadPage(url, timeoutMs) {
   if (!isSafeExternalWebUrl(url)) return null;
+  const ttfb = ttfbSignal(Math.min(timeoutMs || FREE_READ_TIMEOUT_MS, FREE_READ_TIMEOUT_MS));
+  let res;
   try {
-    const res = await fetch(FREE_READER_URL + url, {
+    res = await fetch(FREE_READER_URL + url, {
       headers: { Accept: 'text/plain', 'X-Return-Format': 'markdown' },
-      signal: AbortSignal.timeout(
-        Math.min(timeoutMs || FREE_READ_TIMEOUT_MS, FREE_READ_TIMEOUT_MS),
-      ),
+      signal: ttfb.signal,
     });
+  } catch (_) {
+    ttfb.clear();
+    return null;
+  }
+  ttfb.clear();
+  try {
     if (!res.ok) {
       await res.body?.cancel?.().catch(() => {});
       return null;
@@ -354,10 +385,16 @@ async function freeReadPage(url, timeoutMs) {
 
 async function tinyfishSearch(apiKey, params) {
   try {
-    const res = await fetch(`https://api.search.tinyfish.ai?${params.toString()}`, {
-      headers: { 'X-API-Key': apiKey },
-      signal: AbortSignal.timeout(8000),
-    });
+    const ttfb = ttfbSignal(8000);
+    let res;
+    try {
+      res = await fetch(`https://api.search.tinyfish.ai?${params.toString()}`, {
+        headers: { 'X-API-Key': apiKey },
+        signal: ttfb.signal,
+      });
+    } finally {
+      ttfb.clear();
+    }
     if (!res.ok) {
       await res.body?.cancel?.().catch(() => {});
       if (res.status === 401 || res.status === 403) return { error: 'Web search API key is invalid or forbidden.' };
@@ -365,7 +402,7 @@ async function tinyfishSearch(apiKey, params) {
       if (res.status === 429) return { error: 'Web search rate limit hit — try again in a minute.' };
       return { error: `Web search failed (HTTP ${res.status}).` };
     }
-    const data = await readJsonOrAbort(res);
+    const data = await readBoundedJson(res);
     if (!data) return { error: 'Web search timed out — answer from what you know and say the web was slow.' };
     return { data };
   } catch (_) {
@@ -451,12 +488,18 @@ async function readOnePage(ctx, apiKey, url, timeoutMs) {
     let paidError = apiKey ? null : 'Web page reading is not configured on the server yet.';
     for (let attempt = 1; paidError === null; attempt++) {
       try {
-        const res = await fetch('https://api.fetch.tinyfish.ai', {
-          method: 'POST',
-          headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ urls: [url], format: 'markdown' }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+        const ttfb = ttfbSignal(timeoutMs);
+        let res;
+        try {
+          res = await fetch('https://api.fetch.tinyfish.ai', {
+            method: 'POST',
+            headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ urls: [url], format: 'markdown' }),
+            signal: ttfb.signal,
+          });
+        } finally {
+          ttfb.clear();
+        }
         if (!res.ok) {
           await res.body?.cancel?.().catch(() => {});
           if (res.status === 401 || res.status === 403) throw new Error('Web page reading API key is invalid or forbidden.');
@@ -464,7 +507,7 @@ async function readOnePage(ctx, apiKey, url, timeoutMs) {
           if (res.status === 429) throw new Error('Web page reading rate limit hit — try again in a minute.');
           throw new Error(`Web page reading failed (HTTP ${res.status}).`);
         }
-        const data = await readJsonOrAbort(res);
+        const data = await readBoundedJson(res);
         if (!data) throw new Error('Web page reading timed out.');
         const first = (data.results || [])[0];
         if (!first || !first.text) {
@@ -534,20 +577,28 @@ async function exec_browse_web(ctx, args) {
       if (cached) return JSON.stringify(cached);
       let queueRes;
       try {
+        // TTFB budget only (cleared on resolve): the body read below owns
+        // its idle budget, so a slow-dripping queue response still parses
+        // instead of reading as a timeout after the server accepted the run.
+        const queueTtfb = ttfbSignal(10000);
         const queueSignal = ctx.signal
-          ? AbortSignal.any([ctx.signal, AbortSignal.timeout(10000)])
-          : AbortSignal.timeout(10000);
-        queueRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/automation/run-async`, {
-          method: 'POST',
-          headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url,
-            goal,
-            browser_profile: args.stealth === true ? 'stealth' : 'lite',
-            capture_config: { screenshots: false },
-          }),
-          signal: queueSignal,
-        });
+          ? AbortSignal.any([ctx.signal, queueTtfb.signal])
+          : queueTtfb.signal;
+        try {
+          queueRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/automation/run-async`, {
+            method: 'POST',
+            headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url,
+              goal,
+              browser_profile: args.stealth === true ? 'stealth' : 'lite',
+              capture_config: { screenshots: false },
+            }),
+            signal: queueSignal,
+          });
+        } finally {
+          queueTtfb.clear();
+        }
       } catch (_) {
         return JSON.stringify({ error: 'Browsing timed out while starting — try again in a moment.' });
       }
@@ -560,15 +611,15 @@ async function exec_browse_web(ctx, args) {
       }
       let queued;
       try {
-        queued = await readJsonOrAbort(queueRes);
+        queued = await readBoundedJson(queueRes);
       } catch (_) {
         queued = {};
       }
       if (queued == null) {
-        // The 10s queueSignal spans the body too. The server may have
-        // accepted the run but its response arrived too slowly to read;
-        // report a retryable start failure instead of claiming the browse
-        // failed to start, so the caller does not re-queue a duplicate.
+        // The body read timed out (idle budget) even though the server may
+        // have accepted the run; report a retryable start failure instead
+        // of claiming the browse failed to start, so the caller does not
+        // re-queue a duplicate.
         return JSON.stringify({ error: 'Browsing timed out while starting — try again in a moment.' });
       }
       runId = String(queued.run_id || '');
@@ -586,13 +637,20 @@ async function exec_browse_web(ctx, args) {
       }
       let runRes;
       try {
+        // TTFB budget only (cleared on resolve), same split as the queue
+        // fetch: a slow poll body must not read as "still running" forever.
+        const pollTtfb = ttfbSignal(8000);
         const pollSignal = ctx.signal
-          ? AbortSignal.any([ctx.signal, AbortSignal.timeout(8000)])
-          : AbortSignal.timeout(8000);
-        runRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/runs/${encodeURIComponent(runId)}`, {
-          headers: { 'X-API-Key': apiKey },
-          signal: pollSignal,
-        });
+          ? AbortSignal.any([ctx.signal, pollTtfb.signal])
+          : pollTtfb.signal;
+        try {
+          runRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/runs/${encodeURIComponent(runId)}`, {
+            headers: { 'X-API-Key': apiKey },
+            signal: pollSignal,
+          });
+        } finally {
+          pollTtfb.clear();
+        }
       } catch (_) {
         return JSON.stringify({ status: 'RUNNING', run_id: runId, url, hint: resumeHint(runId) });
       }
@@ -603,7 +661,7 @@ async function exec_browse_web(ctx, args) {
       }
       let run;
       try {
-        run = await readJsonOrAbort(runRes);
+        run = await readBoundedJson(runRes);
       } catch (_) {
         run = null;
       }

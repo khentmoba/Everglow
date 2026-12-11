@@ -18,7 +18,7 @@ export async function resolve(specifier, context, nextResolve) {
 
 export async function load(url, context, nextLoad) {
   if (url === 'mock:stampBackfill') {
-    return { format: 'module', shortCircuit: true, source: 'export function stampFlags() { return {}; } export async function backfillGallerySearchStamps() {}' };
+    return { format: 'module', shortCircuit: true, source: 'export function stampFlags() { return {}; } export async function backfillGallerySearchStamps() {} export function galleryStampsBackfilled() { return true; }' };
   }
   if (url === 'mock:react') {
     return { format: 'module', shortCircuit: true, source: 'export function useEffect() {} export function useState(v) { return [v, () => {}]; }' };

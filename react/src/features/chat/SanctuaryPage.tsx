@@ -2,7 +2,6 @@
 // widgets/chat_bubble.dart and widgets/pulsing_heart_loader.dart.
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { useController } from '../../core/anim/controller';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { AppColors, Derived, M3Scheme, withAlpha } from '../../core/theme/colors';
@@ -671,7 +670,8 @@ function Centered({ children }: { children: ReactNode }) {
   );
 }
 
-/** animate_do FadeIn: opacity 0→1 with easeOut. */
+/** animate_do FadeIn: opacity 0→1 with easeOut. Shared FadeIn with a 0px
+ * slide (DOM-ref writes, no per-frame React state re-renders). */
 function FadeInPlain({
   duration = 500,
   delay = 0,
@@ -683,12 +683,11 @@ function FadeInPlain({
   children: ReactNode;
   style?: React.CSSProperties;
 }) {
-  const controller = useController(duration);
-  useEffect(() => {
-    const timer = window.setTimeout(() => void controller.forward(), delay);
-    return () => window.clearTimeout(timer);
-  }, [controller, delay]);
-  return <div style={{ ...style, opacity: Curves.easeOut(controller.value) }}>{children}</div>;
+  return (
+    <FadeIn direction="down" from={0} duration={duration} delay={delay} style={style}>
+      {children}
+    </FadeIn>
+  );
 }
 
 /** PulsingHeartLoader: animate_do Pulse (1 → 1.5 → 1, easeOut halves, 1500ms, forever) and a late fade-in caption. */

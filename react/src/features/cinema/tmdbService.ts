@@ -1346,6 +1346,12 @@ function cachedCinemaOnly(): boolean {
 // devices that completed v1 within the last week must run once more.
 const WATCHLIST_MIGRATION_MARKER_KEY = 'watchlist_migration_done_at_v2';
 const WATCHLIST_MIGRATION_TTL_MS = 7 * 24 * 60 * 60_000;
+// One run's budget, mirroring the katana migration: without a cap a large
+// watch_list re-scans every 500-doc page unbounded on every weekly trigger
+// (and after any single patch failure +15min backoff) even when zero patches
+// are needed. Partial progress is kept; a capped run leaves the marker unset.
+const WATCHLIST_MIGRATION_MAX_PAGES = 8;
+const WATCHLIST_MIGRATION_DEADLINE_MS = 8_000;
 
 export async function migrateWatchListOwnership(): Promise<number> {
   if (AgentMode.demo) return 0;
@@ -1405,14 +1411,24 @@ async function runWatchlistMigration(): Promise<number> {
     // updates; the success marker is only set when nothing failed, so
     // leftovers retry next run.
     let cursor: import('firebase/firestore').QueryDocumentSnapshot | undefined;
-    for (;;) {
+    const deadline = Date.now() + WATCHLIST_MIGRATION_DEADLINE_MS;
+    let hitCap = false;
+    for (let page = 0; page < WATCHLIST_MIGRATION_MAX_PAGES; page++) {
+      if (Date.now() > deadline) {
+        hitCap = true;
+        break;
+      }
       const pageQuery = cursor
         ? fs.query(fs.collection(db, 'watch_list'), fs.startAfter(cursor), fs.limit(500))
         : fs.query(fs.collection(db, 'watch_list'), fs.limit(500));
       const snap = await withGetTimeout(fs.getDocs(pageQuery), 'watchlist ownership migration scan');
       if (snap.empty) break;
       cursor = snap.docs[snap.docs.length - 1];
-      const patches: Array<{ ref: import('firebase/firestore').DocumentReference; patch: Record<string, unknown> }> = [];
+      const patches: Array<{ ref: import('firebase/firestore').DocumentReference; patch: Record<string, unknown>; isAdd?: boolean; splitFrom?: string }> = [];
+      // `*-both` legacy stamps held back until their copies are known-good
+      // (second pass below); splitCopies counts successes per legacy doc.
+      const splitStamps: Array<{ ref: import('firebase/firestore').DocumentReference; patch: Record<string, unknown>; legacyId: string }> = [];
+      const splitCopies = new Map<string, number>();
       for (const d of snap.docs) {
         const data = d.data();
         const needsUserName = !(typeof data.userName === 'string' && data.userName !== '');
@@ -1422,34 +1438,85 @@ async function runWatchlistMigration(): Promise<number> {
         // On This Day's monthDay fast path: backfill from addedAt when the
         // field is missing (older docs predate writers storing it).
         const needsMonthDay = !(typeof data.monthDay === 'string' && data.monthDay !== '') && data.addedAt != null;
+        // A `*-both` legacy doc already split by an earlier run: skip it
+        // entirely (see the split branch below) so later runs never
+        // re-merge stale copies over the owners' live docs.
+        if (data.splitMigratedAt != null) continue;
         if (!needsUserName && !needsAddedAt && !needsMonthDay) continue;
         const patch: Record<string, unknown> = {};
-        if (needsUserName) {
-          const status = typeof data.status === 'string' ? data.status : 'to-watch';
-          patch.userName = resolveStatusOwner(status) ?? 'khentsgdz';
-        }
         if (needsAddedAt) patch.addedAt = fs.Timestamp.fromDate(new Date(0));
         if (needsMonthDay) {
           const added = (data.addedAt as Timestamp | undefined)?.toDate();
           if (added && !Number.isNaN(added.getTime())) patch.monthDay = monthDay(added);
         }
-        patches.push({ ref: d.ref, patch });
+        if (needsUserName) {
+          const status = typeof data.status === 'string' ? data.status : 'to-watch';
+          const owner = resolveStatusOwner(status);
+          if (owner) {
+            patches.push({ ref: d.ref, patch: { ...patch, userName: owner } });
+          } else if (/both$/.test(status)) {
+            // `*-both` items live on two docs (one per partner) in the
+            // current model, so emit one add per owner in the same batch.
+            // The legacy doc gets a one-time `splitMigratedAt` stamp (second
+            // pass below, only once both copies landed): without it every
+            // weekly run would re-merge this stale snapshot over each
+            // owner's live doc (rolling back progress/status and
+            // resurrecting items both users deleted). The mediaType in the
+            // id keeps a movie and a series sharing a catalog id apart.
+            const mediaType = typeof data.mediaType === 'string' ? data.mediaType : 'movie';
+            for (const bothOwner of ['khentsgdz', 'clairjassen']) {
+              // Full copy of the legacy doc (minus any stale userName),
+              // so the new per-owner docs render identically in streams.
+              const { userName: _legacyOwner, ...legacyRest } = data as Record<string, unknown>;
+              const copy = { ...legacyRest, userName: bothOwner, ...patch, status };
+              patches.push({
+                ref: fs.doc(db, 'watch_list', `${bothOwner}:${status}:${mediaType}:${String(data.tmdbId ?? data.anilistId ?? d.id)}`),
+                patch: copy,
+                isAdd: true,
+                splitFrom: d.id,
+              });
+            }
+            // The legacy stamp is held back (splitStamps below) and written
+            // in a second pass only for docs whose BOTH copies succeeded:
+            // queue order can't guarantee that (per-doc fallback continues
+            // past a failed copy; 450-chunks can separate stamp from copies).
+            splitStamps.push({ ref: d.ref, patch: { ...patch, splitMigratedAt: fs.serverTimestamp() }, legacyId: d.id });
+          } else {
+            // Never invent an owner as a fallback: stamping `khentsgdz`
+            // mis-files Clair's legacy item as Khent-only, and every
+            // stream filters by userName so it vanishes for her. Skip the
+            // ownership patch (logged once per doc per run); the
+            // addedAt/monthDay backfills above still land.
+            Logger.w(`[WatchlistMigration] ambiguous legacy doc ${d.id} (status ${status}), skipping ownership patch`);
+            if ('addedAt' in patch || 'monthDay' in patch) patches.push({ ref: d.ref, patch });
+          }
+        } else {
+          patches.push({ ref: d.ref, patch });
+        }
       }
       for (let i = 0; i < patches.length; i += 450) {
         const chunk = patches.slice(i, i + 450);
         try {
           const batch = fs.writeBatch(db);
-          for (const { ref, patch } of chunk) batch.update(ref, patch);
+          for (const { ref, patch, isAdd } of chunk) {
+            if (isAdd) batch.set(ref, patch, { merge: true });
+            else batch.update(ref, patch);
+          }
           await withGetTimeout(batch.commit(), 'watchlist migration patch', 15_000, true);
           migrated += chunk.length;
+          for (const { splitFrom } of chunk) {
+            if (splitFrom) splitCopies.set(splitFrom, (splitCopies.get(splitFrom) ?? 0) + 1);
+          }
         } catch (e) {
           // One bad doc must not poison its whole chunk: fall back to per-doc
           // updates so the rest still land; count whatever still fails.
           Logger.w(`[WatchlistMigration] batch at ${i} failed, falling back per-doc: ${e instanceof Error ? e.message : String(e)}`);
-          for (const { ref, patch } of chunk) {
+          for (const { ref, patch, isAdd, splitFrom } of chunk) {
             try {
-              await withGetTimeout(fs.updateDoc(ref, patch), 'watchlist migration patch', 15_000, true);
+              if (isAdd) await withGetTimeout(fs.setDoc(ref, patch, { merge: true }), 'watchlist migration patch', 15_000, true);
+              else await withGetTimeout(fs.updateDoc(ref, patch), 'watchlist migration patch', 15_000, true);
               migrated++;
+              if (splitFrom) splitCopies.set(splitFrom, (splitCopies.get(splitFrom) ?? 0) + 1);
             } catch (e2) {
               failedPatches++;
               Logger.w(`[WatchlistMigration] skipped doc ${ref.id}: ${e2 instanceof Error ? e2.message : String(e2)}`);
@@ -1457,12 +1524,29 @@ async function runWatchlistMigration(): Promise<number> {
           }
         }
       }
+      // Second pass: stamp only legacy docs whose BOTH owner copies landed.
+      for (const { ref, patch, legacyId } of splitStamps) {
+        if ((splitCopies.get(legacyId) ?? 0) < 2) {
+          Logger.w(`[WatchlistMigration] split of legacy doc ${legacyId} incomplete, leaving unstamped for retry`);
+          continue;
+        }
+        try {
+          await withGetTimeout(fs.updateDoc(ref, patch), 'watchlist migration split stamp', 15_000, true);
+          migrated++;
+        } catch (e) {
+          failedPatches++;
+          Logger.w(`[WatchlistMigration] split stamp failed for ${legacyId}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
       if (snap.docs.length < 500) break;
+      if (page === WATCHLIST_MIGRATION_MAX_PAGES - 1) hitCap = true;
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
-    // Mirror katana: only stamp the 7-day marker when nothing failed, or the
-    // unmigrated leftovers would wait out the TTL unseen.
-    if (failedPatches === 0) Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
+    // Mirror katana: only stamp the 7-day marker on a complete, clean run.
+    // A capped or failed run leaves the marker unset so the next trigger
+    // resumes; a single unpatchable doc must not trigger a full-collection
+    // rescan every week forever, so the cap above bounds each run.
+    if (failedPatches === 0 && !hitCap) Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
     return migrated;
   } catch (e) {
     // No success marker on failure: the next run retries (after the in-session

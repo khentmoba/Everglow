@@ -7,7 +7,7 @@ import { Logger } from '../../core/system/logger';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, withInstantCache, type Source } from '../../core/utils/liveSource';
 import { withMediaToken } from '../../core/utils/mediaToken';
-import { backfillGallerySearchStamps, stampFlags } from './galleryStampBackfill';
+import { backfillGallerySearchStamps, galleryStampsBackfilled, stampFlags } from './galleryStampBackfill';
 
 export type MemoryPhoto = MemoryPhotoFixture & {
   latitude?: number;
@@ -433,9 +433,12 @@ class GalleryService {
     if (AgentMode.demo) return AgentFixtures.demoPhotos().filter(matches);
     if (!q) return [];
     const recentFiltered = recent.filter(matches);
+    let serverHits: MemoryPhoto[] = [];
     try {
-      const serverHits = await this.searchViaServer(q);
-      if (serverHits.length > 0) {
+      serverHits = await this.searchViaServer(q);
+      // Legacy photos without stamps are missed by the server query until
+      // the scan backfills them, so only short-circuit once backfilled.
+      if (serverHits.length > 0 && galleryStampsBackfilled()) {
         const recentIds = new Set(recent.map((p) => p.id));
         return [...recentFiltered, ...serverHits.filter((p) => !recentIds.has(p.id))].filter(matches);
       }
@@ -446,8 +449,7 @@ class GalleryService {
     const index = (this.searchIndex ??= this.readAllPhotos());
     let all: MemoryPhoto[];
     try {
-      const scanned = await index;
-      all = scanned.photos;
+      const scanned = await index; all = scanned.photos;
       // Stamp every completed scan (complete or partial) so the index
       // expires after SEARCH_INDEX_TTL_MS and partner-side uploads/deletes
       // become visible to substring search. A cached complete index no
@@ -461,7 +463,8 @@ class GalleryService {
       throw e;
     }
     const recentIds = new Set(recent.map((p) => p.id));
-    return [...recent, ...all.filter((p) => !recentIds.has(p.id))].filter(matches);
+    const extras = serverHits.filter((p) => !recentIds.has(p.id) && !all.some((a) => a.id === p.id));
+    return [...recent, ...all.filter((p) => !recentIds.has(p.id)), ...extras].filter(matches);
   }
 
   async getPhotosWithLocation(max = 100): Promise<MemoryPhoto[]> {

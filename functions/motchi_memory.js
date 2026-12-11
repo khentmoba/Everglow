@@ -6,7 +6,8 @@ const {
   _getExternalCache,
   _setExternalCache,
   _EXTERNAL_CACHE_TTLS,
-  readJsonOrAbort: readModelJson,
+  readBoundedJson: readModelJson,
+  ttfbSignal,
 } = require('./common.js');
 const {
   parseFactStructure,
@@ -47,34 +48,44 @@ async function serverExtractAndSaveMemory(userMessage, motchiReply, callerUserna
     if (trimmedUser.length < 10) return;
     const apiKey = process.env.AGNES_API_KEY;
     if (!apiKey) return;
-    const resp = await fetch('https://apihub.agnes-ai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'agnes-3.0-flash',
-        messages: [
-          {
-            role: 'system',
-            content: `Extract up to 3 durable personal facts from ONLY the user's words. The speaker is ${callerUsername === 'clairjassen' ? 'Clair' : 'Khent'}. Return a JSON array of {fact, category, quote}; quote must be an exact excerpt supporting the fact. Start fact with its owner (Khent or Clair). Distinguish a report about the partner from the speaker's own preference. Do not extract suggestions, questions, guesses, hypothetical plans or temporary moods. Categories: fact, preference, dislike, goal, date, habit. Return [] if nothing qualifies.`,
-          },
-          { role: 'user', content: trimmedUser },
-        ],
-        max_tokens: 500,
-        temperature: 0.2,
-        stream: false,
-        chat_template_kwargs: { enable_thinking: false },
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
+    const ttfb = ttfbSignal(15000);
+    let resp;
+    try {
+      resp = await fetch('https://apihub.agnes-ai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: 'agnes-3.0-flash',
+          messages: [
+            {
+              role: 'system',
+              content: `Extract up to 3 durable personal facts from ONLY the user's words. The speaker is ${callerUsername === 'clairjassen' ? 'Clair' : 'Khent'}. Return a JSON array of {fact, category, quote}; quote must be an exact excerpt supporting the fact. Start fact with its owner (Khent or Clair). Distinguish a report about the partner from the speaker's own preference. Do not extract suggestions, questions, guesses, hypothetical plans or temporary moods. Categories: fact, preference, dislike, goal, date, habit. Return [] if nothing qualifies.`,
+            },
+            { role: 'user', content: trimmedUser },
+          ],
+          max_tokens: 500,
+          temperature: 0.2,
+          stream: false,
+          chat_template_kwargs: { enable_thinking: false },
+        }),
+        signal: ttfb.signal,
+      });
+    } finally {
+      ttfb.clear();
+    }
     if (!resp.ok) {
       await resp.body?.cancel?.().catch(() => {});
+      console.warn(`[motchi_memory] Agnes extract HTTP ${resp.status}; memory not saved`);
       return;
     }
     const data = await readModelJson(resp);
-    if (!data) return;
+    if (!data) {
+      console.warn('[motchi_memory] Agnes extract returned no data (slow body/timeout); memory not saved');
+      return;
+    }
     const raw = (data.choices?.[0]?.message?.content || '').trim();
     if (!raw) return;
     let candidates;
@@ -172,7 +183,15 @@ async function checkHallucinations(replyText, rand = Math.random) {
       let exists = _getExternalCache(cacheKey, _EXTERNAL_CACHE_TTLS.tmdb);
       if (exists === null) {
         try {
-          const res = await fetch(`https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(title)}&api_key=${apiKey}`, { signal: AbortSignal.timeout(8000) });
+          // TTFB budget only (cleared on resolve): a slow body must not
+          // read as null and skip the existence check below.
+          const ttfb = ttfbSignal(8000);
+          let res;
+          try {
+            res = await fetch(`https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(title)}&api_key=${apiKey}`, { signal: ttfb.signal });
+          } finally {
+            ttfb.clear();
+          }
           if (!res.ok) {
             await res.body?.cancel?.().catch(() => {});
             continue;
