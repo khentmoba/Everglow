@@ -420,7 +420,7 @@ function checkDemoPrivacy() {
   let tracked = '';
   let gitOk = true;
   try {
-    tracked = execFileSync('git', ['ls-files', 'assets/env.txt'], { encoding: 'utf8' }).trim();
+    tracked = execFileSync('git', ['ls-files', 'assets/env.txt'], { encoding: 'utf8', timeout: 30_000 }).trim();
   } catch {
     gitOk = false; // outside a git checkout; the assert below only runs when git answered
   }

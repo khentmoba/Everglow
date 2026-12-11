@@ -736,13 +736,21 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       Logger.e('OfflineMediaService: could not load stored playback positions', e);
     }
     this.value = items;
+    // Startup work (manga verification, download auto-resume) must not
+    // compete with first paint — especially if init() fires while a video is
+    // about to stream. Defer both to idle: requestIdleCallback when present,
+    // else a short timer. Explicit user actions (Verify/Repair tap, opening
+    // Downloads) still verify immediately via verifyAllMangaChaptersCache.
+    const deferStartup = (fn: () => void) => {
+      const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+      if (typeof w.requestIdleCallback === 'function') w.requestIdleCallback(fn, { timeout: 4000 });
+      else setTimeout(fn, 2000);
+    };
     if (typeof caches !== 'undefined') {
-      queueMicrotask(() => {
-        void this.verifyAllMangaChaptersCache();
-      });
+      deferStartup(() => void this.verifyAllMangaChaptersCache());
     }
     if (autoResumeIds.length > 0 && !AgentMode.demo && typeof navigator !== 'undefined' && navigator.onLine !== false) {
-      queueMicrotask(() => {
+      deferStartup(() => {
         // Resume one chapter at a time: each chapter download fans out page
         // workers, and resuming every paused chapter at once saturates the
         // connection and battery on load.
@@ -755,21 +763,51 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     }
   }
 
+  // Memoized list views, rebuilt only when the registry object identity
+  // changes (every put/save assigns a fresh `value` object). Previously each
+  // getter re-sorted with Date.parse inside the comparator (O(n log n)
+  // parses) and returned a fresh array, defeating downstream useMemo deps.
+  // `value` is always replaced (never mutated) on writes, so the reference
+  // check is a reliable version key; updatePlaybackPosition mutates then
+  // reassigns `{ ...this.value }` on its save path to invalidate.
+  private listCache: { src: Record<string, OfflineMediaItem>; all: OfflineMediaItem[]; byType: Map<string, OfflineMediaItem[]> } | null = null;
+
+  private lists() {
+    const src = this.value;
+    if (this.listCache && this.listCache.src === src) return this.listCache;
+    const all = Object.values(src)
+      .filter((i) => isCompleted(i) || isDownloading(i))
+      .map((i) => ({ i, at: Date.parse(i.downloadedAt) || 0 }))
+      .sort((a, b) => b.at - a.at)
+      .map(({ i }) => i);
+    const byType = new Map<string, OfflineMediaItem[]>();
+    this.listCache = { src, all, byType };
+    return this.listCache;
+  }
+
   /** Completed or in-progress downloads, newest first. */
   get allItems(): OfflineMediaItem[] {
-    return Object.values(this.value)
-      .filter((i) => isCompleted(i) || isDownloading(i))
-      .sort((a, b) => Date.parse(b.downloadedAt) - Date.parse(a.downloadedAt));
+    return this.lists().all;
+  }
+
+  private itemsOfType(pred: (i: OfflineMediaItem) => boolean, key: string) {
+    const { all, byType } = this.lists();
+    let hit = byType.get(key);
+    if (!hit) {
+      hit = all.filter(pred);
+      byType.set(key, hit);
+    }
+    return hit;
   }
 
   get cinemaItems() {
-    return this.allItems.filter(isCinemaItem);
+    return this.itemsOfType(isCinemaItem, 'cinema');
   }
   get animeItems() {
-    return this.allItems.filter((i) => i.type === 'anime');
+    return this.itemsOfType((i) => i.type === 'anime', 'anime');
   }
   get mangaItems() {
-    return this.allItems.filter((i) => i.type === 'manga');
+    return this.itemsOfType((i) => i.type === 'manga', 'manga');
   }
 
   private storage(filter: (i: OfflineMediaItem) => boolean) {
@@ -818,6 +856,27 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
 
   private activeControllers = new Map<string, AbortController>();
   private mangaProxyMap = new Map<string, (url: string) => string>();
+  // One shared Cache handle for verification batches: caches.open per page
+  // (the old getCachedBlobSize path) dominated the startup scan. The handle
+  // is captured per batch and dropped when empty, so a restore of `caches`
+  // (logout/tests) never leaves a stale promise behind.
+  private mangaCacheHandle: Promise<Cache | null> | null = null;
+  private openMangaCache(): Promise<Cache | null> {
+    if (!this.mangaCacheHandle) {
+      // Never throw: a deferred startup verify can run after Cache Storage
+      // is gone (logout wipe, storage blocked). A failed open drops the
+      // handle so the next batch retries instead of caching the failure.
+      this.mangaCacheHandle = (async () => {
+        try {
+          return await caches.open(MANGA_CACHE);
+        } catch {
+          this.mangaCacheHandle = null;
+          return null;
+        }
+      })();
+    }
+    return this.mangaCacheHandle;
+  }
   private verifyInFlight = new Map<
     string,
     Promise<{ totalPages: number; cachedPages: number; missingPages: number; isComplete: boolean }>
@@ -1340,6 +1399,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       for (const ctrl of this.activeControllers.values()) ctrl.abort();
       this.activeControllers.clear();
       this.mangaProxyMap.clear();
+      this.mangaCacheHandle = null;
       this.value = {};
       this.positionDirty = false;
       Prefs.remove('everglow_offline_media_positions_v1');
@@ -1445,6 +1505,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
 
   private async verifyMangaChapterCacheUncached(
     itemId: string,
+    opts?: { cache?: Cache | null; persist?: boolean },
   ): Promise<{ totalPages: number; cachedPages: number; missingPages: number; isComplete: boolean }> {
     this.init();
     const item = this.value[itemId];
@@ -1455,13 +1516,24 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     if (totalPages === 0) {
       return { totalPages: 0, cachedPages: 0, missingPages: 0, isComplete: false };
     }
+    // Batch path passes one shared handle; single-chapter calls open it lazily.
+    const cache = opts?.cache ?? (await this.openMangaCache());
     let cachedPages = 0;
     for (let i = 1; i <= totalPages; i++) {
       const raw = item.pageUrls[i - 1] ?? '';
-      const size = await getCachedBlobSize(`${itemId}_p_${i}`, true);
-      if (size > 0 || this.isBundledOrInlinePageUrl(raw)) {
-        cachedPages += 1;
+      let hit = this.isBundledOrInlinePageUrl(raw);
+      if (!hit && cache) {
+        try {
+          const res = await cache.match(cacheKey(`${itemId}_p_${i}`, true));
+          if (res) {
+            const len = Number(res.headers.get('content-length')) || 0;
+            hit = len > 0 || (await res.clone().blob()).size > 0;
+          }
+        } catch {
+          hit = false;
+        }
       }
+      if (hit) cachedPages += 1;
     }
     const missingPages = Math.max(0, totalPages - cachedPages);
     const prevMissing = item.cacheMissingPages ?? 0;
@@ -1474,7 +1546,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
           cacheVerifiedAt: new Date().toISOString(),
         })
       ) {
-        this.save();
+        // Batch verification saves once at the end (persist: false) instead of
+        // stringifying the whole registry per changed chapter.
+        if (opts?.persist !== false) this.save();
       }
     }
     return {
@@ -1491,16 +1565,40 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     missingPages: number;
   }> {
     this.init();
-    const chapters = Object.values(this.value).filter((i) => i.type === 'manga' && isCompleted(i));
+    // Skip chapters verified in the last 24h: Cache Storage eviction is
+    // rare, and re-walking every page of every chapter at startup (the old
+    // sequential scan) competed with first paint. Explicit single-chapter
+    // verifies (reader page miss → getMangaPageUrl) and Verify/Repair taps
+    // still go through verifyMangaChapterCache directly.
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const chapters = Object.values(this.value).filter((i) => {
+      if (i.type !== 'manga' || !isCompleted(i)) return false;
+      const at = i.cacheVerifiedAt ? Date.parse(i.cacheVerifiedAt) : NaN;
+      return !(Number.isFinite(at) && now - at < DAY_MS);
+    });
+    if (chapters.length === 0) return { checked: 0, evictedChapters: 0, missingPages: 0 };
+    const cache = await this.openMangaCache();
     let evictedChapters = 0;
     let missingPages = 0;
-    for (const ch of chapters) {
-      const res = await this.verifyMangaChapterCache(ch.id);
-      if (res.missingPages > 0) {
-        evictedChapters += 1;
-        missingPages += res.missingPages;
+    let changed = false;
+    // Bounded concurrency (4 chapters) over one shared cache handle; saves
+    // once at the end rather than once per changed chapter.
+    let next = 0;
+    const worker = async () => {
+      while (next < chapters.length) {
+        const ch = chapters[next++]!;
+        const res = await this.verifyMangaChapterCacheUncached(ch.id, { cache, persist: false });
+        if (res.missingPages > 0) {
+          evictedChapters += 1;
+          missingPages += res.missingPages;
+        }
+        const item = this.value[ch.id];
+        if (item && (item.cacheMissingPages ?? 0) !== (ch.cacheMissingPages ?? 0)) changed = true;
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, chapters.length) }, () => worker()));
+    if (changed) this.save();
     return {
       checked: chapters.length,
       evictedChapters,

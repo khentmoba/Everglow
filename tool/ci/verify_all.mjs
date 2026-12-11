@@ -28,7 +28,7 @@ export function listChangedFiles(rootDir = process.cwd()) {
   const files = new Set();
   const collect = (args) => {
     try {
-      const out = execFileSync('git', args, { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      const out = execFileSync('git', args, { cwd: rootDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 });
       for (const line of out.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (trimmed) files.add(trimmed.replace(/\\/g, '/'));

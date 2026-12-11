@@ -8,6 +8,7 @@ import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
 import { resetLogoutGeneration } from '../utils/boundedCache';
+import { clearInstantSnapshots } from '../utils/liveSource';
 import { fetchBounded, getIdTokenBounded } from '../utils/abortTimeout';
 import { withGetTimeout } from '../utils/liveSource';
 import { Logger } from '../system/logger';
@@ -308,11 +309,28 @@ class AuthService {
     }
   }
 
+  /**
+   * Drop the previous profile's instant snapshots + cached media token when
+   * signing in as a different uid without logging out first. Server rules
+   * still block live reads, so this is UI-only hygiene: without it the next
+   * profile on a shared device briefly sees the previous profile's cached
+   * previews (and a stale media token the refresh path deliberately keeps).
+   */
+  private clearPreviousProfileCaches(prevUid: string | null, nextUid: string | null | undefined) {
+    if (!prevUid || !nextUid || prevUid === nextUid) return;
+    clearInstantSnapshots();
+    setCachedMediaToken(null);
+  }
+
   /** Returns the username, null for a wrong code, or throws when unreachable. */
   async verifyCouplePasscode(passcode: string): Promise<string | null> {
     const urls = functionUrls('verifyPasscode');
-    let lastError: unknown = null;
-    for (const url of urls) {
+    // All candidate URLs race under one 12s deadline (same-origin rewrite
+    // first in array order, but only as a tie-break preference): the old
+    // sequential loop could sit silent for ~20s+ on bad mobile data when the
+    // first endpoint black-holed. A definitive auth answer (wrong code, 429)
+    // from a fast responder still wins — see `definitive` below.
+    const attempt = async (url: string): Promise<{ kind: 'ok'; token: string; username: string } | { kind: 'wrong' } | { kind: 'rateLimited' } | { kind: 'error'; error: unknown }> => {
       try {
         const resp = await fetchBounded(
           url,
@@ -323,47 +341,78 @@ class AuthService {
           },
           10_000,
         );
-        if (resp.status === 401 || resp.status === 400) return null;
-        if (resp.status === 429) {
-          throw new PasscodeConnectionError('HTTP 429');
-        }
+        if (resp.status === 401 || resp.status === 400) return { kind: 'wrong' };
+        if (resp.status === 429) return { kind: 'rateLimited' };
         if (resp.status !== 200) {
-          lastError = `HTTP ${resp.status}`;
           Logger.e(`verifyCouplePasscode ${url} -> ${resp.status}`);
-          continue;
+          return { kind: 'error', error: `HTTP ${resp.status}` };
         }
         const data = (await resp.json()) as { token?: string; username?: string };
         if (!data.token || !data.username) {
-          lastError = 'missing token/username';
           Logger.e(`verifyCouplePasscode missing token/username from ${url}`);
-          continue;
+          return { kind: 'error', error: 'missing token/username' };
         }
-        const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
-        try {
-          await signInWithCustomToken(auth, data.token);
-        } catch (e) {
-          lastError = e;
-          Logger.e(`verifyCouplePasscode sign-in failed via ${url}`, e);
-          continue;
-        }
-        this.user = auth.currentUser;
-        this.hasResolvedAuthState = true;
-        this.currentUser = data.username;
-        resetLogoutGeneration();
-        this.isAgentSession = false;
-        await this.saveSession(data.username, this.isCoupleUser ? passcode : null);
-        void this.syncUserDoc();
-        this.lastAuthError = null;
-        this.isOfflineMode = false;
-        this.notify();
-        return data.username;
+        return { kind: 'ok', token: data.token, username: data.username };
       } catch (e) {
-        if (e instanceof PasscodeConnectionError) throw e;
-        lastError = e;
         Logger.e(`verifyCouplePasscode ${url} failed`, e);
+        return { kind: 'error', error: e };
       }
+    };
+    // Resolve as soon as any URL gives a definitive answer (ok / wrong /
+    // rate-limited); transport errors keep waiting for another URL or the
+    // 12s deadline. Waiting for allSettled would negate the race for the
+    // common wrong-code case behind one black-holed endpoint.
+    type AttemptResult = Awaited<ReturnType<typeof attempt>>;
+    let lastError: unknown = null;
+    const winner = await new Promise<AttemptResult | null>((resolve) => {
+      let decided = false;
+      let pending = urls.length;
+      const finish = (v: AttemptResult | null) => {
+        if (decided) return;
+        decided = true;
+        resolve(v);
+      };
+      setTimeout(() => finish(null), 12_000);
+      for (const url of urls) {
+        void attempt(url).then((v) => {
+          if (decided) return;
+          if (v.kind === 'error') {
+            lastError = v.error;
+            pending -= 1;
+            if (pending === 0) finish(null);
+            return;
+          }
+          finish(v);
+        });
+      }
+    });
+    const sawWrong = winner?.kind === 'wrong';
+    const sawRateLimited = winner?.kind === 'rateLimited';
+    if (winner?.kind === 'ok') {
+      const prevUid = this.user?.uid ?? null;
+      const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
+      try {
+        await signInWithCustomToken(auth, winner.token);
+      } catch (e) {
+        Logger.e('verifyCouplePasscode sign-in failed', e);
+        throw new PasscodeConnectionError(String(e));
+      }
+      this.clearPreviousProfileCaches(prevUid, auth.currentUser?.uid);
+      this.user = auth.currentUser;
+      this.hasResolvedAuthState = true;
+      this.currentUser = winner.username;
+      resetLogoutGeneration();
+      this.isAgentSession = false;
+      await this.saveSession(winner.username, this.isCoupleUser ? passcode : null);
+      void this.syncUserDoc();
+      this.lastAuthError = null;
+      this.isOfflineMode = false;
+      this.notify();
+      return winner.username;
     }
-    throw new PasscodeConnectionError(String(lastError));
+    if (sawWrong) return null;
+    if (sawRateLimited) throw new PasscodeConnectionError('HTTP 429');
+    throw new PasscodeConnectionError(String(lastError ?? 'unreachable'));
   }
 
   async registerAccount(
@@ -386,42 +435,69 @@ class AuthService {
     }
 
     const urls = functionUrls('registerAccount');
+    // Race the candidate URLs under one 12s deadline (same rationale as
+    // verifyCouplePasscode): a definitive server answer (created/conflict/
+    // invalid/rate-limited) from any URL settles immediately; transport
+    // errors wait for another URL or the deadline.
+    type RegisterResult =
+      | { kind: 'ok'; username: string }
+      | { kind: 'error'; error: AccountAuthError }
+      | { kind: 'transport'; error: unknown };
+    const attempt = (url: string): Promise<RegisterResult> =>
+      (async (): Promise<RegisterResult> => {
+        try {
+          const resp = await fetchBounded(
+            url,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username: cleanUser, password, confirmPassword }),
+            },
+            10_000,
+          );
+          const data = (await resp.json().catch(() => ({}))) as {
+            status?: string;
+            username?: string;
+            error?: string;
+          };
+          if (resp.status === 201 || resp.status === 200) return { kind: 'ok', username: data.username || cleanUser };
+          if (resp.status === 409)
+            return { kind: 'error', error: new AccountAuthError(data.error || 'Username is already taken.', 'conflict') };
+          if (resp.status === 429)
+            return { kind: 'error', error: new AccountAuthError(data.error || 'Too many attempts — try again shortly.', 'rate_limited') };
+          if (resp.status === 400)
+            return { kind: 'error', error: new AccountAuthError(data.error || 'Please check your username and password.', 'invalid') };
+          return { kind: 'transport', error: `HTTP ${resp.status}` };
+        } catch (e) {
+          Logger.e(`registerAccount ${url} failed`, e);
+          return { kind: 'transport', error: e };
+        }
+      })();
     let lastError: unknown = null;
-    for (const url of urls) {
-      try {
-        const resp = await fetchBounded(
-          url,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: cleanUser, password, confirmPassword }),
-          },
-          10_000,
-        );
-        const data = (await resp.json().catch(() => ({}))) as {
-          status?: string;
-          username?: string;
-          error?: string;
-        };
-        if (resp.status === 201 || resp.status === 200) {
-          return { status: 'pending', username: data.username || cleanUser };
-        }
-        if (resp.status === 409) {
-          throw new AccountAuthError(data.error || 'Username is already taken.', 'conflict');
-        }
-        if (resp.status === 429) {
-          throw new AccountAuthError(data.error || 'Too many attempts — try again shortly.', 'rate_limited');
-        }
-        if (resp.status === 400) {
-          throw new AccountAuthError(data.error || 'Please check your username and password.', 'invalid');
-        }
-        lastError = `HTTP ${resp.status}`;
-      } catch (e) {
-        if (e instanceof AccountAuthError) throw e;
-        lastError = e;
-        Logger.e(`registerAccount ${url} failed`, e);
+    const winner = await new Promise<RegisterResult | null>((resolve) => {
+      let decided = false;
+      let pending = urls.length;
+      const finish = (v: RegisterResult | null) => {
+        if (decided) return;
+        decided = true;
+        resolve(v);
+      };
+      setTimeout(() => finish(null), 12_000);
+      for (const url of urls) {
+        void attempt(url).then((v) => {
+          if (decided) return;
+          if (v.kind === 'transport') {
+            lastError = v.error;
+            pending -= 1;
+            if (pending === 0) finish(null);
+            return;
+          }
+          finish(v);
+        });
       }
-    }
+    });
+    if (winner?.kind === 'ok') return { status: 'pending', username: winner.username };
+    if (winner?.kind === 'error') throw winner.error;
     throw new AccountAuthError(
       lastError ? 'Could not reach the server. Check your connection and try again.' : 'Could not create account.',
       'connection',
@@ -435,62 +511,101 @@ class AuthService {
     }
 
     const urls = functionUrls('loginAccount');
-    let lastError: unknown = null;
-    for (const url of urls) {
-      try {
-        const resp = await fetchBounded(
-          url,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: cleanUser, password }),
-          },
-          10_000,
-        );
-        const data = (await resp.json().catch(() => ({}))) as {
-          token?: string;
-          username?: string;
-          status?: string;
-          error?: string;
-        };
-        if (resp.status === 403) {
-          const code = data.status === 'pending' ? 'pending' : 'rejected';
-          throw new AccountAuthError(
-            data.error ||
-              (code === 'pending'
-                ? 'Your account is pending approval. Ask Khent to approve it.'
-                : 'This account is not approved to sign in.'),
-            code,
+    // Race the candidate URLs under one 12s deadline (same rationale as
+    // verifyCouplePasscode): the first definitive answer (token / pending /
+    // rejected / invalid / rate-limited) settles; transport errors wait.
+    type LoginResult =
+      | { kind: 'ok'; token: string; username: string }
+      | { kind: 'error'; error: AccountAuthError }
+      | { kind: 'transport'; error: unknown };
+    const attempt = (url: string): Promise<LoginResult> =>
+      (async (): Promise<LoginResult> => {
+        try {
+          const resp = await fetchBounded(
+            url,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ username: cleanUser, password }),
+            },
+            10_000,
           );
+          const data = (await resp.json().catch(() => ({}))) as {
+            token?: string;
+            username?: string;
+            status?: string;
+            error?: string;
+          };
+          if (resp.status === 403) {
+            const code = data.status === 'pending' ? 'pending' : 'rejected';
+            return {
+              kind: 'error',
+              error: new AccountAuthError(
+                data.error ||
+                  (code === 'pending'
+                    ? 'Your account is pending approval. Ask Khent to approve it.'
+                    : 'This account is not approved to sign in.'),
+                code,
+              ),
+            };
+          }
+          if (resp.status === 401 || resp.status === 400)
+            return {
+              kind: 'error',
+              error: new AccountAuthError(data.error || 'Invalid username or password.', 'invalid'),
+            };
+          if (resp.status === 429)
+            return {
+              kind: 'error',
+              error: new AccountAuthError(data.error || 'Too many attempts — try again later.', 'rate_limited'),
+            };
+          if (resp.status !== 200 || !data.token || !data.username) return { kind: 'transport', error: `HTTP ${resp.status}` };
+          return { kind: 'ok', token: data.token, username: data.username };
+        } catch (e) {
+          Logger.e(`loginWithAccount ${url} failed`, e);
+          return { kind: 'transport', error: e };
         }
-        if (resp.status === 401 || resp.status === 400) {
-          throw new AccountAuthError(data.error || 'Invalid username or password.', 'invalid');
-        }
-        if (resp.status === 429) {
-          throw new AccountAuthError(data.error || 'Too many attempts — try again later.', 'rate_limited');
-        }
-        if (resp.status !== 200 || !data.token || !data.username) {
-          lastError = `HTTP ${resp.status}`;
-          continue;
-        }
-        const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
-        await signInWithCustomToken(auth, data.token);
-        this.user = auth.currentUser;
-        this.hasResolvedAuthState = true;
-        this.currentUser = data.username;
-        resetLogoutGeneration();
-        this.isAgentSession = false;
-        await this.saveSession(data.username, null);
-        await this.syncUserDoc();
-        this.lastAuthError = null;
-        this.isOfflineMode = false;
-        this.notify();
-        return data.username;
-      } catch (e) {
-        if (e instanceof AccountAuthError) throw e;
-        lastError = e;
-        Logger.e(`loginWithAccount ${url} failed`, e);
+      })();
+    let lastError: unknown = null;
+    const winner = await new Promise<LoginResult | null>((resolve) => {
+      let decided = false;
+      let pending = urls.length;
+      const finish = (v: LoginResult | null) => {
+        if (decided) return;
+        decided = true;
+        resolve(v);
+      };
+      setTimeout(() => finish(null), 12_000);
+      for (const url of urls) {
+        void attempt(url).then((v) => {
+          if (decided) return;
+          if (v.kind === 'transport') {
+            lastError = v.error;
+            pending -= 1;
+            if (pending === 0) finish(null);
+            return;
+          }
+          finish(v);
+        });
       }
+    });
+    if (winner?.kind === 'error') throw winner.error;
+    if (winner?.kind === 'ok') {
+      const prevUid = this.user?.uid ?? null;
+      const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
+      await signInWithCustomToken(auth, winner.token);
+      this.clearPreviousProfileCaches(prevUid, auth.currentUser?.uid);
+      this.user = auth.currentUser;
+      this.hasResolvedAuthState = true;
+      this.currentUser = winner.username;
+      resetLogoutGeneration();
+      this.isAgentSession = false;
+      await this.saveSession(winner.username, null);
+      await this.syncUserDoc();
+      this.lastAuthError = null;
+      this.isOfflineMode = false;
+      this.notify();
+      return winner.username;
     }
     throw new AccountAuthError(
       lastError ? 'Could not reach the server. Check your connection and try again.' : 'Sign in failed.',
@@ -611,6 +726,10 @@ class AuthService {
         // Cinema/member profiles have no partner to resolve: their token
         // cannot read the partner's /users doc (rules allow isCouple only),
         // so skip the lookup instead of letting it fail as a permission error.
+        // Mark synced like the couple path below — returning without it made
+        // every auth event re-run the token read (the XP import dedupes
+        // internally, the token read does not).
+        this.hasSyncedUserDoc = true;
         return;
       }
       const [{ doc, serverTimestamp, setDoc }, { db }] = await Promise.all([
@@ -886,20 +1005,31 @@ class AuthService {
   }
 }
 
+/**
+ * Server-first read with a short, respectable budget: the old form called
+ * withGetTimeout with no ms/respectMs, so the server attempt waited out the
+ * 25s floor, then the cache-miss fallback waited another 25s — resolvePartnerInfo
+ * could sit unresolved ~50s on flaky data with no error surfaced. Server gets
+ * 4s (respectMs beats the floor); offline goes straight to cache; a cache hit
+ * resolves without the second bounded wait.
+ */
 async function getDocServerFirst(ref: Parameters<typeof import('firebase/firestore').getDoc>[0], label: string) {
   const [{ getDoc, getDocFromCache, getDocFromServer }, { withGetTimeout }] = await Promise.all([
     import('firebase/firestore'),
     import('../utils/liveSource'),
   ]);
-  try {
-    return await withGetTimeout(getDocFromServer(ref), label);
-  } catch (e) {
-    Logger.w(`getDocServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (!offline) {
+    try {
+      return await withGetTimeout(getDocFromServer(ref), label, 4000, true);
+    } catch (e) {
+      Logger.w(`getDocServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
+    }
   }
   try {
     return await getDocFromCache(ref);
   } catch {
-    return withGetTimeout(getDoc(ref), label);
+    return withGetTimeout(getDoc(ref), label, 4000, true);
   }
 }
 
@@ -908,15 +1038,18 @@ async function getQueryServerFirst(q: Parameters<typeof import('firebase/firesto
     import('firebase/firestore'),
     import('../utils/liveSource'),
   ]);
-  try {
-    return await withGetTimeout(getDocsFromServer(q), label);
-  } catch (e) {
-    Logger.w(`getQueryServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (!offline) {
+    try {
+      return await withGetTimeout(getDocsFromServer(q), label, 4000, true);
+    } catch (e) {
+      Logger.w(`getQueryServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
+    }
   }
   try {
     return await getDocsFromCache(q);
   } catch {
-    return withGetTimeout(getDocs(q), label);
+    return withGetTimeout(getDocs(q), label, 4000, true);
   }
 }
 

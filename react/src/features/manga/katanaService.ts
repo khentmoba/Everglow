@@ -3222,11 +3222,17 @@ export function watchKatanaBookmarks(userName: string, max = 500, runMigration =
     // ordered field — that exclusion once hid reading-progress docs, #738);
     // until it lands, undated docs sort last via the epoch fallback in
     // bookmarkFromDoc, never first.
+    // The window over-fetches by a small allowance for `_meta` docs sharing
+    // the collection: they consume limit slots, so a plain limit(max) could
+    // show fewer than max bookmarks. Server order (addedAt desc) is
+    // authoritative post-migration, so no client re-sort (the old mapper
+    // re-sorted 500 docs per snapshot into three fresh arrays).
+    const META_ALLOWANCE = 8;
     const q = mod.query(
       mod.collection(db, 'katana_bookmarks'),
       mod.where('userName', '==', userName),
       mod.orderBy('addedAt', 'desc'),
-      mod.limit(max),
+      mod.limit(max + META_ALLOWANCE),
     );
     return withFirestoreTimeout(
       snapshots(
@@ -3235,7 +3241,7 @@ export function watchKatanaBookmarks(userName: string, max = 500, runMigration =
           snap.docs
             .filter((d) => !String(d.data().kind ?? '').endsWith('_meta'))
             .map((d) => bookmarkFromDoc(d.data(), d.id))
-            .sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime()),
+            .slice(0, max),
       ),
       { label: `katana-bookmarks-${userName}` },
     );

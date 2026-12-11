@@ -50,7 +50,7 @@ import {
   FMOV_ORIGIN,
   MEGAPLAY_HOSTS,
 } from './anime.js';
-import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, fetchPublicHls, __setTokenVerifierForTests } from './worker.js';
+import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, fetchPublicHls, __setTokenVerifierForTests, __resetRevocationBreakerForTests } from './worker.js';
 
 __setTokenVerifierForTests(async (token) => token === 'test-token');
 const AUTH_HEADERS = { Authorization: 'Bearer test-token' };
@@ -602,6 +602,7 @@ test('the Worker answers format=json with the resolved stream for the watch part
 });
 
 test('verifyFirebaseIdToken accepts a real RS256 token against the JWKS endpoint', async (t) => {
+  __resetRevocationBreakerForTests();
   const { publicKey, privateKey } = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
@@ -669,6 +670,7 @@ test('verifyFirebaseIdToken accepts a real RS256 token against the JWKS endpoint
 });
 
 test('verifyFirebaseIdToken refetches the JWKS on an unknown kid', async (t) => {
+  __resetRevocationBreakerForTests();
   const { publicKey, privateKey } = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
@@ -711,6 +713,7 @@ test('verifyFirebaseIdToken refetches the JWKS on an unknown kid', async (t) => 
 });
 
 test('verifyFirebaseIdToken falls back to stale cached JWKS keys when the refresh fails (B1)', async (t) => {
+  __resetRevocationBreakerForTests();
   const { publicKey, privateKey } = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
@@ -728,7 +731,8 @@ test('verifyFirebaseIdToken falls back to stale cached JWKS keys when the refres
   });
   let jwksCalls = 0;
   globalThis.fetch = async (url) => {
-    if (String(url).includes('securetoken@system.gserviceaccount.com')) {
+    const u = String(url);
+    if (u.includes('securetoken@system.gserviceaccount.com')) {
       jwksCalls++;
       // First load primes the cache with a short max-age; every later fetch
       // simulates a Google JWKS blip (network error).
@@ -738,6 +742,13 @@ test('verifyFirebaseIdToken falls back to stale cached JWKS keys when the refres
         });
       }
       throw new Error('jwks endpoint unreachable');
+    }
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      // Revocation lookup succeeds (validSince an hour ago): the stale-JWKS
+      // fallback is what this test is about, not the revocation path.
+      return new Response(JSON.stringify({ users: [{ localId: 'smoke-user', validSince: String((Date.now() - 3600_000)) }] }), {
+        headers: { 'content-type': 'application/json' },
+      });
     }
     throw new Error(`unexpected fetch ${url}`);
   };
@@ -4300,6 +4311,7 @@ test('hlsPlayerHtml handles cinesrc sync commands, emits cinesrc events, and pre
 });
 
 test('verifyFirebaseIdToken rejects tokens issued before validSince, fails open on lookup outage', async (t) => {
+  __resetRevocationBreakerForTests();
   const { publicKey, privateKey } = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
@@ -4357,6 +4369,7 @@ test('verifyFirebaseIdToken rejects tokens issued before validSince, fails open 
 });
 
 test('verifyFirebaseIdToken bounds fail-open acceptance during a lookup outage, then re-checks', async (t) => {
+  __resetRevocationBreakerForTests();
   const { publicKey, privateKey } = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
     true,
@@ -4417,4 +4430,79 @@ test('verifyFirebaseIdToken bounds fail-open acceptance during a lookup outage, 
     firebase: { sign_in_provider: 'custom' },
   });
   assert.equal(await verifyFirebaseIdToken(otherToken), false, 'different token must be revocation-checked immediately');
+});
+
+test('verifyFirebaseIdToken circuit breaker fails closed after sustained lookup outage, then probes recovery', async (t) => {
+  __resetRevocationBreakerForTests();
+  const { publicKey, privateKey } = await crypto.subtle.generateKey(
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
+    true,
+    ['sign', 'verify'],
+  );
+  const jwk = await crypto.subtle.exportKey('jwk', publicKey);
+  jwk.kid = 'revoke-breaker-kid';
+  jwk.alg = 'RS256';
+  jwk.use = 'sig';
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const now = Math.floor(Date.now() / 1000);
+  let lookupMode = 'outage';
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('securetoken@system.gserviceaccount.com')) {
+      return new Response(JSON.stringify({ keys: [jwk] }), {
+        headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' },
+      });
+    }
+    if (u.includes('identitytoolkit.googleapis.com/v1/accounts:lookup')) {
+      if (lookupMode === 'outage') throw new Error('identity toolkit unreachable');
+      // Recovered: validSince an hour ago, so every token here is non-revoked.
+      return new Response(JSON.stringify({ users: [{ localId: 'smoke-user', validSince: String((now - 3600) * 1000) }] }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+  const b64url = (input) => Buffer.from(input).toString('base64url');
+  const sign = async (sub, iatOffset) => {
+    const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'revoke-breaker-kid' }))}.${b64url(JSON.stringify({
+      iss: 'https://securetoken.google.com/everglow-1c6db',
+      aud: 'everglow-1c6db',
+      sub,
+      iat: now - iatOffset,
+      exp: now + 3600,
+      username: 'khentsgdz',
+      firebase: { sign_in_provider: 'custom' },
+    }))}`;
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(unsigned));
+    return `${unsigned}.${Buffer.from(sig).toString('base64url')}`;
+  };
+  // Five distinct tokens during the outage fail open individually until the
+  // fifth consecutive failure trips the breaker (threshold 5): the tripping
+  // failure itself already fails closed.
+  for (let i = 0; i < 4; i++) {
+    assert.equal(
+      await verifyFirebaseIdToken(await sign(`breaker-user-${i}`, 10 + i)),
+      true,
+      `outage failure ${i + 1} must fail open`,
+    );
+  }
+  assert.equal(
+    await verifyFirebaseIdToken(await sign('breaker-user-5', 15)),
+    false,
+    'the failure that trips the breaker must fail closed',
+  );
+  // Breaker tripped: a fresh uncached token now fails closed during the outage.
+  assert.equal(
+    await verifyFirebaseIdToken(await sign('breaker-user-closed', 20)),
+    false,
+    'breaker must fail closed for uncached tokens after sustained outage',
+  );
+  // Lookup recovers: the probe succeeds and closes the breaker.
+  lookupMode = 'ok';
+  assert.equal(
+    await verifyFirebaseIdToken(await sign('breaker-user-recovered', 21)),
+    true,
+    'recovered lookup must accept again',
+  );
 });

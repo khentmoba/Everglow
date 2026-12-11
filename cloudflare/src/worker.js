@@ -253,20 +253,58 @@ async function verifyFirebaseIdToken(token) {
 // (the same token skips re-checking; a *different* token still checks, so
 // revocations keep applying to new tokens even mid-outage, and signature
 // is always verified first). Confirmed results are never cached here.
+//
+// Fail-open has a bound, though: a revoked token keeps streaming for its
+// whole hour if the lookup stays down. Isolate circuit breaker — after K
+// consecutive lookup failures (any token) with no confirmed result in
+// between, a *failed* lookup fails closed instead of open for uncached
+// tokens. The lookup itself is still attempted (the per-token outage map
+// still fast-fails repeats), so recovery is immediate the moment Identity
+// Toolkit answers again, and noteRevocationSuccess resets the counter.
+// Tokens already in the 45s verified cache never reach this function, so a
+// blip (few failures) still fails open for everyone; only a sustained
+// outage trips the breaker.
 const revocationOutageUntilByToken = new Map();
 const REVOCATION_OUTAGE_MS = 30_000;
 const REVOCATION_OUTAGE_MAX = 512;
+const REVOCATION_FAILURE_THRESHOLD = 5;
+let consecutiveRevocationFailures = 0;
+
+function noteRevocationSuccess() {
+  consecutiveRevocationFailures = 0;
+}
+
+function noteRevocationFailure() {
+  consecutiveRevocationFailures += 1;
+}
+
+function revocationBreakerTripped() {
+  return consecutiveRevocationFailures >= REVOCATION_FAILURE_THRESHOLD;
+}
+
+/** Test seam only: production code never calls this. Resets breaker state so token tests stay order-independent. */
+export function __resetRevocationBreakerForTests() {
+  consecutiveRevocationFailures = 0;
+  revocationOutageUntilByToken.clear();
+}
 
 async function isTokenNotRevoked(rawToken, payload) {
   const failOpen = { ok: true, confirmed: false };
   if (typeof payload?.iat !== 'number') return failOpen;
+  const now = Date.now();
   const outageUntil = revocationOutageUntilByToken.get(rawToken);
-  if (outageUntil !== undefined && Date.now() < outageUntil) return failOpen;
+  if (outageUntil !== undefined && now < outageUntil) {
+    // This token already failed a lookup in the outage window. Before the
+    // breaker trips it still fails open (short blip); after sustained
+    // failures it fails closed instead of extending the window.
+    return revocationBreakerTripped() ? { ok: false, confirmed: false } : failOpen;
+  }
   const apiKey = FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY_FALLBACK;
   if (FIREBASE_WEB_API_KEY_IS_FALLBACK) {
     console.warn('[worker] FIREBASE_WEB_API_KEY not set; using hardcoded fallback key for revocation lookup');
   }
   const noteOutage = () => {
+    noteRevocationFailure();
     if (revocationOutageUntilByToken.size >= REVOCATION_OUTAGE_MAX) {
       for (const [k, exp] of revocationOutageUntilByToken) {
         if (Date.now() >= exp) revocationOutageUntilByToken.delete(k);
@@ -278,7 +316,9 @@ async function isTokenNotRevoked(rawToken, payload) {
       }
     }
     revocationOutageUntilByToken.set(rawToken, Date.now() + REVOCATION_OUTAGE_MS);
-    return failOpen;
+    // The failure that trips the threshold fails closed right away; every
+    // failure before it fails open (blip tolerance).
+    return revocationBreakerTripped() ? { ok: false, confirmed: false } : failOpen;
   };
   try {
     // Split budgets like loadFirebaseJwks: the header timer is cleared once
@@ -312,6 +352,7 @@ async function isTokenNotRevoked(rawToken, payload) {
       return noteOutage();
     }
     revocationOutageUntilByToken.delete(rawToken);
+    noteRevocationSuccess();
     return { ok: payload.iat >= Math.floor(validSinceSec), confirmed: true };
   } catch (e) {
     console.warn('[worker] revocation lookup failed; failing open for this token', e?.message || e);
@@ -1269,7 +1310,12 @@ async function handleProxyHls(request, env, ctx) {
     status: mediaStatus,
     headers: outHeaders,
   });
-  if (cacheKey && mediaStatus === 200) {
+  // Edge-cache full 200 segments only when the upstream URL is stable:
+  // providers that rotate expiring tokens in the query never hit again, so
+  // an unconditional put just pays storage per segment. Playlists/subtitles
+  // above keep their existing gating (own cacheKey + hasCues).
+  const targetStable = !/(?:^|[?&])(?:exp|expires|expiry|expire|token|sig|signature|hmac|auth|key|session|ts|timestamp)=/i.test(parsed.search);
+  if (cacheKey && mediaStatus === 200 && targetStable) {
     cachePut(ctx, edgeCache, cacheKey, mediaResponse.clone());
   }
   return mediaResponse;
