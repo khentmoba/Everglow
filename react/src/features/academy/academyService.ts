@@ -161,9 +161,13 @@ function demoMatchMap(): GameMatch | null {
 async function loadDemoQuestions(category: string, max: number): Promise<AcademyQuestion[]> {
   try {
     const data = (await (await fetchBounded('/data/academy_questions_seed.json', undefined, 15_000)).json()) as Array<Record<string, unknown>>;
+    // Ids from the UNFILTERED index with the question's own category:
+    // producer loads (per-category, filteredIndex) and the whole-file
+    // lookup load (getQuestionsByIds) must mint identical ids, or the
+    // by-id map silently misses every seed question.
     const mapped = data
-      .filter((q) => !category || q.category === category)
-      .map((q, i) => questionFromMap(q, `demo_${category}_${i}`));
+      .map((q, i) => questionFromMap(q, `demo_${String(q.category ?? 'general')}_${i}`))
+      .filter((q) => !category || q.category === category);
     return shuffle(mapped).slice(0, max);
   } catch {
     return [];

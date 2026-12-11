@@ -393,7 +393,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         // Sync focus refs with the restored position (programmatic restore
         // doesn't fire a scroll in page-turn mode, where the slice fits).
         const restoredPara =
-          loadSettings().pageTurn ? restoredPage * initPerPage : saved && saved.chapter === initial && saved.paragraphIndex != null && saved.paragraphIndex >= 0 ? saved.paragraphIndex : restoredScroll > 0 && initParas.length > 0 ? Math.floor(restoredScroll * initParas.length) : 0;
+          loadSettings().pageTurn ? restoredPage * initPerPage : saved && saved.chapter === initial && saved.paragraphIndex != null && saved.paragraphIndex >= 0 ? Math.min(saved.paragraphIndex, Math.max(0, initParas.length - 1)) : restoredScroll > 0 && initParas.length > 0 ? Math.floor(restoredScroll * initParas.length) : 0;
         focusParaRef.current = restoredPara;
         setFocusPara(restoredPara);
         setScrollPct(restoredScroll);
@@ -501,7 +501,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     // Sync focus refs with the remotely restored position (same no-op-scroll
     // hazard as the initial restore in page-turn mode).
     const syncPara =
-      settings.pageTurn ? syncPage * syncPerPage : remote.paragraphIndex != null && remote.paragraphIndex >= 0 ? remote.paragraphIndex : remote.scroll > 0 && syncParas.length > 0 ? Math.floor(remote.scroll * syncParas.length) : 0;
+      settings.pageTurn ? syncPage * syncPerPage : remote.paragraphIndex != null && remote.paragraphIndex >= 0 ? Math.min(remote.paragraphIndex, Math.max(0, syncParas.length - 1)) : remote.scroll > 0 && syncParas.length > 0 ? Math.floor(remote.scroll * syncParas.length) : 0;
     focusParaRef.current = syncPara;
     setFocusPara(syncPara);
     chapterRef.current = idx;
