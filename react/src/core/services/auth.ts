@@ -439,11 +439,11 @@ class AuthService {
     // race: two concurrent POSTs to the same backend can make the second
     // answer 409 ("just taken" — by the first) before the first's 201 lands.
     // All URLs still start together under one 12s deadline, but a success
-    // outranks a concurrent error: the first error arms a short grace
-    // (2.5s) for a pending attempt to land a 201; only when every pending
-    // attempt has settled (or the grace/deadline expires) does the error
-    // surface. Two URLs share one backend, so both answers describe the
-    // same account — a 201 anywhere means the account WAS created.
+    // outranks a concurrent error: an error surfaces only when every attempt
+    // has settled (or the 12s deadline fires). Finishing early on a timer
+    // would reintroduce the phantom-409 race for a slow 201. Two URLs share
+    // one backend, so both answers describe the same account — a 201
+    // anywhere means the account WAS created.
     type RegisterResult =
       | { kind: 'ok'; username: string }
       | { kind: 'error'; error: AccountAuthError }
@@ -483,11 +483,9 @@ class AuthService {
       let decided = false;
       let pending = urls.length;
       let firstError: RegisterResult | null = null;
-      let graceTimer: number | null = null;
       const finish = (v: RegisterResult | null) => {
         if (decided) return;
         decided = true;
-        if (graceTimer != null) window.clearTimeout(graceTimer);
         resolve(v);
       };
       setTimeout(() => finish(firstError), 12_000);
@@ -495,35 +493,19 @@ class AuthService {
         void attempt(url).then((v) => {
           if (decided) return;
           pending -= 1;
-          if (v.kind === 'transport') {
-            lastError = v.error;
-            if (pending === 0) finish(firstError);
-            return;
-          }
           if (v.kind === 'ok') {
             finish(v);
             return;
           }
-          // error: could be a phantom 409 from a concurrent duplicate POST.
-          // Keep it as the fallback, but give any still-pending attempt a
-          // short grace to produce the real 201 before surfacing it. The
-          // grace never extends past the 12s deadline above.
-          if (!firstError) firstError = v;
-          if (pending === 0) {
-            finish(firstError);
-            return;
+          if (v.kind === 'transport') {
+            lastError = v.error;
+          } else if (!firstError) {
+            // error held as fallback: it may be a phantom 409 (the username
+            // was "just taken" by our own concurrent POST). It surfaces only
+            // when every attempt has settled or the 12s deadline fires.
+            firstError = v;
           }
-          if (graceTimer == null) {
-            graceTimer = window.setTimeout(() => {
-              graceTimer = null;
-              if (pending > 0) {
-                // Another attempt is still in flight: wait for it (bounded
-                // by the 12s deadline) instead of surfacing the phantom 409.
-                return;
-              }
-              finish(firstError);
-            }, 2500);
-          }
+          if (pending === 0) finish(firstError);
         });
       }
     });
