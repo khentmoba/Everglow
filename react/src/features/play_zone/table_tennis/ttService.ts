@@ -230,11 +230,11 @@ export const ttService = {
    * rules keep host/guest immutable after the seat claim, and both clients
    * sync lastTick from room snapshots before incrementing it. Host and
    * guest write disjoint fields, so a raced tick cannot clobber the peer.
-   * A timed-out write already consumed a server round-trip, so a second
-   * timer around it would only double-count; the bridge's failure backoff
-   * below is the real storm guard. Keeping this plain also preserves the
-   * 200ms newest-only cadence (LatestValueWriter): while a write is in
-   * flight, ticks coalesce into one pending write.
+   * The write carries a short 5s deadline: without one, a single stalled
+   * updateDoc wedged the LatestValueWriter loop forever (ticks coalesce
+   * into one pending write, so nothing ever advanced again) and the
+   * peer's view froze. The bridge's failure backoff below still guards
+   * against storms once the deadline fails the write.
    */
   async guardedUpdate(roomId: string, localTick: number, fields: Record<string, unknown>, label: string): Promise<boolean> {
     if (AgentMode.demo) {
@@ -253,7 +253,14 @@ export const ttService = {
       return true;
     }
     try {
-      await updateDoc(roomDoc(roomId), { ...fields, lastTick: localTick, updatedAt: serverTimestamp() });
+      // Short deadline: a hung write must not stall the LatestValueWriter
+      // loop forever (finding: one stalled updateDoc froze the peer's view).
+      await withGetTimeout(
+        updateDoc(roomDoc(roomId), { ...fields, lastTick: localTick, updatedAt: serverTimestamp() }),
+        label,
+        5_000,
+        true,
+      );
       return true;
     } catch (e) {
       Logger.e(`${label} failed`, e);

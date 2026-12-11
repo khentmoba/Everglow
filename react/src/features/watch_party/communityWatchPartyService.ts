@@ -412,11 +412,16 @@ export async function updateCommunityWatchPartyRoom(
     }
     return;
   }
-  await updateDoc(doc(db, 'community_watch_rooms', roomId), {
-    ...safePatch,
-    updatedAt: serverTimestamp(),
-    ...(safePatch.state != null || safePatch.currentTime != null ? { positionAt: serverTimestamp() } : {}),
-  });
+  await withGetTimeout(
+    updateDoc(doc(db, 'community_watch_rooms', roomId), {
+      ...safePatch,
+      updatedAt: serverTimestamp(),
+      ...(safePatch.state != null || safePatch.currentTime != null ? { positionAt: serverTimestamp() } : {}),
+    }),
+    'community watch-party room update',
+    15_000,
+    true,
+  );
 }
 
 export async function updateCommunityRoomMedia(
@@ -453,7 +458,7 @@ export async function updateCommunityRoomMedia(
     return;
   }
   try {
-    await updateDoc(doc(db, 'community_watch_rooms', roomId), {
+    await withGetTimeout(updateDoc(doc(db, 'community_watch_rooms', roomId), {
       mediaType: media.mediaType === 'tv' ? 'tv' : 'movie',
       tmdbId: media.tmdbId,
       malId: media.malId ?? deleteField(),
@@ -471,7 +476,7 @@ export async function updateCommunityRoomMedia(
       positionAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       updatedBy,
-    });
+    }), 'community watch-party update media', 15_000, true);
   } catch (e) {
     Logger.e(`CommunityWatchParty: updateMedia failed for ${roomId}`, e);
     throw e;
@@ -484,7 +489,7 @@ export async function deleteCommunityWatchPartyRoom(roomId: string): Promise<voi
     demoCommunityChanges.emit();
     return;
   }
-  await deleteDoc(doc(db, 'community_watch_rooms', roomId));
+  await withGetTimeout(deleteDoc(doc(db, 'community_watch_rooms', roomId)), 'community watch-party room delete', 15_000, true);
 }
 
 export function communityRoomChatStream(roomId: string): Source<WatchPartyChatMessage[]> {
