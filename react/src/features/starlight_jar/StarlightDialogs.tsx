@@ -1,5 +1,5 @@
 // Ports of drop_star_dialog.dart and note_display_dialog.dart.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { Curves } from '../../core/theme/motion';
@@ -218,13 +218,16 @@ export function DropStarDialog({ close }: { close: (r: StarDropResult | null) =>
 
 export function NoteDisplayDialog({ note, close }: { note: StarNote; close: () => void }) {
   const [info] = useState(() => STAR_CATEGORY_INFO[note.category] ?? ['⭐', note.category]);
-  const [scale, setScale] = useState(0);
+  // Pop-in writes the transform straight to the DOM (no per-frame state).
+  const panelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const start = performance.now();
+    const el = panelRef.current;
+    if (!el) return;
     let raf = 0;
+    const start = performance.now();
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / 220);
-      setScale(Curves.easeOutBack(t));
+      el.style.transform = `scale(${Curves.easeOutBack(t)})`;
       if (t < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -233,11 +236,12 @@ export function NoteDisplayDialog({ note, close }: { note: StarNote; close: () =
   const d = note.timestamp;
   return (
     <div
+      ref={panelRef}
       style={{
         ...panel(30),
         padding: 33.5,
         maxWidth: 'calc(100% - 64px)',
-        transform: `scale(${scale})`,
+        transform: 'scale(0)',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',

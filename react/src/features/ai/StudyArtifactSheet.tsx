@@ -801,33 +801,42 @@ export function FlashcardsPlayView({ cards }: { cards: Flashcard[] }) {
 }
 
 function FlipCard({ front, back }: { front: string; back: string }) {
-  const [showingBack, setShowingBack] = useState(false);
-  const [t, setT] = useState(0);
-  const anim = useRef({ frame: 0, from: 0 });
+  // Both faces mounted back-to-back; the flip writes rotateY straight to the
+  // DOM (no per-frame React state). `t` (0 = front, 1 = back) lives in a ref.
+  const [showBackState, setShowBackState] = useState(false);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const anim = useRef({ frame: 0 });
   const tRef = useRef(0);
-  tRef.current = t;
   useEffect(() => () => cancelAnimationFrame(anim.current.frame), []);
   const flip = () => {
-    const target = showingBack ? 0 : 1;
-    setShowingBack(!showingBack);
+    // Direction from the current visual position, not committed state, so a
+    // mid-animation tap reverses from where the card actually is.
+    const target = tRef.current > 0.5 ? 0 : 1;
+    setShowBackState(target === 1);
     cancelAnimationFrame(anim.current.frame);
     const from = tRef.current;
     const duration = 380 * Math.abs(target - from);
     const start = performance.now();
     const step = (now: number) => {
       const p = duration === 0 ? 1 : Math.min(1, (now - start) / duration);
-      setT(from + (target - from) * p);
+      const t = from + (target - from) * p;
+      tRef.current = t;
+      const el = cardRef.current;
+      if (el) el.style.transform = `rotateY(${t * 180}deg)`;
       if (p < 1) anim.current.frame = requestAnimationFrame(step);
     };
     anim.current.frame = requestAnimationFrame(step);
   };
-  const angle = t * 180;
-  const showBack = angle > 90;
+  const faceStyle: CSSProperties = {
+    position: 'absolute',
+    inset: 0,
+    backfaceVisibility: 'hidden',
+  };
   return (
     <div
       role="button"
       tabIndex={0}
-      aria-label={showingBack ? 'Flashcard answer. Tap to see question.' : 'Flashcard question. Tap to see answer.'}
+      aria-label={showBackState ? 'Flashcard answer. Tap to see question.' : 'Flashcard question. Tap to see answer.'}
       onClick={flip}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -835,24 +844,26 @@ function FlipCard({ front, back }: { front: string; back: string }) {
           flip();
         }
       }}
-      style={{ alignSelf: 'stretch', cursor: 'pointer', transform: `perspective(833px) rotateY(${angle}deg)` }}
+      style={{ alignSelf: 'stretch', cursor: 'pointer', perspective: '833px' }}
     >
-      <div style={{ transform: showBack ? 'rotateY(180deg)' : undefined }}>
-        {showBack ? (
-          <CardFace
-            text={back}
-            hint="ANSWER"
-            fill={linear([AppColors.plum, AppColors.velvet], diag)}
-            border={AppColors.auroraLilac}
-          />
-        ) : (
+      <div ref={cardRef} style={{ position: 'relative', transformStyle: 'preserve-3d', transform: 'rotateY(0deg)' }}>
+        {/* Front face stays in flow so the container sizes to a face. */}
+        <div style={{ position: 'relative' }}>
           <CardFace
             text={front}
             hint="QUESTION"
             fill={linear([withAlpha(AppColors.moonlight, 0.14), withAlpha(AppColors.moonlight, 0.06)], diag)}
             border={AppColors.blushGold}
           />
-        )}
+        </div>
+        <div style={{ ...faceStyle, transform: 'rotateY(180deg)' }}>
+          <CardFace
+            text={back}
+            hint="ANSWER"
+            fill={linear([AppColors.plum, AppColors.velvet], diag)}
+            border={AppColors.auroraLilac}
+          />
+        </div>
       </div>
     </div>
   );

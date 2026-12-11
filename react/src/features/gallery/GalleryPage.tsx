@@ -96,6 +96,9 @@ export function GalleryPage() {
     }
     try {
       const page = await galleryService.fetchOlderPhotos(olderCursorRef.current, baseLast.uploadedAt, 40, baseLast.id);
+      // Navigated away mid-fetch: don't advance the cursor or snackbar over
+      // the next screen (the Map/Week loads below guard the same way).
+      if (!mountedRef.current) return;
       setOlder((o) => {
         const seen = new Set<string>([...livePhotos.current.map((p) => p.id), ...o.map((p) => p.id)]);
         const fresh = page.items.filter((p) => !seen.has(p.id));
@@ -116,11 +119,12 @@ export function GalleryPage() {
       olderCursorRef.current = page.nextCursor;
       setOlderDone(!page.hasMore);
     } catch (e) {
+      if (!mountedRef.current) return;
       Logger.e('Gallery: older photos failed', e);
       showSnackBar('Could not load older photos');
     } finally {
       loadingOlderRef.current = false;
-      setLoadingOlder(false);
+      if (mountedRef.current) setLoadingOlder(false);
     }
   };
 

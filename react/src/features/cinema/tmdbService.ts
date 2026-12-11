@@ -4,7 +4,7 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
-import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
+import { clearOnLogout, logoutEpochNow, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { Changes, lazySource, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogKeyOf, TmdbImages, type MediaItem } from './cinemaTypes';
 import { monthDay } from '../../shared/utils/text';
@@ -602,20 +602,35 @@ async function watchlistMembershipDocs(item: { tmdbId: number; anilistId?: numbe
 const watchlistWriteChains = new Map<string, Promise<unknown>>();
 clearOnLogout(watchlistWriteChains);
 
+// Serialised watchlist writes span awaits (lookup, then write). `clearOnLogout`
+// empties the chain map but cannot stop an in-flight task, so a pre-logout
+// task could write after the next profile signs in (CODING_STANDARDS: capture
+// generation/UID across awaits and discard stale work, as aiChat does).
+// The guard captures the monotonic logout epoch + UID synchronously in each
+// exported wrapper (enqueue time, before serialiseByKey dequeues) and is
+// threaded into the Unlocked task; bail once either changes.
+function watchGuard(): () => boolean {
+  const epoch = logoutEpochNow();
+  const uid = auth.currentUser?.uid ?? '';
+  return () => epoch !== logoutEpochNow() || (auth.currentUser?.uid ?? '') !== uid;
+}
+
 export function setListMembership(
   item: MediaItem,
   userName: string,
   add: boolean,
   opts?: { animeFields?: Record<string, unknown> },
 ): Promise<void> {
-  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => setListMembershipUnlocked(item, userName, add, opts));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => setListMembershipUnlocked(item, userName, add, opts, guard));
 }
 
 async function setListMembershipUnlocked(
   item: MediaItem,
   userName: string,
   add: boolean,
-  opts?: { animeFields?: Record<string, unknown> },
+  opts: { animeFields?: Record<string, unknown> } | undefined,
+  guard: () => boolean,
 ): Promise<void> {
   const key = catalogKeyOf(item);
   if (AgentMode.demo) {
@@ -634,8 +649,11 @@ async function setListMembershipUnlocked(
     return;
   }
 
+  if (guard()) return;
   const { db, fs } = await loadFirestore();
+  if (guard()) return;
   const membershipDocs = await watchlistMembershipDocs(item, userName);
+  if (guard()) return;
   const matches = membershipDocs.filter((d) => {
     const data = d.data();
     if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
@@ -649,13 +667,15 @@ async function setListMembershipUnlocked(
 
   if (add) {
     if (existing) {
-      await fs.updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath, ...(opts?.animeFields ?? {}) });
+      await withGetTimeout(fs.updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath, ...(opts?.animeFields ?? {}) }), 'watchlist membership update', 15_000, true);
+      if (guard()) return;
       for (const dup of matches.slice(1)) {
-        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+        await withGetTimeout(fs.deleteDoc(dup.ref), 'watchlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+        if (guard()) return;
       }
     } else {
       const ref = fs.doc(fs.collection(db, 'watch_list'));
-      await fs.setDoc(ref, {
+      await withGetTimeout(fs.setDoc(ref, {
         tmdbId: item.tmdbId,
         title: item.title,
         mediaType: item.mediaType,
@@ -672,10 +692,13 @@ async function setListMembershipUnlocked(
         score: item.score ?? null,
         addedAt: fs.serverTimestamp(),
         monthDay: monthDay(new Date()),
-      });
+      }), 'watchlist membership add', 15_000, true);
     }
   } else {
-    for (const match of matches) await fs.deleteDoc(match.ref);
+    for (const match of matches) {
+      await withGetTimeout(fs.deleteDoc(match.ref), 'watchlist membership remove', 15_000, true);
+      if (guard()) return;
+    }
   }
 }
 
@@ -693,7 +716,8 @@ export function saveWatchProgress(
     status?: string;
   },
 ): Promise<void> {
-  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => saveWatchProgressUnlocked(item, userName, opts));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => saveWatchProgressUnlocked(item, userName, opts, guard));
 }
 
 async function saveWatchProgressUnlocked(
@@ -709,6 +733,7 @@ async function saveWatchProgressUnlocked(
     durationSeconds?: number;
     status?: string;
   },
+  guard: () => boolean,
 ): Promise<void> {
   if (!userName) return;
   const isMovie = item.mediaType.trim().toLowerCase() !== 'tv' || (item.format ?? '').trim().toLowerCase() === 'movie';
@@ -752,8 +777,11 @@ async function saveWatchProgressUnlocked(
     return;
   }
 
+  if (guard()) return;
   const { db, fs } = await loadFirestore();
+  if (guard()) return;
   const membershipDocs = await watchlistMembershipDocs(item, userName);
+  if (guard()) return;
   const matches = membershipDocs.filter((d) => {
     const data = d.data();
     if (item.isAnime && (item.anilistId ?? 0) > 0 && data.anilistId === item.anilistId) return true;
@@ -783,21 +811,24 @@ async function saveWatchProgressUnlocked(
     progressUpdatedAt: fs.serverTimestamp(),
   };
   if (existing) {
-    await fs.updateDoc(existing.ref, payload);
+    await withGetTimeout(fs.updateDoc(existing.ref, payload), 'watch progress save', 15_000, true);
+    if (guard()) return;
     for (const dup of matches.slice(1)) {
-      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      await withGetTimeout(fs.deleteDoc(dup.ref), 'watchlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      if (guard()) return;
     }
   } else {
     const ref = fs.doc(fs.collection(db, 'watch_list'));
-    await fs.setDoc(ref, { ...payload, addedAt: fs.serverTimestamp(), monthDay: monthDay(new Date()) });
+    await withGetTimeout(fs.setDoc(ref, { ...payload, addedAt: fs.serverTimestamp(), monthDay: monthDay(new Date()) }), 'watch progress save', 15_000, true);
   }
 }
 
 export function clearWatchProgress(item: MediaItem, userName: string): Promise<void> {
-  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => clearWatchProgressUnlocked(item, userName));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => clearWatchProgressUnlocked(item, userName, guard));
 }
 
-async function clearWatchProgressUnlocked(item: MediaItem, userName: string): Promise<void> {
+async function clearWatchProgressUnlocked(item: MediaItem, userName: string, guard: () => boolean): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     const key = catalogKeyOf(item);
@@ -811,13 +842,15 @@ async function clearWatchProgressUnlocked(item: MediaItem, userName: string): Pr
     return;
   }
   if (item.id) {
+    if (guard()) return;
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, 'watch_list', item.id), {
+    if (guard()) return;
+    await withGetTimeout(fs.updateDoc(fs.doc(db, 'watch_list', item.id), {
       status: 'to-watch',
       currentTimestamp: null,
       durationSeconds: null,
       progressUpdatedAt: null,
-    });
+    }), 'watch progress clear', 15_000, true);
   }
 }
 
@@ -982,14 +1015,16 @@ export function saveToWatchList(
   opts: { isAnimeOverride?: boolean | null; statusOwner?: string | null } = {},
 ): Promise<void> {
   const owner = opts.statusOwner ?? userName;
-  return serialiseByKey(watchlistWriteChains, `watchlist:${owner}:${catalogKeyOf(item)}`, () => saveToWatchListUnlocked(item, status, userName, opts));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, `watchlist:${owner}:${catalogKeyOf(item)}`, () => saveToWatchListUnlocked(item, status, userName, opts, guard));
 }
 
 async function saveToWatchListUnlocked(
   item: MediaItem,
   status: string,
   userName: string,
-  opts: { isAnimeOverride?: boolean | null; statusOwner?: string | null } = {},
+  opts: { isAnimeOverride?: boolean | null; statusOwner?: string | null },
+  guard: () => boolean,
 ): Promise<void> {
   if (!userName) return;
   const isCoupleOwner = COUPLE_USERS.has(userName);
@@ -1002,11 +1037,14 @@ async function saveToWatchListUnlocked(
     return;
   }
   const isAnime = opts.isAnimeOverride ?? item.isAnime;
+  if (guard()) return;
   const { db, fs } = await loadFirestore();
+  if (guard()) return;
   const matches = await findCatalogDocs(item, owner);
+  if (guard()) return;
   const existing = matches[0];
   if (existing) {
-    await fs.updateDoc(existing.ref, {
+    await withGetTimeout(fs.updateDoc(existing.ref, {
       status: effectiveStatus,
       isAnime,
       addedAt: fs.serverTimestamp(),
@@ -1017,12 +1055,14 @@ async function saveToWatchListUnlocked(
       source: item.source,
       ...(item.anilistId != null ? { anilistId: item.anilistId } : {}),
       ...(item.posterPath ? { posterPath: item.posterPath } : {}),
-    });
+    }), 'watchlist status save', 15_000, true);
+    if (guard()) return;
     for (const dup of matches.slice(1)) {
-      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      await withGetTimeout(fs.deleteDoc(dup.ref), 'watchlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      if (guard()) return;
     }
   } else {
-    await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
+    await withGetTimeout(fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
       tmdbId: catalogIdOf(item),
       title: item.title,
       mediaType: item.mediaType,
@@ -1039,32 +1079,40 @@ async function saveToWatchListUnlocked(
       ...(item.score != null ? { score: item.score } : {}),
       addedAt: fs.serverTimestamp(),
       monthDay: monthDay(new Date()),
-    });
+    }), 'watchlist status save', 15_000, true);
   }
 }
 
 /** TMDBWatchlistService.removeFromWatchList. */
 export function removeFromWatchList(item: MediaItem, userName: string): Promise<void> {
-  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => removeFromWatchListUnlocked(item, userName));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => removeFromWatchListUnlocked(item, userName, guard));
 }
 
-async function removeFromWatchListUnlocked(item: MediaItem, userName: string): Promise<void> {
+async function removeFromWatchListUnlocked(item: MediaItem, userName: string, guard: () => boolean): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     demoUpsert(item, userName, null);
     return;
   }
+  if (guard()) return;
   const { fs } = await loadFirestore();
+  if (guard()) return;
   const matches = await findCatalogDocs(item, userName);
-  for (const match of matches) await fs.deleteDoc(match.ref);
+  if (guard()) return;
+  for (const match of matches) {
+    await withGetTimeout(fs.deleteDoc(match.ref), 'watchlist remove', 15_000, true);
+    if (guard()) return;
+  }
 }
 
 /** TMDBWatchlistService.cleanStalePartnerStatus: drop the opposite watching/watched status left on the viewer's doc. */
 export function cleanStalePartnerStatus(item: MediaItem, userName: string, newStatus: string): Promise<void> {
-  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => cleanStalePartnerStatusUnlocked(item, userName, newStatus));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => cleanStalePartnerStatusUnlocked(item, userName, newStatus, guard));
 }
 
-async function cleanStalePartnerStatusUnlocked(item: MediaItem, userName: string, newStatus: string): Promise<void> {
+async function cleanStalePartnerStatusUnlocked(item: MediaItem, userName: string, newStatus: string, guard: () => boolean): Promise<void> {
   if (AgentMode.demo) return;
   const companion: Record<string, string> = {
     'watched-clair': 'watching-clair',
@@ -1073,12 +1121,16 @@ async function cleanStalePartnerStatusUnlocked(item: MediaItem, userName: string
     'watching-khent': 'watched-khent',
   };
   try {
+    if (guard()) return;
     const { fs } = await loadFirestore();
+    if (guard()) return;
     const matches = await findCatalogDocs(item, userName);
+    if (guard()) return;
     const stale = companion[newStatus];
     if (!stale) return;
     for (const match of matches) {
-      if (match.data().status === stale) await fs.updateDoc(match.ref, { status: 'to-watch' });
+      if (match.data().status === stale) await withGetTimeout(fs.updateDoc(match.ref, { status: 'to-watch' }), 'watchlist stale-status cleanup', 15_000, true);
+      if (guard()) return;
     }
   } catch (e) {
     Logger.e('[WatchList] Error cleaning stale partner status', e);
@@ -1153,24 +1205,29 @@ export function updateProgress(
   userName: string,
   opts: { season?: number; episode?: number; timestamp?: number; durationSeconds?: number; status?: string },
 ): Promise<void> {
-  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => updateProgressUnlocked(item, userName, opts));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, `watchlist:${userName}:${catalogKeyOf(item)}`, () => updateProgressUnlocked(item, userName, opts, guard));
 }
 
 async function updateProgressUnlocked(
   item: MediaItem,
   userName: string,
   opts: { season?: number; episode?: number; timestamp?: number; durationSeconds?: number; status?: string },
+  guard: () => boolean,
 ): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
-    await saveWatchProgressUnlocked(item, userName, opts);
+    await saveWatchProgressUnlocked(item, userName, opts, guard);
     return;
   }
   try {
     const id = catalogIdOf(item);
     if (id <= 0) return;
+    if (guard()) return;
     const { db, fs } = await loadFirestore();
+    if (guard()) return;
     const matchDocs = item.tmdbId > 0 ? await catalogDocsFor(item.tmdbId, userName, item.source, item.mediaType) : [];
+    if (guard()) return;
     const existing = matchDocs[0];
     let status = opts.status == null ? null : toSelfStatus(opts.status);
     const isMovie = item.mediaType.trim().toLowerCase() !== 'tv' || item.format.trim().toLowerCase() === 'movie';
@@ -1189,12 +1246,14 @@ async function updateProgressUnlocked(
       const old = existing.data();
       if (item.posterPath && !old.posterPath) data.posterPath = item.posterPath;
       if (item.title && !old.title) data.title = item.title;
-      await fs.updateDoc(existing.ref, data);
+      await withGetTimeout(fs.updateDoc(existing.ref, data), 'watch progress update', 15_000, true);
+      if (guard()) return;
       for (const dup of matchDocs.slice(1)) {
-        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+        await withGetTimeout(fs.deleteDoc(dup.ref), 'watchlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+        if (guard()) return;
       }
     } else {
-      await fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
+      await withGetTimeout(fs.setDoc(fs.doc(fs.collection(db, 'watch_list')), {
         tmdbId: id,
         title: item.title,
         mediaType: item.mediaType,
@@ -1209,7 +1268,7 @@ async function updateProgressUnlocked(
         status: status ?? 'watching-self',
         addedAt: fs.serverTimestamp(),
         monthDay: monthDay(new Date()),
-      });
+      }), 'watch progress update', 15_000, true);
     }
   } catch (e) {
     Logger.e('Error updating watch progress', e);
@@ -1225,25 +1284,30 @@ export function heartbeatProgress(
 ): Promise<void> {
   const mt = opts.mediaType.trim().toLowerCase() === 'tv' ? 'tv' : 'movie';
   const key = `watchlist:${userName}:${opts.source || 'tmdb'}:${mt}:${catalogId}`;
-  return serialiseByKey(watchlistWriteChains, key, () => heartbeatProgressUnlocked(catalogId, userName, opts));
+  const guard = watchGuard();
+  return serialiseByKey(watchlistWriteChains, key, () => heartbeatProgressUnlocked(catalogId, userName, opts, guard));
 }
 
 async function heartbeatProgressUnlocked(
   catalogId: number,
   userName: string,
   opts: { source: string; mediaType: string; season?: number; episode?: number; timestamp?: number; durationSeconds?: number },
+  guard: () => boolean,
 ): Promise<void> {
   if (AgentMode.demo || !userName) return;
   try {
+    if (guard()) return;
     const { fs } = await loadFirestore();
+    if (guard()) return;
     const existing = await catalogDocFor(catalogId, userName, opts.source, opts.mediaType);
     if (!existing) return;
+    if (guard()) return;
     const data: Record<string, unknown> = { progressUpdatedAt: fs.serverTimestamp() };
     if (opts.season != null) data.currentSeason = opts.season;
     if (opts.episode != null) data.currentEpisode = opts.episode;
     if (opts.timestamp != null) data.currentTimestamp = opts.timestamp;
     if (opts.durationSeconds != null) data.durationSeconds = opts.durationSeconds;
-    await fs.updateDoc(existing.ref, data);
+    await withGetTimeout(fs.updateDoc(existing.ref, data), 'watch progress heartbeat', 15_000, true);
   } catch (e) {
     Logger.e('Error heartbeating progress', e);
   }
@@ -1364,7 +1428,7 @@ async function runWatchlistMigration(): Promise<number> {
         if (added && !Number.isNaN(added.getTime())) patch.monthDay = monthDay(added);
       }
       try {
-        await fs.updateDoc(d.ref, patch);
+        await withGetTimeout(fs.updateDoc(d.ref, patch), 'watchlist migration patch', 15_000, true);
         migrated++;
       } catch (e) {
         // e.g. backfilling another profile's doc: skip it, keep migrating the rest.

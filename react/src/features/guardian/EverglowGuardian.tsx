@@ -29,6 +29,7 @@ export function EverglowGuardian() {
   const bounceScaleRef = useRef(1);
   const particleTimer = useRef<number | null>(null);
   const longPressTimer = useRef<number | null>(null);
+  const bounceFrame = useRef(0);
   const didLongPress = useRef(false);
 
   // Idle float runs on the GPU compositor via CSS (.guardian-float); JS only
@@ -47,6 +48,7 @@ export function EverglowGuardian() {
       guardianController.pauseIdle();
       if (particleTimer.current) clearTimeout(particleTimer.current);
       if (longPressTimer.current) clearTimeout(longPressTimer.current);
+      cancelAnimationFrame(bounceFrame.current);
     };
   }, []);
 
@@ -54,6 +56,9 @@ export function EverglowGuardian() {
     if (reduced) return;
     const dur = orZero(600);
     if (dur === 0) return;
+    // One loop at a time: a rapid re-tap cancels the previous loop instead
+    // of two loops fighting over `bounceScaleRef`.
+    cancelAnimationFrame(bounceFrame.current);
     const start = performance.now();
     const step = (now: number) => {
       const p = Math.min(1, (now - start) / dur);
@@ -63,13 +68,14 @@ export function EverglowGuardian() {
         bounceScaleRef.current = 1.3 - 0.3 * Curves.bounceOut((p - 0.3) / 0.7);
       }
       applyTransform();
-      if (p < 1) requestAnimationFrame(step);
+      if (p < 1) bounceFrame.current = requestAnimationFrame(step);
       else {
+        bounceFrame.current = 0;
         bounceScaleRef.current = 1;
         applyTransform();
       }
     };
-    requestAnimationFrame(step);
+    bounceFrame.current = requestAnimationFrame(step);
   };
 
   useEffect(() => {
