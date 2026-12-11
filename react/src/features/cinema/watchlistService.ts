@@ -352,7 +352,7 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
       unsubAdded();
     };
   };
-  return withFirestoreTimeout(merged, { label: `watch-list-${userName}` });
+  return withFirestoreTimeout(merged, { label: `watch-list-${userName}`, idleMs: 240_000 });
 }
 
 export function watchOurBooks(max = 24): Source<OurBooksItem[]> {

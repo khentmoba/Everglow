@@ -167,19 +167,27 @@ class LetterboxService {
     }
     return lazySource(async () => {
       const { db, fs } = await loadFirestore();
-      const q = fs.query(
-        fs.collection(db, 'notes'),
-        fs.where('isRead', '==', false),
-        fs.where('unlockDate', '<=', fs.Timestamp.fromDate(new Date())),
-        fs.limit(200),
-      );
-      return withFirestoreTimeout(
+      // The raw source constructs the query at subscribe time: a once-built
+      // query froze "now" at subscribe time, so letters unlocking while the
+      // dashboard stayed open never raised the badge until remount. The
+      // wrapper's resubscribe rebuilds this raw source per re-attach (never
+      // nesting another timeout layer).
+      const raw = (): Source<number> =>
         snapshots<QuerySnapshot<DocumentData>, number>(
-          (next, error) => fs.onSnapshot(q, next, error),
+          (next, error) =>
+            fs.onSnapshot(
+              fs.query(
+                fs.collection(db, 'notes'),
+                fs.where('isRead', '==', false),
+                fs.where('unlockDate', '<=', fs.Timestamp.fromDate(new Date())),
+                fs.limit(200),
+              ),
+              next,
+              error,
+            ),
           (s) => s.docs.length,
-        ),
-        { label: 'letterbox-unread-count', idleMs: 240_000 },
-      );
+        );
+      return withFirestoreTimeout(raw(), { label: 'letterbox-unread-count', idleMs: 240_000, resubscribe: raw });
     });
   }
 
