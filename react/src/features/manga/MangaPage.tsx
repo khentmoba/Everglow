@@ -1497,83 +1497,75 @@ export function MangaPage() {
   const bulkMoveLibraryStatus = async (status: KatanaLibraryStatus) => {
     if (!userName || selectedLibrarySlugs.size === 0) return;
     const targets = savedBookmarks.filter((b) => selectedLibrarySlugs.has(b.slug));
-    try {
-      const results = await Promise.allSettled(
-        targets.map((bm) =>
-          setKatanaLibraryStatus(
-            { slug: bm.slug, title: bm.title, coverUrl: bm.coverUrl, status: bm.status || 'ongoing' },
-            userName,
-            status,
-          ),
+    const results = await Promise.allSettled(
+      targets.map((bm) =>
+        setKatanaLibraryStatus(
+          { slug: bm.slug, title: bm.title, coverUrl: bm.coverUrl, status: bm.status || 'ongoing' },
+          userName,
+          status,
         ),
+      ),
+    );
+    const failedIndexes = results.flatMap((r, i) => (r.status === 'rejected' ? [i] : []));
+    for (const i of failedIndexes) Logger.e('Manga: bulk library status move failed for one title', (results[i] as PromiseRejectedResult).reason);
+    if (failedIndexes.length > 0) {
+      // Keep the failed titles selected (in select mode) so the retry the
+      // snack promises is one tap, not a full reselection.
+      setSelectedLibrarySlugs(new Set(failedIndexes.map((i) => targets[i].slug)));
+      showSnackBar(
+        failedIndexes.length === targets.length
+          ? `Couldn't move ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
+          : `Moved ${targets.length - failedIndexes.length} of ${targets.length} to ${STATUS_LABELS[status].label}`,
       );
-      const failed = results.filter((r) => r.status === 'rejected');
-      for (const r of failed) Logger.e('Manga: bulk library status move failed for one title', (r as PromiseRejectedResult).reason);
-      if (failed.length > 0) {
-        showSnackBar(
-          failed.length === targets.length
-            ? `Couldn't move ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
-            : `Moved ${targets.length - failed.length} of ${targets.length} to ${STATUS_LABELS[status].label}`,
-        );
-        return;
-      }
-      showSnackBar(`Moved ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} to ${STATUS_LABELS[status].label}`);
-    } catch (e) {
-      Logger.e('Manga: bulk library status move failed', e);
-      showSnackBar('Something went wrong moving those titles — try again');
       return;
-    } finally {
-      setSelectedLibrarySlugs(new Set());
-      setLibrarySelectMode(false);
     }
+    showSnackBar(`Moved ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} to ${STATUS_LABELS[status].label}`);
+    setSelectedLibrarySlugs(new Set());
+    setLibrarySelectMode(false);
   };
 
   const bulkRemoveLibrary = async () => {
     if (!userName || selectedLibrarySlugs.size === 0) return;
     const targets = savedBookmarks.filter((b) => selectedLibrarySlugs.has(b.slug));
-    try {
-      const results = await Promise.allSettled(
-        targets.map((bm) =>
-          setKatanaBookmark(
-            {
-              slug: bm.slug,
-              id: bm.slug,
-              title: bm.title,
-              coverUrl: bm.coverUrl,
-              status: 'ongoing',
-              updateText: '',
-              summary: '',
-              genres: [],
-              altNames: [],
-              authors: [],
-              artists: [],
-              chapters: [],
-              recentChapters: [],
-            },
-            userName,
-            false,
-          ),
+    const results = await Promise.allSettled(
+      targets.map((bm) =>
+        setKatanaBookmark(
+          {
+            slug: bm.slug,
+            id: bm.slug,
+            title: bm.title,
+            coverUrl: bm.coverUrl,
+            status: 'ongoing',
+            updateText: '',
+            summary: '',
+            genres: [],
+            altNames: [],
+            authors: [],
+            artists: [],
+            chapters: [],
+            recentChapters: [],
+          },
+          userName,
+          false,
         ),
+      ),
+    );
+    const failedIndexes = results.flatMap((r, i) => (r.status === 'rejected' ? [i] : []));
+    for (const i of failedIndexes) Logger.e('Manga: bulk library remove failed for one title', (results[i] as PromiseRejectedResult).reason);
+    if (failedIndexes.length > 0) {
+      // Keep the failed titles selected (in select mode) so the retry the
+      // snack promises is one tap, not a full reselection.
+      setSelectedLibrarySlugs(new Set(failedIndexes.map((i) => targets[i].slug)));
+      showSnackBar(
+        failedIndexes.length === targets.length
+          ? `Couldn't remove ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
+          : `Removed ${targets.length - failedIndexes.length} of ${targets.length} from Library`,
       );
-      const failed = results.filter((r) => r.status === 'rejected');
-      for (const r of failed) Logger.e('Manga: bulk library remove failed for one title', (r as PromiseRejectedResult).reason);
-      if (failed.length > 0) {
-        showSnackBar(
-          failed.length === targets.length
-            ? `Couldn't remove ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
-            : `Removed ${targets.length - failed.length} of ${targets.length} from Library`,
-        );
-        return;
-      }
-      showSnackBar(`Removed ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} from Library`);
-    } catch (e) {
-      Logger.e('Manga: bulk library remove failed', e);
-      showSnackBar('Something went wrong removing those titles — try again');
       return;
-    } finally {
-      setSelectedLibrarySlugs(new Set());
-      setLibrarySelectMode(false);
     }
+    showSnackBar(`Removed ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} from Library`);
+    setSelectedLibrarySlugs(new Set());
+    setLibrarySelectMode(false);
   };
 
   // Exclude completed & dropped series from Currently Reading, and order by most recently read!

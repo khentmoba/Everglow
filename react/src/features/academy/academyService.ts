@@ -538,12 +538,12 @@ async function cleanupStaleMatches(userUid: string): Promise<void> {
   for (const d of snap.docs) {
     batch.delete(d.ref);
     if (++pending >= 400) {
-      await batch.commit();
+      await withGetTimeout(batch.commit(), 'academy stale match cleanup commit', 15_000, true);
       batch = writeBatch(db);
       pending = 0;
     }
   }
-  if (pending > 0) await batch.commit();
+  if (pending > 0) await withGetTimeout(batch.commit(), 'academy stale match cleanup commit', 15_000, true);
 }
 
 // --- StudySetService ---
@@ -681,12 +681,12 @@ async function saveQuestions(
       source,
     });
     if (++pending >= 400) {
-      await batch.commit();
+      await withGetTimeout(batch.commit(), 'academy questions batch commit', 15_000, true);
       batch = writeBatch(db);
       pending = 0;
     }
   }
-  if (pending > 0) await batch.commit();
+  if (pending > 0) await withGetTimeout(batch.commit(), 'academy questions batch commit', 15_000, true);
 }
 
 export const studySetService = {
