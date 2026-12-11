@@ -16,7 +16,7 @@ const { safeUrlPath } = require('./media_proxy_core.js');
 const SANDBOX_CSP = "default-src 'none'; sandbox";
 const MANGA_API_CACHE_TTL_MS = 10 * 60 * 1000;
 const MANGA_API_MAX_CACHE_BYTES = 1024 * 1024;
-const IMAGE_PROXY_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=2592000';
+const IMAGE_PROXY_CACHE_CONTROL = 'private, max-age=604800, stale-while-revalidate=2592000';
 const IMAGE_MEM_CACHE_TTL_MS = 30 * 60 * 1000;
 const IMAGE_MEM_CACHE_MAX_ITEM_BYTES = 256 * 1024;
 const IMAGE_MEM_CACHE_MAX_TOTAL_BYTES = 32 * 1024 * 1024;

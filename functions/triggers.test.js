@@ -136,3 +136,36 @@ test('push goes to every registered device, ignores legacy tokens, and removes d
   assert.deepEqual(deleted, ['dead-token']);
   assert.equal(legacyReads, 0, 'a stale top-level token is never delivered');
 });
+
+test('push previews never carry private message, photo, or title text', async (t) => {
+  const previousProject = process.env.GCLOUD_PROJECT;
+  process.env.GCLOUD_PROJECT = 'demo-everglow';
+  t.after(() => {
+    if (previousProject === undefined) delete process.env.GCLOUD_PROJECT;
+    else process.env.GCLOUD_PROJECT = previousProject;
+  });
+  const sent = [];
+  const admin = getAdmin();
+  t.mock.method(admin, 'firestore', () => ({ collection: () => ({ doc: () => ({
+    collection: () => ({ limit() { return this; }, get: async () => ({ docs: [
+      { data: () => ({ token: 'demo-token' }), ref: { delete: async () => {} } },
+    ] }) }) },
+  }) }) }));
+  t.mock.method(admin, 'messaging', () => ({ send: async (message) => sent.push(message) }));
+
+  await triggers.onNewChatMessage.run({ data: () => ({
+    sender: 'khentsgdz', senderUid: 'khentsgdz', text: 'Meet me at midnight ok?',
+  }) });
+  assert.equal(sent.at(-1).notification.body, 'Open Everglow to read it');
+  assert.deepEqual(sent.at(-1).data, { type: 'chat_message', sender: 'khentsgdz' });
+
+  await triggers.onNewGalleryPhoto.run({ data: () => ({
+    uploadedBy: 'khentsgdz', caption: 'Secret caption text',
+  }) });
+  assert.equal(sent.at(-1).notification.body, 'A new memory was added to the gallery');
+
+  await triggers.onNewWatchlistItem.run({ data: () => ({
+    userName: 'khentsgdz', title: 'Secret movie title',
+  }) });
+  assert.equal(sent.at(-1).notification.body, 'Something new to watch together');
+});

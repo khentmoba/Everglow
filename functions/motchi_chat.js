@@ -148,7 +148,6 @@ async function handleProxyAI(req, res) {
   applyCors(req, res, 'POST, OPTIONS');
   res.set('Cache-Control', 'private, no-store');
   res.set('Vary', 'Origin, Authorization');
-  res.set('Access-Control-Expose-Headers', '*');
 
   if (req.method === 'OPTIONS') {
     res.status(204).send('');
@@ -268,7 +267,6 @@ async function handleProxyAI(req, res) {
     res.set('Content-Type', 'text/event-stream');
     res.set('Cache-Control', 'private, no-store, no-cache');
     res.set('Connection', 'keep-alive');
-    res.set('Access-Control-Expose-Headers', '*');
     res.set('X-Content-Type-Options', 'nosniff');
     if (res.socket) res.socket.setNoDelay(true);
     res.flushHeaders();

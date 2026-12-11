@@ -31,8 +31,19 @@ if (typeof window !== 'undefined') {
   });
 }
 
+// Services must not import the auth module (circular-init crashes), so the
+// couple check reads the same localStorage identity the session uses.
+function currentIsCouple(): boolean {
+  try {
+    const name = window.localStorage.getItem('everglow:username') || '';
+    return name === 'khentsgdz' || name === 'clairjassen';
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
-  if (AgentMode.demo) {
+  if (AgentMode.demo || !currentIsCouple()) {
     return { date: now, moods: [], activities: [], watchlist: [], starlight: [], memories: [] };
   }
   // Per-leg settle: one slow leg (e.g. the memories read timing out)

@@ -132,11 +132,10 @@ const onNewChatMessage = functions.firestore
 
     const partnerUid = PARTNER_UID[sender];
     const senderName = USER_DISPLAY[sender] || 'Someone';
-    const preview = (data.text || '').slice(0, 120);
 
     await sendFCMToUser(partnerUid, {
       title: `💌 New message from ${senderName}`,
-      body: preview || 'Sent you a message',
+      body: 'Open Everglow to read it',
       data: { type: 'chat_message', sender },
     });
   });
@@ -182,7 +181,7 @@ const onNewWatchlistItem = functions.firestore
 
     await sendFCMToUser(PARTNER_UID[uid], {
       title: '🍿 New watchlist item',
-      body: data.title || 'Something new to watch together',
+      body: 'Something new to watch together',
       data: { type: 'watchlist_update' },
     });
   });
@@ -196,7 +195,7 @@ const onNewGalleryPhoto = functions.firestore
 
     await sendFCMToUser(PARTNER_UID[uid], {
       title: `📸 ${USER_DISPLAY[uid] || 'Someone'} added a photo`,
-      body: data.caption || 'A new memory was added to the gallery',
+      body: 'A new memory was added to the gallery',
       data: { type: 'gallery_photo' },
     });
   });

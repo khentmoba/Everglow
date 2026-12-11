@@ -281,6 +281,12 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
     let progressUnsub: (() => void) | null = null;
     let progressRetryTimer = 0;
     let progressFailures = 0;
+    let progressDeferred = false;
+    const onVisible = () => {
+      if (!progressDeferred) return;
+      progressDeferred = false;
+      subscribeProgress();
+    };
     const emit = () => {
       if (!active) return;
       const byId = new Map<string, WatchMediaItem>();
@@ -322,16 +328,25 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
           emit();
           progressFailures += 1;
           // No give-up cap: keep retrying at the 30s ceiling indefinitely, so
-          // a slowly-building index recovers without a page reload.
+          // a slowly-building index recovers without a page reload. While
+          // backgrounded the retry waits for visibility instead of spinning.
           const backoff = Math.min(30_000, 2_000 * 2 ** (progressFailures - 1));
           window.clearTimeout(progressRetryTimer);
-          progressRetryTimer = window.setTimeout(subscribeProgress, backoff);
+          progressRetryTimer = window.setTimeout(() => {
+            if (document.hidden) {
+              progressDeferred = true;
+              return;
+            }
+            subscribeProgress();
+          }, backoff);
         },
       );
     };
     subscribeProgress();
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisible);
       window.clearTimeout(progressRetryTimer);
       progressUnsub?.();
       unsubAdded();

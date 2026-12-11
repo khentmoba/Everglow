@@ -312,7 +312,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
       return true;
     });
   })();
-  const notes = useMemo(() => [...pending, ...serverNotes], [optimistic, serverNotes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const notes = useMemo(() => [...pending, ...serverNotes], [pending, serverNotes]);
   const query = search.trim().toLowerCase();
   const filtered = useMemo(
     () =>
