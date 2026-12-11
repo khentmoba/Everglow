@@ -411,8 +411,8 @@ function AnswerButton({ text, isLocked, onTap }: { text: string; isLocked: boole
 }
 
 // Colors.pink, Colors.pink[400].
-const PINK = '#E91E63';
-const PINK_400 = '#EC407A';
+const PINK = AppColors.pink500;
+const PINK_400 = AppColors.pink400;
 
 function TriviaLoadingOverlay({ message = 'Downloading new study materials... ðŸ“š' }: { message?: string }) {
   return (
@@ -468,7 +468,7 @@ function TriviaLoadingOverlay({ message = 'Downloading new study materials... ðŸ
             height: 4,
             borderRadius: 10,
             overflow: 'hidden',
-            background: '#FFE6F2',
+            background: withAlpha(PINK, 0.12),
           }}
         >
           <div

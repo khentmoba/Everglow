@@ -182,7 +182,7 @@ function SeeAllChip({ accent, onClick, label }: { accent: string; onClick: () =>
 export function ScrollEdgeFade({
   children,
   fadeWidth = 36,
-  fadeColor = '#080810',
+  fadeColor = AppColors.inkDeep,
 }: {
   children: ReactNode;
   fadeWidth?: number;

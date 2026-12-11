@@ -30,7 +30,7 @@ export function EverglowPillNav({
         border: `1px solid ${Derived.border}`,
         boxSizing: 'border-box',
         boxShadow: boxShadow([
-          { color: '#0000004D', blur: 24, offset: [0, 10] },
+          { color: withAlpha(AppColors.black, 0.3), blur: 24, offset: [0, 10] },
           { color: withAlpha(AppColors.deepRose, 0.35), blur: 24 },
         ]),
         display: 'flex',

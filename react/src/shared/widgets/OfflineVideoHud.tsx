@@ -983,7 +983,7 @@ export function OfflineVideoHud({
                       width: 13,
                       height: 13,
                       borderRadius: '50%',
-                      background: '#fff',
+                      background: AppColors.petalWhite,
                       boxShadow: `0 1px 4px ${black(0.45)}`,
                     }}
                   />
@@ -1229,7 +1229,7 @@ export function OfflineVideoHud({
                     borderRadius: AppRadius.xs,
                     border: 'none',
                     background: white(0.08),
-                    color: '#fff',
+                    color: AppColors.petalWhite,
                     fontSize: 11,
                     outline: 'none', // ci:outline-none - standalone input: ring would inset
                   }}
@@ -1371,7 +1371,7 @@ export function OfflineVideoHud({
                 }}
                 style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6 }}
               >
-                <Icon name="close" size={18} color="#fff" />
+                <Icon name="close" size={18} color={AppColors.petalWhite} />
               </button>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px' }}>
@@ -1673,7 +1673,7 @@ function SheetShell({
             onClick={onClose}
             style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6 }}
           >
-            <Icon name="close" size={18} color="#fff" />
+            <Icon name="close" size={18} color={AppColors.petalWhite} />
           </button>
         </div>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
@@ -1749,7 +1749,7 @@ function PillBadge({ label, background, maxWidth }: { label: string; background:
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
     ...AppTypography.outfitWhite,
-    color: '#fff',
+    color: AppColors.petalWhite,
     fontSize: 12,
     fontWeight: 600,
     lineHeight: lineHeight(12),
@@ -1783,8 +1783,8 @@ function HudChipButton({
         gap: 5,
       }}
     >
-      {icon && <Icon name={icon} size={15} color="#fff" />}
-      <span style={{ ...AppTypography.outfitWhite, color: '#fff', fontSize: 12, fontWeight: 600, lineHeight: lineHeight(12) }}>
+      {icon && <Icon name={icon} size={15} color={AppColors.petalWhite} />}
+      <span style={{ ...AppTypography.outfitWhite, color: AppColors.petalWhite, fontSize: 12, fontWeight: 600, lineHeight: lineHeight(12) }}>
         {label}
       </span>
     </button>
@@ -1828,7 +1828,7 @@ function HudIconButton({
         flexShrink: 0,
       }}
     >
-      <Icon name={icon} size={size} color="#fff" />
+      <Icon name={icon} size={size} color={AppColors.petalWhite} />
     </button>
   );
 }

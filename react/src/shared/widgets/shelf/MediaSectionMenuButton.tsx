@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { prefetchRoute } from '../../../core/router/routeChunks';
-import { AppColors } from '../../../core/theme/colors';
+import { AppColors, M3Scheme, withAlpha } from '../../../core/theme/colors';
 import { AppTypography } from '../../../core/theme/typography';
 import { Icon } from '../Icon';
 
-const SURFACE = '#181818';
-const HAIRLINE = 'rgba(255, 255, 255, 0.08)';
+const SURFACE = AppColors.inkDeep;
+const HAIRLINE = withAlpha(M3Scheme.white70, 0.08);
 
 export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string }) {
   const navigate = useNavigate();
