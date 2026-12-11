@@ -5,7 +5,7 @@ import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { Logger } from '../../core/system/logger';
-import { useSource, useSourceState } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { withAlpha } from '../../core/theme/colors';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
@@ -76,7 +76,8 @@ export function AnimePage() {
     AnimexStores.load(userName || null);
   }, [userName]);
 
-  const store = useSource(() => animexStoreSource, [], {
+  const [storeRetryKey, setStoreRetryKey] = useState(0);
+  const { value: store, error: storeError } = useSourceState(() => animexStoreSource, [storeRetryKey], {
     titleJapanese: false,
     hideSpoilers: true,
     autoNext: true,
@@ -299,6 +300,43 @@ export function AnimePage() {
           ref={scrollerRef}
           style={{ position: 'absolute', inset: 0, overflowY: 'auto', visibility: hasDetail ? 'hidden' : undefined }}
         >
+          {storeError != null && (
+            <div
+              role="alert"
+              style={{
+                margin: '12px 16px 0',
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: AnimeXTokens.surface,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <Icon name="cloud_off" variant="outlined" size={20} color={AnimeXTokens.textPrimary} />
+              <span style={{ color: AnimeXTokens.textPrimary, flex: 1 }}>
+                Your settings couldn’t load. Playlists may be missing.
+              </span>
+              <button
+                type="button"
+                className="bare-button"
+                onClick={() => setStoreRetryKey((k) => k + 1)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  background: withAlpha(AnimeXTokens.textPrimary, 0.12),
+                  color: AnimeXTokens.textPrimary,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  flexShrink: 0,
+                }}
+              >
+                <Icon name="refresh" size={15} color={AnimeXTokens.textPrimary} />
+                Retry
+              </button>
+            </div>
+          )}
           {libraryState.error != null && (
             <div
               role="alert"

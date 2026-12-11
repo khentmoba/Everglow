@@ -11,6 +11,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('/system/store')) return { url: 'mock:store', shortCircuit: true };
   if (specifier.endsWith('/utils/mediaToken')) return { url: 'mock:mediaToken', shortCircuit: true };
   if (specifier.endsWith('/utils/abortTimeout')) return { url: 'mock:abortTimeout', shortCircuit: true };
+  if (specifier.endsWith('/utils/boundedCache')) return { url: 'mock:boundedCache', shortCircuit: true };
   return nextResolve(specifier, context);
 }
 
@@ -50,6 +51,13 @@ export async function load(url, context, nextLoad) {
       format: 'module',
       shortCircuit: true,
       source: 'export async function fetchBounded(url, init) { return fetch(url, init); } export async function getIdTokenBounded() { return null; }',
+    };
+  }
+  if (url === 'mock:boundedCache') {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: 'globalThis.__mockLogoutEpoch ??= 0; export function logoutEpochNow() { return globalThis.__mockLogoutEpoch; } export function logoutGenerationNow() { return globalThis.__mockLogoutEpoch; } export function clearOnLogout() {} export function setBoundedCache() {} export function serialiseByKey(k, fn) { return fn(); }',
     };
   }
   return nextLoad(url, context);
@@ -408,6 +416,60 @@ test('importMangaChapterCbz rejects oversized files before reading them (B6)', a
     assert.equal(result, null);
     assert.equal(reads, 0, 'oversized CBZ must be rejected before file.arrayBuffer()');
     assert.ok(MAX_CBZ_IMPORT_FILE_BYTES <= 80 * 1024 * 1024, 'phone-safe cap');
+  } finally {
+    globalThis.caches = origCaches;
+  }
+});
+
+test('importMangaChapterCbz drops the import and removes page blobs when logout happens mid-import', async () => {
+  const store = new Map();
+  const origCaches = globalThis.caches;
+  let flipped = false;
+  globalThis.caches = {
+    open: async () => ({
+      match: async (k) => store.get(String(k)),
+      put: async (k, resp) => {
+        store.set(String(k), resp);
+        if (!flipped) {
+          flipped = true;
+          globalThis.__mockLogoutEpoch = (globalThis.__mockLogoutEpoch ?? 0) + 1;
+        }
+      },
+      delete: async (k) => store.delete(String(k)),
+    }),
+    delete: async () => true,
+  };
+  const enc = new TextEncoder();
+  const parts = [];
+  for (const f of [
+    { name: '001.jpg', data: new Uint8Array([1, 2, 3, 4]) },
+    { name: '002.jpg', data: new Uint8Array([5, 6, 7, 8]) },
+  ]) {
+    const nameBytes = enc.encode(f.name);
+    const header = new Uint8Array(30 + nameBytes.length);
+    const v = new DataView(header.buffer);
+    v.setUint32(0, 0x04034b50, true);
+    v.setUint16(8, 0, true);
+    v.setUint32(18, f.data.length, true);
+    v.setUint32(22, f.data.length, true);
+    v.setUint16(26, nameBytes.length, true);
+    header.set(nameBytes, 30);
+    parts.push(header, f.data);
+  }
+  const total = parts.reduce((a, p) => a + p.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  const file = { name: 'logout-test-ch1.cbz', arrayBuffer: async () => out.buffer };
+  const prevValue = offlineMedia.value;
+  try {
+    const result = await offlineMedia.importMangaChapterCbz(file);
+    assert.equal(result, null);
+    assert.equal(store.size, 0, 'page blobs written before logout must be deleted');
+    assert.deepEqual(offlineMedia.value, prevValue, 'no registry entry may be written');
   } finally {
     globalThis.caches = origCaches;
   }

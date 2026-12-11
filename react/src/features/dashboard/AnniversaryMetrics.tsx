@@ -52,13 +52,18 @@ export function AnniversaryMetrics() {
 }
 
 function LiveSecondsUnit() {
-  const [seconds, setSeconds] = useState(() => calculateAnniversary(ANNIVERSARY_DATE, new Date()).seconds);
+  const [seconds] = useState(() => calculateAnniversary(ANNIVERSARY_DATE, new Date()).seconds);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const valueRef = useRef<HTMLSpanElement | null>(null);
   const inViewRef = useRef(true);
 
   useEffect(() => {
     let id = 0;
-    const sync = () => setSeconds(calculateAnniversary(ANNIVERSARY_DATE, new Date()).seconds);
+    const sync = () => {
+      if (valueRef.current) {
+        valueRef.current.textContent = String(calculateAnniversary(ANNIVERSARY_DATE, new Date()).seconds).padStart(2, '0');
+      }
+    };
     const updateTimer = () => {
       const shouldRun = !document.hidden && inViewRef.current;
       if (shouldRun && !id) {
@@ -91,7 +96,7 @@ function LiveSecondsUnit() {
 
   return (
     <div ref={hostRef} style={{ minWidth: 0 }}>
-      <TimeUnit label="Sec" value={seconds} isLive />
+      <TimeUnit label="Sec" value={seconds} isLive valueRef={valueRef} />
     </div>
   );
 }
@@ -371,7 +376,17 @@ function KeepsakeClock({ counter, totalDays }: { counter: AnniversaryCounter; to
   );
 }
 
-function TimeUnit({ label, value, isLive = false }: { label: string; value: number; isLive?: boolean }) {
+function TimeUnit({
+  label,
+  value,
+  isLive = false,
+  valueRef,
+}: {
+  label: string;
+  value: number;
+  isLive?: boolean;
+  valueRef?: React.RefObject<HTMLSpanElement | null>;
+}) {
   const padded = String(value).padStart(2, '0');
   return (
     <div
@@ -386,6 +401,7 @@ function TimeUnit({ label, value, isLive = false }: { label: string; value: numb
       }}
     >
       <span
+        ref={valueRef}
         className="tabular-nums"
         style={{
           ...AppTypography.cormorantBold,

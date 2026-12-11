@@ -4,6 +4,7 @@
 import { useEffect } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { fetchBounded } from '../utils/abortTimeout';
+import { logoutEpochNow } from '../utils/boundedCache';
 import { withMediaToken } from '../utils/mediaToken';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
@@ -1631,6 +1632,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
    */
   async importMangaChapterCbz(file: File): Promise<OfflineMediaItem | null> {
     this.init();
+    const epoch = logoutEpochNow();
     try {
       if (file.size > MAX_CBZ_IMPORT_FILE_BYTES) {
         Logger.e(`OfflineMediaService: CBZ import rejected, file too large (${file.name}, ${file.size} bytes)`);
@@ -1745,6 +1747,20 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         downloadedPages: imageEntries.length,
         blobKey: id,
       };
+      // Logout mid-import: clearAll() already emptied the registry and wiped
+      // Cache Storage. Writing now would resurrect the chapter under the next
+      // profile on this browser, so drop the import instead. The page blobs
+      // written above also survive clearStorage()'s snapshot timing, so
+      // delete them — otherwise they sit as quota-eating orphans until the
+      // next logout. In the re-import branch the tmp keys were already
+      // deleted per page; deleting again is a no-op.
+      if (epoch !== logoutEpochNow()) {
+        for (let j = 1; j <= prepared.length; j++) {
+          await deleteBlob(`${id}_p_${j}`, true);
+          await deleteBlob(`${id}_tmp_p_${j}`, true);
+        }
+        return null;
+      }
       this.put(restored);
       this.save();
       return restored;

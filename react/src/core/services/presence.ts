@@ -203,12 +203,17 @@ export const presenceService = {
 
   async stopHeartbeat(): Promise<void> {
     const uid = currentUid;
+    const gen = sessionGen + 1;
     sessionGen += 1;
     clearTimers();
     currentUid = null;
     currentUsername = null;
     if (uid) {
       await closeSession();
+      // A quick hide→show (same uid) can restart the heartbeat during the
+      // closeSession await above. Writing offline now would clobber the new
+      // session's online write until the next 180s heartbeat.
+      if (gen !== sessionGen && currentUid === uid) return;
       await presenceService.setOffline(uid);
     } else if (activeSessionId != null) {
       await closeSession();
@@ -241,11 +246,15 @@ export const presenceService = {
   async setOffline(uid: string): Promise<void> {
     if (!uid || AgentMode.demo) return;
     if (currentUid === uid) clearTimers();
+    const gen = sessionGen;
     try {
       const { db, fs } = await loadFirestore();
       // setOffline intentionally runs during stopHeartbeat (generation was
-      // just bumped); only discard it when the session owner changed.
+      // just bumped); only discard it when the session owner changed, or
+      // when a same-uid heartbeat restarted during the loadFirestore await
+      // (its online write must not be clobbered).
       if (currentUid != null && currentUid !== uid) return;
+      if (gen !== sessionGen && currentUid === uid) return;
       await fs.setDoc(
         fs.doc(db, 'presence', uid),
         {

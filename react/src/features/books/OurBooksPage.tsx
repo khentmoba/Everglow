@@ -5,7 +5,7 @@ import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { radial } from '../../core/theme/paint';
 import { Fonts } from '../../core/theme/typography';
-import { useSource, useSourceState } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
 import { Icon } from '../../shared/widgets/Icon';
 import { canPop } from '../../shared/widgets/MaterialFields';
@@ -26,7 +26,8 @@ export function OurBooksPage() {
   const [searchNowKey, setSearchNowKey] = useState(0);
   const [shelfRetry, setShelfRetry] = useState(0);
   const [readOverrides, setReadOverrides] = useState<Record<string, boolean>>({});
-  const goal = useSource(() => watchCoupleGoal(), [], 12);
+  const [goalRetryKey, setGoalRetryKey] = useState(0);
+  const { value: goal, error: goalError } = useSourceState(() => watchCoupleGoal(), [goalRetryKey], 12);
   const [pendingDelete, setPendingDelete] = useState<OurBooksItem | null>(null);
   const addPanelRef = useRef<HTMLDivElement>(null);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
@@ -221,6 +222,12 @@ export function OurBooksPage() {
           {bothFinished > 0 && <span>♥ {bothFinished} finished together</span>}
           {activeMonths > 0 && <span>· {activeMonths} active {activeMonths === 1 ? 'month' : 'months'}</span>}
           {topGenre && <span>· a fondness for {topGenre.toLowerCase()}</span>}
+          {Boolean(goalError) && (
+            <span>
+              · couldn’t load the goal.{' '}
+              <button type="button" className="bare-button" onClick={() => setGoalRetryKey((k) => k + 1)} style={{ color: AppColors.roseQuartz, fontWeight: 700, textDecoration: 'underline' }}>Try again</button>
+            </span>
+          )}
         </div>
       </div>
 
