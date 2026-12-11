@@ -329,7 +329,9 @@ class AuthService {
     // first in array order, but only as a tie-break preference): the old
     // sequential loop could sit silent for ~20s+ on bad mobile data when the
     // first endpoint black-holed. A definitive auth answer (wrong code, 429)
-    // from a fast responder still wins — see `definitive` below.
+    // from a fast responder still wins — see `definitive` below. One shared
+    // AbortController cancels every loser once a winner lands.
+    const controller = new AbortController();
     const attempt = async (url: string): Promise<{ kind: 'ok'; token: string; username: string } | { kind: 'wrong' } | { kind: 'rateLimited' } | { kind: 'error'; error: unknown }> => {
       try {
         const resp = await fetchBounded(
@@ -338,6 +340,7 @@ class AuthService {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ passcode }),
+            signal: controller.signal,
           },
           10_000,
         );
@@ -370,6 +373,7 @@ class AuthService {
       const finish = (v: AttemptResult | null) => {
         if (decided) return;
         decided = true;
+        controller.abort();
         resolve(v);
       };
       setTimeout(() => finish(null), 12_000);
@@ -448,6 +452,8 @@ class AuthService {
       | { kind: 'ok'; username: string }
       | { kind: 'error'; error: AccountAuthError }
       | { kind: 'transport'; error: unknown };
+    // One shared AbortController cancels every loser once a winner lands.
+    const controller = new AbortController();
     const attempt = (url: string): Promise<RegisterResult> =>
       (async (): Promise<RegisterResult> => {
         try {
@@ -457,6 +463,7 @@ class AuthService {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ username: cleanUser, password, confirmPassword }),
+              signal: controller.signal,
             },
             10_000,
           );
@@ -486,6 +493,7 @@ class AuthService {
       const finish = (v: RegisterResult | null) => {
         if (decided) return;
         decided = true;
+        controller.abort();
         resolve(v);
       };
       setTimeout(() => finish(firstError), 12_000);
@@ -531,6 +539,8 @@ class AuthService {
       | { kind: 'ok'; token: string; username: string }
       | { kind: 'error'; error: AccountAuthError }
       | { kind: 'transport'; error: unknown };
+    // One shared AbortController cancels every loser once a winner lands.
+    const controller = new AbortController();
     const attempt = (url: string): Promise<LoginResult> =>
       (async (): Promise<LoginResult> => {
         try {
@@ -540,6 +550,7 @@ class AuthService {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ username: cleanUser, password }),
+              signal: controller.signal,
             },
             10_000,
           );
@@ -586,6 +597,7 @@ class AuthService {
       const finish = (v: LoginResult | null) => {
         if (decided) return;
         decided = true;
+        controller.abort();
         resolve(v);
       };
       setTimeout(() => finish(null), 12_000);

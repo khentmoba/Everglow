@@ -6,7 +6,8 @@ const {
   enforceRateLimit,
   checkDailyCap,
   getVerifiedUsername,
-  readJsonOrAbort: readModelJson,
+  readBoundedJson: readModelJson,
+  ttfbSignal,
 } = require('./common.js');
 
 const AGNES_URL = 'https://apihub.agnes-ai.com/v1/chat/completions';
@@ -121,23 +122,33 @@ function parseStudySet(text) {
 }
 
 async function callLlm({ apiKey, messages, maxTokens, timeoutMs }) {
-  const resp = await fetch(AGNES_URL, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      messages,
-      max_tokens: maxTokens,
-      temperature: 0.7,
-      top_p: 0.95,
-      stream: false,
-      chat_template_kwargs: { enable_thinking: false },
-    }),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  // Headers bounded by ttfbSignal; body via readModelJson (readBoundedJson),
+  // so a slow-but-valid JSON body is not discarded by a spanning timeout.
+  const ttfb = ttfbSignal(timeoutMs);
+  let resp;
+  try {
+    resp = await fetch(AGNES_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        messages,
+        max_tokens: maxTokens,
+        temperature: 0.7,
+        top_p: 0.95,
+        stream: false,
+        chat_template_kwargs: { enable_thinking: false },
+      }),
+      signal: ttfb.signal,
+    });
+  } catch (e) {
+    ttfb.clear();
+    throw e;
+  }
+  ttfb.clear();
   if (!resp.ok) {
     await resp.body?.cancel?.().catch(() => {});
     const err = new Error(`Agnes HTTP ${resp.status}`);

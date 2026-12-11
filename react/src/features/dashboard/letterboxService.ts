@@ -197,11 +197,20 @@ class LetterboxService {
         // subscription (which would download every matching doc just to
         // count them). The wrapper's idle re-attach also rebuilds this
         // source with a fresh "now", so unlocks surface within the idle
-        // window as well.
-        timer = window.setInterval(() => void emitCount(), 60_000);
+        // window as well. A hidden tab skips ticks (CODING_STANDARDS: pause
+        // background work when hidden) and re-counts on visibility return.
+        const tick = () => {
+          if (document.visibilityState === 'visible') void emitCount();
+        };
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') void emitCount();
+        };
+        timer = window.setInterval(tick, 60_000);
+        document.addEventListener('visibilitychange', onVisible);
         return () => {
           cancelled = true;
           window.clearInterval(timer);
+          document.removeEventListener('visibilitychange', onVisible);
         };
       };
       return withFirestoreTimeout(raw(), { label: 'letterbox-unread-count', idleMs: 240_000, resubscribe: raw });

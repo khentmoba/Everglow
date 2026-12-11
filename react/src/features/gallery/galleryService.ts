@@ -13,15 +13,12 @@ export type MemoryPhoto = MemoryPhotoFixture & {
   latitude?: number;
   longitude?: number;
   takenAt?: Date;
-  // Search/location stamps are irregularly absent on legacy docs; the
-  // backfill stages only fields a doc is actually missing.
+  // Search/location stamps may be absent on legacy docs.
   stamps?: { captionLower: boolean; tagsLower: boolean; hasLocation: boolean };
 };
 
 const COLLECTION = 'gallery';
-// How long a fallback scan index (complete or partial) stays reusable for
-// zero-hit searches before the next search re-scans. Partner-side uploads
-// and deletions only become visible to substring search after this expires.
+// Fallback scan index reuse window; partner uploads/deletes surface after it.
 const SEARCH_INDEX_TTL_MS = 5 * 60 * 1000;
 
 export function displayGalleryUrl(url: string, _thumb = false): string {
@@ -45,20 +42,14 @@ function monthDay(d: Date): string {
 
 function parseCoord(v: unknown): number | undefined {
   if (typeof v === 'number' && !Number.isNaN(v)) return v;
-  if (typeof v === 'string') {
-    const n = Number(v);
-    return Number.isNaN(n) ? undefined : n;
-  }
+  if (typeof v === 'string') { const n = Number(v); return Number.isNaN(n) ? undefined : n; }
   return undefined;
 }
 
 function parseTs(v: unknown): Date {
   if (v && typeof (v as Timestamp).toDate === 'function') return (v as Timestamp).toDate();
   if (typeof v === 'number') return new Date(v);
-  if (typeof v === 'string') {
-    const d = new Date(v);
-    if (!Number.isNaN(d.getTime())) return d;
-  }
+  if (typeof v === 'string') { const d = new Date(v); if (!Number.isNaN(d.getTime())) return d; }
   return new Date();
 }
 
@@ -119,12 +110,7 @@ export async function prepareImages(file: Blob): Promise<{ full: Blob; thumb: Bl
 }
 
 function safeUrlPath(raw: string): string {
-  try {
-    const u = new URL(raw);
-    return u.origin + u.pathname;
-  } catch {
-    return '<invalid-url>';
-  }
+  try { const u = new URL(raw); return u.origin + u.pathname; } catch { return '<invalid-url>'; }
 }
 
 function isObjectNotFound(e: unknown): boolean {
@@ -185,9 +171,7 @@ class GalleryService {
   private demoChanges = new Changes(() => [...(this.demoPhotos ?? AgentFixtures.demoPhotos())]);
 
   private ensureDemo(): MemoryPhoto[] {
-    if (!this.demoPhotos) {
-      this.demoPhotos = AgentFixtures.demoPhotos();
-    }
+    if (!this.demoPhotos) this.demoPhotos = AgentFixtures.demoPhotos();
     return this.demoPhotos;
   }
 
@@ -271,24 +255,18 @@ class GalleryService {
   ): Promise<{ items: MemoryPhoto[]; nextCursor: QueryDocumentSnapshot<DocumentData> | null; hasMore: boolean }> {
     if (AgentMode.demo) return { items: [], nextCursor: null, hasMore: false };
     const { db, fs } = await loadFirestore();
-    // First older page: cursor on the boundary document snapshot (id
-    // tiebreak), not the bare timestamp, so photos sharing the boundary
-    // millisecond with the live window's last item aren't skipped. Mirrors
-    // chatService.fetchOlderMessages: resolve the boundary doc, then
-    // startAfter(snapshot). The timestamp fallback only fires when the
-    // boundary doc is gone (deleted), keeping a stale caller from crashing.
+    // Cursor on the boundary snapshot (id tiebreak); timestamp only if gone.
     let effectiveCursor = cursor;
     if (!effectiveCursor && boundaryId) {
       const boundarySnap = await withGetTimeout(
         fs.getDoc(fs.doc(db, COLLECTION, boundaryId)),
         'gallery older photos boundary doc',
+        4000,
+        true,
       );
       if (boundarySnap.exists()) effectiveCursor = boundarySnap as QueryDocumentSnapshot<DocumentData>;
     }
-    // No boundary doc (deleted or never passed): cursor on the bare
-    // timestamp directly, mirroring chatService.fetchOlderMessages.
-    // Resolving a doc then startAfter()-ing it would permanently skip
-    // that photo in this paging session.
+    // No boundary doc: cursor on the bare timestamp directly.
     const q = effectiveCursor
       ? fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(effectiveCursor), fs.limit(max))
       : fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.startAfter(fs.Timestamp.fromDate(before)), fs.limit(max));
@@ -300,53 +278,49 @@ class GalleryService {
     };
   }
 
-  // A photo the partner deletes stays searchable until the index expires
-  // (SEARCH_INDEX_TTL_MS below) or this client uploads/edits/deletes locally.
+  // Partner deletes stay searchable until the index expires or a local mutation.
   private searchIndex: Promise<{ photos: MemoryPhoto[]; complete: boolean }> | null = null;
-  // When the current fallback scan index was built (complete or partial):
-  // zero-hit searches reuse it briefly instead of re-reading up to 2,000 docs
-  // per term. Invalidated wherever searchIndex is (upload/delete/logout/clearCache).
+  // When the fallback scan index was built: zero-hit searches reuse it
+  // briefly instead of re-reading up to 2,000 docs per term.
   private searchIndexAt = 0;
-  // Compat alias kept for the mutation sites that already clear the stamp.
+  // Compat alias for the mutation sites that already clear the stamp.
   private get partialIndexAt(): number { return this.searchIndexAt; }
   private set partialIndexAt(v: number) { this.searchIndexAt = v; }
+  private searchIndexTimer: number | null = null;
 
   clearCache(): void {
     this.searchIndex = null;
-    this.partialIndexAt = 0;
+    this.searchIndexAt = 0;
   }
 
-  /** Keeps a scan briefly (SEARCH_INDEX_TTL_MS); drops it once stale. */
+  /** Keeps a scan briefly (SEARCH_INDEX_TTL_MS), then drops it by timer. */
   private retainPartialIndex(index: Promise<{ photos: MemoryPhoto[]; complete: boolean }>): void {
-    if (this.searchIndex !== index) return;
-    if (this.searchIndexAt === 0) this.searchIndexAt = Date.now();
+    if (this.searchIndex !== index || this.searchIndexAt !== 0) return;
+    this.searchIndexAt = Date.now();
+    // Expire by timer, not lazily: retaining the index all session is waste.
+    if (this.searchIndexTimer != null) window.clearTimeout(this.searchIndexTimer);
+    this.searchIndexTimer = window.setTimeout(() => {
+      if (this.searchIndex === index) { this.searchIndex = null; this.searchIndexAt = 0; this.searchIndexTimer = null; }
+    }, SEARCH_INDEX_TTL_MS);
   }
 
   /** Drops any index past its reuse window, before a caller awaits it. */
   private expirePartialIndexIfStale(): void {
     if (this.searchIndex != null && this.searchIndexAt !== 0 && Date.now() - this.searchIndexAt > SEARCH_INDEX_TTL_MS) {
-      this.searchIndex = null;
-      this.searchIndexAt = 0;
+      this.searchIndex = null; this.searchIndexAt = 0;
     }
   }
 
-  // Fallback scan used only when the server-side prefix/tag search finds
-  // nothing (legacy docs without search fields, mid-caption substrings).
-  // Paginates recent photos (capped below) so older photos stay reachable;
-  // the server-side fast path above is the bounded common case.
+  // Fallback scan used only when the server-side prefix/tag search finds nothing.
   private async readAllPhotos(): Promise<{ photos: MemoryPhoto[]; complete: boolean }> {
     const { db, fs } = await loadFirestore();
     const pageSize = 250;
-    // Fallback only: cap the scan so a huge gallery can't turn one search
-    // into unbounded reads. The server prefix/tag search above is the
-    // bounded common path and still reaches older photos by caption/tag.
+    // Fallback only: cap the scan (server prefix/tag search is the common path).
     const maxPages = 8;
     const photos: MemoryPhoto[] = [];
     let complete = true;
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-    // Overall deadline: each page allows a 25s timeout, so without this a
-    // hanging network could spin for minutes before giving up. Return what
-    // was scanned so far instead of throwing away the partial index.
+    // Overall deadline so a hanging network can't spin for minutes.
     const deadline = Date.now() + 8_000;
     for (let page = 0; page < maxPages; page++) {
       if (Date.now() > deadline) {
@@ -362,9 +336,7 @@ class GalleryService {
       const pageQuery = cursor
         ? fs.query(base, fs.startAfter(cursor), fs.limit(pageSize))
         : fs.query(base, fs.limit(pageSize));
-      // The read gets the remaining deadline as its own timeout (respectMs
-      // beats the 25s floor), so a timed-out page's timer dies with the race
-      // instead of lingering for the full 25s.
+      // Read gets the remaining deadline (respectMs beats the 25s floor).
       let snap: QuerySnapshot<DocumentData> | null = null;
       try {
         snap = (await withGetTimeout(fs.getDocs(pageQuery), 'gallery search scan page', remaining, true)) as QuerySnapshot<DocumentData>;
@@ -377,10 +349,7 @@ class GalleryService {
       photos.push(...snap.docs.map(mapDoc));
       cursor = snap.docs.length < pageSize ? null : snap.docs[snap.docs.length - 1];
       if (!cursor) break;
-      // Last allowed page came back full: the collection may continue past
-      // the cap, so the scan is incomplete unless a probe page proves
-      // otherwise. Probe once, but only within the remaining deadline (the
-      // probe must not blow the 8s budget either).
+      // Last allowed page full: probe once (within deadline) for incompleteness.
       if (page === maxPages - 1) {
         const probeRemaining = deadline - Date.now();
         if (probeRemaining <= 0) {
@@ -471,17 +440,7 @@ class GalleryService {
     if (AgentMode.demo) {
       return this.ensureDemo().filter((p) => p.latitude != null && p.longitude != null);
     }
-    // Server-side first, via the indexed `hasLocation` stamp written at
-    // upload (legacy docs carry latitude/longitude but no stamp): page
-    // newest-first by uploadedAt + stamp==true until `max` located
-    // photos are reached (or the stamped set is exhausted), instead of
-    // the up-to-2,000-doc fallback scan on every first Map open of a
-    // big gallery with sparse locations. A `latitude != null` query
-    // carrying an uploadedAt orderBy is invalid Firestore (the first
-    // orderBy must be on the inequality field), so the stamp is the
-    // queryable form. Stamped results are kept and merged with the scan
-    // below: the scan only reaches the newest 2,000 docs, and it can also
-    // fail — its failure must not discard stamped pins already in hand.
+    // Server-side first via the hasLocation stamp; scan below merges.
     const located: MemoryPhoto[] = [];
     const stampedIds = new Set<string>();
     try {

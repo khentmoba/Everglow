@@ -1041,11 +1041,13 @@ async function handleProxyHls(request, env, ctx) {
     return jsonResponse({ error: 'GET only' }, 405, request);
   }
   const url = new URL(request.url);
-  const sealed = await scopedTarget(url.searchParams, env.CDN_STAMP_KEY || null);
-  if (!sealed) return jsonResponse({ error: 'Host not allowed' }, 400, request);
+  // Rate-limit before seal verification: junk floods pay an HMAC open before
+  // being 429'd otherwise. Mirrors the proxyAnime ordering rationale above.
   if (checkWorkerRateLimit(request, 'proxyHls', 600)) {
     return jsonResponse({ error: 'Too many requests' }, 429, request);
   }
+  const sealed = await scopedTarget(url.searchParams, env.CDN_STAMP_KEY || null);
+  if (!sealed) return jsonResponse({ error: 'Host not allowed' }, 400, request);
   const target = sealed.target;
   const provider = sealed.provider;
   const audioLang = sealed.audioLang || '';
