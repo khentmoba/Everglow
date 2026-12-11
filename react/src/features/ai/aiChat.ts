@@ -409,12 +409,21 @@ class ConversationRepository {
   }
 
   async save(conv: AIConversation): Promise<void> {
+    this.resetWhenOwnerChanges();
+    const generation = this.generation;
+    const owner = this.owner;
     const id = AgentMode.demo ? '' : uid();
     if (id === '') return;
     try {
       const payload = conversationToJson(conv);
       payload.updatedAt = conversationToJson({ ...conv, updatedAt: new Date() }).updatedAt;
       await setDoc(doc(db, 'users', id, 'ai_conversations', conv.feature), payload);
+      // A logout/account switch during the write must not keep going under
+      // the new identity: the save already landed under the captured id, so
+      // only the in-memory side effects below would be stale. Re-check and
+      // bail out silently (the write itself used the captured owner path).
+      this.resetWhenOwnerChanges();
+      if (generation !== this.generation || owner !== this.owner) return;
     } catch (e) {
       // Rethrow like archiveSession(): swallowing here silently resurrects
       // the older conversation on next load and Clair loses chat history
@@ -426,6 +435,9 @@ class ConversationRepository {
 
   async archiveSession(conv: AIConversation): Promise<void> {
     if (AgentMode.demo) return;
+    this.resetWhenOwnerChanges();
+    const generation = this.generation;
+    const owner = this.owner;
     try {
       const messagesJson = conv.messages.map(messageToJson);
       await addDoc(sessionsRef(), {
@@ -435,6 +447,8 @@ class ConversationRepository {
         hasSummary: false,
         createdAt: serverTimestamp(),
       });
+      this.resetWhenOwnerChanges();
+      if (generation !== this.generation || owner !== this.owner) return;
       void this.trimFullSessions();
     } catch (e) {
       Logger.e(`Failed to archive session: ${e}`, e);
@@ -443,18 +457,29 @@ class ConversationRepository {
   }
 
   private async trimFullSessions(): Promise<void> {
+    this.resetWhenOwnerChanges();
+    const generation = this.generation;
+    const owner = this.owner;
+    const stale = () => {
+      this.resetWhenOwnerChanges();
+      return generation !== this.generation || owner !== this.owner;
+    };
     try {
       const snapshot = await withGetTimeout(
         getDocs(query(sessionsRef(), where('hasSummary', '==', false), orderBy('createdAt', 'desc'), limit(25))),
         'AI sessions trim',
       );
+      if (stale()) return;
       if (snapshot.docs.length <= 8) return;
       for (const d of snapshot.docs.slice(8, 13)) {
+        if (stale()) return;
         const messages = (d.data().messages as Json[] | undefined) ?? [];
         const summary = await this.buildLLMSummary(messages);
+        if (stale()) return;
         await updateDoc(d.ref, { hasSummary: true, summary, messages: [] });
+        if (stale()) return;
       }
-      await this.compressOldSessions();
+      if (!stale()) await this.compressOldSessions();
     } catch (e) {
       Logger.d(`Failed to trim sessions: ${e}`);
     }
@@ -505,11 +530,19 @@ class ConversationRepository {
   }
 
   private async compressOldSessions(): Promise<void> {
+    this.resetWhenOwnerChanges();
+    const generation = this.generation;
+    const owner = this.owner;
+    const stale = () => {
+      this.resetWhenOwnerChanges();
+      return generation !== this.generation || owner !== this.owner;
+    };
     try {
       const snapshot = await withGetTimeout(
         getDocs(query(sessionsRef(), where('hasSummary', '==', true), orderBy('createdAt'), limit(40))),
         'AI sessions compress',
       );
+      if (stale()) return;
       if (snapshot.docs.length <= 20) return;
       const toMerge = snapshot.docs.slice(0, snapshot.docs.length - 8);
       const summaries = toMerge
@@ -528,6 +561,7 @@ class ConversationRepository {
         Logger.e('AIConversationRepo: summary merge call failed, keeping raw summaries', e);
         merged = summaries;
       }
+      if (stale()) return;
       await addDoc(sessionsRef(), {
         summary: merged,
         hasSummary: true,
@@ -536,7 +570,10 @@ class ConversationRepository {
         messageCount: 0,
         createdAt: serverTimestamp(),
       });
-      for (const d of toMerge) await deleteDoc(d.ref);
+      for (const d of toMerge) {
+        if (stale()) return;
+        await deleteDoc(d.ref);
+      }
     } catch (e) {
       Logger.d(`Failed to compress sessions: ${e}`);
     }

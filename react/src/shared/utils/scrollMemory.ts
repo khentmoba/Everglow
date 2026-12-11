@@ -2,8 +2,11 @@
 // it was, in the same `scroll:<key>` prefs the Flutter app writes.
 import { useCallback, useEffect, useRef } from 'react';
 import { Prefs } from '../../core/system/prefs';
+import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 
 const offsets = new Map<string, number>();
+const OFFSETS_MAX = 64;
+clearOnLogout(offsets);
 const SAVE_DELAY_MS = 500;
 
 function initialOffset(key: string): number {
@@ -13,7 +16,7 @@ function initialOffset(key: string): number {
 }
 
 function persist(key: string, offset: number) {
-  offsets.set(key, offset);
+  setBoundedCache(offsets, key, offset, OFFSETS_MAX);
   if (offset <= 0) Prefs.remove(`scroll:${key}`);
   else Prefs.set(`scroll:${key}`, offset);
 }

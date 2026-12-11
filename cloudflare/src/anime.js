@@ -99,6 +99,13 @@ async function fetchT(url, init, ms, outer, consume) {
   try {
     res = await fetch(url, { ...(init || {}), signal: ctrl.signal });
     if (typeof consume === 'function') {
+      // Headers arrived. When the caller passed an outer budget signal it
+      // still bounds the whole lane, so stop the per-fetch header timer and
+      // let a slow-but-progressing body finish instead of aborting it at
+      // `ms`. Without an outer signal keep the timer running through the
+      // body read: no other deadline would bound a stalled body (the
+      // consume() readers have no idle bound of their own).
+      if (outer) clearTimeout(timer);
       return await consume(res);
     }
     return res;

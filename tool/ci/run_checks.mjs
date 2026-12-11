@@ -876,27 +876,48 @@ export function findMechanicalViolations({
         break;
       }
     }
+    // Module-level session stores must be size-bounded and cleared on
+    // logout, unless waived per-declaration. Under features/ the rule keys
+    // on *Cache names plus the known session stores below; the two scroll
+    // stores outside features/ are checked explicitly. Fixed allowlists,
+    // InFlight dedup maps, write chains, listener registries and demo stores
+    // are self-cleaning or static and out of scope.
+    const checkStore = (storeName, declLine) => {
+      const bounded =
+        new RegExp(`setBoundedCache\\(\\s*${storeName}\\b`).test(content) ||
+        new RegExp(`${storeName}\\.size\\s*>`).test(content) ||
+        waivedNearLine(content, declLine, 'ci:unbounded-cache', 5, 5);
+      if (!bounded) {
+        errors.push(`${path}: module-level ${storeName} Map/Set without setBoundedCache() (use react/src/core/utils/boundedCache.ts or // ci:unbounded-cache near the declaration).`);
+      }
+      const logoutSafe =
+        [...content.matchAll(/clearOnLogout\s*\(([^;]*?)\)\s*;/gs)].some((call) =>
+          new RegExp(`\\b${storeName}\\b`).test(call[1]),
+        ) ||
+        waivedNearLine(content, declLine, 'everglow:logout', 5, 5) ||
+        waivedNearLine(content, declLine, 'ci:logout-safe-cache', 5, 5);
+      if (!logoutSafe) {
+        errors.push(`${path}: module-level ${storeName} Map/Set without clearOnLogout()/everglow:logout cleanup (use react/src/core/utils/boundedCache.ts or // ci:logout-safe-cache near the declaration).`);
+      }
+    };
     if (path.startsWith('react/src/features/')) {
+      const checked = new Set();
       const cacheRe = /^(?:export\s+)?(?:const|let|var)\s+(\w*[Cc]ache\w*)\s*=\s*new\s+Map\b/gm;
       for (const m of content.matchAll(cacheRe)) {
-        const cacheName = m[1];
-        const declLine = lineOfIndex(content, m.index);
-        const bounded =
-          new RegExp(`setBoundedCache\\(\\s*${cacheName}\\b`).test(content) ||
-          waivedNearLine(content, declLine, 'ci:unbounded-cache', 5, 5);
-        if (!bounded) {
-          errors.push(`${path}: module-level *Cache Map without setBoundedCache() (use react/src/core/utils/boundedCache.ts or // ci:unbounded-cache near the declaration).`);
-        }
-        const logoutSafe =
-          [...content.matchAll(/clearOnLogout\s*\(([^;]*?)\)\s*;/gs)].some((call) =>
-            new RegExp(`\\b${cacheName}\\b`).test(call[1]),
-          ) ||
-          waivedNearLine(content, declLine, 'everglow:logout', 5, 5) ||
-          waivedNearLine(content, declLine, 'ci:logout-safe-cache', 5, 5);
-        if (!logoutSafe) {
-          errors.push(`${path}: module-level *Cache Map without clearOnLogout()/everglow:logout cleanup (use react/src/core/utils/boundedCache.ts or // ci:logout-safe-cache near the declaration).`);
-        }
+        if (checked.has(m[1])) continue;
+        checked.add(m[1]);
+        checkStore(m[1], lineOfIndex(content, m.index));
       }
+      const extraRe = /^(?:export\s+)?(?:const|let|var)\s+(unlockedRooms)\s*=\s*new\s+(?:Map|Set)\b/gm;
+      for (const m of content.matchAll(extraRe)) {
+        if (checked.has(m[1])) continue;
+        checked.add(m[1]);
+        checkStore(m[1], lineOfIndex(content, m.index));
+      }
+    }
+    if (path === 'react/src/core/router/scrollMemory.ts' || path === 'react/src/shared/utils/scrollMemory.ts') {
+      const storeRe = /^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*new\s+(?:Map|Set)\b/gm;
+      for (const m of content.matchAll(storeRe)) checkStore(m[1], lineOfIndex(content, m.index));
     }
   }
   if (outlineNoneFiles.length > outlineNoneMax) {

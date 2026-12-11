@@ -2,7 +2,7 @@ import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withMediaToken } from '../../core/utils/mediaToken';
 
 const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
@@ -57,10 +57,11 @@ async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''
     let mangaId = directMangaId;
     if (!mangaId) {
       const searchPath = `/manga?title=${encodeURIComponent(title)}&limit=3&contentRating[]=safe&contentRating[]=suggestive`;
-      const searchResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(searchPath)}`, {
-        headers,
-        signal: combinedSignal(signal, 9000),
-      });
+      const searchResp = await fetchBounded(
+        `${PROXY_MANGADEX}?path=${encodeURIComponent(searchPath)}`,
+        { headers, signal },
+        NetworkQualityService.timeoutMs(9000),
+      );
       if (!searchResp.ok) return [];
       const searchJson = (await searchResp.json()) as { data?: Array<{ id?: string }> };
       mangaId = searchJson.data?.[0]?.id ?? '';
@@ -68,19 +69,21 @@ async function tryMangaDex(title: string, chapterNum: string, directMangaId = ''
     if (!mangaId) return [];
 
     const feedPath = `/manga/${mangaId}/feed?translatedLanguage[]=en&chapter=${encodeURIComponent(chapterNum)}&limit=5`;
-    const feedResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(feedPath)}`, {
-      headers,
-      signal: combinedSignal(signal, 9000),
-    });
+    const feedResp = await fetchBounded(
+      `${PROXY_MANGADEX}?path=${encodeURIComponent(feedPath)}`,
+      { headers, signal },
+      NetworkQualityService.timeoutMs(9000),
+    );
     if (!feedResp.ok) return [];
     const feedJson = (await feedResp.json()) as { data?: Array<{ id?: string }> };
     const chId = feedJson.data?.[0]?.id;
     if (!chId) return [];
 
-    const atHomeResp = await fetch(`${PROXY_MANGADEX}?path=${encodeURIComponent(`/at-home/server/${chId}`)}`, {
-      headers,
-      signal: combinedSignal(signal, 9000),
-    });
+    const atHomeResp = await fetchBounded(
+      `${PROXY_MANGADEX}?path=${encodeURIComponent(`/at-home/server/${chId}`)}`,
+      { headers, signal },
+      NetworkQualityService.timeoutMs(9000),
+    );
     if (!atHomeResp.ok) return [];
     const atHome = (await atHomeResp.json()) as {
       baseUrl?: string;
@@ -114,9 +117,10 @@ async function tryComick(
     if (!chHid) {
       let hid = directHid;
       if (!hid) {
-        const searchResp = await fetch(
+        const searchResp = await fetchBounded(
           `${PROXY_COMICK}?path=${encodeURIComponent(`/v1.0/search?q=${encodeURIComponent(title)}&limit=3`)}`,
-          { headers, signal: combinedSignal(signal, 9000) },
+          { headers, signal },
+          NetworkQualityService.timeoutMs(9000),
         );
         if (!searchResp.ok) return [];
         const searchJson = (await searchResp.json()) as Array<{ hid?: string }>;
@@ -124,9 +128,10 @@ async function tryComick(
       }
       if (!hid) return [];
 
-      const chResp = await fetch(
+      const chResp = await fetchBounded(
         `${PROXY_COMICK}?path=${encodeURIComponent(`/comic/${hid}/chapters?lang=en&chap=${encodeURIComponent(chapterNum)}&limit=5`)}`,
-        { headers, signal: combinedSignal(signal, 9000) },
+        { headers, signal },
+        NetworkQualityService.timeoutMs(9000),
       );
       if (!chResp.ok) return [];
       const chJson = (await chResp.json()) as { chapters?: Array<{ hid?: string }> };
@@ -134,10 +139,11 @@ async function tryComick(
     }
     if (!chHid) return [];
 
-    const detailResp = await fetch(`${PROXY_COMICK}?path=${encodeURIComponent(`/chapter/${chHid}`)}`, {
-      headers,
-      signal: combinedSignal(signal, 9000),
-    });
+    const detailResp = await fetchBounded(
+      `${PROXY_COMICK}?path=${encodeURIComponent(`/chapter/${chHid}`)}`,
+      { headers, signal },
+      NetworkQualityService.timeoutMs(9000),
+    );
     if (!detailResp.ok) return [];
     const detail = (await detailResp.json()) as { chapter?: { md_images?: Array<{ b2key?: string }> } };
     const imgs = detail.chapter?.md_images ?? [];
@@ -157,29 +163,32 @@ async function tryBato(title: string, chapterNum: string, directSeriesId = '', s
     let seriesPath = directSeriesId ? `/series/${encodeURIComponent(directSeriesId)}` : '';
     if (!seriesPath) {
       const searchUrl = `https://bato.to/search?q=${encodeURIComponent(title)}`;
-      const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(searchUrl)}`, {
-        headers,
-        signal: combinedSignal(signal, 8000),
-      });
+      const resp = await fetchBounded(
+        `${PROXY_FETCH_HTML}?url=${encodeURIComponent(searchUrl)}`,
+        { headers, signal },
+        NetworkQualityService.timeoutMs(8000),
+      );
       if (!resp.ok) return [];
       const html = await resp.text();
       const seriesMatch = /href="(\/series\/\d+[^"]*)"/.exec(html);
       if (!seriesMatch) return [];
       seriesPath = seriesMatch[1];
     }
-    const seriesResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${seriesPath}`)}`, {
-      headers,
-      signal: combinedSignal(signal, 8000),
-    });
+    const seriesResp = await fetchBounded(
+      `${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${seriesPath}`)}`,
+      { headers, signal },
+      NetworkQualityService.timeoutMs(8000),
+    );
     if (!seriesResp.ok) return [];
     const seriesHtml = await seriesResp.text();
     const chRe = new RegExp(`href="(\\/chapter\\/\\d+[^"]*)"[^>]*>[^<]*(?:ch(?:apter)?\\.?\\s*${escapeRegExp(chapterNum)}\\b)`, 'i');
     const chMatch = chRe.exec(seriesHtml);
     if (!chMatch) return [];
-    const pageResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${chMatch[1]}`)}`, {
-      headers,
-      signal: combinedSignal(signal, 8000),
-    });
+    const pageResp = await fetchBounded(
+      `${PROXY_FETCH_HTML}?url=${encodeURIComponent(`https://bato.to${chMatch[1]}`)}`,
+      { headers, signal },
+      NetworkQualityService.timeoutMs(8000),
+    );
     if (!pageResp.ok) return [];
     const pageHtml = await pageResp.text();
     const imgHttps = /const\s+imgHttps\s*=\s*(\[[\s\S]*?\]);/.exec(pageHtml);
@@ -235,21 +244,11 @@ function raceFirstNonEmpty<T>(
   });
 }
 
-function combinedSignal(external: AbortSignal | undefined, ms: number): AbortSignal {
-  if (!external) return AbortSignal.timeout(NetworkQualityService.timeoutMs(ms));
-  const controller = new AbortController();
-  const timer = AbortSignal.timeout(NetworkQualityService.timeoutMs(ms));
-  const onAbort = () => controller.abort();
-  if (external.aborted || timer.aborted) controller.abort();
-  else {
-    external.addEventListener('abort', onAbort, { once: true });
-    timer.addEventListener('abort', onAbort, { once: true });
-  }
-  return controller.signal;
-}
-
+// Links an outer caller signal with the race signal so either abort reaches
+// the per-site fetches. The per-request timeout itself lives in fetchBounded
+// (headers/idle split), so no AbortSignal.timeout spans the body read.
 function linkSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal {
-  if (!a) return b ?? AbortSignal.timeout(NetworkQualityService.timeoutMs(9000));
+  if (!a) return b ?? new AbortController().signal;
   if (!b) return a;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
@@ -274,24 +273,25 @@ async function tryScanlation(title: string, chapterNum: string, signal?: AbortSi
     SCANLATION_SITES.map((site) => async (raceSignal: AbortSignal) => {
       // Link the outer race signal (tryScanlation arg) with the inner race's
       // signal so either abort reaches the per-site fetches, at the original
-      // 7000ms budget. A fresh timeout per request: AbortSignal.timeout
-      // starts ticking at creation, so sharing one signal across the two
-      // sequential fetches starved the chapter fetch with whatever was left.
+      // 7000ms budget. fetchBounded gives each request a fresh headers/idle
+      // budget, so the two sequential fetches do not starve each other.
       const combined = linkSignals(signal, raceSignal);
       try {
         const seriesUrl = `${site.baseUrl}${site.seriesPath}${slug}/`;
-        const resp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(seriesUrl)}`, {
-          headers,
-          signal: combinedSignal(combined, 7000),
-        });
+        const resp = await fetchBounded(
+          `${PROXY_FETCH_HTML}?url=${encodeURIComponent(seriesUrl)}`,
+          { headers, signal: combined },
+          NetworkQualityService.timeoutMs(7000),
+        );
         if (!resp.ok) return null;
         const html = await resp.text();
         const chMatch = chRe.exec(html);
         if (!chMatch) return null;
-        const chResp = await fetch(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(chMatch[1])}`, {
-          headers,
-          signal: combinedSignal(combined, 7000),
-        });
+        const chResp = await fetchBounded(
+          `${PROXY_FETCH_HTML}?url=${encodeURIComponent(chMatch[1])}`,
+          { headers, signal: combined },
+          NetworkQualityService.timeoutMs(7000),
+        );
         if (!chResp.ok) return null;
         const chHtml = await chResp.text();
         const imgs: string[] = [];

@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Prefs } from '../system/prefs';
+import { clearOnLogout, setBoundedCache } from '../utils/boundedCache';
 
 const PREFIX = 'scroll:';
 const memoryOffsets = new Map<string, number>();
+const MEMORY_OFFSETS_MAX = 64;
+clearOnLogout(memoryOffsets);
 
 function readOffset(key: string, persist = true): number {
   const cached = memoryOffsets.get(key);
@@ -12,7 +15,7 @@ function readOffset(key: string, persist = true): number {
   if (!raw) return 0;
   const parsed = Number.parseFloat(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-  memoryOffsets.set(key, parsed);
+  setBoundedCache(memoryOffsets, key, parsed, MEMORY_OFFSETS_MAX);
   return parsed;
 }
 
@@ -23,7 +26,7 @@ function writeOffset(key: string, offset: number, persist = true): void {
     Prefs.remove(`${PREFIX}${key}`);
     return;
   }
-  memoryOffsets.set(key, clamped);
+  setBoundedCache(memoryOffsets, key, clamped, MEMORY_OFFSETS_MAX);
   if (persist) Prefs.set(`${PREFIX}${key}`, String(clamped));
   else Prefs.remove(`${PREFIX}${key}`);
 }
@@ -122,7 +125,7 @@ export function useRememberedScroll(
       lastKnownScrollRef.current = el.scrollTop;
       const clamped = Math.max(0, Math.round(el.scrollTop));
       if (clamped <= 0) memoryOffsets.delete(key);
-      else memoryOffsets.set(key, clamped);
+      else setBoundedCache(memoryOffsets, key, clamped, MEMORY_OFFSETS_MAX);
       window.clearTimeout(saveTimer);
       if (persist) {
         saveTimer = window.setTimeout(() => writeOffset(key, el.scrollTop, true), 180);

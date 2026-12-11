@@ -1333,8 +1333,12 @@ async function runWatchlistMigration(): Promise<number> {
     }
     if (cachedCinemaOnly()) return 0;
     let migrated = 0;
+    let failed = 0;
     // Paginate the whole collection: a single limit(500) page would leave
     // legacy docs beyond the first 500 (by ID) unmigrated and invisible.
+    // Patches are committed in WriteBatches (500/batch) instead of one
+    // sequential round-trip per doc; a failed batch falls back to per-doc
+    // updates so one bad doc (e.g. another profile's) cannot block the rest.
     let cursor: import('firebase/firestore').QueryDocumentSnapshot | undefined;
     for (;;) {
       const pageQuery = cursor
@@ -1343,38 +1347,60 @@ async function runWatchlistMigration(): Promise<number> {
       const snap = await withGetTimeout(fs.getDocs(pageQuery), 'watchlist ownership migration scan');
       if (snap.empty) break;
       cursor = snap.docs[snap.docs.length - 1];
+      const patches: Array<{ ref: import('firebase/firestore').DocumentReference; patch: Record<string, unknown>; id: string }> = [];
       for (const d of snap.docs) {
-      const data = d.data();
-      const needsUserName = !(typeof data.userName === 'string' && data.userName !== '');
-      // The watchlist streams order by addedAt; docs lacking it would be
-      // excluded from ordered results entirely, so backfill epoch (sorts last).
-      const needsAddedAt = data.addedAt == null;
-      // On This Day's monthDay fast path: backfill from addedAt when the
-      // field is missing (older docs predate writers storing it).
-      const needsMonthDay = !(typeof data.monthDay === 'string' && data.monthDay !== '') && data.addedAt != null;
-      if (!needsUserName && !needsAddedAt && !needsMonthDay) continue;
-      const patch: Record<string, unknown> = {};
-      if (needsUserName) {
-        const status = typeof data.status === 'string' ? data.status : 'to-watch';
-        patch.userName = resolveStatusOwner(status) ?? 'khentsgdz';
+        const data = d.data();
+        const needsUserName = !(typeof data.userName === 'string' && data.userName !== '');
+        // The watchlist streams order by addedAt; docs lacking it would be
+        // excluded from ordered results entirely, so backfill epoch (sorts last).
+        const needsAddedAt = data.addedAt == null;
+        // On This Day's monthDay fast path: backfill from addedAt when the
+        // field is missing (older docs predate writers storing it).
+        const needsMonthDay = !(typeof data.monthDay === 'string' && data.monthDay !== '') && data.addedAt != null;
+        if (!needsUserName && !needsAddedAt && !needsMonthDay) continue;
+        const patch: Record<string, unknown> = {};
+        if (needsUserName) {
+          const status = typeof data.status === 'string' ? data.status : 'to-watch';
+          patch.userName = resolveStatusOwner(status) ?? 'khentsgdz';
+        }
+        if (needsAddedAt) patch.addedAt = fs.Timestamp.fromDate(new Date(0));
+        if (needsMonthDay) {
+          const added = (data.addedAt as Timestamp | undefined)?.toDate();
+          if (added && !Number.isNaN(added.getTime())) patch.monthDay = monthDay(added);
+        }
+        if (Object.keys(patch).length === 0) continue;
+        patches.push({ ref: d.ref, patch, id: d.id });
       }
-      if (needsAddedAt) patch.addedAt = fs.Timestamp.fromDate(new Date(0));
-      if (needsMonthDay) {
-        const added = (data.addedAt as Timestamp | undefined)?.toDate();
-        if (added && !Number.isNaN(added.getTime())) patch.monthDay = monthDay(added);
-      }
-      try {
-        await fs.updateDoc(d.ref, patch);
-        migrated++;
-      } catch (e) {
-        // e.g. backfilling another profile's doc: skip it, keep migrating the rest.
-        Logger.w(`[WatchlistMigration] skipped doc ${d.id}: ${e instanceof Error ? e.message : String(e)}`);
-      }
+      if (patches.length > 0) {
+        try {
+          const batch = fs.writeBatch(db);
+          for (const { ref, patch } of patches) batch.update(ref, patch);
+          await batch.commit();
+          migrated += patches.length;
+        } catch (batchErr) {
+          // One bad doc must not block the rest: retry per-doc, count failures.
+          Logger.w(`[WatchlistMigration] batch commit failed, falling back to per-doc updates: ${batchErr instanceof Error ? batchErr.message : String(batchErr)}`);
+          for (const { ref, patch, id } of patches) {
+            try {
+              await fs.updateDoc(ref, patch);
+              migrated++;
+            } catch (e) {
+              failed++;
+              Logger.w(`[WatchlistMigration] skipped doc ${id}: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        }
       }
       if (snap.docs.length < 500) break;
     }
     if (migrated > 0) Logger.i(`Migrated ${migrated} legacy watch_list items to user-scoped ownership.`);
-    Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
+    // Only stamp the 7-day marker when the whole pass succeeded. Stamping it
+    // after per-doc failures would silently skip the failed docs for a week.
+    if (failed === 0) {
+      Prefs.set(WATCHLIST_MIGRATION_MARKER_KEY, Date.now());
+    } else {
+      Logger.w(`[WatchlistMigration] ${failed} doc(s) failed; marker not set, next run retries.`);
+    }
     return migrated;
   } catch (e) {
     // No success marker on failure: the next run retries (after the in-session

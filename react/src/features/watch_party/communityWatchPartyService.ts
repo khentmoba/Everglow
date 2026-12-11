@@ -28,6 +28,7 @@ export interface CommunityWatchPartyRoom extends WatchPartyRoom {
   hasPassword: boolean;
 }
 
+// everglow:logout clears this below; markCommunityRoomUnlocked caps it at 64.
 const unlockedRooms = new Set<string>();
 
 if (typeof window !== 'undefined') {
@@ -37,7 +38,14 @@ if (typeof window !== 'undefined') {
 }
 
 export function markCommunityRoomUnlocked(roomId: string): void {
+  // Bounded like every other session store (explicit ceiling; setBoundedCache
+  // is Map-only).
   unlockedRooms.add(roomId);
+  while (unlockedRooms.size > 64) {
+    const oldest = unlockedRooms.values().next().value;
+    if (oldest === undefined) break;
+    unlockedRooms.delete(oldest);
+  }
 }
 
 export function isCommunityRoomUnlocked(roomId: string): boolean {
