@@ -1457,14 +1457,12 @@ async function runWatchlistMigration(): Promise<number> {
           } else if (/both$/.test(status)) {
             // `*-both` items live on two docs (one per partner) in the
             // current model, so emit one add per owner in the same batch.
-            // Stamp the legacy doc `splitMigratedAt` once: without it every
+            // The legacy doc gets a one-time `splitMigratedAt` stamp (second
+            // pass below, only once both copies landed): without it every
             // weekly run would re-merge this stale snapshot over each
             // owner's live doc (rolling back progress/status and
-            // resurrecting items both users deleted). The stamp is queued
-            // AFTER the copies (see below) so a failed copy write cannot
-            // strand the item: the un-stamped legacy doc retries next run.
-            // The mediaType in the id keeps a movie and a series sharing a
-            // catalog id apart.
+            // resurrecting items both users deleted). The mediaType in the
+            // id keeps a movie and a series sharing a catalog id apart.
             const mediaType = typeof data.mediaType === 'string' ? data.mediaType : 'movie';
             for (const bothOwner of ['khentsgdz', 'clairjassen']) {
               // Full copy of the legacy doc (minus any stale userName),
@@ -1496,7 +1494,6 @@ async function runWatchlistMigration(): Promise<number> {
           patches.push({ ref: d.ref, patch });
         }
       }
-      // Why an update failed at chunk i (Firestore error message).
       for (let i = 0; i < patches.length; i += 450) {
         const chunk = patches.slice(i, i + 450);
         try {
