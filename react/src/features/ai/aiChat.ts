@@ -300,10 +300,17 @@ async function streamSse(
     // pattern as summarize()): a hung getIdToken() ignores the AbortSignal,
     // so without this the stream call never reaches fetch.
     const remainingMs = Math.max(0, timeoutMs - (Date.now() - startedAtMs));
+    // Clear the losing timer when the race settles, or it lingers (up to
+    // timeoutMs) holding its closure after every Motchi request. Plain
+    // setTimeout: this path also runs under Node tests where window is
+    // undefined (abortTimeout's getIdTokenBounded uses window.* itself).
+    let tokenTimer: ReturnType<typeof setTimeout> | undefined;
     const token = await Promise.race([
       idToken(),
-      new Promise<string>((_, reject) => setTimeout(() => reject(new TimeoutError('AI request timed out')), remainingMs)),
-    ]);
+      new Promise<string>((_, reject) => {
+        tokenTimer = setTimeout(() => reject(new TimeoutError('AI request timed out')), remainingMs);
+      }),
+    ]).finally(() => clearTimeout(tokenTimer));
     if (!isCurrent() || signal.signal.aborted) throw new Error('Reply stopped');
     const response = await fetch(AI_PROXY_URL, {
       method: 'POST',
@@ -466,10 +473,15 @@ class ConversationRepository {
     // call hanging forever on flaky mobile data. Same pattern as
     // aiService.ts postJsonWithTimeout. fetchBounded splits the header/idle
     // budgets so a slow summary body is not discarded at the deadline.
+    // Same timer hygiene as the streaming path: clear the losing timer so a
+    // fast token does not leave a 30s timer holding its closure behind.
+    let tokenTimer: ReturnType<typeof setTimeout> | undefined;
     const token = await Promise.race([
       idToken(),
-      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), 30000)),
-    ]);
+      new Promise<string>((_, reject) => {
+        tokenTimer = setTimeout(() => reject(new Error('token-timeout')), 30000);
+      }),
+    ]).finally(() => clearTimeout(tokenTimer));
     const response = await fetchBounded(
       AI_PROXY_URL,
       {

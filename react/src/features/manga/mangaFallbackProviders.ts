@@ -243,17 +243,34 @@ function raceFirstNonEmpty<T>(
   });
 }
 
-function linkSignals(a?: AbortSignal, b?: AbortSignal): AbortSignal {
-  if (!a) return b ?? AbortSignal.timeout(NetworkQualityService.timeoutMs(9000));
-  if (!b) return a;
+function linkSignals(
+  a?: AbortSignal,
+  b?: AbortSignal,
+): { signal: AbortSignal; unlink: () => void } {
+  if (!a) return { signal: b ?? AbortSignal.timeout(NetworkQualityService.timeoutMs(9000)), unlink: () => {} };
+  if (!b) return { signal: a, unlink: () => {} };
+  // Native any() forwards both aborts without registering listeners we must
+  // remember to remove; fall back to paired listeners that unlink() detaches
+  // so a long-lived outer signal does not accumulate one pair per attempt.
+  const anyFn = (AbortSignal as unknown as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === 'function') {
+    return { signal: anyFn.call(AbortSignal, [a, b]), unlink: () => {} };
+  }
   const controller = new AbortController();
   const onAbort = () => controller.abort();
-  if (a.aborted || b.aborted) controller.abort();
-  else {
-    a.addEventListener('abort', onAbort, { once: true });
-    b.addEventListener('abort', onAbort, { once: true });
+  if (a.aborted || b.aborted) {
+    controller.abort();
+    return { signal: controller.signal, unlink: () => {} };
   }
-  return controller.signal;
+  a.addEventListener('abort', onAbort, { once: true });
+  b.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: controller.signal,
+    unlink: () => {
+      a.removeEventListener('abort', onAbort);
+      b.removeEventListener('abort', onAbort);
+    },
+  };
 }
 
 async function tryScanlation(title: string, chapterNum: string, signal?: AbortSignal): Promise<string[]> {
@@ -270,7 +287,7 @@ async function tryScanlation(title: string, chapterNum: string, signal?: AbortSi
       // Link the outer race signal (tryScanlation arg) with the inner race's
       // signal so either abort cancels the per-site fetches; fetchBounded
       // owns the 7000ms header/idle budget per request.
-      const combined = linkSignals(signal, raceSignal);
+      const { signal: combined, unlink } = linkSignals(signal, raceSignal);
       try {
         const seriesUrl = `${site.baseUrl}${site.seriesPath}${slug}/`;
         const resp = await fetchBounded(`${PROXY_FETCH_HTML}?url=${encodeURIComponent(seriesUrl)}`, {
@@ -303,6 +320,8 @@ async function tryScanlation(title: string, chapterNum: string, signal?: AbortSi
         return imgs.length >= 3 ? imgs : null;
       } catch {
         return null;
+      } finally {
+        unlink();
       }
     }),
   );
