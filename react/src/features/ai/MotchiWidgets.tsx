@@ -142,7 +142,7 @@ export function MotchiHeader({
                   className="bare-button"
                   onClick={() => {
                     setMenuOpen(false);
-                    navigate(route);
+                    void navigate(route);
                   }}
                   style={{
                     padding: '10px 14px',

@@ -700,9 +700,13 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
 
   useEffect(() => {
     aliveRef.current = true;
+    // Capture the ref objects, not .current values: cleanup must bump the
+    // live sequence so any in-flight search resolves as stale on unmount.
+    const seqRef = searchSeq;
+    const alive = aliveRef;
     return () => {
-      aliveRef.current = false;
-      searchSeq.current++;
+      alive.current = false;
+      seqRef.current++;
     };
   }, []);
 

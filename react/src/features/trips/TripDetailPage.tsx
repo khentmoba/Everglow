@@ -160,7 +160,7 @@ function TripDetailBody({ trip }: { trip: Trip }) {
   const deleteTrip = async (): Promise<void> => {
     try {
       await tripService.delete(trip.id);
-      navigate('/trips', { replace: true });
+      void navigate('/trips', { replace: true });
     } catch {
       showSnackBar('Could not delete this trip. Please try again.', {
         action: { label: 'Retry', onPressed: () => void deleteTrip() },

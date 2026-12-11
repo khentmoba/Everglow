@@ -4,7 +4,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type MemoryPhotoFixture } from '../../core/agent/fixtures';
 import { auth, loadFirestore, loadStorage } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, withInstantCache, type Source } from '../../core/utils/liveSource';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { backfillGallerySearchStamps, stampFlags } from './galleryStampBackfill';
@@ -139,12 +139,11 @@ async function deleteStorageViaFunction(imageUrl: string): Promise<void> {
     let lastError: unknown = null;
     for (const url of ['/api/deleteGalleryPhoto', 'https://us-central1-everglow-1c6db.cloudfunctions.net/deleteGalleryPhoto']) {
       try {
-        const resp = await fetch(url, {
+        const resp = await fetchBounded(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
           body: JSON.stringify({ imageUrl }),
-          signal: AbortSignal.timeout(10_000),
-        });
+        }, 10_000);
         if (resp.status === 200) return;
         lastError = new Error(`deleteGalleryPhoto ${url} returned ${resp.status}`);
         Logger.e('Gallery storage fallback failed', lastError);

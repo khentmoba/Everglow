@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Prefs } from '../system/prefs';
-import { clearOnLogout, isAfterLogout } from '../utils/boundedCache';
+import { clearOnLogout, isAfterLogout, setBoundedCache } from '../utils/boundedCache';
 
 const PREFIX = 'scroll:';
+const MAX_OFFSETS = 64;
 const memoryOffsets = new Map<string, number>();
 
 // Logout keeps the page (agent mode) so the in-memory map would otherwise
@@ -18,7 +19,7 @@ function readOffset(key: string, persist = true): number {
   if (!raw) return 0;
   const parsed = Number.parseFloat(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-  memoryOffsets.set(key, parsed);
+  setBoundedCache(memoryOffsets, key, parsed, MAX_OFFSETS);
   return parsed;
 }
 
@@ -30,7 +31,7 @@ function writeOffset(key: string, offset: number, persist = true): void {
     Prefs.remove(`${PREFIX}${key}`);
     return;
   }
-  memoryOffsets.set(key, clamped);
+  setBoundedCache(memoryOffsets, key, clamped, MAX_OFFSETS);
   if (persist) Prefs.set(`${PREFIX}${key}`, String(clamped));
   else Prefs.remove(`${PREFIX}${key}`);
 }
@@ -51,8 +52,11 @@ export function useRememberedScroll(
   const lastKnownScrollRef = useRef(0);
 
   useLayoutEffect(() => {
+    // Copy the node at effect time: the cleanup must not read ref.current,
+    // which React may already have detached by the time it runs.
+    const elAtMount = ref.current;
     return () => {
-      const el = ref.current;
+      const el = elAtMount;
       if (!ready || restoringRef.current) return;
       const offset = el && el.isConnected && el.scrollHeight > el.clientHeight
         ? el.scrollTop
@@ -129,7 +133,7 @@ export function useRememberedScroll(
       lastKnownScrollRef.current = el.scrollTop;
       const clamped = Math.max(0, Math.round(el.scrollTop));
       if (clamped <= 0) memoryOffsets.delete(key);
-      else memoryOffsets.set(key, clamped);
+      else setBoundedCache(memoryOffsets, key, clamped, MAX_OFFSETS);
       window.clearTimeout(saveTimer);
       if (persist) {
         saveTimer = window.setTimeout(() => writeOffset(key, el.scrollTop, true), 180);

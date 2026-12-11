@@ -71,7 +71,7 @@ export async function load(url, context, nextLoad) {
     return {
       format: 'module',
       shortCircuit: true,
-      source: 'export function timeoutSignal(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; } export async function getIdTokenBounded(user) { if (!user) return null; try { return await user.getIdToken(); } catch { return null; } }',
+      source: 'export function timeoutSignal(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; } export async function getIdTokenBounded(user) { if (!user) return null; try { return await user.getIdToken(); } catch { return null; } } export async function fetchBounded(url, init) { return fetch(url, init); } export async function fetchJsonBounded(url, init) { try { const r = await fetch(url, init); return r.ok ? await r.json() : null; } catch { return null; } }',
     };
   }
   return nextLoad(url, context);

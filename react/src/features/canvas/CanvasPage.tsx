@@ -518,7 +518,8 @@ export function CanvasPage() {
             style={{ fontWeight: 700 }}
             onPressed={() => {
               close(null);
-              void canvasService.clearAllStrokes().catch(() => {
+              void canvasService.clearAllStrokes().catch((e) => {
+                Logger.e('Canvas: clear all doodles failed', e);
                 showSnackBar('Could not clear all doodles. Try again.');
               });
             }}

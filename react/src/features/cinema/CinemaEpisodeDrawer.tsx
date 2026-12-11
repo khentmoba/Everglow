@@ -9,7 +9,7 @@ import { useAuth } from '../../core/services/auth';
 import { auth as firebaseAuth } from '../../core/services/firebaseApp';
 import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
 import { useValue } from '../../core/system/store';
-import { getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -521,12 +521,11 @@ export function CinemaEpisodeDrawer({
       }
       const body: Record<string, unknown> = { title: item.title, posterPath, mediaType: item.mediaType };
       if (season != null) body.season = season;
-      const resp = await fetch(DISCORD_ENDPOINT, {
+      const resp = await fetchBounded(DISCORD_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(15000),
-      });
+      }, 15_000);
       if (resp.ok) snack('Shared to #watch-party');
       else {
         Logger.e(`[EpisodeDrawer] Discord share failed for "${item.title}"`);
@@ -563,7 +562,7 @@ export function CinemaEpisodeDrawer({
       (item.currentTimestamp ?? 0) / duration >= 0.95
         ? '&completed=true'
         : '';
-    navigate(
+    void navigate(
       `/cinema/video/${playId}?type=tv&title=${encodeURIComponent(cleanTitle(item.title))}&season=${season}&episode=${episode}&anime=${isAnimeSourced}${watchedParam}${completedParam}${malIdParam}${posterParam}${langParam}`,
     );
   };
@@ -750,7 +749,7 @@ export function CinemaEpisodeDrawer({
             style={{ width: '100%' }}
             onPressed={() => {
               onClose();
-              navigate('/motchi', {
+              void navigate('/motchi', {
                 state: `Would we both like "${item.title}"? This is the ${item.mediaType} with TMDB id ${item.tmdbId}. Use our individual preferences and avoid spoilers.`,
               });
             }}
