@@ -265,12 +265,16 @@ class LetterboxService {
     // disk saying "read" after a failed write until the next full emission.
     // Read cachedNotes after the await: a snapshot emission landing during
     // the write must not be rolled back by a stale pre-write snapshot.
+    // Bounded + rethrown: a swallowed failure left the letter badged NEW/
+    // unread forever with no signal; callers show a snackbar and only patch
+    // local state on success. The write may still land after a timeout —
+    // marking read is idempotent, so a retry is safe.
+    const { db, fs } = await loadFirestore();
     try {
-      const { db, fs } = await loadFirestore();
-      await fs.updateDoc(fs.doc(db, 'notes', noteId), { isRead: true });
+      await withGetTimeout(fs.updateDoc(fs.doc(db, 'notes', noteId), { isRead: true }), 'letterbox mark read', 15_000, true);
     } catch (e) {
       Logger.e(`Error marking note ${noteId} as read`, e);
-      return;
+      throw e;
     }
     const current = this.cachedNotes;
     if (current.length > 0) {

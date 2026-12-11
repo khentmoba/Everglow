@@ -204,7 +204,8 @@ class CanvasService {
   async updateActiveStroke(userId: string, stroke: DoodleStroke): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await setDoc(doc(db, LIVE, userId), strokeToMap(stroke));
+      // Bounded so a stalled offline write cannot wedge the live-stroke loop.
+      await withGetTimeout(setDoc(doc(db, LIVE, userId), strokeToMap(stroke)), 'canvas updateActiveStroke', 15_000, true);
     } catch (e) {
       Logger.e('Canvas updateActiveStroke failed', e);
       throw e;
@@ -214,7 +215,7 @@ class CanvasService {
   async clearActiveStroke(userId: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, LIVE, userId));
+      await withGetTimeout(deleteDoc(doc(db, LIVE, userId)), 'canvas clearActiveStroke', 15_000, true);
     } catch (e) {
       Logger.e('Canvas clearActiveStroke failed', e);
       throw e;

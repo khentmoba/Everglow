@@ -136,6 +136,19 @@ function matchToMap(m: GameMatch): DocumentData {
 const questionsRef = () => collection(db, 'academy_questions');
 const matchesRef = () => collection(db, 'active_matches');
 
+// Demo matches live only in memory (AgentMode): joinOrCreateMatch/submitAnswer/
+// watchMatch must complete locally so ?agent=1 proof sessions never create
+// real active_matches docs. A single waiting demo match is kept and joined
+// by the next caller, mirroring the real create-then-claim flow.
+const demoMatches = new Map<string, GameMatch>();
+
+function demoMatchMap(): GameMatch | null {
+  for (const m of demoMatches.values()) {
+    if (m.status === 'waiting') return m;
+  }
+  return null;
+}
+
 async function loadDemoQuestions(category: string, max: number): Promise<AcademyQuestion[]> {
   try {
     const data = (await (await fetchBounded('/data/academy_questions_seed.json', undefined, 15_000)).json()) as Array<Record<string, unknown>>;
@@ -213,6 +226,38 @@ export const academyService = {
   },
 
   async joinOrCreateMatch(userUid: string, username: string, category: string, questionIds?: string[]): Promise<GameMatch> {
+    if (AgentMode.demo) {
+      const waiting = demoMatchMap();
+      if (waiting && waiting.hostId !== userUid && waiting.category === category) {
+        const claimed: GameMatch = { ...waiting, status: 'active', participantId: userUid, participantUsername: username };
+        demoMatches.set(waiting.matchId, claimed);
+        return claimed;
+      }
+      const ids =
+        questionIds && questionIds.length > 0
+          ? questionIds.slice(0, MATCH_LENGTH)
+          : (await academyService.getQuestions(category, MATCH_LENGTH)).map((q) => q.id);
+      if (ids.length === 0) throw new Error('No questions found for category');
+      const match: GameMatch = {
+        matchId: `demo_match_${Date.now()}`,
+        hostId: userUid,
+        participantId: null,
+        hostUsername: username,
+        participantUsername: null,
+        hostScore: 0,
+        guestScore: 0,
+        status: 'waiting',
+        currentQuestionId: ids[0],
+        questionIndex: 0,
+        questionIds: ids,
+        category,
+        createdAt: new Date(),
+        winnerId: null,
+        isReplenishing: false,
+      };
+      demoMatches.set(match.matchId, match);
+      return match;
+    }
     await cleanupStaleMatches(userUid);
 
     // Newest first so the client-side freshness filter below cannot be
@@ -283,22 +328,34 @@ export const academyService = {
       winnerId: null,
       isReplenishing: false,
     };
-    await setDoc(ref, matchToMap(match));
+    await withGetTimeout(setDoc(ref, matchToMap(match)), 'academy create match', 15_000, true);
     return match;
   },
 
   async upgradeWaitingMatchQuestions(matchId: string, questionIds: string[]): Promise<boolean> {
     if (questionIds.length === 0) return false;
+    if (AgentMode.demo) {
+      const match = demoMatches.get(matchId);
+      if (!match || match.status !== 'waiting') return false;
+      const ids = questionIds.slice(0, MATCH_LENGTH);
+      demoMatches.set(matchId, { ...match, questionIds: ids, currentQuestionId: ids[0], questionIndex: 0 });
+      return true;
+    }
     try {
-      return await runTransaction(db, async (tx) => {
-        const ref = doc(matchesRef(), matchId);
-        const snap = await tx.get(ref);
-        if (!snap.exists()) return false;
-        if (matchFromMap(snap.data(), snap.id).status !== 'waiting') return false;
-        const ids = questionIds.slice(0, MATCH_LENGTH);
-        tx.update(ref, { questionIds: ids, currentQuestionId: ids[0], questionIndex: 0 });
-        return true;
-      });
+      return await withGetTimeout(
+        runTransaction(db, async (tx) => {
+          const ref = doc(matchesRef(), matchId);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return false;
+          if (matchFromMap(snap.data(), snap.id).status !== 'waiting') return false;
+          const ids = questionIds.slice(0, MATCH_LENGTH);
+          tx.update(ref, { questionIds: ids, currentQuestionId: ids[0], questionIndex: 0 });
+          return true;
+        }),
+        'academy upgrade match questions',
+        15_000,
+        true,
+      );
     } catch (e) {
       Logger.e('Error upgrading waiting match questions', e);
       return false;
@@ -306,54 +363,92 @@ export const academyService = {
   },
 
   async cancelWaitingMatch(matchId: string): Promise<void> {
+    if (AgentMode.demo) {
+      const match = demoMatches.get(matchId);
+      if (match && match.status === 'waiting') demoMatches.delete(matchId);
+      return;
+    }
     try {
       // Re-read and delete inside one transaction: a plain getDoc→deleteDoc
       // is non-atomic, so a partner's claim (waiting→active) landing between
       // the read and the delete would still let the host delete a live match.
       // The transaction aborts when the claim commits first.
-      await runTransaction(db, async (tx) => {
-        const ref = doc(matchesRef(), matchId);
-        const snap = await tx.get(ref);
-        if (!snap.exists()) return;
-        if (matchFromMap(snap.data(), snap.id).status === 'waiting') tx.delete(ref);
-      });
+      await withGetTimeout(
+        runTransaction(db, async (tx) => {
+          const ref = doc(matchesRef(), matchId);
+          const snap = await tx.get(ref);
+          if (!snap.exists()) return;
+          if (matchFromMap(snap.data(), snap.id).status === 'waiting') tx.delete(ref);
+        }),
+        'academy cancel match',
+        15_000,
+        true,
+      );
     } catch (e) {
       Logger.e('Error cancelling waiting match', e);
     }
   },
 
   submitAnswer(matchId: string, uid: string, questionId: string): Promise<boolean> {
-    const ref = doc(matchesRef(), matchId);
-    return runTransaction(db, async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists()) return false;
-      const match = matchFromMap(snap.data(), snap.id);
-      if (match.status !== 'active' || match.currentQuestionId !== questionId) return false;
-
-      // Rules credit strictly by uid (hostId/participantId); comparing
-      // display names here could silently credit the wrong side and get
-      // the write denied, soft-locking the match with no feedback.
+    if (AgentMode.demo) {
+      const match = demoMatches.get(matchId);
+      if (!match) return Promise.resolve(false);
+      if (match.status !== 'active' || match.currentQuestionId !== questionId) return Promise.resolve(false);
       const isHost = match.hostId === uid;
-      if (!isHost && match.participantId !== uid) return false;
+      if (!isHost && match.participantId !== uid) return Promise.resolve(false);
       const nextIndex = match.questionIndex + 1;
       const isFinished = match.questionIds.length === 0 ? true : nextIndex >= match.questionIds.length;
-      const nextQuestionId = isFinished ? '' : match.questionIds[nextIndex];
       const hostScore = match.hostScore + (isHost ? 10 : 0);
       const guestScore = match.guestScore + (!isHost ? 10 : 0);
-
-      tx.update(ref, {
+      const updated: GameMatch = {
+        ...match,
         hostScore,
         guestScore,
         questionIndex: nextIndex,
-        currentQuestionId: nextQuestionId,
+        currentQuestionId: isFinished ? '' : match.questionIds[nextIndex],
         status: isFinished ? 'finished' : 'active',
         winnerId: isFinished ? winner(hostScore, guestScore, match.hostUsername, match.participantUsername) : null,
-      });
-      return true;
-    });
+      };
+      demoMatches.set(matchId, updated);
+      return Promise.resolve(true);
+    }
+    const ref = doc(matchesRef(), matchId);
+    return withGetTimeout(
+      runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return false;
+        const match = matchFromMap(snap.data(), snap.id);
+        if (match.status !== 'active' || match.currentQuestionId !== questionId) return false;
+
+        // Rules credit strictly by uid (hostId/participantId); comparing
+        // display names here could silently credit the wrong side and get
+        // the write denied, soft-locking the match with no feedback.
+        const isHost = match.hostId === uid;
+        if (!isHost && match.participantId !== uid) return false;
+        const nextIndex = match.questionIndex + 1;
+        const isFinished = match.questionIds.length === 0 ? true : nextIndex >= match.questionIds.length;
+        const nextQuestionId = isFinished ? '' : match.questionIds[nextIndex];
+        const hostScore = match.hostScore + (isHost ? 10 : 0);
+        const guestScore = match.guestScore + (!isHost ? 10 : 0);
+
+        tx.update(ref, {
+          hostScore,
+          guestScore,
+          questionIndex: nextIndex,
+          currentQuestionId: nextQuestionId,
+          status: isFinished ? 'finished' : 'active',
+          winnerId: isFinished ? winner(hostScore, guestScore, match.hostUsername, match.participantUsername) : null,
+        });
+        return true;
+      }),
+      'academy submit answer',
+      15_000,
+      true,
+    );
   },
 
   watchMatch(matchId: string): Source<GameMatch | null> {
+    if (AgentMode.demo) return just(demoMatches.get(matchId) ?? null);
     return withFirestoreTimeout(
       snapshots<DocumentSnapshot, GameMatch | null>(
         (next, error) => onSnapshot(doc(matchesRef(), matchId), next, error),

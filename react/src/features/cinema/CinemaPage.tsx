@@ -1,6 +1,8 @@
 // Port of lib/features/cinema/presentation/screens/cinema_screen.dart and tabs/*.dart.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { loadNamedModule } from '../../core/router/routeChunks';
+import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
@@ -14,15 +16,18 @@ import { Logger } from '../../core/system/logger';
 import { CinemaHomeCache } from './cinemaHomeCache';
 import { CinemaHomeSkeleton } from './CinemaHomeSkeleton';
 
-const CinemaSearchTab = lazy(() => import('./CinemaSearchTab').then((m) => ({ default: m.CinemaSearchTab })));
-const CinemaBrowseTab = lazy(() => import('./CinemaBrowseTab').then((m) => ({ default: m.CinemaBrowseTab })));
-const CinemaDownloadsTab = lazy(() => import('./CinemaDownloadsTab').then((m) => ({ default: m.CinemaDownloadsTab })));
-const CinemaLibraryTab = lazy(() => import('./CinemaLibraryTab').then((m) => ({ default: m.CinemaLibraryTab })));
+// Tab-level chunks go through loadNamedModule (reload-once recovery) and a
+// local boundary, so a deploy-window chunk 404 degrades to this tab only
+// instead of blanking the whole Cinema page.
+const CinemaSearchTab = lazy(() => loadNamedModule(() => import('./CinemaSearchTab'), 'CinemaSearchTab'));
+const CinemaBrowseTab = lazy(() => loadNamedModule(() => import('./CinemaBrowseTab'), 'CinemaBrowseTab'));
+const CinemaDownloadsTab = lazy(() => loadNamedModule(() => import('./CinemaDownloadsTab'), 'CinemaDownloadsTab'));
+const CinemaLibraryTab = lazy(() => loadNamedModule(() => import('./CinemaLibraryTab'), 'CinemaLibraryTab'));
 const CinemaWatchTogetherTab = lazy(() =>
-  import('../watch_party/CinemaWatchTogetherTab').then((m) => ({ default: m.CinemaWatchTogetherTab })),
+  loadNamedModule(() => import('../watch_party/CinemaWatchTogetherTab'), 'CinemaWatchTogetherTab'),
 );
 const CinemaEpisodeDrawer = lazy(() =>
-  import('./CinemaEpisodeDrawer').then((m) => ({ default: m.CinemaEpisodeDrawer })),
+  loadNamedModule(() => import('./CinemaEpisodeDrawer'), 'CinemaEpisodeDrawer'),
 );
 import { NetflixColors, catalogKeyOf, resumeSecondsOf, type MediaItem } from './cinemaTypes';
 import { DISCOVERY_SHELVES } from './cinemaShelves';
@@ -323,7 +328,7 @@ export function CinemaPage() {
 
   const handleLogout = async () => {
     await auth.logout();
-    navigate('/');
+    void navigate('/');
   };
 
   const links = cinemaNavLinks(isCinemaOnlyUser);
@@ -518,43 +523,45 @@ export function CinemaPage() {
             onExploreBrowse={() => handleNavSelect(2)}
           />
         )}
-        <Suspense fallback={null}>
-          {currentTab === 1 && (
-            <CinemaSearchTab
-              width={width}
-              height={height}
-              trendingGlobal={trendingGlobal}
-              onMediaTap={setDrawerItem}
-              onBrowse={() => handleNavSelect(2)}
-            />
-          )}
-          {currentTab === 2 && (
-            <CinemaBrowseTab
-              key={`browse-${selectedBrowseId ?? 'none'}-${browseSeed}`}
-              width={width}
-              initialOptionId={selectedBrowseId}
-              onMediaTap={setDrawerItem}
-            />
-          )}
-          {currentTab === 3 && (
-            <CinemaLibraryTab
-              width={width}
-              watchlist={watchlist}
-              onMediaTap={setDrawerItem}
-              onSwitchTab={handleNavSelect}
-            />
-          )}
-          {currentTab === 4 && (
-            <CinemaWatchTogetherTab
-              isDesktop={isDesktop}
-              width={width}
-              watchlist={watchlist}
-              onMediaTap={setDrawerItem}
-              onSwitchTab={handleNavSelect}
-            />
-          )}
-          {currentTab === 5 && <CinemaDownloadsTab width={width} onBrowseCinema={() => handleNavSelect(0)} />}
-        </Suspense>
+        <LazyTabBoundary label="This tab didn't load">
+          <Suspense fallback={null}>
+            {currentTab === 1 && (
+              <CinemaSearchTab
+                width={width}
+                height={height}
+                trendingGlobal={trendingGlobal}
+                onMediaTap={setDrawerItem}
+                onBrowse={() => handleNavSelect(2)}
+              />
+            )}
+            {currentTab === 2 && (
+              <CinemaBrowseTab
+                key={`browse-${selectedBrowseId ?? 'none'}-${browseSeed}`}
+                width={width}
+                initialOptionId={selectedBrowseId}
+                onMediaTap={setDrawerItem}
+              />
+            )}
+            {currentTab === 3 && (
+              <CinemaLibraryTab
+                width={width}
+                watchlist={watchlist}
+                onMediaTap={setDrawerItem}
+                onSwitchTab={handleNavSelect}
+              />
+            )}
+            {currentTab === 4 && (
+              <CinemaWatchTogetherTab
+                isDesktop={isDesktop}
+                width={width}
+                watchlist={watchlist}
+                onMediaTap={setDrawerItem}
+                onSwitchTab={handleNavSelect}
+              />
+            )}
+            {currentTab === 5 && <CinemaDownloadsTab width={width} onBrowseCinema={() => handleNavSelect(0)} />}
+          </Suspense>
+        </LazyTabBoundary>
         <div style={{ height: 100 }} />
       </div>
 
@@ -568,18 +575,20 @@ export function CinemaPage() {
       )}
 
       {drawerItem && (
-        <Suspense fallback={null}>
-          <CinemaEpisodeDrawer
-            key={`${drawerItem.mediaType}:${drawerItem.tmdbId}:${drawerSeq}`}
-            item={withSavedProgress(drawerItem)}
-            topTenItems={topTenToday}
-            onClose={() => setDrawerItem(null)}
-            onShowItem={(it) => {
-              setDrawerSeq((n) => n + 1);
-              setDrawerItem(it);
-            }}
-          />
-        </Suspense>
+        <LazyTabBoundary label="This drawer didn't load">
+          <Suspense fallback={null}>
+            <CinemaEpisodeDrawer
+              key={`${drawerItem.mediaType}:${drawerItem.tmdbId}:${drawerSeq}`}
+              item={withSavedProgress(drawerItem)}
+              topTenItems={topTenToday}
+              onClose={() => setDrawerItem(null)}
+              onShowItem={(it: MediaItem) => {
+                setDrawerSeq((n) => n + 1);
+                setDrawerItem(it);
+              }}
+            />
+          </Suspense>
+        </LazyTabBoundary>
       )}
     </div>
   );

@@ -139,33 +139,47 @@ class BucketListService {
     const payload: Record<string, unknown> = { ...patch };
     if (patch.dueDate instanceof Date) payload.dueDate = fs.Timestamp.fromDate(patch.dueDate);
     if (patch.completedAt instanceof Date) payload.completedAt = fs.Timestamp.fromDate(patch.completedAt);
-    await fs.updateDoc(fs.doc(db, 'bucket_list', id), payload);
+    // Deadline (creator pattern): an unbounded await left optimistic toggles
+    // stuck offline with no rollback; withGetTimeout fires the caller's
+    // catch instead. The write may still land — deterministic-id semantics
+    // in callers keep retries safe.
+    await withGetTimeout(fs.updateDoc(fs.doc(db, 'bucket_list', id), payload), 'bucket update', 15_000, true);
   }
 
   async delete(id: string): Promise<void> {
     if (AgentMode.isActive.value) return;
     const { db, fs } = await loadFirestore();
-    await fs.deleteDoc(fs.doc(db, 'bucket_list', id));
+    await withGetTimeout(fs.deleteDoc(fs.doc(db, 'bucket_list', id)), 'bucket delete', 15_000, true);
   }
 
   async markComplete(id: string, completedBy: string): Promise<void> {
     if (AgentMode.isActive.value) return;
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
-      status: 'completed',
-      completedAt: fs.Timestamp.now(),
-      completedBy,
-    });
+    await withGetTimeout(
+      fs.updateDoc(fs.doc(db, 'bucket_list', id), {
+        status: 'completed',
+        completedAt: fs.Timestamp.now(),
+        completedBy,
+      }),
+      'bucket complete',
+      15_000,
+      true,
+    );
   }
 
   async markUncomplete(id: string): Promise<void> {
     if (AgentMode.isActive.value) return;
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
-      status: 'wish',
-      completedAt: fs.deleteField(),
-      completedBy: fs.deleteField(),
-    });
+    await withGetTimeout(
+      fs.updateDoc(fs.doc(db, 'bucket_list', id), {
+        status: 'wish',
+        completedAt: fs.deleteField(),
+        completedBy: fs.deleteField(),
+      }),
+      'bucket uncomplete',
+      15_000,
+      true,
+    );
   }
 
   async moveStatus(id: string, status: BucketStatus, completedBy?: string): Promise<void> {
@@ -179,29 +193,39 @@ class BucketListService {
       data.completedAt = fs.deleteField();
       data.completedBy = fs.deleteField();
     }
-    await fs.updateDoc(fs.doc(db, 'bucket_list', id), data);
+    await withGetTimeout(fs.updateDoc(fs.doc(db, 'bucket_list', id), data), 'bucket move status', 15_000, true);
   }
 
   async assign(id: string, username?: string): Promise<void> {
     if (AgentMode.isActive.value) return;
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
-      assignedTo: username ?? fs.deleteField(),
-    });
+    await withGetTimeout(
+      fs.updateDoc(fs.doc(db, 'bucket_list', id), {
+        assignedTo: username ?? fs.deleteField(),
+      }),
+      'bucket assign',
+      15_000,
+      true,
+    );
   }
 
   async setPriority(id: string, priority: BucketPriority): Promise<void> {
     if (AgentMode.isActive.value) return;
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, 'bucket_list', id), { priority });
+    await withGetTimeout(fs.updateDoc(fs.doc(db, 'bucket_list', id), { priority }), 'bucket priority', 15_000, true);
   }
 
   async setDueDate(id: string, dueDate?: Date): Promise<void> {
     if (AgentMode.isActive.value) return;
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, 'bucket_list', id), {
-      dueDate: dueDate ? fs.Timestamp.fromDate(dueDate) : fs.deleteField(),
-    });
+    await withGetTimeout(
+      fs.updateDoc(fs.doc(db, 'bucket_list', id), {
+        dueDate: dueDate ? fs.Timestamp.fromDate(dueDate) : fs.deleteField(),
+      }),
+      'bucket due date',
+      15_000,
+      true,
+    );
   }
 }
 

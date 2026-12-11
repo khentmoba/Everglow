@@ -18,7 +18,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../../core/services/firebase';
 import { Logger } from '../../../core/system/logger';
-import { snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../../core/utils/liveSource';
+import { AgentMode } from '../../../core/agent/agentMode';
+import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../../core/utils/liveSource';
 
 export type TTRoomStatus = 'waiting' | 'playing' | 'finished' | 'abandoned';
 export type BallState = { x: number; y: number; vx: number; vy: number };
@@ -77,6 +78,16 @@ function generateId() {
   return Array.from(values, (v) => ID_CHARS[v % ID_CHARS.length]).join('');
 }
 
+// Demo rooms live only in memory (AgentMode): proof/demo sessions for Play
+// Zone must complete locally and never create real tt_rooms docs. watchRoom
+// reads the map at subscription time (a one-shot `just` of the current room
+// or a waiting shell), so the lobby renders without Firestore.
+const demoRooms = new Map<string, TTRoom>();
+
+function demoRoom(id: string): TTRoom | null {
+  return demoRooms.get(id) ?? null;
+}
+
 export const ttService = {
   async createRoom(hostUid: string): Promise<TTRoom> {
     const room: TTRoom = {
@@ -93,12 +104,24 @@ export const ttService = {
       lastTick: 0,
       updatedAt: Timestamp.now(),
     };
+    if (AgentMode.demo) {
+      demoRooms.set(room.id, room);
+      return room;
+    }
     const { id, ...fields } = room;
-    await setDoc(roomDoc(id), fields);
+    await withGetTimeout(setDoc(roomDoc(id), fields), 'table tennis create room', 15_000, true);
     return room;
   },
 
   async findOpenRoom(myUid: string): Promise<TTRoom | null> {
+    if (AgentMode.demo) {
+      const now = Date.now();
+      for (const room of demoRooms.values()) {
+        if (room.status !== 'waiting' || room.hostUid === myUid) continue;
+        if ((room.updatedAt?.toMillis?.() ?? 0) >= now - 10 * 60 * 1000) return room;
+      }
+      return null;
+    }
     const snap = await withGetTimeout(
       getDocs(query(collection(db, COLLECTION), where('status', '==', 'waiting'), where('hostUid', '!=', myUid), limit(10))),
       'table tennis open room',
@@ -114,21 +137,56 @@ export const ttService = {
   },
 
   joinRoom(roomId: string, guestUid: string): Promise<TTRoom> {
+    if (AgentMode.demo) {
+      const current = demoRoom(roomId);
+      if (!current) return Promise.reject(new Error('Bad state: Room not found'));
+      if (current.guestUid != null) return Promise.reject(new Error('Bad state: Room already has a guest'));
+      if (current.status !== 'waiting') return Promise.reject(new Error('Bad state: Match already in progress'));
+      if (current.hostUid === guestUid) return Promise.reject(new Error('Bad state: You cannot join your own room'));
+      const joined: TTRoom = { ...current, guestUid, status: 'playing', lastTick: current.lastTick + 1, updatedAt: Timestamp.now() };
+      demoRooms.set(roomId, joined);
+      return Promise.resolve(joined);
+    }
     const ref = roomDoc(roomId);
-    return runTransaction(db, async (txn) => {
-      const result = await txn.get(ref);
-      if (!result.exists()) throw new Error('Bad state: Room not found');
-      const current = roomFromDoc(result.id, result.data());
-      if (current.guestUid != null) throw new Error('Bad state: Room already has a guest');
-      if (current.status !== 'waiting') throw new Error('Bad state: Match already in progress');
-      if (current.hostUid === guestUid) throw new Error('Bad state: You cannot join your own room');
-      const lastTick = current.lastTick + 1;
-      txn.update(ref, { guestUid, status: 'playing', lastTick, updatedAt: serverTimestamp() });
-      return { ...current, guestUid, status: 'playing' as const, lastTick, updatedAt: Timestamp.now() };
-    });
+    return withGetTimeout(
+      runTransaction(db, async (txn) => {
+        const result = await txn.get(ref);
+        if (!result.exists()) throw new Error('Bad state: Room not found');
+        const current = roomFromDoc(result.id, result.data());
+        if (current.guestUid != null) throw new Error('Bad state: Room already has a guest');
+        if (current.status !== 'waiting') throw new Error('Bad state: Match already in progress');
+        if (current.hostUid === guestUid) throw new Error('Bad state: You cannot join your own room');
+        const lastTick = current.lastTick + 1;
+        txn.update(ref, { guestUid, status: 'playing', lastTick, updatedAt: serverTimestamp() });
+        return { ...current, guestUid, status: 'playing' as const, lastTick, updatedAt: Timestamp.now() };
+      }),
+      'table tennis join room',
+      15_000,
+      true,
+    );
   },
 
   watchRoom(roomId: string): Source<TTRoom> {
+    if (AgentMode.demo) {
+      const room = demoRoom(roomId);
+      if (room) return just(room);
+      // Unknown demo room: stream null-ish placeholder would crash callers
+      // expecting a room; fall back to a waiting shell so the lobby renders.
+      return just({
+        id: roomId,
+        hostUid: '',
+        guestUid: null,
+        hostSide: 'near',
+        status: 'waiting',
+        hostPaddleY: 0.5,
+        guestPaddleY: 0.5,
+        ball: zeroBall(),
+        hostScore: 0,
+        guestScore: 0,
+        lastTick: 0,
+        updatedAt: Timestamp.now(),
+      });
+    }
     const ref = roomDoc(roomId);
     return withFirestoreTimeout(
       snapshots<DocumentSnapshot<DocumentData>, TTRoom>(
@@ -151,6 +209,20 @@ export const ttService = {
    * flight, ticks coalesce into one pending write.
    */
   async guardedUpdate(roomId: string, localTick: number, fields: Record<string, unknown>, label: string): Promise<boolean> {
+    if (AgentMode.demo) {
+      const current = demoRoom(roomId);
+      if (!current) return false;
+      const next: TTRoom = { ...current, lastTick: localTick, updatedAt: Timestamp.now() };
+      if (typeof fields.hostPaddleY === 'number') next.hostPaddleY = fields.hostPaddleY;
+      if (typeof fields.guestPaddleY === 'number') next.guestPaddleY = fields.guestPaddleY;
+      if (fields.ball && typeof fields.ball === 'object') next.ball = ballFromMap(fields.ball as Record<string, unknown>);
+      if (typeof fields.hostScore === 'number') next.hostScore = fields.hostScore;
+      if (typeof fields.guestScore === 'number') next.guestScore = fields.guestScore;
+      if (typeof fields.status === 'string') next.status = statusFrom(fields.status);
+      demoRooms.set(roomId, next);
+      void label;
+      return true;
+    }
     try {
       await updateDoc(roomDoc(roomId), { ...fields, lastTick: localTick, updatedAt: serverTimestamp() });
       return true;
@@ -161,11 +233,20 @@ export const ttService = {
   },
 
   endMatch(roomId: string) {
-    return updateDoc(roomDoc(roomId), { status: 'finished', updatedAt: serverTimestamp() });
+    if (AgentMode.demo) {
+      const current = demoRoom(roomId);
+      if (current) demoRooms.set(roomId, { ...current, status: 'finished', updatedAt: Timestamp.now() });
+      return Promise.resolve();
+    }
+    return withGetTimeout(updateDoc(roomDoc(roomId), { status: 'finished', updatedAt: serverTimestamp() }), 'table tennis end match', 15_000, true);
   },
 
   deleteRoom(roomId: string) {
-    return deleteDoc(roomDoc(roomId));
+    if (AgentMode.demo) {
+      demoRooms.delete(roomId);
+      return Promise.resolve();
+    }
+    return withGetTimeout(deleteDoc(roomDoc(roomId)), 'table tennis delete room', 15_000, true);
   },
 };
 

@@ -93,9 +93,18 @@ export function LetterboxArchivePage() {
       return;
     }
     if (!note.isRead) {
-      void letterboxService.markAsRead(note.id);
-      // Load-more letters are a local copy; patch them too or they stay unread.
-      setExtraNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, isRead: true } : n)));
+      // Patch the load-more copies only on success: an unconditional patch
+      // lied about read state when the server write failed. On failure the
+      // letter stays unread everywhere and the snackbar says so.
+      void letterboxService
+        .markAsRead(note.id)
+        .then(() => {
+          setExtraNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, isRead: true } : n)));
+        })
+        .catch((e) => {
+          Logger.e('Letterbox: mark-as-read failed', e);
+          showSnackBar("Couldn't save — this letter is still unread.", { duration: 4000 });
+        });
     }
     void showNoteDialog(note);
   };

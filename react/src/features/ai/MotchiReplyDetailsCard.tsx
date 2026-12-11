@@ -1,5 +1,5 @@
 // Port of lib/features/ai/presentation/widgets/motchi_reply_details_card.dart.
-import { useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { AppColors, Derived } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { lineHeight } from '../../core/theme/paint';
@@ -174,7 +174,13 @@ function RecommendationFeedbackRow({ title, onSelect }: { title: string; onSelec
   );
 }
 
-export function MotchiReplyDetailsCard({
+/**
+ * Memoized (details identity is stable per completed message) so streamed
+ * draft re-renders in MotchiPage don't reconcile every finished card. The
+ * callbacks are fresh closures per render; latest values are read through
+ * refs inside the memoized body.
+ */
+export const MotchiReplyDetailsCard = memo(function MotchiReplyDetailsCard({
   details,
   onCorrectMemory,
   onOpenMemoryBook,
@@ -187,6 +193,8 @@ export function MotchiReplyDetailsCard({
   onContinue?: () => void;
   onRecommendationFeedback?: (feedback: Record<string, unknown>) => void;
 }) {
+  const callbacksRef = useRef({ onCorrectMemory, onOpenMemoryBook, onContinue, onRecommendationFeedback });
+  callbacksRef.current = { onCorrectMemory, onOpenMemoryBook, onContinue, onRecommendationFeedback };
   if (detailsEmpty(details)) return null;
   const needsAttention = detailsNeedAttention(details);
 
@@ -212,7 +220,9 @@ export function MotchiReplyDetailsCard({
                 key={`${title}_${i}`}
                 title={title}
                 onSelect={
-                  onRecommendationFeedback ? (reason) => onRecommendationFeedback({ title: movie.title, reason }) : undefined
+                  callbacksRef.current.onRecommendationFeedback
+                    ? (reason) => callbacksRef.current.onRecommendationFeedback!({ title: movie.title, reason })
+                    : undefined
                 }
               />
             );
@@ -239,11 +249,11 @@ export function MotchiReplyDetailsCard({
         </>
       )}
 
-      {needsAttention && onContinue && (
+      {needsAttention && callbacksRef.current.onContinue && (
         <button
           type="button"
           className="bare-button"
-          onClick={onContinue}
+          onClick={() => callbacksRef.current.onContinue?.()}
           style={{
             minHeight: 48,
             padding: '0 12px',
@@ -270,7 +280,7 @@ export function MotchiReplyDetailsCard({
               key={`${memory.id ?? i}`}
               type="button"
               className="bare-button"
-              onClick={() => void inspectMemory(memory, onCorrectMemory)}
+              onClick={() => void inspectMemory(memory, callbacksRef.current.onCorrectMemory)}
               style={{
                 minHeight: 48,
                 padding: '6px 12px',
@@ -297,11 +307,11 @@ export function MotchiReplyDetailsCard({
               <Icon name="chevron_right" size={18} color={Derived.textHigh} />
             </button>
           ))}
-          {onOpenMemoryBook && (
+          {callbacksRef.current.onOpenMemoryBook && (
             <button
               type="button"
               className="bare-button"
-              onClick={onOpenMemoryBook}
+              onClick={() => callbacksRef.current.onOpenMemoryBook?.()}
               style={{
                 minHeight: 48,
                 padding: '0 12px',
@@ -319,7 +329,7 @@ export function MotchiReplyDetailsCard({
       )}
     </div>
   );
-}
+}, (prev, next) => prev.details === next.details);
 
 function StepRow({ step }: { step: Json }) {
   const status = `${step.status ?? ''}`;

@@ -23,7 +23,7 @@ import { Logger } from '../../core/system/logger';
 import { just, parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { monthDay } from '../../shared/utils/text';
 
-export type StarNote = StarNoteFixture;
+export type StarNote = StarNoteFixture & { clientId?: string };
 
 export const STAR_CATEGORIES = ['gratitude', 'memory', 'love', 'dream', 'milestone', 'surprise'] as const;
 
@@ -42,6 +42,7 @@ function fromDoc(d: QueryDocumentSnapshot<DocumentData>): StarNote {
   const data = d.data();
   return {
     id: d.id,
+    clientId: typeof data.clientId === 'string' ? data.clientId : undefined,
     content: String(data.content ?? ''),
     author: String(data.author ?? ''),
     timestamp: parseTimestamp(data.timestamp),
@@ -77,6 +78,10 @@ export const starlightService = {
         category,
         tags,
         monthDay: monthDay(new Date()),
+        // Stored so the widget can match its optimistic entry by identity
+        // (clientId), not by content counts — dropping a star whose text
+        // matches an existing one must not vanish into the old copy.
+        ...(clientId ? { clientId } : {}),
       };
       // Deterministic id + exists-check (global-chat pattern): a 25s timeout
       // after a slow-but-landing write surfaces as failure, and a retry must

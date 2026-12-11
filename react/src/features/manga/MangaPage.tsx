@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
+import { loadNamedModule } from '../../core/router/routeChunks';
+import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { displayNameFor, useAuth } from '../../core/services/auth';
 import { getPushDeliveryGuidance, IOS_PWA_PUSH_HINT_KEY } from '../../core/services/notifications';
 import { OfflineIds, offlineMedia, useOfflineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
@@ -26,20 +28,23 @@ import {
 } from './mangaPageHelpers';
 import type { MangaReaderParams } from './MangaReaderPage';
 
+// View chunks go through loadNamedModule (reload-once recovery) and local
+// boundaries, so a deploy-window chunk 404 degrades to this view only
+// instead of blanking the whole Manga page.
 const MangaReaderView = lazy(() =>
-  import('./MangaReaderPage').then((m) => ({ default: m.MangaReaderView })),
+  loadNamedModule(() => import('./MangaReaderPage'), 'MangaReaderView'),
 );
 const MangaReadingHistoryView = lazy(() =>
-  import('./MangaReadingHistoryView').then((m) => ({ default: m.MangaReadingHistoryView })),
+  loadNamedModule(() => import('./MangaReadingHistoryView'), 'MangaReadingHistoryView'),
 );
 const KatanaDownloadsView = lazy(() =>
-  import('./MangaDownloadsView').then((m) => ({ default: m.KatanaDownloadsView })),
+  loadNamedModule(() => import('./MangaDownloadsView'), 'KatanaDownloadsView'),
 );
 const MangaCatalogFilterPanel = lazy(() =>
-  import('./MangaCatalogFilterPanel').then((m) => ({ default: m.MangaCatalogFilterPanel })),
+  loadNamedModule(() => import('./MangaCatalogFilterPanel'), 'MangaCatalogFilterPanel'),
 );
 const MangaLibraryCollectionView = lazy(() =>
-  import('./MangaLibraryView').then((m) => ({ default: m.MangaLibraryCollectionView })),
+  loadNamedModule(() => import('./MangaLibraryView'), 'MangaLibraryCollectionView'),
 );
 import {
   computeTruthfulReadingStats,
@@ -2401,8 +2406,9 @@ export function MangaPage() {
   );
 
   const filterPanelBody = (
-    <Suspense fallback={<KatanaSkeletonList count={3} />}>
-      <MangaCatalogFilterPanel
+    <LazyTabBoundary label="Filters didn't load" accent={KatanaColors.crimson}>
+      <Suspense fallback={<KatanaSkeletonList count={3} />}>
+        <MangaCatalogFilterPanel
       filterPresets={filterPresets}
       activeFilterCount={activeFilterCount}
       orderBy={orderBy}
@@ -2425,7 +2431,8 @@ export function MangaPage() {
       onToggleIncludeGenre={toggleIncludeGenre}
       onToggleExcludeGenre={toggleExcludeGenre}
     />
-    </Suspense>
+      </Suspense>
+    </LazyTabBoundary>
   );
 
   return (
@@ -7333,8 +7340,9 @@ export function MangaPage() {
                 )}
 
                 <div style={{ height: 14 }} />
-                <Suspense fallback={<KatanaSkeletonGrid count={6} columns={tablet ? 4 : 3} />}>
-                  <MangaLibraryCollectionView
+                <LazyTabBoundary label="Library didn't load" accent={KatanaColors.crimson}>
+                  <Suspense fallback={<KatanaSkeletonGrid count={6} columns={tablet ? 4 : 3} />}>
+                    <MangaLibraryCollectionView
                   savedBookmarks={savedBookmarks}
                   filteredLibrary={filteredLibrary}
                   libraryViewMode={libraryViewMode}
@@ -7346,18 +7354,20 @@ export function MangaPage() {
                   desktop={desktop}
                   onToggleSelectSlug={toggleSelectLibrarySlug}
                   onOpenDetail={openDetail}
-                  onResumeBookmark={(bm) => void resumeBookmark(bm)}
+                  onResumeBookmark={(bm: KatanaBookmark) => void resumeBookmark(bm)}
                   onExploreCatalog={() => handleNav('directory')}
                   onResetFilters={() => {
                     setLibraryBucket('all');
                     setLibraryQuery('');
                   }}
                 />
-                </Suspense>
+                  </Suspense>
+                </LazyTabBoundary>
               </div>
             ) : tab === 'reading' || tab === 'history' ? (
-              <Suspense fallback={null}>
-                <MangaReadingHistoryView
+              <LazyTabBoundary label="Reading history didn't load" accent={KatanaColors.crimson}>
+                <Suspense fallback={null}>
+                  <MangaReadingHistoryView
                   tab={tab}
                   historySubView={historySubView}
                   setHistorySubView={setHistorySubView}
@@ -7384,10 +7394,12 @@ export function MangaPage() {
                   onResumeBookmark={resumeBookmark}
                   onRemoveFromReading={removeFromReading}
                 />
-              </Suspense>
+                </Suspense>
+              </LazyTabBoundary>
             ) : tab === 'downloads' ? (
-              <Suspense fallback={<KatanaSkeletonList count={4} />}>
-                <KatanaDownloadsView
+              <LazyTabBoundary label="Downloads didn't load" accent={KatanaColors.crimson}>
+                <Suspense fallback={<KatanaSkeletonList count={4} />}>
+                  <KatanaDownloadsView
                 items={offline.mangaItems}
                 storage={offline.formattedMangaStorage}
                 readChapterIdsBySlug={readChapterIdsBySlug}
@@ -7409,7 +7421,7 @@ export function MangaPage() {
                 onClearFailed={clearFailedDownloads}
                 onOpen={openOfflineMangaChapter}
                 onOpenSeries={openDetail}
-                onDelete={(id) =>
+                onDelete={(id: string) =>
                   void showDialog<void>((close) => (
                     <AlertDialog
                       background={KatanaColors.surface}
@@ -7433,8 +7445,8 @@ export function MangaPage() {
                     />
                   ))
                 }
-                onDeleteMany={(ids) => {
-                  void Promise.all(ids.map((id) => offlineMedia.deleteDownload(id)));
+                onDeleteMany={(ids: string[]) => {
+                  void Promise.all(ids.map((id: string) => offlineMedia.deleteDownload(id)));
                 }}
                 onClearAll={() =>
                   void showDialog<void>((close) => (
@@ -7461,8 +7473,9 @@ export function MangaPage() {
                   ))
                 }
                 onBrowse={() => handleNav('home')}
-              />
-              </Suspense>
+                />
+                </Suspense>
+              </LazyTabBoundary>
             ) : tab === 'genres' && !genreSlug ? (
               <div>
                 <KatanaBreadcrumb items={['Genres']} onHome={() => handleNav('home')} />
@@ -8286,13 +8299,15 @@ export function MangaPage() {
       )}
 
       {readerParams && (
-        <Suspense fallback={null}>
-          <MangaReaderView
-            key={`${readerParams.slug}:${readerParams.chapterId}`}
-            params={readerParams}
-            onClose={closeReader}
-          />
-        </Suspense>
+        <LazyTabBoundary label="Reader didn't load" accent={KatanaColors.crimson}>
+          <Suspense fallback={null}>
+            <MangaReaderView
+              key={`${readerParams.slug}:${readerParams.chapterId}`}
+              params={readerParams}
+              onClose={closeReader}
+            />
+          </Suspense>
+        </LazyTabBoundary>
       )}
     </div>
   );

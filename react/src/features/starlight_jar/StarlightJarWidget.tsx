@@ -281,19 +281,31 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   const [shake, setShake] = useState(0);
   const [confetti, setConfetti] = useState(0);
 
-  // Count-based dedupe: drop one optimistic entry per matching server note,
-  // so two identical stars ("thank you ❤️" twice) don't both vanish the
-  // moment the first server copy lands.
+  // Identity-first dedupe: an optimistic entry is dropped only when a server
+  // note carries its clientId (the just-landed copy of THIS drop). Count-
+  // based matching against all server notes ate a just-dropped star identical
+  // to an existing one — the animation ended and the star vanished until its
+  // server copy landed. Legacy drops (no clientId on either side) still need
+  // content counts, but only within a small window after the drop so old
+  // identical stars can't consume new ones.
+  const SKEW_MS = 120_000;
   const pending = (() => {
+    const landedClientIds = new Set<string>();
+    for (const s of serverNotes) {
+      if (s.clientId) landedClientIds.add(s.clientId);
+    }
     const remaining = new Map<string, number>();
     for (const s of serverNotes) {
       const key = `${s.content}\u0000${s.author.toLowerCase()}`;
       remaining.set(key, (remaining.get(key) ?? 0) + 1);
     }
     return optimistic.filter((o) => {
+      if (o.clientId) {
+        return !landedClientIds.has(o.clientId);
+      }
       const key = `${o.content}\u0000${o.author.toLowerCase()}`;
       const left = remaining.get(key) ?? 0;
-      if (left > 0) {
+      if (left > 0 && Date.now() - o.timestamp.getTime() <= SKEW_MS) {
         remaining.set(key, left - 1);
         return false;
       }
@@ -522,7 +534,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     }
   };
 
-  const startDrop = (content: string, author: string, category: string, tags: string[]) => {
+  const startDrop = (content: string, author: string, category: string, tags: string[], clientId?: string) => {
     const optimisticId = `optimistic_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     let cancelled = false;
     const end: [number, number] = [60 + Math.random() * 160, 220 + Math.random() * 60];
@@ -539,6 +551,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
         ...list,
         {
           id: optimisticId,
+          clientId,
           content,
           author: author.toLowerCase(),
           timestamp: new Date(),
@@ -562,10 +575,11 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     if (!result || trimmed === '') return;
     const author = auth.currentUser ?? 'unknown';
     const uid = auth.uid;
-    const rollbackDrop = startDrop(trimmed, author, result.category, result.tags);
-    // One clientId per drop attempt, held in a ref until success: a retry
-    // after an ambiguous failure reuses it (dedupe), never remints.
+    // Mint the clientId up front (held in a ref until success): a retry after
+    // an ambiguous failure reuses it (dedupe), never remints. The optimistic
+    // entry carries it too, so dedupe matches by identity, not content.
     pendingStarId.current ??= `star_${author}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const rollbackDrop = startDrop(trimmed, author, result.category, result.tags, pendingStarId.current);
     try {
       await starlightService.addStar(trimmed, author, result.category, result.tags, pendingStarId.current);
       pendingStarId.current = null;

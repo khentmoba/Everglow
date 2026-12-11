@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { loadNamedModule } from '../../core/router/routeChunks';
+import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { Logger } from '../../core/system/logger';
@@ -27,21 +29,24 @@ import { showAnimexTrailer } from './AnimeXPlayerFrame';
 import { TvMediaNavHeader } from '../../shared/widgets/shelf/TvMediaNavHeader';
 import type { AIMessage } from '../ai/motchiDomain';
 
-const AnimeXBrowsePage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXBrowsePage })));
-const AnimeXDmcaPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXDmcaPage })));
-const AnimeXDownloadsPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXDownloadsPage })));
-const AnimeXHistoryPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXHistoryPage })));
-const AnimeXMyListPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXMyListPage })));
-const AnimeXPlaylistsPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXPlaylistsPage })));
-const AnimeXSchedulePage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXSchedulePage })));
-const AnimeXSearchPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXSearchPage })));
-const AnimeXSeasonalPage = lazy(() => import('./AnimePages').then((m) => ({ default: m.AnimeXSeasonalPage })));
+// Sub-page chunks go through loadNamedModule (reload-once recovery) and a
+// local boundary, so a deploy-window chunk 404 degrades to this sub-page
+// only instead of blanking the whole Anime page.
+const AnimeXBrowsePage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXBrowsePage'));
+const AnimeXDmcaPage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXDmcaPage'));
+const AnimeXDownloadsPage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXDownloadsPage'));
+const AnimeXHistoryPage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXHistoryPage'));
+const AnimeXMyListPage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXMyListPage'));
+const AnimeXPlaylistsPage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXPlaylistsPage'));
+const AnimeXSchedulePage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXSchedulePage'));
+const AnimeXSearchPage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXSearchPage'));
+const AnimeXSeasonalPage = lazy(() => loadNamedModule(() => import('./AnimePages'), 'AnimeXSeasonalPage'));
 
 const AnimeXMotchiSidebar = lazy(() =>
-  import('./AnimeXMotchi').then((m) => ({ default: m.AnimeXMotchiSidebar })),
+  loadNamedModule(() => import('./AnimeXMotchi'), 'AnimeXMotchiSidebar'),
 );
 const AnimeXWatchPage = lazy(() =>
-  import('./AnimeXWatchPage').then((m) => ({ default: m.AnimeXWatchPage })),
+  loadNamedModule(() => import('./AnimeXWatchPage'), 'AnimeXWatchPage'),
 );
 
 export function AnimePage() {
@@ -334,71 +339,79 @@ export function AnimePage() {
           {page === 'home' ? (
             <AnimeXHomePage nav={navActions} />
           ) : (
-            <Suspense fallback={null}>
-              {page === 'browse' ? (
-                <AnimeXBrowsePage nav={navActions} initialPreset={browsePreset} />
-              ) : page === 'schedule' ? (
-                <AnimeXSchedulePage nav={navActions} />
-              ) : page === 'search' ? (
-                <AnimeXSearchPage nav={navActions} />
-              ) : page === 'history' ? (
-                <AnimeXHistoryPage nav={navActions} />
-              ) : page === 'myList' ? (
-                <AnimeXMyListPage nav={navActions} />
-              ) : page === 'playlists' ? (
-                <AnimeXPlaylistsPage nav={navActions} />
-              ) : page === 'seasonal' ? (
-                <AnimeXSeasonalPage nav={navActions} />
-              ) : (
-                <AnimeXDownloadsPage nav={navActions} />
-              )}
-            </Suspense>
+            <LazyTabBoundary label="This section didn't load" accent={AnimeXTokens.accent}>
+              <Suspense fallback={null}>
+                {page === 'browse' ? (
+                  <AnimeXBrowsePage nav={navActions} initialPreset={browsePreset} />
+                ) : page === 'schedule' ? (
+                  <AnimeXSchedulePage nav={navActions} />
+                ) : page === 'search' ? (
+                  <AnimeXSearchPage nav={navActions} />
+                ) : page === 'history' ? (
+                  <AnimeXHistoryPage nav={navActions} />
+                ) : page === 'myList' ? (
+                  <AnimeXMyListPage nav={navActions} />
+                ) : page === 'playlists' ? (
+                  <AnimeXPlaylistsPage nav={navActions} />
+                ) : page === 'seasonal' ? (
+                  <AnimeXSeasonalPage nav={navActions} />
+                ) : (
+                  <AnimeXDownloadsPage nav={navActions} />
+                )}
+              </Suspense>
+            </LazyTabBoundary>
           )}
         </div>
         {hasDetail && (
           <div style={{ position: 'absolute', inset: 0, background: AnimeXTokens.bg }}>
             {watchItem ? (
-              <Suspense fallback={null}>
-                <AnimeXWatchPage
-                  key={`watch-${watchItem.item.anilistId ?? watchItem.item.tmdbId}`}
-                  controller={{
-                    watchItem: watchItem.item,
-                    watchEpisode: watchItem.episode,
-                    focus: watchItem.focus,
-                    closeDetail: () => {
-                      setWatchItem(null);
-                      setDmcaOpen(false);
-                      setMotchiOpen(false);
-                    },
-                    openWatch,
-                    savedAnime,
-                    goHome: () => goTo('home'),
-                    openDmca: navActions.onOpenDmca,
-                    onMotchi: isCoupleUser ? () => setMotchiOpen(true) : undefined,
-                  }}
-                />
-              </Suspense>
+              <LazyTabBoundary label="This player didn't load" accent={AnimeXTokens.accent}>
+                <Suspense fallback={null}>
+                  <AnimeXWatchPage
+                    key={`watch-${watchItem.item.anilistId ?? watchItem.item.tmdbId}`}
+                    controller={{
+                      watchItem: watchItem.item,
+                      watchEpisode: watchItem.episode,
+                      focus: watchItem.focus,
+                      closeDetail: () => {
+                        setWatchItem(null);
+                        setDmcaOpen(false);
+                        setMotchiOpen(false);
+                      },
+                      openWatch,
+                      savedAnime,
+                      goHome: () => goTo('home'),
+                      openDmca: navActions.onOpenDmca,
+                      onMotchi: isCoupleUser ? () => setMotchiOpen(true) : undefined,
+                    }}
+                  />
+                </Suspense>
+              </LazyTabBoundary>
             ) : (
               <div style={{ height: '100%', overflowY: 'auto' }}>
-                <Suspense fallback={null}>
-                  <AnimeXDmcaPage onBack={() => setDmcaOpen(false)} />
-                </Suspense>
+                <LazyTabBoundary label="This page didn't load" accent={AnimeXTokens.accent}>
+                  <Suspense fallback={null}>
+                    <AnimeXDmcaPage onBack={() => setDmcaOpen(false)} />
+                  </Suspense>
+                </LazyTabBoundary>
               </div>
             )}
           </div>
         )}
         {isCoupleUser && watchItem && (
-          <Suspense fallback={null}>
-            <AnimeXMotchiSidebar
-              isOpen={motchiOpen}
-              onClose={() => setMotchiOpen(false)}
-              watchItem={watchItem.item}
-              watchEpisode={watchItem.episode}
-              messages={motchiMessages}
-              onAddMessage={(m) => setMotchiMessages((prev) => [...prev, m])}
-              onClear={() => setMotchiMessages([])}
-            />
-          </Suspense>
+          <LazyTabBoundary label="Motchi didn't load" accent={AnimeXTokens.accent}>
+            <Suspense fallback={null}>
+              <AnimeXMotchiSidebar
+                isOpen={motchiOpen}
+                onClose={() => setMotchiOpen(false)}
+                watchItem={watchItem.item}
+                watchEpisode={watchItem.episode}
+                messages={motchiMessages}
+                onAddMessage={(m: AIMessage) => setMotchiMessages((prev) => [...prev, m])}
+                onClear={() => setMotchiMessages([])}
+              />
+            </Suspense>
+          </LazyTabBoundary>
         )}
       </div>
 
