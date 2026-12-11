@@ -147,7 +147,8 @@ function ShelfRow({
               </span>
             </button>
           )}
-          <EverglowMarquee height={194}>{children.slice(0, 16)}</EverglowMarquee>
+          {/* 8 cards × 2 marquee sets = 16 mounted subtrees per row (was 32). */}
+          <EverglowMarquee height={194}>{children.slice(0, 8)}</EverglowMarquee>
         </>
       ) : (
         <div
