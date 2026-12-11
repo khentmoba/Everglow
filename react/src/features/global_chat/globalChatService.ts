@@ -15,7 +15,7 @@ import {
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
-import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, isPermissionDeniedError, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export interface GlobalChatMessage {
   id: string;
@@ -116,12 +116,25 @@ export async function sendGlobalChatMessage(opts: {
   // SDK reconnects and the spinner never ends. With a clientId the doc id
   // is deterministic, so a retry after an ambiguous failure pre-checks and
   // skips instead of duplicating (global_chat allows create only, no
-  // update, so setDoc-on-existing would be permission-denied).
+  // update, so setDoc-on-existing would be permission-denied). Two truly
+  // simultaneous attempts can both pass the check; the loser's setDoc then
+  // throws permission-denied — re-check and treat as landed.
   if (opts.clientId) {
     const ref = doc(db, 'global_chat_messages', opts.clientId);
     const existing = await withGetTimeout(getDoc(ref), 'global chat send dup-check');
     if (existing.exists()) return;
-    await withGetTimeout(setDoc(ref, payload), 'global chat send');
+    try {
+      await withGetTimeout(setDoc(ref, payload), 'global chat send');
+    } catch (e) {
+      if (!isPermissionDeniedError(e)) throw e;
+      let landedExists = false;
+      try {
+        landedExists = (await withGetTimeout(getDoc(ref), 'global chat send race-check')).exists();
+      } catch {
+        throw e; // keep the original error; a retry self-heals via the dup-check
+      }
+      if (!landedExists) throw e;
+    }
   } else {
     await withGetTimeout(setDoc(doc(db, 'global_chat_messages', `${opts.senderUid}_${Date.now()}`), payload), 'global chat send');
   }

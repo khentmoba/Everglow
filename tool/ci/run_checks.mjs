@@ -488,9 +488,46 @@ function checkFirestoreCollectionsAndLimits() {
       assert.ok(ruleCollections.has(name), `${file}: collection "${name}" (via ${m[1]}) missing from firestore.rules`);
     }
     const clean = blankComments(src);
+    const names = firestoreLimitNames(clean);
+    // One-off reads and collectionGroup are banned/gated for EVERY file, not
+    // only files that also stream: a reader-only service (no onSnapshot) is
+    // exactly where a whole-collection getDocs would otherwise ship green.
+    // Why collectionGroup is referenced by the getDocs guard below: a
+    // collectionGroup read has no single-collection limit() equivalent in
+    // scope, so it must never pass the bounded check (0 uses today).
+    for (const m of clean.matchAll(/collectionGroup\s*\(/g)) {
+      const lineIdx = lineOfIndex(src, m.index);
+      if (!waivedNearLine(src, lineIdx, 'ci:collection-group', 8)) {
+        assert.fail(`${file}:${lineIdx + 1}: collectionGroup() is banned (fails closed — add // ci:collection-group with an explicit limit() in the same query only if a cross-collection read is ever truly needed).`);
+      }
+    }
+    for (const m of clean.matchAll(/\bgetDocs\s*\(/g)) {
+      const lineIdx = lineOfIndex(src, m.index);
+      if (waivedNearLine(src, lineIdx, 'ci:unbounded-getdocs', 8)) continue;
+      let gi = clean.indexOf('(', m.index);
+      if (gi < 0) continue;
+      gi++;
+      let gdepth = 1;
+      let gend = gi;
+      for (; gend < clean.length; gend++) {
+        const c = clean[gend];
+        if (c === '(' || c === '[' || c === '{') gdepth++;
+        else if (c === ')' || c === ']' || c === '}') {
+          gdepth--;
+          if (gdepth === 0) break;
+        }
+      }
+      const garg = clean.slice(gi, gend);
+      // Identifiers (getDocs(q)) resolve through getDocsCallIsBounded;
+      // anything else must literally name a collection/query.
+      if (!/^[A-Za-z_$][\w$]*$/.test(garg.trim()) && !/\b(?:collection|collectionGroup|query)\s*\(/.test(garg)) continue;
+      assert.ok(
+        getDocsCallIsBounded(clean, m.index, names),
+        `${file}:${lineIdx + 1}: one-off getDocs() without limit()/startAfter bounds the whole collection`,
+      );
+    }
     if (clean.includes('onSnapshot(') && (clean.includes('collection(') || clean.includes('collectionGroup('))) {
       streamFiles++;
-      const names = firestoreLimitNames(clean);
       const firstArgOf = (callIdx) => {
         let i = clean.indexOf('(', callIdx);
         if (i < 0) return '';
@@ -537,41 +574,6 @@ function checkFirestoreCollectionsAndLimits() {
         }
         return clean.slice(chosen.index, end);
       };
-      // Why collectionGroup is referenced by the getDocs guard below: a
-      // collectionGroup read has no single-collection limit() equivalent in
-      // scope, so it must never pass the bounded check (0 uses today).
-      for (const m of clean.matchAll(/collectionGroup\s*\(/g)) {
-        const lineIdx = lineOfIndex(src, m.index);
-        if (!waivedNearLine(src, lineIdx, 'ci:collection-group', 8)) {
-          assert.fail(`${file}:${lineIdx + 1}: collectionGroup() is banned (fails closed — add // ci:collection-group with an explicit limit() in the same query only if a cross-collection read is ever truly needed).`);
-        }
-      }
-      for (const m of clean.matchAll(/\bgetDocs\s*\(/g)) {
-        const lineIdx = lineOfIndex(src, m.index);
-        if (waivedNearLine(src, lineIdx, 'ci:unbounded-getdocs', 8)) continue;
-        const argIdx = m.index + m[0].length;
-        let gi = clean.indexOf('(', m.index);
-        if (gi < 0) continue;
-        gi++;
-        let gdepth = 1;
-        let gend = gi;
-        for (; gend < clean.length; gend++) {
-          const c = clean[gend];
-          if (c === '(' || c === '[' || c === '{') gdepth++;
-          else if (c === ')' || c === ']' || c === '}') {
-            gdepth--;
-            if (gdepth === 0) break;
-          }
-        }
-        const garg = clean.slice(gi, gend);
-        // Identifiers (getDocs(q)) resolve through getDocsCallIsBounded;
-        // anything else must literally name a collection/query.
-        if (!/^[A-Za-z_$][\w$]*$/.test(garg.trim()) && !/\b(?:collection|collectionGroup|query)\s*\(/.test(garg)) continue;
-        assert.ok(
-          getDocsCallIsBounded(clean, m.index, names),
-          `${file}:${lineIdx + 1}: one-off getDocs() without limit()/startAfter bounds the whole collection`,
-        );
-      }
       for (const m of clean.matchAll(/onSnapshot\s*\(/g)) {
         const lineIdx = lineOfIndex(src, m.index);
         const waived = waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 8);

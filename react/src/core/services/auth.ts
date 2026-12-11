@@ -1062,6 +1062,7 @@ async function getQueryServerFirst(q: Parameters<typeof import('firebase/firesto
   try {
     return await getDocsFromCache(q);
   } catch {
+    // ci:unbounded-getdocs — q is the caller's query (the partner lookup builds limit(10) inline); this helper only executes it server-first, cache-fallback.
     return withGetTimeout(getDocs(q), label, 4000, true);
   }
 }

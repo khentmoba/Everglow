@@ -575,9 +575,10 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     if (!result || trimmed === '') return;
     const author = auth.currentUser ?? 'unknown';
     const uid = auth.uid;
-    // Mint the clientId up front (held in a ref until success): a retry after
-    // an ambiguous failure reuses it (dedupe), never remints. The optimistic
-    // entry carries it too, so dedupe matches by identity, not content.
+    // Mint the clientId up front (held in a ref until success; cleared on
+    // failure so the next drop mints a fresh one — a kept id would make
+    // addStar treat the new text as an already-landed retry and swallow it).
+    // Within one attempt the id dedupes the optimistic entry by identity.
     pendingStarId.current ??= `star_${author}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const rollbackDrop = startDrop(trimmed, author, result.category, result.tags, pendingStarId.current);
     try {
@@ -593,6 +594,10 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     } catch (e) {
       Logger.e('Optimistic action failed and rolled back', e);
       rollbackDrop();
+      // The write failed (or timed out after landing): drop the pending id so
+      // the next drop mints a fresh one. Keeping it would make addStar see the
+      // old doc as "already landed" and silently swallow the new star's text.
+      pendingStarId.current = null;
       showSnackBar('Failed to save star. Please try again.', { duration: 2000 });
     }
   };

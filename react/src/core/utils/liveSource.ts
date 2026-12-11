@@ -310,6 +310,11 @@ function firebaseErrorCode(e: unknown): string | null {
   return null;
 }
 
+/** True when `e` is a Firestore permission-denied (e.g. a losing retry race on a create-only doc). */
+export function isPermissionDeniedError(e: unknown): boolean {
+  return firebaseErrorCode(e) === 'permission-denied';
+}
+
 function isPermanent(e: unknown): boolean {
   const code = firebaseErrorCode(e);
   return (
