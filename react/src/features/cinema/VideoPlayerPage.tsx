@@ -201,6 +201,7 @@ class PlayerController {
   private video: HTMLVideoElement | null = null;
   private videoAbort: AbortController | null = null;
   private isOfflinePlayback = false;
+  private offlineErrorRetried = false;
   private exitButton: HTMLDivElement | null = null;
   private exitFadeTimer: number | null = null;
   private exitWakeListener: (() => void) | null = null;
@@ -440,6 +441,7 @@ class PlayerController {
   private mountOfflineVideo(host: HTMLDivElement, item: OfflineMediaItem) {
     this.clearLoadTimer();
     this.isOfflinePlayback = true;
+    this.offlineErrorRetried = false;
     if (!this.video) {
       const v = document.createElement('video');
       v.controls = false;
@@ -470,6 +472,54 @@ class PlayerController {
         if (this.mounted && this.p.mediaType === 'tv' && this.nextEpisode) this.playNextEpisode();
       }, { signal });
       v.addEventListener('error', () => {
+        if (!this.mounted || this.video !== v) return;
+        // A pinned offline URL can be evicted by the registry cap; resolve a
+        // fresh playable URL once before failing the surface.
+        if (!this.offlineErrorRetried) {
+          this.offlineErrorRetried = true;
+          this.isLoading = true;
+          const retryItem = offlineMedia.getItem(this.currentDownloadId);
+          if (retryItem && retryItem.status === 'completed') {
+            void offlineMedia.getPlayableUrl(retryItem).then((url) => {
+              if (!this.mounted || this.video !== v) {
+                offlineMedia.revokeBlobUrl(url);
+                return;
+              }
+              if (url) {
+                const prev = v.src;
+                v.src = url;
+                if (prev) offlineMedia.revokeBlobUrl(prev);
+                // Preserve the live position like the mount path: seeking
+                // back prevents the next timeupdate from overwriting the
+                // saved position with ≈0. resolvedStartSeconds is the
+                // mount-time start and never advances, so prefer the live
+                // positionSeconds here.
+                const start =
+                  this.positionSeconds || retryItem.lastPositionSeconds || this.resolvedStartSeconds || 0;
+                if (start > 0) {
+                  const applyStart = () => {
+                    if (!this.mounted || this.video !== v || v.src !== url) return;
+                    try {
+                      const target =
+                        Number.isFinite(v.duration) && v.duration > 0
+                          ? Math.min(start, Math.max(0, v.duration - 1))
+                          : start;
+                      if (target > 0) v.currentTime = target;
+                    } catch {
+                      // Ignore seek errors before metadata is ready.
+                    }
+                  };
+                  if (v.readyState >= 1) applyStart();
+                  else v.addEventListener('loadedmetadata', applyStart, { once: true, signal: this.videoAbort?.signal });
+                }
+                void v.play().catch(() => undefined);
+              } else {
+                this.setState(() => (this.iframeFailed = true));
+              }
+            });
+            return;
+          }
+        }
         this.setState(() => {
           this.isLoading = false;
           this.iframeFailed = true;

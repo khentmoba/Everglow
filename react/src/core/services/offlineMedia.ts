@@ -36,6 +36,9 @@ export interface OfflineMediaItem {
   cacheMissingPages?: number;
   cacheVerifiedAt?: string;
   blobKey?: string;
+  /** Contiguous bytes already stored for a resumable movie/anime download.
+   *  Absent on completed/legacy items. */
+  resumeBytes?: number;
 }
 
 const TYPES: OfflineMediaType[] = ['movie', 'tv', 'anime', 'manga'];
@@ -51,7 +54,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 
 export const isCinemaItem = (i: OfflineMediaItem) => i.type === 'movie' || i.type === 'tv';
 export const isEpisodeItem = (i: OfflineMediaItem) => i.type === 'tv' || i.type === 'anime';
-const isCompleted = (i: OfflineMediaItem) => i.status === 'completed';
+const isCompleted = (i: OfflineMediaItem | undefined) => !!i && i.status === 'completed';
 const isDownloading = (i: OfflineMediaItem) => i.status === 'downloading';
 
 export function formatBytes(bytes: number): string {
@@ -111,6 +114,7 @@ function fromJson(json: Record<string, unknown>): OfflineMediaItem {
     cacheMissingPages: int(json.cacheMissingPages),
     cacheVerifiedAt: str(json.cacheVerifiedAt),
     blobKey: str(json.blobKey),
+    resumeBytes: int(json.resumeBytes),
   };
 }
 
@@ -138,12 +142,19 @@ const toJson = (i: OfflineMediaItem) => ({
   cacheMissingPages: i.cacheMissingPages ?? null,
   cacheVerifiedAt: i.cacheVerifiedAt ?? null,
   blobKey: i.blobKey ?? null,
+  resumeBytes: i.resumeBytes ?? null,
 });
 
 // --- Cache Storage (offline_media_storage_web.dart) ---------------------------
 
 const MEDIA_CACHE = 'everglow-offline-media-v1';
 const MANGA_CACHE = 'everglow-offline-manga-v1';
+// Partial movie/anime downloads persist as ~16 MB part blobs under
+// `${key}_part_<n>` so a retry resumes with Range instead of restarting at
+// byte 0. resumeBytes is the byte count the server has actually delivered
+// contiguously (parts are only counted once fully stored).
+const PART_SIZE = 16 * MB;
+const partKey = (key: string, index: number) => `${key}_part_${index}`;
 const objectUrls = new Set<string>();
 // URLs handed out for non-manga media (video/audio) are pinned: the cap must
 // never revoke a URL a <video> is actively playing. Pinned URLs stay live
@@ -187,71 +198,206 @@ async function saveBlob(key: string, bytes: Blob, isManga: boolean, mimeType: st
   }
 }
 
-async function saveStreamToCache(
+async function assemblePartsIntoCache(
+  key: string,
+  partCount: number,
+  mimeType: string,
+  expectedBytes?: number,
+): Promise<boolean> {
+  try {
+    const cache = await caches.open(MEDIA_CACHE);
+    const parts: Blob[] = [];
+    let anyPart = false;
+    let missingAny = false;
+    for (let i = 0; i < partCount; i++) {
+      const res = await cache.match(cacheKey(partKey(key, i), false));
+      if (!res) {
+        missingAny = true;
+        continue;
+      }
+      const blob = await res.blob();
+      if (!blob || blob.size <= 0) {
+        missingAny = true;
+        continue;
+      }
+      parts.push(blob);
+      anyPart = true;
+    }
+    if (!anyPart) {
+      // No parts stored: the no-reader fallback already wrote the main
+      // blob directly. Treat an existing main entry as assembled, but only
+      // when it matches the expected size (or no total is known).
+      const main = await cache.match(cacheKey(key, false));
+      if (!main) return false;
+      if (expectedBytes != null && expectedBytes > 0) {
+        const mainBlob = await main.blob();
+        return !!mainBlob && mainBlob.size === expectedBytes;
+      }
+      return true;
+    }
+    // Some parts exist but at least one is missing/empty: assembly would be
+    // silently short, so fail retryably instead of marking completed.
+    if (missingAny) return false;
+    const whole = new Blob(parts as BlobPart[], { type: mimeType });
+    // Never mark a short/corrupt assembly completed: the caller falls
+    // through to failed-with-parts-kept so a retry resumes instead.
+    if (expectedBytes != null && expectedBytes > 0 && whole.size !== expectedBytes) {
+      Logger.e(
+        `OfflineMediaStorage: assembled size ${whole.size} != expected ${expectedBytes} for ${key}; keeping parts for retry`,
+      );
+      return false;
+    }
+    await cache.put(
+      cacheKey(key, false),
+      new Response(whole, {
+        status: 200,
+        statusText: 'OK',
+        headers: { 'Content-Type': mimeType, 'Content-Length': String(whole.size) },
+      }),
+    );
+    // Parts are redundant once the main blob exists: delete them so a
+    // completed download does not permanently store ~2x its size. Failures
+    // here only leak quota until the item is deleted, never break playback.
+    for (let i = 0; i < partCount; i++) {
+      await cache.delete(cacheKey(partKey(key, i), false)).catch(() => {});
+    }
+    return true;
+  } catch (e) {
+    Logger.e(`OfflineMediaStorage: could not assemble parts for ${key}`, e);
+    return false;
+  }
+}
+
+async function saveStreamToCacheParts(
   key: string,
   res: Response,
   mimeType: string,
+  baseBytes: number,
   onProgress?: (loadedBytes: number, totalBytes: number) => void,
-): Promise<{ ok: boolean; bytes: number }> {
+): Promise<{ ok: boolean; bytes: number; parts: number }> {
+  // Flushed (stored) byte count, hoisted so the catch can report durable
+  // bytes instead of regressing the resume point to baseBytes.
+  let storedBytes = baseBytes;
+  let partIndex = Math.floor(baseBytes / PART_SIZE);
   try {
+    if (!res.body || typeof res.body.getReader !== 'function') {
+      const blob = await res.blob();
+      if (blob.size <= 0) return { ok: false, bytes: baseBytes, parts: 0 };
+      // Resumed downloads: the blob is only the tail. Store it as the next
+      // part (not the main key) so assembly stitches prior parts + tail;
+      // fresh downloads keep the single-blob main-key completion.
+      if (baseBytes > 0) {
+        const partIndex = Math.floor(baseBytes / PART_SIZE);
+        const ok = await saveBlob(partKey(key, partIndex), blob, false, mimeType);
+        return ok
+          ? { ok: true, bytes: baseBytes + blob.size, parts: partIndex + 1 }
+          : { ok: false, bytes: baseBytes, parts: partIndex };
+      }
+      const ok = await saveBlob(key, blob, false, mimeType);
+      return { ok, bytes: ok ? blob.size : baseBytes, parts: ok ? 1 : 0 };
+    }
     const cache = await caches.open(MEDIA_CACHE);
     const contentLength = Number(res.headers.get('content-length')) || 0;
-    if (!res.body || typeof TransformStream === 'undefined') {
-      // No TransformStream: res.blob() has no progress signal, which would
-      // starve the caller's idle timer and abort a progressing download.
-      // Pump a reader manually so progress (and thus idle re-arm) fires.
-      if (res.body && typeof res.body.getReader === 'function') {
-        const reader = res.body.getReader();
-        const parts: Uint8Array[] = [];
-        let loaded = 0;
-        let last = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || !value.byteLength) continue;
-          parts.push(value);
-          loaded += value.byteLength;
-          const now = Date.now();
-          if (onProgress && now - last >= 400) {
-            last = now;
-            onProgress(loaded, contentLength);
-          }
-        }
-        if (loaded <= 0) return { ok: false, bytes: 0 };
-        const blob = new Blob(parts as BlobPart[], { type: mimeType });
-        const ok = await saveBlob(key, blob, false, mimeType);
-        return { ok, bytes: blob.size };
-      }
-      onProgress?.(contentLength, contentLength);
-      const blob = await res.blob();
-      if (blob.size <= 0) return { ok: false, bytes: 0 };
-      const ok = await saveBlob(key, blob, false, mimeType);
-      return { ok, bytes: blob.size };
-    }
-    let loaded = 0;
+    const total = baseBytes + contentLength;
+    const reader = res.body.getReader();
+    let loaded = baseBytes;
     let lastReportAt = 0;
-    const counter = new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        loaded += chunk.byteLength;
-        controller.enqueue(chunk);
-        const now = Date.now();
-        if (onProgress && now - lastReportAt >= 400) {
-          lastReportAt = now;
-          onProgress(loaded, contentLength);
+    const report = () => {
+      const now = Date.now();
+      if (onProgress && now - lastReportAt >= 400) {
+        lastReportAt = now;
+        // Report stored bytes only: loaded includes the unflushed buffer,
+        // and callers persist this as the resume offset.
+        onProgress(storedBytes, total);
+      }
+    };
+    let buffer: Uint8Array[] = [];
+    let buffered = 0;
+    // Flush exactly PART_SIZE per part (splitting chunks at the boundary)
+    // so the resume index floor(bytes / PART_SIZE) always names the next
+    // unwritten part; whole-buffer flushes overshoot and skew it.
+    const flushExactPart = async (): Promise<boolean> => {
+      if (buffered < PART_SIZE) return true;
+      const slices: Uint8Array[] = [];
+      let need = PART_SIZE;
+      while (need > 0) {
+        const head = buffer[0]!;
+        if (head.byteLength <= need) {
+          slices.push(head);
+          buffer.shift();
+          buffered -= head.byteLength;
+          need -= head.byteLength;
+        } else {
+          slices.push(head.subarray(0, need));
+          buffer[0] = head.subarray(need);
+          buffered -= need;
+          need = 0;
         }
-      },
-    });
-    const stream = res.body.pipeThrough(counter);
-    const headers: Record<string, string> = { 'Content-Type': mimeType };
-    if (contentLength > 0) headers['Content-Length'] = String(contentLength);
-    await cache.put(
-      cacheKey(key, false),
-      new Response(stream, { status: 200, statusText: 'OK', headers }),
-    );
-    return { ok: loaded > 0, bytes: loaded };
+      }
+      const blob = new Blob(slices as BlobPart[], { type: mimeType });
+      if (blob.size !== PART_SIZE) return false;
+      try {
+        await cache.put(
+          cacheKey(partKey(key, partIndex), false),
+          new Response(blob, {
+            status: 200,
+            statusText: 'OK',
+            headers: { 'Content-Type': mimeType, 'Content-Length': String(blob.size) },
+          }),
+        );
+      } catch (e) {
+        Logger.e(`OfflineMediaStorage: could not store part ${partIndex} of ${key}`, e);
+        return false;
+      }
+      storedBytes += blob.size;
+      partIndex++;
+      report();
+      return true;
+    };
+    const flushPart = async (): Promise<boolean> => {
+      if (buffered <= 0) return true;
+      const blob = new Blob(buffer as BlobPart[], { type: mimeType });
+      buffer = [];
+      buffered = 0;
+      try {
+        await cache.put(
+          cacheKey(partKey(key, partIndex), false),
+          new Response(blob, {
+            status: 200,
+            statusText: 'OK',
+            headers: { 'Content-Type': mimeType, 'Content-Length': String(blob.size) },
+          }),
+        );
+      } catch (e) {
+        Logger.e(`OfflineMediaStorage: could not store part ${partIndex} of ${key}`, e);
+        return false;
+      }
+      storedBytes += blob.size;
+      partIndex++;
+      report();
+      return true;
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.byteLength) continue;
+      buffer.push(value);
+      buffered += value.byteLength;
+      loaded += value.byteLength;
+      while (buffered >= PART_SIZE) {
+        if (!(await flushExactPart())) {
+          return { ok: false, bytes: storedBytes, parts: partIndex };
+        }
+      }
+      report();
+    }
+    if (buffered > 0 && !(await flushPart())) {
+      return { ok: false, bytes: storedBytes, parts: partIndex };
+    }
+    return { ok: loaded > 0, bytes: loaded, parts: partIndex };
   } catch (e) {
     Logger.e(`OfflineMediaStorage: could not stream media ${key}`, e);
-    return { ok: false, bytes: 0 };
+    return { ok: false, bytes: storedBytes, parts: partIndex };
   }
 }
 
@@ -307,26 +453,31 @@ async function resolveBlobUrl(key: string, isManga: boolean, dedupeKey: string):
     objectUrlKeyByUrl.set(url, dedupeKey);
     objectUrlHolders.set(url, 1);
     if (!isManga) pinnedObjectUrls.add(url);
-    if (objectUrls.size > MAX_OBJECT_URLS) {
-      let unpinned = 0;
-      for (const u of objectUrls) if (!pinnedObjectUrls.has(u)) unpinned++;
-      while (unpinned > MAX_OBJECT_URLS) {
-        let oldest: string | undefined;
-        for (const u of objectUrls) {
-          if (!pinnedObjectUrls.has(u)) {
-            oldest = u;
-            break;
-          }
-        }
-        if (oldest === undefined) break;
-        URL.revokeObjectURL(oldest);
-        objectUrls.delete(oldest);
-        objectUrlHolders.delete(oldest);
-        const evictedKey = objectUrlKeyByUrl.get(oldest);
-        objectUrlKeyByUrl.delete(oldest);
-        if (evictedKey != null && objectUrlByKey.get(evictedKey) === oldest) objectUrlByKey.delete(evictedKey);
-        unpinned--;
+    // The cap bounds the whole registry, pinned video URLs included: any
+    // missed revoke otherwise keeps a full film's bytes alive for the whole
+    // session. Oldest unpinned first, then the oldest pinned URLs held by a
+    // single surface (the player re-resolves them on error). The URL just
+    // created is never evicted by its own insertion.
+    while (objectUrls.size > MAX_OBJECT_URLS) {
+      let victim: string | undefined;
+      for (const u of objectUrls) {
+        if (u === url) continue;
+        if (!pinnedObjectUrls.has(u)) { victim = u; break; }
       }
+      if (victim === undefined) {
+        for (const u of objectUrls) {
+          if (u === url) continue;
+          if ((objectUrlHolders.get(u) ?? 1) <= 1) { victim = u; break; }
+        }
+      }
+      if (victim === undefined) break;
+      URL.revokeObjectURL(victim);
+      objectUrls.delete(victim);
+      pinnedObjectUrls.delete(victim);
+      objectUrlHolders.delete(victim);
+      const evictedKey = objectUrlKeyByUrl.get(victim);
+      objectUrlKeyByUrl.delete(victim);
+      if (evictedKey != null && objectUrlByKey.get(evictedKey) === victim) objectUrlByKey.delete(evictedKey);
     }
     return url;
   } catch (e) {
@@ -402,7 +553,19 @@ function forceReleaseObjectUrl(url: string): void {
 }
 
 async function deleteItemBlobs(item: OfflineMediaItem) {
-  if (item.blobKey) await deleteBlob(item.blobKey, item.type === 'manga');
+  await deleteBlob(item.id, item.type === 'manga');
+  if (item.blobKey && item.blobKey !== item.id) await deleteBlob(item.blobKey, item.type === 'manga');
+  // Resumable partials: count from the stored size when known, and always
+  // probe the low part indexes for completed items whose parts may linger
+  // (assembly deletes them, but older installs may still hold them).
+  const cache = await caches.open(MEDIA_CACHE).catch(() => null);
+  if (cache) {
+    const knownParts = Math.ceil((item.resumeBytes ?? 0) / PART_SIZE);
+    const probeParts = Math.max(knownParts, item.status === 'completed' ? 8 : 0);
+    for (let i = 0; i < probeParts; i++) {
+      await cache.delete(cacheKey(partKey(item.id, i), false)).catch(() => {});
+    }
+  }
   if (item.type === 'manga') {
     for (let i = 1; i <= item.pageUrls.length; i++) await deleteBlob(`${item.id}_p_${i}`, true);
   }
@@ -485,6 +648,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
             if (item.status === 'downloading' || item.status === 'queued') {
               items[item.id] = { ...item, status: 'paused' };
               if (item.type === 'manga' && item.pageUrls.length > 0) {
+                autoResumeIds.push(item.id);
+              } else if (item.type !== 'manga' && item.sourceUrl && (item.resumeBytes ?? 0) > 0) {
+                // Resumable movie/anime partials continue automatically too.
                 autoResumeIds.push(item.id);
               }
             } else {
@@ -681,6 +847,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       Logger.e(`Offline download unavailable for ${args.id}: no direct source URL`);
       return;
     }
+    const priorResume = !isCompleted(existing) ? (existing?.resumeBytes ?? 0) : 0;
     const initial: OfflineMediaItem = {
       id: args.id,
       type: args.type,
@@ -692,9 +859,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       coverUrl: args.coverUrl ?? '',
       sourceUrl: url,
       status: 'downloading',
-      progress: 0.05,
+      progress: priorResume > 0 ? Math.min(0.99, Math.max(0.05, priorResume / estimated)) : 0.05,
       totalBytes: estimated,
-      downloadedBytes: Math.round(estimated * 0.05),
+      downloadedBytes: priorResume > 0 ? priorResume : Math.round(estimated * 0.05),
       downloadedAt: new Date().toISOString(),
       durationSeconds: args.durationSeconds,
       // Carry the resume point across restarts; dropping it here would null
@@ -702,6 +869,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       lastPositionSeconds: existing?.lastPositionSeconds,
       pageUrls: [],
       blobKey: args.id,
+      resumeBytes: priorResume > 0 ? priorResume : undefined,
     };
     this.put(initial);
     this.save();
@@ -710,6 +878,8 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     this.activeControllers.get(args.id)?.abort();
     this.activeControllers.set(args.id, controller);
     let timedOut = false;
+    let downloadResult: { ok: boolean; bytes: number; parts: number } | null = null;
+    let partsDeletedForRestart = false;
     // Idle timeout, not an absolute cap: a slow but progressing ~1.4GB film
     // download must not be aborted at 10:00 and discarded. Re-arm in the
     // progress callback below; abort only after ~60s with no bytes.
@@ -726,22 +896,83 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     try {
       if (url.startsWith('http')) {
         try {
-          const res = await fetch(url, { signal: controller.signal });
-          if (res.ok) {
-            const { ok, bytes } = await saveStreamToCache(args.id, res, 'video/mp4', (loaded, total) => {
-              armIdle();
-              if (controller.signal.aborted || !this.value[args.id]) return;
-              const denom = total > 0 ? total : Math.max(estimated, loaded);
-              this.putIfPresent(args.id, {
-                progress: Math.min(0.99, Math.max(0.05, loaded / denom)),
-                downloadedBytes: loaded,
-                totalBytes: denom,
-              });
-              this.persistProgressThrottled();
+          let resumeFrom = priorResume;
+          let res = await fetch(url, {
+            signal: controller.signal,
+            ...(resumeFrom > 0 ? { headers: { Range: `bytes=${resumeFrom}-` } } : {}),
+          });
+          const acceptsRange = (r: Response, from: number) => {
+            if (r.status !== 206) return false;
+            const range = r.headers.get('content-range') || '';
+            const start = Number(range.match(/^bytes (\d+)-/i)?.[1]);
+            return Number.isFinite(start) && start === from;
+          };
+          if (resumeFrom > 0 && !acceptsRange(res, resumeFrom)) {
+            // Server ignored/refused the range: restart cleanly from byte 0
+            // rather than stitching misaligned bytes into a broken file.
+            await res.body?.cancel().catch(() => {});
+            for (let i = 0; i < Math.ceil(resumeFrom / PART_SIZE); i++) {
+              await deleteBlob(partKey(args.id, i), false);
+            }
+            partsDeletedForRestart = true;
+            // Clear the stale offset immediately: until the restarted
+            // stream's first progress report, pauseDownload could otherwise
+            // re-persist the seeded resumeBytes whose parts no longer exist.
+            this.putIfPresent(args.id, {
+              progress: 0.05,
+              downloadedBytes: Math.round(estimated * 0.05),
+              resumeBytes: undefined,
             });
-            if (controller.signal.aborted && !timedOut) return;
-            if (!timedOut && ok && bytes > 0) {
-              if (this.putIfPresent(args.id, { status: 'completed', progress: 1, downloadedBytes: bytes, totalBytes: bytes })) {
+            this.save();
+            resumeFrom = 0;
+            res = await fetch(url, { signal: controller.signal });
+          }
+          const onLoadedProgress = (loaded: number, total: number) => {
+            armIdle();
+            if (controller.signal.aborted || !this.value[args.id]) return;
+            const denom = total > 0 ? total : Math.max(estimated, loaded);
+            // resumeBytes must only count bytes flushPart has stored, or a
+            // retry would Range past an unstored gap and assemble a corrupt
+            // file. The pump passes flushed bytes as the loaded argument;
+            // progress display uses the same stored count (parts flush
+            // every PART_SIZE, so display lags at most one part).
+            this.putIfPresent(args.id, {
+              progress: Math.min(0.99, Math.max(0.05, loaded / denom)),
+              downloadedBytes: loaded,
+              totalBytes: denom,
+              resumeBytes: loaded,
+            });
+            this.persistProgressThrottled();
+          };
+          if (controller.signal.aborted && !timedOut) return;
+          let result: { ok: boolean; bytes: number; parts: number } | null = null;
+          if (resumeFrom === 0 && res.ok) {
+            result = await saveStreamToCacheParts(args.id, res, 'video/mp4', 0, onLoadedProgress);
+          } else if (resumeFrom > 0 && acceptsRange(res, resumeFrom)) {
+            result = await saveStreamToCacheParts(args.id, res, 'video/mp4', resumeFrom, onLoadedProgress);
+          }
+          downloadResult = result;
+          if (controller.signal.aborted && !timedOut) return;
+          if (!timedOut && result && result.ok && result.bytes > 0) {
+            // Reader-path downloads only ever write part keys, so assembly
+            // must run for every part count (a single ≤16 MB part included)
+            // or completion marks an item playable with no main blob.
+            // assemblePartsIntoCache falls back to an existing main blob
+            // when no parts exist (the no-reader fallback path).
+            const assembled =
+              result.parts >= 1
+                ? await assemblePartsIntoCache(args.id, result.parts, 'video/mp4', result.bytes)
+                : true;
+            if (assembled) {
+              if (
+                this.putIfPresent(args.id, {
+                  status: 'completed',
+                  progress: 1,
+                  downloadedBytes: result.bytes,
+                  totalBytes: result.bytes,
+                  resumeBytes: undefined,
+                })
+              ) {
                 this.save();
               }
               return;
@@ -753,7 +984,28 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         }
       }
       if ((controller.signal.aborted && !timedOut) || this.activeControllers.get(args.id) !== controller) return;
-      if (this.putIfPresent(args.id, { status: 'failed', progress: 0, downloadedBytes: 0 })) {
+      // Keep the partial parts so a retry resumes instead of re-downloading
+      // the whole film; progress/downloadedBytes reflect stored bytes only.
+      // result.bytes is the durable stored count (parts fully flushed, or
+      // the fallback's prior base), never read-but-unstored bytes.
+      const cur = this.value[args.id];
+      const kept = partsDeletedForRestart
+        ? downloadResult && downloadResult.bytes > 0
+          ? downloadResult.bytes
+          : 0
+        : downloadResult && downloadResult.bytes > 0
+          ? downloadResult.bytes
+          : cur && cur.resumeBytes && cur.resumeBytes > 0
+            ? cur.resumeBytes
+            : priorResume;
+      if (
+        this.putIfPresent(args.id, {
+          status: 'failed',
+          progress: kept > 0 ? Math.min(0.99, kept / Math.max(estimated, kept)) : 0,
+          downloadedBytes: kept,
+          resumeBytes: kept > 0 ? kept : undefined,
+        })
+      ) {
         this.save();
       }
     } finally {
@@ -982,7 +1234,16 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     this.activeControllers.delete(id);
     const item = this.value[id];
     if (!item) return;
-    this.put({ ...item, status: 'paused' });
+    // The pump's last flushed count is already in resumeBytes via the
+    // progress callback; persist it now instead of waiting for a throttle.
+    this.put({
+      ...item,
+      status: 'paused',
+      progress:
+        item.resumeBytes && item.resumeBytes > 0
+          ? Math.min(0.99, item.resumeBytes / Math.max(item.totalBytes, item.resumeBytes))
+          : item.progress,
+    });
     this.save();
   }
 

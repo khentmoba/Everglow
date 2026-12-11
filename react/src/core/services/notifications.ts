@@ -217,15 +217,28 @@ class NotificationService {
     if (!resolved) return null;
     const { msg, mod } = resolved;
     const vapidKey = (import.meta.env.VITE_FCM_VAPID_KEY as string | undefined) || DEFAULT_VAPID_KEY;
-    const swReg =
-      'serviceWorker' in navigator
-        ? await navigator.serviceWorker.ready.catch(() => undefined)
-        : undefined;
+    // serviceWorker.ready never rejects and never resolves if registration
+    // failed or is stuck installing — awaiting it bare wedged the whole
+    // serialized token queue (including logout unregister). Race it against
+    // a timeout and proceed without an explicit registration if it stalls.
+    let swReg: ServiceWorkerRegistration | undefined;
+    if ('serviceWorker' in navigator) {
+      swReg = await Promise.race([
+        navigator.serviceWorker.ready.catch(() => undefined),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000)),
+      ]);
+      if (!swReg) {
+        Logger.w('FCM: service worker not ready in 3s; fetching token without explicit registration');
+      }
+    }
     try {
-      const token = await mod.getToken(msg, {
-        vapidKey,
-        ...(swReg ? { serviceWorkerRegistration: swReg } : {}),
-      });
+      const token = await Promise.race([
+        mod.getToken(msg, {
+          vapidKey,
+          ...(swReg ? { serviceWorkerRegistration: swReg } : {}),
+        }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 10_000)),
+      ]);
       return token || null;
     } catch (e) {
       Logger.e('FCM getToken failed', e);

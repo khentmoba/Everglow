@@ -26,20 +26,40 @@ let voiceURI = '';
 
 const supported = () => typeof window !== 'undefined' && 'speechSynthesis' in window;
 
-function chunkText(text: string): string[] {
+function chunkTextWithOffsets(text: string): { chunks: string[]; offsets: number[] } {
   const normalized = text.replace(/\s+/g, ' ').trim();
-  const out: string[] = [];
+  const chunks: string[] = [];
+  const offsets: number[] = [];
   let rest = normalized;
+  let consumed = 0;
   while (rest.length > CHUNK_SIZE) {
     let cut = rest.lastIndexOf('. ', CHUNK_SIZE);
     if (cut < CHUNK_SIZE * 0.4) cut = rest.lastIndexOf(' ', CHUNK_SIZE);
     if (cut < CHUNK_SIZE * 0.4) cut = CHUNK_SIZE;
-    out.push(rest.slice(0, cut + 1).trim());
-    rest = rest.slice(cut + 1).trim();
+    const rawSlice = rest.slice(0, cut + 1);
+    const chunk = rawSlice.trim();
+    // Real start index of this trimmed chunk in the normalized text,
+    // measured from the chars actually dropped while slicing.
+    const leadingTrim = rawSlice.length - rawSlice.trimStart().length;
+    offsets.push(consumed + leadingTrim);
+    chunks.push(chunk);
+    const remainder = rest.slice(cut + 1);
+    const remainderTrimmed = remainder.trimStart();
+    const gapDropped = remainder.length - remainderTrimmed.length;
+    consumed += (cut + 1) + gapDropped;
+    rest = remainderTrimmed;
   }
-  if (rest) out.push(rest);
-  return out;
+  if (rest) {
+    offsets.push(consumed);
+    chunks.push(rest);
+  }
+  return { chunks, offsets };
 }
+
+function chunkText(text: string): string[] {
+  return chunkTextWithOffsets(text).chunks;
+}
+void chunkText;
 
 function clearWatchdog() {
   if (watchdog != null) window.clearInterval(watchdog);
@@ -139,13 +159,11 @@ export const WebTts = {
     if (!supported() || text.trim() === '') return;
     stopInternal();
     rate = opts.rate ?? 1;
-    chunks = chunkText(text);
-    chunkOffsets = [];
-    let total = 0;
-    for (const chunk of chunks) {
-      chunkOffsets.push(total);
-      total += chunk.length + 1;
-    }
+    const chunked = chunkTextWithOffsets(text);
+    chunks = chunked.chunks;
+    // Real start indexes measured while slicing; assuming length+1 drifted
+    // +1 per hard cut where the spoken gap is 0 chars.
+    chunkOffsets = chunked.offsets;
     chunkIdx = 0;
     active = true;
     activeOnComplete = opts.onComplete;

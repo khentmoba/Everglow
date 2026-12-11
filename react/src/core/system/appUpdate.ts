@@ -37,6 +37,7 @@ class AppUpdateService {
   private latestBuild: string | null = null;
   private latestCore: string | null = null;
   private warmedBuild: string | null = null;
+  private warmFailures = new Map<string, number>();
   private dismissedBuild: string | null = null;
   private pollTimer: number | null = null;
   private cleanupListeners: (() => void) | null = null;
@@ -134,6 +135,13 @@ class AppUpdateService {
         return;
       }
       if (!this.ready) {
+        // Repeatedly failing pre-warms must not loop forever: prompt
+        // unwarmed (apply fetches on tap, like the slow-connection path).
+        if ((this.warmFailures.get(build) ?? 0) >= 2) {
+          this.ready = true;
+          this.notify();
+          return;
+        }
         this.latestCore = core ?? null;
         await this.warmAndReady(core);
       }
@@ -195,7 +203,17 @@ class AppUpdateService {
       !this.checkQueued
     ) {
       this.ready = true;
+      this.warmFailures.delete(this.latestBuild);
       Logger.i(`Everglow update ready (${this.latestBuild}, pre-warmed: ${warmed})`);
+    } else if (!this.ready && this.latestBuild && this.latestBuild !== this.bootBuild) {
+      const failures = (this.warmFailures.get(this.latestBuild) ?? 0) + 1;
+      this.warmFailures.set(this.latestBuild, failures);
+      if (failures >= 2) {
+        // Stop re-downloading/pre-warming every poll: offer the update
+        // unwarmed so the user can still apply it (apply fetches on tap).
+        this.ready = true;
+        Logger.w(`Everglow update pre-warm failed ${failures}x for ${this.latestBuild}; prompting unwarmed`);
+      }
     }
     this.notify();
   }

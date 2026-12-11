@@ -46,8 +46,20 @@ const _REGISTER_WINDOW_MS = 60_000;
 const _REGISTER_MAX_ATTEMPTS = 8;
 const _REGISTER_LOCK_MS = 60_000;
 
-async function _registerLockoutCheck(db, ip) {
-  const ref = db.collection('auth_attempts').doc(`register_${_sha256Hex(ip)}`);
+function _registerAttemptsRef(db, ip) {
+  return db.collection('auth_attempts').doc(`register_${_sha256Hex(ip)}`);
+}
+
+// Pre-check only reads: counting every attempt here locked out legitimate
+// retries (double-taps on a flaky network) and cost a transaction per try.
+async function _registerIsLocked(db, ip) {
+  const snap = await _registerAttemptsRef(db, ip).get();
+  if (!snap.exists) return false;
+  return Number((snap.data() || {}).lockedUntil || 0) > Date.now();
+}
+
+function _recordRegisterFailure(db, ip) {
+  const ref = _registerAttemptsRef(db, ip);
   return db.runTransaction(async (transaction) => {
     const snap = await transaction.get(ref);
     const data = snap.exists ? (snap.data() || {}) : {};
@@ -63,6 +75,13 @@ async function _registerLockoutCheck(db, ip) {
       lockedUntil: fails > _REGISTER_MAX_ATTEMPTS ? now + _REGISTER_LOCK_MS : 0,
     }, { merge: true });
     return fails > _REGISTER_MAX_ATTEMPTS;
+  });
+}
+
+async function _registerSuccess(db, ip) {
+  // A successful registration clears the failure counter immediately.
+  await _registerAttemptsRef(db, ip).delete().catch((e) => {
+    console.error('[registerAccount] lockout reset failed:', e.code || e.message);
   });
 }
 
@@ -193,9 +212,10 @@ const registerAccount = cappedHttps(10, async (req, res) => {
     res.status(429).json({ error: 'Too many attempts — try again in a minute' });
     return;
   }
+  let lockDb;
   try {
-    const lockDb = getAdmin().firestore();
-    if (await _registerLockoutCheck(lockDb, ip)) {
+    lockDb = getAdmin().firestore();
+    if (await _registerIsLocked(lockDb, ip)) {
       res.status(429).json({ error: 'Too many attempts — try again in a minute' });
       return;
     }
@@ -204,6 +224,17 @@ const registerAccount = cappedHttps(10, async (req, res) => {
     res.status(503).json({ error: 'Registration temporarily unavailable' });
     return;
   }
+  const recordFailure = async () => {
+    try {
+      if (await _recordRegisterFailure(lockDb, ip)) {
+        res.status(429).json({ error: 'Too many attempts — try again in a minute' });
+        return true;
+      }
+    } catch (e) {
+      console.error('[registerAccount] lockout record failed:', e.code || e.message);
+    }
+    return false;
+  };
 
   const body = req.body || {};
   const username = normalizeUsername(body.username);
@@ -211,20 +242,24 @@ const registerAccount = cappedHttps(10, async (req, res) => {
   const confirmPassword = String(body.confirmPassword || '');
 
   if (!isValidUsername(username)) {
+    if (await recordFailure()) return;
     res.status(400).json({
       error: 'Username must be 3–24 characters using letters, numbers, hyphens, or underscores',
     });
     return;
   }
   if (isReservedUsername(username)) {
+    if (await recordFailure()) return;
     res.status(400).json({ error: 'That username is reserved' });
     return;
   }
   if (password.length < MIN_PASSWORD_LEN || password.length > MAX_PASSWORD_LEN) {
+    if (await recordFailure()) return;
     res.status(400).json({ error: `Password must be between ${MIN_PASSWORD_LEN} and ${MAX_PASSWORD_LEN} characters` });
     return;
   }
   if (password !== confirmPassword) {
+    if (await recordFailure()) return;
     res.status(400).json({ error: 'Passwords do not match' });
     return;
   }
@@ -264,10 +299,12 @@ const registerAccount = cappedHttps(10, async (req, res) => {
     });
 
     if (!created) {
+      if (await recordFailure()) return;
       res.status(409).json({ error: 'Username is already taken' });
       return;
     }
 
+    await _registerSuccess(lockDb, ip);
     res.status(201).json({ status: 'pending', username });
   } catch (e) {
     console.error('[registerAccount] failed:', e.code || e.message);
