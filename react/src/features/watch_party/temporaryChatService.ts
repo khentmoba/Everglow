@@ -42,7 +42,7 @@ export async function ensureTemporaryChatRoom(roomId: string, myUid: string, par
   if (!roomId || !myUid || !partnerUid || AgentMode.demo) return;
   try {
     const [hostUid, secondUid] = [myUid, partnerUid].sort();
-    await setDoc(doc(db, COLLECTION, roomId), { hostUid, partnerUid: secondUid, updatedAt: serverTimestamp() }, { merge: true });
+    await withGetTimeout(setDoc(doc(db, COLLECTION, roomId), { hostUid, partnerUid: secondUid, updatedAt: serverTimestamp() }, { merge: true }), 'temporary chat ensure room', 15_000, true);
   } catch (e) {
     Logger.w(`TemporaryChatService.ensureRoom failed: ${e}`);
   }
@@ -122,7 +122,7 @@ export async function clearTemporaryChat(roomId: string): Promise<void> {
     if (snap.empty) break;
     const batch = writeBatch(db);
     for (const d of snap.docs) batch.delete(d.ref);
-    await batch.commit();
+    await withGetTimeout(batch.commit(), 'temporary chat clear commit', 15_000, true);
     if (snap.docs.length < 450) break;
   }
 }

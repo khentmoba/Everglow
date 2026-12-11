@@ -75,7 +75,7 @@ export function watchGlobalChat(max = 100): Source<GlobalChatMessage[]> {
           })
           .reverse(),
     ),
-    { label: 'global-chat' },
+    { label: 'global-chat', idleMs: 240_000 },
   );
 }
 

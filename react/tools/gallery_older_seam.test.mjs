@@ -12,7 +12,7 @@ const src = readFileSync(new URL('../src/features/gallery/GalleryPage.tsx', impo
 test('Gallery loadOlder keeps the fresh tail instead of dropping it (B4)', () => {
   assert.match(
     src,
-    /o\.slice\(0, Math\.max\(0, MAX_OLDER - fresh\.length\)\), \.\.\.fresh/,
+    /o\.slice\(Math\.max\(0, o\.length - \(MAX_OLDER - fresh\.length\)\)\), \.\.\.fresh/,
     'over-cap must trim the older set from the seam, keeping the fresh page',
   );
   assert.doesNotMatch(src, /merged\.slice\(0, MAX_OLDER\)/, 'must not drop the freshly fetched page');

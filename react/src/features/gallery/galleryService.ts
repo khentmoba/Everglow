@@ -253,7 +253,7 @@ class GalleryService {
             (next, error) => fs.onSnapshot(q, next, error),
             (s) => s.docs.map(mapDoc),
           ),
-          { label: 'gallery-grid' },
+          { label: 'gallery-grid', idleMs: 240_000 },
         );
       }),
     );
@@ -801,10 +801,7 @@ class GalleryService {
       return;
     }
     const { db, fs } = await loadFirestore();
-    await fs.updateDoc(fs.doc(db, COLLECTION, id), {
-      caption,
-      captionLower: caption.toLowerCase(),
-    });
+    await withGetTimeout(fs.updateDoc(fs.doc(db, COLLECTION, id), { caption, captionLower: caption.toLowerCase() }), 'gallery caption', 15_000, true);
     // Caption changes change search results; drop the cached fallback index.
     this.searchIndex = null;
     this.partialIndexAt = 0;

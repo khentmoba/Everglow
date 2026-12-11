@@ -92,7 +92,7 @@ class MoodService {
       return;
     }
     const { db, fs } = await loadFirestore();
-    await fs.addDoc(fs.collection(db, 'moods'), {
+    await withGetTimeout(fs.addDoc(fs.collection(db, 'moods'), {
       username: o.username,
       uid: o.username,
       date: dateKeyFor(new Date()),
@@ -100,7 +100,7 @@ class MoodService {
       moodEmoji: o.emoji,
       ...(o.need ? { need: o.need } : {}),
       timestamp: fs.serverTimestamp(),
-    });
+    }), 'mood submit', 15_000, true);
   }
 
   async acknowledge(mood: UserMood, username: string): Promise<void> {
@@ -114,7 +114,7 @@ class MoodService {
     }
     try {
       const { db, fs } = await loadFirestore();
-      await fs.updateDoc(fs.doc(db, 'moods', mood.id), { acknowledgedBy: username });
+      await withGetTimeout(fs.updateDoc(fs.doc(db, 'moods', mood.id), { acknowledgedBy: username }), 'mood acknowledge', 15_000, true);
     } catch (e) {
       Logger.e('Could not acknowledge mood', e);
       throw e;

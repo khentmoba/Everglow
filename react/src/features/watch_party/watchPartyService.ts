@@ -357,7 +357,7 @@ export async function createWatchPartyRoom(opts: {
   }
   const ref = doc(collection(db, 'watch_party_rooms'));
   const saved = { ...room, id: ref.id };
-  await setDoc(ref, {
+  await withGetTimeout(setDoc(ref, {
     name: saved.name,
     hostUid: saved.hostUid,
     hostName: saved.hostName,
@@ -384,7 +384,7 @@ export async function createWatchPartyRoom(opts: {
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     positionAt: serverTimestamp(),
-  });
+  }), 'watch-party room create', 15_000, true);
   return saved;
 }
 
@@ -405,11 +405,16 @@ export async function updateWatchPartyRoom(roomId: string, patch: Record<string,
     }
     return;
   }
-  await updateDoc(doc(db, 'watch_party_rooms', roomId), {
-    ...clean,
-    updatedAt: serverTimestamp(),
-    ...(updatesPosition ? { positionAt: serverTimestamp() } : {}),
-  });
+  await withGetTimeout(
+    updateDoc(doc(db, 'watch_party_rooms', roomId), {
+      ...clean,
+      updatedAt: serverTimestamp(),
+      ...(updatesPosition ? { positionAt: serverTimestamp() } : {}),
+    }),
+    'watch-party room update',
+    15_000,
+    true,
+  );
 }
 
 /**
@@ -469,7 +474,7 @@ export async function updateRoomMedia(roomId: string, media: MediaRef, updatedBy
     return;
   }
   try {
-    await updateDoc(doc(db, 'watch_party_rooms', roomId), {
+    await withGetTimeout(updateDoc(doc(db, 'watch_party_rooms', roomId), {
       mediaType: media.mediaType,
       tmdbId: media.tmdbId,
       malId: media.malId ?? deleteField(),
@@ -492,7 +497,7 @@ export async function updateRoomMedia(roomId: string, media: MediaRef, updatedBy
       updatedAt: serverTimestamp(),
       updatedBy,
       active: true,
-    });
+    }), 'watch-party update media', 15_000, true);
   } catch (e) {
     Logger.e(`WatchParty: updateMedia failed for ${roomId}`, e);
     throw e;
@@ -505,7 +510,7 @@ export async function deleteWatchPartyRoom(roomId: string): Promise<void> {
     demoRoomChanges.emit();
     return;
   }
-  await deleteDoc(doc(db, 'watch_party_rooms', roomId));
+  await withGetTimeout(deleteDoc(doc(db, 'watch_party_rooms', roomId)), 'watch-party room delete', 15_000, true);
 }
 
 /** `WatchPartyChatService.clearMessages`. */
@@ -522,7 +527,7 @@ export async function clearRoomChat(roomId: string): Promise<void> {
     if (snap.empty) break;
     const batch = writeBatch(db);
     for (const d of snap.docs) batch.delete(d.ref);
-    await batch.commit();
+    await withGetTimeout(batch.commit(), 'party chat clear commit', 15_000, true);
     if (snap.docs.length < 450) break;
   }
 }
