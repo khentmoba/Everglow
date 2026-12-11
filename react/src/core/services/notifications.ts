@@ -181,7 +181,11 @@ class NotificationService {
     if (AgentMode.demo) return null;
     const user = auth.currentUser;
     if (!user) return null;
-    const result = await user.getIdTokenResult();
+    // Bound the token read like every other token path (getIdTokenBounded):
+    // a hung refresh on flaky mobile data must not hold sync/unregister
+    // open forever and silently lose push registration for the session.
+    const result = await withGetTimeout(user.getIdTokenResult(), 'push identity', 5_000, true).catch(() => null);
+    if (!result) return null;
     const firebase = result.claims['firebase'] as Record<string, unknown> | undefined;
     const username = result.claims['username'];
     if (
