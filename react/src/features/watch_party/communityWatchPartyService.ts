@@ -28,6 +28,7 @@ export interface CommunityWatchPartyRoom extends WatchPartyRoom {
   hasPassword: boolean;
 }
 
+// Capped at 64 (see markCommunityRoomUnlocked) and cleared on logout below.
 const unlockedRooms = new Set<string>();
 
 if (typeof window !== 'undefined') {
@@ -37,7 +38,14 @@ if (typeof window !== 'undefined') {
 }
 
 export function markCommunityRoomUnlocked(roomId: string): void {
+  // Re-insert so a re-joined room counts as most-recent; evict oldest first.
+  unlockedRooms.delete(roomId);
   unlockedRooms.add(roomId);
+  while (unlockedRooms.size > 64) {
+    const oldest = unlockedRooms.values().next().value;
+    if (oldest === undefined) break;
+    unlockedRooms.delete(oldest);
+  }
 }
 
 export function isCommunityRoomUnlocked(roomId: string): boolean {
