@@ -1424,7 +1424,11 @@ async function runWatchlistMigration(): Promise<number> {
       const snap = await withGetTimeout(fs.getDocs(pageQuery), 'watchlist ownership migration scan');
       if (snap.empty) break;
       cursor = snap.docs[snap.docs.length - 1];
-      const patches: Array<{ ref: import('firebase/firestore').DocumentReference; patch: Record<string, unknown>; isAdd?: boolean }> = [];
+      const patches: Array<{ ref: import('firebase/firestore').DocumentReference; patch: Record<string, unknown>; isAdd?: boolean; splitFrom?: string }> = [];
+      // `*-both` legacy stamps held back until their copies are known-good
+      // (second pass below); splitCopies counts successes per legacy doc.
+      const splitStamps: Array<{ ref: import('firebase/firestore').DocumentReference; patch: Record<string, unknown>; legacyId: string }> = [];
+      const splitCopies = new Map<string, number>();
       for (const d of snap.docs) {
         const data = d.data();
         const needsUserName = !(typeof data.userName === 'string' && data.userName !== '');
@@ -1471,11 +1475,14 @@ async function runWatchlistMigration(): Promise<number> {
                 ref: fs.doc(db, 'watch_list', `${bothOwner}:${status}:${mediaType}:${String(data.tmdbId ?? data.anilistId ?? d.id)}`),
                 patch: copy,
                 isAdd: true,
+                splitFrom: d.id,
               });
             }
-            // Queued last (see comment above): the chunk writer commits
-            // patches in order, so the stamp lands only after its copies.
-            patches.push({ ref: d.ref, patch: { ...patch, splitMigratedAt: fs.serverTimestamp() } });
+            // The legacy stamp is held back (splitStamps below) and written
+            // in a second pass only for docs whose BOTH copies succeeded:
+            // queue order can't guarantee that (per-doc fallback continues
+            // past a failed copy; 450-chunks can separate stamp from copies).
+            splitStamps.push({ ref: d.ref, patch: { ...patch, splitMigratedAt: fs.serverTimestamp() }, legacyId: d.id });
           } else {
             // Never invent an owner as a fallback: stamping `khentsgdz`
             // mis-files Clair's legacy item as Khent-only, and every
@@ -1489,6 +1496,7 @@ async function runWatchlistMigration(): Promise<number> {
           patches.push({ ref: d.ref, patch });
         }
       }
+      // Why an update failed at chunk i (Firestore error message).
       for (let i = 0; i < patches.length; i += 450) {
         const chunk = patches.slice(i, i + 450);
         try {
@@ -1499,20 +1507,38 @@ async function runWatchlistMigration(): Promise<number> {
           }
           await withGetTimeout(batch.commit(), 'watchlist migration patch', 15_000, true);
           migrated += chunk.length;
+          for (const { splitFrom } of chunk) {
+            if (splitFrom) splitCopies.set(splitFrom, (splitCopies.get(splitFrom) ?? 0) + 1);
+          }
         } catch (e) {
           // One bad doc must not poison its whole chunk: fall back to per-doc
           // updates so the rest still land; count whatever still fails.
           Logger.w(`[WatchlistMigration] batch at ${i} failed, falling back per-doc: ${e instanceof Error ? e.message : String(e)}`);
-          for (const { ref, patch, isAdd } of chunk) {
+          for (const { ref, patch, isAdd, splitFrom } of chunk) {
             try {
               if (isAdd) await withGetTimeout(fs.setDoc(ref, patch, { merge: true }), 'watchlist migration patch', 15_000, true);
               else await withGetTimeout(fs.updateDoc(ref, patch), 'watchlist migration patch', 15_000, true);
               migrated++;
+              if (splitFrom) splitCopies.set(splitFrom, (splitCopies.get(splitFrom) ?? 0) + 1);
             } catch (e2) {
               failedPatches++;
               Logger.w(`[WatchlistMigration] skipped doc ${ref.id}: ${e2 instanceof Error ? e2.message : String(e2)}`);
             }
           }
+        }
+      }
+      // Second pass: stamp only legacy docs whose BOTH owner copies landed.
+      for (const { ref, patch, legacyId } of splitStamps) {
+        if ((splitCopies.get(legacyId) ?? 0) < 2) {
+          Logger.w(`[WatchlistMigration] split of legacy doc ${legacyId} incomplete, leaving unstamped for retry`);
+          continue;
+        }
+        try {
+          await withGetTimeout(fs.updateDoc(ref, patch), 'watchlist migration split stamp', 15_000, true);
+          migrated++;
+        } catch (e) {
+          failedPatches++;
+          Logger.w(`[WatchlistMigration] split stamp failed for ${legacyId}: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
       if (snap.docs.length < 500) break;
