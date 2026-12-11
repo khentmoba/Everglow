@@ -252,11 +252,26 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (req.mode === "navigate" && req.destination !== "iframe") {
+  if (req.mode === "navigate" && req.destination !== "iframe" && !path.startsWith("/table_tennis/")) {
     event.respondWith(
       caches.open(SHELL).then(async (cache) => {
         const cachedShell = await cache.match("/index.html");
-        if (cachedShell) return cachedShell;
+        if (cachedShell) {
+          // Stale-while-revalidate: serve the cached shell at once (offline
+          // boots stay instant), but refresh it in the background when
+          // online so a shell whose service worker never activated does
+          // not pin a stale index.html forever. The new shell's hashed
+          // assets are fetched on demand by the assets branch above.
+          event.waitUntil?.(
+            fetch("/index.html")
+              .then((res) => {
+                if (res && res.ok) return cache.put("/index.html", res.clone()).catch(() => undefined);
+                return undefined;
+              })
+              .catch(() => undefined),
+          );
+          return cachedShell;
+        }
         try {
           const preloaded = await event.preloadResponse;
           if (preloaded) return preloaded;

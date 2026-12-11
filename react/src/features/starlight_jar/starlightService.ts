@@ -62,7 +62,7 @@ export const starlightService = {
         (next, error) => onSnapshot(q, next, error),
         (s) => s.docs.map(fromDoc),
       ),
-      { label: 'starlight-jar' },
+      { label: 'starlight-jar', idleMs: 240_000 },
     );
   },
 

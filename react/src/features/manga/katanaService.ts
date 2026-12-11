@@ -3105,6 +3105,12 @@ function bookmarkFromDoc(data: DocumentData, id: string): KatanaBookmark {
 // unscoped scan is denied forever and its marker is never set.
 const KATANA_BOOKMARK_MIGRATION_MARKER_KEY = 'katana_bookmark_addedat_migration_v1';
 const KATANA_BOOKMARK_MIGRATION_TTL_MS = 7 * 24 * 60 * 60_000;
+// One run's budget. Without a cap, a large bookmark collection re-scans
+// every 500-doc page unbounded on every weekly trigger (including from
+// the dashboard preview, which subscribes the same stream). Mirror the
+// gallery search scan: deadline + page cap, partial progress kept.
+const KATANA_MIGRATION_MAX_PAGES = 8;
+const KATANA_MIGRATION_DEADLINE_MS = 8_000;
 // Keyed by userName: the dashboard mounts streams for both profiles in one
 // session, so a singleton would let the first user's run suppress the second.
 const katanaBookmarkMigrationPromises = new Map<string, Promise<number>>();
@@ -3129,11 +3135,22 @@ async function migrateKatanaBookmarkAddedAt(userName: string): Promise<number> {
       let migrated = 0;
       let skipped = 0;
       let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
-      for (;;) {
+      const deadline = Date.now() + KATANA_MIGRATION_DEADLINE_MS;
+      let hitCap = false;
+      for (let page = 0; page < KATANA_MIGRATION_MAX_PAGES; page++) {
+        if (Date.now() > deadline) {
+          hitCap = true;
+          break;
+        }
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          hitCap = true;
+          break;
+        }
         const pageQuery = cursor
           ? mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.startAfter(cursor), mod.limit(500))
           : mod.query(mod.collection(db, 'katana_bookmarks'), mod.where('userName', '==', userName), mod.limit(500));
-        const snap = await withGetTimeout(mod.getDocs(pageQuery), 'katana bookmark addedAt migration scan');
+        const snap = await withGetTimeout(mod.getDocs(pageQuery), 'katana bookmark addedAt migration scan', remaining, true);
         if (snap.empty) break;
         cursor = snap.docs[snap.docs.length - 1];
         const patches: Array<{ ref: import('firebase/firestore').DocumentReference; added: Date }> = [];
@@ -3157,9 +3174,13 @@ async function migrateKatanaBookmarkAddedAt(userName: string): Promise<number> {
           }
         }
         if (snap.docs.length < 500) break;
+        if (page === KATANA_MIGRATION_MAX_PAGES - 1) hitCap = true;
       }
       if (migrated > 0) Logger.i(`Backfilled addedAt on ${migrated} katana_bookmarks docs.`);
-      if (skipped === 0) {
+      // Full marker only on a complete scan: a capped run leaves the marker
+      // unset so the next trigger resumes (remaining docs still lack
+      // addedAt and get patched then), without re-scanning forever.
+      if (skipped === 0 && !hitCap) {
         try {
           localStorage.setItem(markerKey, String(Date.now()));
         } catch {
@@ -3180,7 +3201,7 @@ async function migrateKatanaBookmarkAddedAt(userName: string): Promise<number> {
   return run;
 }
 
-export function watchKatanaBookmarks(userName: string, max = 500): Source<KatanaBookmark[]> {
+export function watchKatanaBookmarks(userName: string, max = 500, runMigration = max >= 500): Source<KatanaBookmark[]> {
   if (!userName) {
     return (l) => {
       queueMicrotask(() => l.data([]));
@@ -3190,7 +3211,10 @@ export function watchKatanaBookmarks(userName: string, max = 500): Source<Katana
   if (AgentMode.demo)
     return (l) => demoChanges.source({ data: (all) => l.data((all[userName] ?? []).slice(0, max)) });
   return lazySource(async () => {
-    void migrateKatanaBookmarkAddedAt(userName).catch(() => 0);
+    // Only the full-window (Manga page) stream triggers the backfill scan:
+    // dashboard/partner previews (60-doc windows) subscribing the same
+    // function used to fire a full-collection scan from the home screen.
+    if (runMigration) void migrateKatanaBookmarkAddedAt(userName).catch(() => 0);
     const { db, fs: mod } = await loadFirestore();
     // Server-side addedAt ordering keeps the 500 window newest-first instead
     // of an arbitrary doc-id subset past 500 bookmarks. The migration above

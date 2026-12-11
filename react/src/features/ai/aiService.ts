@@ -27,11 +27,14 @@ async function token(): Promise<string> {
 async function postJsonWithTimeout<T>(body: unknown, ms: number): Promise<{ status: number; data: T }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ms);
+  let tokenTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const authToken = await Promise.race([
       token(),
-      new Promise<string>((_, reject) => setTimeout(() => reject(new Error('token-timeout')), ms)),
-    ]);
+      new Promise<string>((_, reject) => {
+        tokenTimer = setTimeout(() => reject(new Error('token-timeout')), ms);
+      }),
+    ]).finally(() => clearTimeout(tokenTimer));
     const response = await fetch(AI_PROXY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },

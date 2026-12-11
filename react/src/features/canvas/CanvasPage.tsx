@@ -931,7 +931,12 @@ function PartnerDoodleIndicator() {
     if (!partnerUid) return;
     let id = 0;
     const sync = () => {
-      setNow(Date.now());
+      // Re-render only while doodling: the elapsed text is updated via ref,
+      // so a per-second setState while the partner is simply online-idle
+      // re-renders this whole subtree for nothing. When not doodling, the
+      // online/doodling state is still refreshed by presence emissions
+      // (useSource below), which re-render with a fresh `now`.
+      if (doodlingRef.current) setNow(Date.now());
       if (elapsedRef.current && doodlingRef.current) {
         elapsedRef.current.textContent = formatElapsed(lastDoodleAtRef.current ? Date.now() - lastDoodleAtRef.current.getTime() : 0);
       }

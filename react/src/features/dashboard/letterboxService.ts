@@ -157,8 +157,8 @@ class LetterboxService {
    * Unread, unlocked count for the dashboard badge. The 10-note preview
    * (oldest first) undercounts once more than 10 letters are unread, so the
    * badge reads this dedicated query instead: unread only, unlocked only.
-   * Capped at 200 like notesAll; beyond that the badge saturates, which is
-   * fine — it only has to be honest, not exact, at that scale.
+   * The count comes from the server-side count() aggregation, not from
+   * counting a limited snapshot's docs, so it stays exact past any limit.
    */
   unreadCount(): Source<number> {
     if (AgentMode.demo) {
@@ -172,21 +172,38 @@ class LetterboxService {
       // dashboard stayed open never raised the badge until remount. The
       // wrapper's resubscribe rebuilds this raw source per re-attach (never
       // nesting another timeout layer).
-      const raw = (): Source<number> =>
-        snapshots<QuerySnapshot<DocumentData>, number>(
-          (next, error) =>
-            fs.onSnapshot(
-              fs.query(
-                fs.collection(db, 'notes'),
-                fs.where('isRead', '==', false),
-                fs.where('unlockDate', '<=', fs.Timestamp.fromDate(new Date())),
-                fs.limit(200),
+      const raw = (): Source<number> => (listener) => {
+        let cancelled = false;
+        let timer = 0;
+        const emitCount = async () => {
+          try {
+            const snap = await withGetTimeout(
+              fs.getCountFromServer(
+                fs.query(
+                  fs.collection(db, 'notes'),
+                  fs.where('isRead', '==', false),
+                  fs.where('unlockDate', '<=', fs.Timestamp.fromDate(new Date())),
+                ),
               ),
-              next,
-              error,
-            ),
-          (s) => s.docs.length,
-        );
+              'letterbox unread count',
+            );
+            if (!cancelled) listener.data(snap.data().count);
+          } catch (e) {
+            if (!cancelled) listener.error?.(e);
+          }
+        };
+        void emitCount();
+        // Refresh on a slow cadence so the badge does not need a snapshot
+        // subscription (which would download every matching doc just to
+        // count them). The wrapper's idle re-attach also rebuilds this
+        // source with a fresh "now", so unlocks surface within the idle
+        // window as well.
+        timer = window.setInterval(() => void emitCount(), 60_000);
+        return () => {
+          cancelled = true;
+          window.clearInterval(timer);
+        };
+      };
       return withFirestoreTimeout(raw(), { label: 'letterbox-unread-count', idleMs: 240_000, resubscribe: raw });
     });
   }

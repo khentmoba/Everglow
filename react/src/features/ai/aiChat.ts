@@ -421,7 +421,7 @@ class ConversationRepository {
     try {
       const payload = conversationToJson(conv);
       payload.updatedAt = conversationToJson({ ...conv, updatedAt: new Date() }).updatedAt;
-      await setDoc(doc(db, 'users', id, 'ai_conversations', conv.feature), payload);
+      await withGetTimeout(setDoc(doc(db, 'users', id, 'ai_conversations', conv.feature), payload), 'AI conversation save', 15_000, true);
     } catch (e) {
       // Rethrow like archiveSession(): swallowing here silently resurrects
       // the older conversation on next load and Clair loses chat history
@@ -435,13 +435,42 @@ class ConversationRepository {
     if (AgentMode.demo) return;
     try {
       const messagesJson = conv.messages.map(messageToJson);
-      await addDoc(sessionsRef(), {
-        feature: conv.feature,
-        messages: messagesJson,
-        messageCount: messagesJson.length,
-        hasSummary: false,
-        createdAt: serverTimestamp(),
-      });
+      // A single doc caps at ~1 MiB. An archive over that would throw on
+      // every retry and clear() (which awaits the archive first) could
+      // never finish — the longest chats become un-clearable. Summarize
+      // first and keep only the tail verbatim; the summary doc shape is
+      // already what trimFullSessions produces and sessionFromDoc reads.
+      const serialized = JSON.stringify(messagesJson).length;
+      if (serialized > 800_000) {
+        const summary = await this.buildLLMSummary(messagesJson);
+        await withGetTimeout(
+          addDoc(sessionsRef(), {
+            feature: conv.feature,
+            messages: messagesJson.slice(-40),
+            messageCount: messagesJson.length,
+            hasSummary: true,
+            summary,
+            createdAt: serverTimestamp(),
+          }),
+          'AI session archive',
+          15_000,
+          true,
+        );
+        void this.trimFullSessions();
+        return;
+      }
+      await withGetTimeout(
+        addDoc(sessionsRef(), {
+          feature: conv.feature,
+          messages: messagesJson,
+          messageCount: messagesJson.length,
+          hasSummary: false,
+          createdAt: serverTimestamp(),
+        }),
+        'AI session archive',
+        15_000,
+        true,
+      );
       void this.trimFullSessions();
     } catch (e) {
       Logger.e(`Failed to archive session: ${e}`, e);
@@ -459,7 +488,7 @@ class ConversationRepository {
       for (const d of snapshot.docs.slice(8, 13)) {
         const messages = (d.data().messages as Json[] | undefined) ?? [];
         const summary = await this.buildLLMSummary(messages);
-        await updateDoc(d.ref, { hasSummary: true, summary, messages: [] });
+        await withGetTimeout(updateDoc(d.ref, { hasSummary: true, summary, messages: [] }), 'AI session summarize', 15_000, true);
       }
       await this.compressOldSessions();
     } catch (e) {
@@ -540,15 +569,20 @@ class ConversationRepository {
         Logger.e('AIConversationRepo: summary merge call failed, keeping raw summaries', e);
         merged = summaries;
       }
-      await addDoc(sessionsRef(), {
-        summary: merged,
-        hasSummary: true,
-        messages: [],
-        feature: 'assistant',
-        messageCount: 0,
-        createdAt: serverTimestamp(),
-      });
-      for (const d of toMerge) await deleteDoc(d.ref);
+      await withGetTimeout(
+        addDoc(sessionsRef(), {
+          summary: merged,
+          hasSummary: true,
+          messages: [],
+          feature: 'assistant',
+          messageCount: 0,
+          createdAt: serverTimestamp(),
+        }),
+        'AI sessions compress merge',
+        15_000,
+        true,
+      );
+      for (const d of toMerge) await withGetTimeout(deleteDoc(d.ref), 'AI sessions compress delete', 15_000, true);
     } catch (e) {
       Logger.d(`Failed to compress sessions: ${e}`);
     }
@@ -568,7 +602,16 @@ class ConversationRepository {
     const toArchive = archive && conv && conv.messages.length >= 2 ? conv : null;
     // Archive first: if that write fails, the live conversation is still
     // untouched in memory and in Firestore, and the caller hears about it.
-    if (toArchive) await this.archiveSession(toArchive);
+    // A failed archive must not wedge clear() forever, though: log it and
+    // still delete the live conversation, so Clair is never stuck unable
+    // to clear a chat she asked to clear.
+    if (toArchive) {
+      try {
+        await this.archiveSession(toArchive);
+      } catch (e) {
+        Logger.e(`[AIConversationRepository] Archive before clear failed; clearing anyway: ${e}`, e);
+      }
+    }
     // Re-check ownership after the await, before touching the slot: an auth
     // switch during archiving must not write into the new owner's chat.
     this.resetWhenOwnerChanges();
@@ -625,7 +668,7 @@ class ConversationRepository {
           l.error?.(e);
         },
       );
-    return withFirestoreTimeout(src, { label: 'ai-sessions' })({ data: onData, error: onError });
+    return withFirestoreTimeout(src, { label: 'ai-sessions', idleMs: 240_000 })({ data: onData, error: onError });
   }
 
   async loadSession(
@@ -664,7 +707,7 @@ class ConversationRepository {
 
   async deleteSession(sessionId: string): Promise<void> {
     try {
-      await deleteDoc(doc(sessionsRef(), sessionId));
+      await withGetTimeout(deleteDoc(doc(sessionsRef(), sessionId)), 'AI session delete', 15_000, true);
     } catch (e) {
       Logger.e(`Failed to delete session: ${e}`, e);
       throw e;

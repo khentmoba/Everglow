@@ -14,7 +14,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, parseTimestampOrNull as parseTimestamp, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestampOrNull as parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type MiniGame = { id: string; title: string; html: string; createdBy: string; createdAt: Date | null };
 
@@ -40,7 +40,7 @@ export const motchiMinisService = {
             };
           }),
       ),
-      { label: 'motchi-minis' },
+      { label: 'motchi-minis', idleMs: 240_000 },
     );
   },
 
@@ -49,12 +49,17 @@ export const motchiMinisService = {
     if (html.trim() === '') return false;
     if (AgentMode.demo) return true;
     try {
-      await addDoc(collection(db, 'motchi_games'), {
-        title: clean.length > 80 ? `${clean.slice(0, 80)}…` : clean,
-        html,
-        createdBy,
-        createdAt: serverTimestamp(),
-      });
+      await withGetTimeout(
+        addDoc(collection(db, 'motchi_games'), {
+          title: clean.length > 80 ? `${clean.slice(0, 80)}…` : clean,
+          html,
+          createdBy,
+          createdAt: serverTimestamp(),
+        }),
+        'mini save',
+        15_000,
+        true,
+      );
       return true;
     } catch (e) {
       Logger.e('Error saving mini game', e);
@@ -65,7 +70,7 @@ export const motchiMinisService = {
   async deleteMini(id: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, 'motchi_games', id));
+      await withGetTimeout(deleteDoc(doc(db, 'motchi_games', id)), 'mini delete', 15_000, true);
     } catch (e) {
       Logger.e('Error deleting mini game', e);
     }

@@ -374,7 +374,7 @@ export function watchOurBooks(max = 24): Source<OurBooksItem[]> {
           };
         }),
     ),
-    { label: 'our-books-preview' },
+    { label: 'our-books-preview', idleMs: 240_000 },
   );
 }
 

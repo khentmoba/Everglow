@@ -275,7 +275,7 @@ export const studyHistory = {
   async deleteSession(sessionId: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(sessionsRef(), sessionId));
+      await withGetTimeout(deleteDoc(doc(sessionsRef(), sessionId)), 'study session delete', 15_000, true);
     } catch (e) {
       Logger.e('[StudyHistory] delete failed', e);
       throw e;
