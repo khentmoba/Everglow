@@ -1,6 +1,8 @@
 // Dashboard top command bar and bottom-right Motchi / Guardian dock.
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
+import { loadNamedModule } from '../../core/router/routeChunks';
+import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -15,7 +17,9 @@ import { MoodPicker } from '../heartbeat/MoodPicker';
 import { moodController } from '../heartbeat/moodService';
 import { PartnerStatusIndicator } from '../heartbeat/PartnerStatusIndicator';
 
-const LazyCreatorModal = lazy(() => import('./CreatorModal').then((m) => ({ default: m.CreatorModal })));
+// Creator modal chunk via loadNamedModule (reload-once recovery) + local
+// boundary: a deploy-window 404 must not blank the dashboard.
+const LazyCreatorModal = lazy(() => loadNamedModule(() => import('./CreatorModal'), 'CreatorModal'));
 
 export const kTopActionsInset = 24;
 export const kTopActionsSize = 44;
@@ -139,9 +143,11 @@ export function DashboardOverlays() {
 
       {creatorOpen && (
         <div style={{ pointerEvents: 'auto' }}>
-          <Suspense fallback={null}>
-            <LazyCreatorModal onClose={() => setCreatorOpen(false)} />
-          </Suspense>
+          <LazyTabBoundary label="Creator tools didn't load">
+            <Suspense fallback={null}>
+              <LazyCreatorModal onClose={() => setCreatorOpen(false)} />
+            </Suspense>
+          </LazyTabBoundary>
         </div>
       )}
 

@@ -8,6 +8,8 @@ import { AppTypography } from '../../core/theme/typography';
 import { AlertDialog, showDialog, TextButton } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { gardenStore } from '../daily_bloom/gardenService';
+import { Logger } from '../../core/system/logger';
+import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { FeatureSection, SectionPillLink } from './FeatureSection';
 import { isNoteUnlocked, letterboxService, type HiddenNote } from './letterboxService';
@@ -48,7 +50,13 @@ export function LetterboxView() {
       return;
     }
     if (!note.isRead) {
-      void letterboxService.markAsRead(note.id);
+      // Fire-and-forget with visible failure: the dialog still opens now,
+      // but a failed save tells Clair the letter stays unread instead of
+      // silently lying via the badge until the next full emission.
+      void letterboxService.markAsRead(note.id).catch((e) => {
+        Logger.e('Letterbox: mark-as-read failed', e);
+        showSnackBar("Couldn't save — this letter is still unread.", { duration: 4000 });
+      });
       void gardenStore.recordInteraction();
     }
     void showNoteDialog(note);

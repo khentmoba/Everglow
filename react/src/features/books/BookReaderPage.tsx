@@ -110,6 +110,15 @@ function toParagraphs(body: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * The text WebTts actually speaks: whitespace runs collapsed to one space.
+ * Boundary charIndexes are positions in THIS string (see chunkText in
+ * core/system/webTts.ts), so paragraph offsets for follow-along must be
+ * computed on it — raw paragraph text carries newlines/double spaces that
+ * shift every later offset and highlighted the wrong paragraph.
+ */
+const spokenParagraph = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
 function renderHighlighted(text: string, marks: ReaderHighlight[], accent: string, onPick: (h: ReaderHighlight) => void): ReactNode {
   const ranges = marks
     .map((h) => ({ h, start: text.indexOf(h.text) }))
@@ -175,6 +184,10 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const [speaking, setSpeaking] = useState(false);
   const [paused, setPaused] = useState(false);
   const [followChar, setFollowChar] = useState(-1);
+  // Paragraph-granular follow state: TTS boundary events fire per word, so
+  // only this changes (and therefore re-renders) when the spoken paragraph
+  // actually changes — not on every word.
+  const [followPara, setFollowPara] = useState(-1);
   const [sleepMinutes, setSleepMinutes] = useState(0);
   const [voiceUri, setVoiceUri] = useState(() => loadSettings().voiceUri ?? '');
   const [highlightColor, setHighlightColor] = useState<string>(AppColors.warmAmber);
@@ -212,6 +225,17 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const remoteSettledRef = useRef(false);
   const remoteSaveRef = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  // Focus paragraph, recomputed (throttled) in the scroll handler below —
+  // never during render (render-time querySelectorAll+offsetTop forced layout
+  // on every render, including every TTS word-boundary update).
+  const [focusPara, setFocusPara] = useState(0);
+  const focusParaRef = useRef(0);
+  const followParaRef = useRef(-1);
+  // Refs mirroring settings/page so the scroll rAF handler (which closes over
+  // the first render's values in long-lived closures) reads fresh values.
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const pageWindowStartRef = useRef(0);
   if (syncedState.loading || syncedOnceRef.current !== syncedKey) {
     remoteSettledRef.current = false;
   }
@@ -224,19 +248,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     });
   };
 
-  const currentParagraphIndex = () => {
-    const el = scrollRef.current;
-    if (!el) return 0;
-    const nodes = Array.from(el.querySelectorAll('article p')) as HTMLElement[];
-    if (nodes.length === 0) return 0;
-    const top = el.scrollTop + 60;
-    let idx = 0;
-    for (let i = 0; i < nodes.length; i++) {
-      if (nodes[i].offsetTop <= top) idx = i;
-      else break;
-    }
-    return idx;
-  };
+  const currentParagraphIndex = () => focusParaRef.current;
 
   const syncState = () => {
     if (!book || !remoteSettledRef.current) return;
@@ -281,13 +293,38 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     setSpeaking(false);
     setPaused(false);
     setFollowChar(-1);
+    setFollowPara(-1);
   };
 
-  const startSpeech = (body: string, rate: number) => {
+  const startSpeech = (body: string, rate: number, offsets?: number[]) => {
     if (!WebTts.isSupported || body.trim() === '') return;
     WebTts.speak(body, {
       rate,
-      onBoundary: (index) => setFollowChar(index),
+      onBoundary: (index) => {
+        if (offsets == null || offsets.length === 0) {
+          setFollowChar(index);
+          return;
+        }
+        // Throttle to paragraph granularity: setState only when the spoken
+        // paragraph changes (binary search over spoken-text offsets).
+        let lo = 0;
+        let hi = offsets.length - 1;
+        let idx = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if ((offsets[mid] ?? 0) <= index) {
+            idx = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        if (idx !== followParaRef.current) {
+          followParaRef.current = idx;
+          setFollowPara(idx);
+          setFollowChar(index);
+        }
+      },
       onComplete: () => {
         if (sleepAtChapterEnd) {
           WebTts.stop();
@@ -296,6 +333,8 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         setSpeaking(false);
         setPaused(false);
         setFollowChar(-1);
+        setFollowPara(-1);
+        followParaRef.current = -1;
       },
     });
     setSpeaking(true);
@@ -351,6 +390,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         setChapters(list);
         setChapterIdx(initial);
         setPageIdx(restoredPage);
+        // Sync focus refs with the restored position (programmatic restore
+        // doesn't fire a scroll in page-turn mode, where the slice fits).
+        const restoredPara =
+          loadSettings().pageTurn ? restoredPage * initPerPage : saved && saved.chapter === initial && saved.paragraphIndex != null && saved.paragraphIndex >= 0 ? Math.min(saved.paragraphIndex, Math.max(0, initParas.length - 1)) : restoredScroll > 0 && initParas.length > 0 ? Math.floor(restoredScroll * initParas.length) : 0;
+        focusParaRef.current = restoredPara;
+        setFocusPara(restoredPara);
         setScrollPct(restoredScroll);
         chapterRef.current = initial;
         scrollFracRef.current = restoredScroll;
@@ -376,7 +421,14 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
           }
         });
         if (startListening && WebTts.isSupported && list[initial]) {
-          startSpeech(toParagraphs(list[initial].body).join('\n'), loadSettings().ttsRate);
+          const initParas2 = toParagraphs(list[initial].body);
+          const initOffsets: number[] = [];
+          let initRun = 0;
+          for (const t of initParas2) {
+            initOffsets.push(initRun);
+            initRun += spokenParagraph(t).length + 1;
+          }
+          startSpeech(initParas2.join('\n'), loadSettings().ttsRate, initOffsets);
         }
       } else {
         setError(res.error ?? 'Could not load book text.');
@@ -446,6 +498,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         : 0;
     setChapterIdx(idx);
     setPageIdx(syncPage);
+    // Sync focus refs with the remotely restored position (same no-op-scroll
+    // hazard as the initial restore in page-turn mode).
+    const syncPara =
+      settings.pageTurn ? syncPage * syncPerPage : remote.paragraphIndex != null && remote.paragraphIndex >= 0 ? Math.min(remote.paragraphIndex, Math.max(0, syncParas.length - 1)) : remote.scroll > 0 && syncParas.length > 0 ? Math.floor(remote.scroll * syncParas.length) : 0;
+    focusParaRef.current = syncPara;
+    setFocusPara(syncPara);
     chapterRef.current = idx;
     setScrollPct(remote.scroll);
     scrollFracRef.current = remote.scroll;
@@ -466,20 +524,25 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
       }
       el.scrollTop = remote.scroll * Math.max(0, el.scrollHeight - el.clientHeight);
     });
-  }, [syncedState.loading, synced, syncedKey, book, chapters, readerHeight, settings.fontSize, settings.lineHeight]);
+  }, [syncedState.loading, synced, syncedKey, book, chapters, readerHeight, settings.fontSize, settings.lineHeight, settings.pageTurn]);
 
   const currentChapter = chapters[chapterIdx] ?? null;
   const paragraphs = useMemo(() => (currentChapter ? toParagraphs(currentChapter.body) : []), [currentChapter]);
   const speechText = useMemo(() => paragraphs.join('\n'), [paragraphs]);
-  const paragraphOffsets = useMemo(() => {
+  // Spoken-text offsets: positions of each paragraph in the string WebTts
+  // speaks (whitespace-normalized, paragraphs joined by a single space —
+  // see spokenParagraph/chunkText). Raw-text offsets drifted the
+  // follow-along highlight onto the wrong paragraph.
+  const spokenOffsets = useMemo(() => {
     const offsets: number[] = [];
     let running = 0;
     for (const text of paragraphs) {
       offsets.push(running);
-      running += text.length + 1;
+      running += spokenParagraph(text).length + 1;
     }
     return offsets;
   }, [paragraphs]);
+  const paragraphOffsets = spokenOffsets;
   const wordPrefixSums = useMemo(() => {
     const sums = [0];
     for (const p of paragraphs) sums.push(sums[sums.length - 1] + p.split(/\s+/).length);
@@ -536,6 +599,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const perPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
   const pageCount = Math.max(1, Math.ceil(paragraphs.length / perPage));
   const safePageIdx = Math.min(pageIdx, pageCount - 1);
+  pageWindowStartRef.current = settings.pageTurn ? safePageIdx * perPage : 0;
   const visibleParagraphs = settings.pageTurn ? paragraphs.slice(safePageIdx * perPage, (safePageIdx + 1) * perPage) : paragraphs;
   const chapterProgress = settings.pageTurn ? (safePageIdx + 1) / pageCount : scrollPct;
   const overallPct = chapters.length > 0 ? Math.round(((chapterIdx + chapterProgress) / chapters.length) * 100) : 0;
@@ -548,6 +612,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const goToPage = (nextPage: number) => {
     const clamped = Math.max(0, Math.min(pageCount - 1, nextPage));
     setPageIdx(clamped);
+    // Keep the focus ref in step with page-turn navigation (scroll events
+    // don't fire for programmatic page changes, so focus-mode dimming would
+    // otherwise lag until Clair scrolls).
+    const start = settings.pageTurn ? clamped * perPage : 0;
+    focusParaRef.current = start;
+    setFocusPara(start);
     const frac = pageCount > 1 ? clamped / (pageCount - 1) : 0;
     scrollFracRef.current = frac;
     saveProgressNow(chapterRef.current, frac);
@@ -560,9 +630,20 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     setPageIdx(0);
     setMenuOpen(false);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    focusParaRef.current = 0;
+    setFocusPara(0);
     scrollFracRef.current = 0;
     saveProgressNow(nextIdx, 0);
-    if (speaking && chapters[nextIdx]) startSpeech(toParagraphs(chapters[nextIdx].body).join('\n'), settings.ttsRate);
+    if (speaking && chapters[nextIdx]) {
+      const nextParas = toParagraphs(chapters[nextIdx].body);
+      const nextOffsets: number[] = [];
+      let run = 0;
+      for (const t of nextParas) {
+        nextOffsets.push(run);
+        run += spokenParagraph(t).length + 1;
+      }
+      startSpeech(nextParas.join('\n'), settings.ttsRate, nextOffsets);
+    }
   };
 
   const jumpToBookmark = (b: ReaderBookmark) => {
@@ -577,7 +658,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
 
   const toggleSpeech = () => {
     if (!speaking) {
-      if (currentChapter) startSpeech(speechText, settings.ttsRate);
+      if (currentChapter) startSpeech(speechText, settings.ttsRate, spokenOffsets);
       return;
     }
     if (paused) {
@@ -599,6 +680,27 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         scrollRafRef.current = null;
         const frac = scrollFracRef.current;
         setScrollPct((prev) => (Math.round(prev * 100) === Math.round(frac * 100) ? prev : frac));
+        // Recompute the focus paragraph here (once per frame, inside the
+        // scroll path) instead of during render — render-time DOM queries +
+        // offsetTop reads forced layout on every render.
+        const nodes = el.querySelectorAll('article p');
+        if (nodes.length > 0) {
+          const top = el.scrollTop + 60;
+          let idx = 0;
+          for (let i = 0; i < nodes.length; i++) {
+            const node = nodes[i] as HTMLElement;
+            if (node.offsetTop <= top) idx = i;
+            else break;
+          }
+          // Page-turn mode shows a window of paragraphs; the DOM index is
+          // offset by the window start. Scroll mode: window starts at 0.
+          const windowStart = settingsRef.current.pageTurn ? pageWindowStartRef.current : 0;
+          const paraIdx = windowStart + idx;
+          if (paraIdx !== focusParaRef.current) {
+            focusParaRef.current = paraIdx;
+            setFocusPara(paraIdx);
+          }
+        }
       });
     }
     const now = Date.now();
@@ -612,11 +714,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
 
   const toggleThisBookmark = () => {
     if (!book) return;
+    const paraIdx = currentParagraphIndex();
     setBookmarks(toggleBookmark(book.workKey, {
       chapter: chapterIdx,
       scroll: scrollFracRef.current,
-      paragraphIndex: currentParagraphIndex(),
-      excerpt: paragraphs[currentParagraphIndex()]?.slice(0, 90),
+      paragraphIndex: paraIdx,
+      excerpt: paragraphs[paraIdx]?.slice(0, 90),
       createdAt: Date.now(),
     }));
     syncState();
@@ -654,7 +757,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     syncState();
   };
 
-  const focusIndex = currentParagraphIndex();
+  const focusIndex = focusPara;
   const fontFamily = FONT_FAMILIES[settings.font];
 
   function segmented<T extends string | number>(
@@ -799,8 +902,8 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
             >
               {visibleParagraphs.map((text, i) => {
                 const offsetIdx = settings.pageTurn ? safePageIdx * perPage + i : i;
-                const start = paragraphOffsets[offsetIdx] ?? 0;
-                const active = speaking && followChar >= start && followChar < start + text.length;
+                const active =
+                  speaking && (followPara >= 0 ? offsetIdx === followPara : followChar >= (paragraphOffsets[offsetIdx] ?? 0) && followChar < (paragraphOffsets[offsetIdx] ?? 0) + spokenParagraph(text).length);
                 return (
                   <p
                     key={offsetIdx}

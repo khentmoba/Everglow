@@ -204,7 +204,8 @@ class CanvasService {
   async updateActiveStroke(userId: string, stroke: DoodleStroke): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await setDoc(doc(db, LIVE, userId), strokeToMap(stroke));
+      // Bounded so a stalled offline write cannot wedge the live-stroke loop.
+      await withGetTimeout(setDoc(doc(db, LIVE, userId), strokeToMap(stroke)), 'canvas updateActiveStroke', 15_000, true);
     } catch (e) {
       Logger.e('Canvas updateActiveStroke failed', e);
       throw e;
@@ -214,7 +215,7 @@ class CanvasService {
   async clearActiveStroke(userId: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, LIVE, userId));
+      await withGetTimeout(deleteDoc(doc(db, LIVE, userId)), 'canvas clearActiveStroke', 15_000, true);
     } catch (e) {
       Logger.e('Canvas clearActiveStroke failed', e);
       throw e;
@@ -249,7 +250,10 @@ class CanvasService {
       if (snap.empty) break;
       const batch = writeBatch(db);
       for (const d of snap.docs) batch.delete(d.ref);
-      await batch.commit();
+      // Deadline-bounded like the other canvas writes: an unbounded commit
+      // hung an offline clear forever. Deletes are idempotent if the batch
+      // lands after the timeout.
+      await withGetTimeout(batch.commit(), 'canvas clear batch', 15_000, true);
       if (snap.docs.length < 500) break;
     }
   }

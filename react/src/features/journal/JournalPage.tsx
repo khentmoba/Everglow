@@ -38,6 +38,14 @@ function showEntryDetail(entry: JournalEntry) {
   });
 }
 
+// Stable tap handler for the (memoized) journal cards: the card passes its
+// entry id up so the parent never hands out a fresh inline closure per card,
+// which would defeat memo and re-render every card on any snapshot.
+const handleCardTap = (id: string, entry: JournalEntry) => {
+  void id;
+  showEntryDetail(entry);
+};
+
 type Filters = { category: JournalCategory | null; author: string | null; pinnedOnly: boolean; lockedOnly: boolean };
 
 function visibleEntries(all: JournalEntry[], f: Filters): JournalEntry[] {
@@ -832,7 +840,7 @@ function SearchResults({
     <div ref={scrollRef} className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 16px 96px' }}>
       {entries.map((e, i) => (
         <div key={e.id} className="cv-auto" style={{ paddingTop: i === 0 ? 0 : 14 }}>
-          <JournalEntryCard entry={e} onTap={() => showEntryDetail(e)} />
+          <JournalEntryCard entry={e} onTapId={handleCardTap} />
         </div>
       ))}
     </div>
@@ -848,10 +856,24 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
   const scrollRef = useRememberedScroll<HTMLDivElement>('journal:entries:paged');
   const canPage = !isFiltered && firstPage.length >= FIRST_PAGE_SIZE && !exhausted;
 
-  // Older pages were fetched unfiltered, so they must never render under a
-  // filter (the parent also keys this list by filter signature; this guard
-  // covers the same render where a stale closure could leak through).
-  const entries = isFiltered ? firstPage : [...firstPage, ...older];
+  // Older-page entries fetched unfiltered were anchored to a stale first-page
+  // identity: when the live window shifts (new entry pushes the tail out, or
+  // an already-loaded older entry gets pinned into the live window), the
+  // cursor + older[] no longer line up — entries vanished from the seam or
+  // rendered twice. Dedupe by id at render (first occurrence — the live,
+  // pinned copy — wins) and drop/refresh older+cursor when the live tail
+  // moves, so the seam can never strand or duplicate an entry.
+  const entries = useMemo(() => {
+    if (isFiltered) return firstPage;
+    const seen = new Set<string>();
+    const out: JournalEntry[] = [];
+    for (const e of [...firstPage, ...older]) {
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      out.push(e);
+    }
+    return out;
+  }, [firstPage, older, isFiltered]);
 
   // A filter change (or a fresh first page from the live stream) invalidates
   // the cursor: reset here as a second line of defence behind the parent key.
@@ -860,6 +882,20 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
   useEffect(() => {
     filterKeyRef.current = `${firstPageTailId}|${isFiltered}`;
   }, [firstPageTailId, isFiltered]);
+
+  // Live-tail shift (add/pin/edit above the seam): drop the stale older pages
+  // and cursor. Exercising effect — fetchOlderThan re-anchors to the new tail
+  // on the next "Load older", so nothing is stranded and nothing doubles.
+  const prevTailRef = useRef(firstPageTailId);
+  useEffect(() => {
+    if (prevTailRef.current !== firstPageTailId) {
+      prevTailRef.current = firstPageTailId;
+      setOlder([]);
+      setCursor(null);
+      setExhausted(false);
+      setError(false);
+    }
+  }, [firstPageTailId]);
 
   const loadMore = async () => {
     if (loadingMore || !canPage) return;
@@ -908,7 +944,7 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
                 <div style={{ height: 10 }} />
               </>
             )}
-            <JournalEntryCard entry={e} onTap={() => showEntryDetail(e)} />
+            <JournalEntryCard entry={e} onTapId={handleCardTap} />
           </div>
         );
       })}

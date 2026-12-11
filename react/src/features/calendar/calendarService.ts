@@ -194,6 +194,18 @@ function mergedEventsSource(
       fs.startAfter(cursor),
       fs.limit(100),
     );
+  // Dated page 2: the dated arm is ascending by date, so hitting its 100 cap
+  // silently dropped the LATEST dates (end-of-month events vanished). Page 2
+  // starts after page 1's tail, bounded by the same [start,end) window.
+  const datedPage2Query = (cursor: DocumentSnapshot<DocumentData>) =>
+    fs.query(
+      fs.collection(db, 'calendar_events'),
+      fs.where('date', '>=', fs.Timestamp.fromDate(start)),
+      fs.where('date', '<', fs.Timestamp.fromDate(end)),
+      fs.orderBy('date'),
+      fs.startAfter(cursor),
+      fs.limit(100),
+    );
   return (listener: Listener<CalendarEvent[]>) => {
     let live = true;
     let datedDocs: DocumentSnapshot<DocumentData>[] = [];
@@ -205,9 +217,15 @@ function mergedEventsSource(
     let recurringPage2Docs: DocumentSnapshot<DocumentData>[] = [];
     let page2Live = false;
     let page2CursorId = '';
+    let datedPage2Docs: DocumentSnapshot<DocumentData>[] = [];
+    let datedPage2Live = false;
+    let datedPage2CursorId = '';
+    let datedCapLogged = false;
+    let datedPage2CapLogged = false;
     let unsubDated: (() => void) | null = null;
     let unsubRecurring: (() => void) | null = null;
     let unsubRecurringPage2: (() => void) | null = null;
+    let unsubDatedPage2: (() => void) | null = null;
     let datedRetryTimer = 0;
     let recurringRetryTimer = 0;
     let datedFailures = 0;
@@ -215,7 +233,7 @@ function mergedEventsSource(
     const emit = () => {
       if (!live || !datedReady || !recurringReady) return;
       const byId = new Map<string, DocumentSnapshot<DocumentData>>();
-      for (const d of [...datedDocs, ...recurringDocs, ...recurringPage2Docs]) byId.set(d.id, d);
+      for (const d of [...datedDocs, ...datedPage2Docs, ...recurringDocs, ...recurringPage2Docs]) byId.set(d.id, d);
       listener.data(transform(expandDocs([...byId.values()], start, end)));
     };
     // An onSnapshot error is terminal for that listener: without resubscribing
@@ -281,7 +299,51 @@ function mergedEventsSource(
         datedFailures = 0;
         datedDocs = snap.docs;
         datedReady = true;
+        // At the 100 cap the ascending query silently drops the latest dates
+        // (end-of-month events). Page 2 (below) covers 101-200; log past 200.
+        if (snap.docs.length >= 100 && !datedCapLogged) {
+          datedCapLogged = true;
+          Logger.w('Calendar: dated query filled its first page; listening for a second page');
+        }
         emit();
+        if (snap.docs.length >= 100) {
+          const cursor = snap.docs[snap.docs.length - 1];
+          if (datedPage2Live && datedPage2CursorId === cursor.id) return;
+          if (datedPage2Live) {
+            unsubDatedPage2?.();
+            unsubDatedPage2 = null;
+            datedPage2Live = false;
+            datedPage2Docs = [];
+            emit();
+          }
+          datedPage2CursorId = cursor.id;
+          datedPage2Live = true;
+          unsubDatedPage2 = fs.onSnapshot(datedPage2Query(cursor), (page2) => {
+            if (!live) return;
+            datedPage2Docs = page2.docs;
+            if (page2.docs.length >= 100 && !datedPage2CapLogged) {
+              datedPage2CapLogged = true;
+              Logger.w('Calendar: dated query hit its 200-event cap; events past 200 may be missing');
+            }
+            emit();
+          }, (e) => {
+            if (!live) return;
+            Logger.e('Calendar: dated page-2 stream failed; page 1 still live', e);
+            unsubDatedPage2?.();
+            unsubDatedPage2 = null;
+            datedPage2Live = false;
+            datedPage2CursorId = '';
+            datedPage2Docs = [];
+            emit();
+          });
+        } else if (datedPage2Live) {
+          unsubDatedPage2?.();
+          unsubDatedPage2 = null;
+          datedPage2Live = false;
+          datedPage2CursorId = '';
+          datedPage2Docs = [];
+          emit();
+        }
       }, onError(true));
     };
     const subscribeRecurring = () => {
@@ -353,6 +415,7 @@ function mergedEventsSource(
       unsubDated?.();
       unsubRecurring?.();
       unsubRecurringPage2?.();
+      unsubDatedPage2?.();
     };
   };
 }

@@ -133,7 +133,7 @@ class SubsService {
     if (sub.payer !== original.payer) changes.payer = sub.payer;
     if (Object.keys(changes).length === 0) return;
     try {
-      await updateDoc(doc(db, COLLECTION, sub.id), changes);
+      await withGetTimeout(updateDoc(doc(db, COLLECTION, sub.id), changes), 'subscription update', 15_000, true);
       Logger.i(`Updated subscription: ${sub.id}`);
     } catch (e) {
       Logger.e('Error updating subscription', e);
@@ -144,7 +144,7 @@ class SubsService {
   async delete(id: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, COLLECTION, id));
+      await withGetTimeout(deleteDoc(doc(db, COLLECTION, id)), 'subscription delete', 15_000, true);
       Logger.i(`Deleted subscription: ${id}`);
     } catch (e) {
       Logger.e('Error deleting subscription', e);

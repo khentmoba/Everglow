@@ -1,6 +1,5 @@
 // Port of lib/features/journal/presentation/widgets/journal_entry_card.dart.
-import type { CSSProperties } from 'react';
-import { useBoxSize } from '../../core/system/useBoxSize';
+import { memo, type CSSProperties } from 'react';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, linear, lineHeight } from '../../core/theme/paint';
@@ -24,13 +23,18 @@ const clamp = (lines: number): CSSProperties => ({
   overflow: 'hidden',
 });
 
-export function JournalEntryCard({ entry, onTap }: { entry: JournalEntry; onTap: () => void }) {
+export const JournalEntryCard = memo(function JournalEntryCard({
+  entry,
+  onTapId,
+}: {
+  entry: JournalEntry;
+  onTapId: (id: string, entry: JournalEntry) => void;
+}) {
   const hue = journalCategoryColor(entry.category);
   const cat = categoryInfo(entry.category);
   const title = entry.title === '' ? 'Untitled' : entry.title;
   const author = journalAuthorName(entry.author);
   const semanticLabel = entry.isLocked ? `Locked entry — ${title} by ${author}` : `${title} by ${author}, ${cat.displayName}`;
-  const [ref, size] = useBoxSize<HTMLDivElement>();
   const borderWidth = entry.isPinned ? 1.2 : 1;
   const meta = (size: number, alpha: number): CSSProperties => ({
     ...AppTypography.outfitMedium,
@@ -42,7 +46,7 @@ export function JournalEntryCard({ entry, onTap }: { entry: JournalEntry; onTap:
 
   return (
     <EverglowCard
-      onTap={onTap}
+      onTap={() => onTapId(entry.id, entry)}
       semanticLabel={semanticLabel}
       padding={0}
       radius={AppRadius.xl}
@@ -53,15 +57,17 @@ export function JournalEntryCard({ entry, onTap }: { entry: JournalEntry; onTap:
       ]}
     >
       <div
-        ref={ref}
         style={{
           // Dart also sets color: panelGlass; Skia keeps that paint's 0.62 alpha under the gradient shader.
+          // No per-card useBoxSize/ResizeObserver: the diagonal gradient uses
+          // the default [1,1] box (Flutter lays it out against the real box,
+          // but a 45%-ish diagonal reads the same at any card size, and one
+          // observer + layout read per card ×100 was pure main-thread cost).
           background: linear(
             [withAlpha(AppColors.velvet, 0.4 * 0.62), withAlpha(AppColors.inkDeep, 0.7 * 0.62), withAlpha(hue, 0.04 * 0.62)],
             {
               begin: Align.topLeft,
               end: Align.bottomRight,
-              size: size ?? [1, 1],
             },
           ),
           borderRadius: AppRadius.xl,
@@ -291,4 +297,4 @@ export function JournalEntryCard({ entry, onTap }: { entry: JournalEntry; onTap:
       </div>
     </EverglowCard>
   );
-}
+});

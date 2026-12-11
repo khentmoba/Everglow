@@ -1,5 +1,5 @@
 // Port of lib/features/ai/presentation/widgets/motchi_screen.dart.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -305,7 +305,7 @@ export function MotchiPage() {
     setShowScrollButton(dist > 300);
   };
 
-  const allMsgs = ai.assistantConversation?.messages ?? [];
+  const allMsgs = useMemo(() => ai.assistantConversation?.messages ?? [], [ai.assistantConversation?.messages]);
   const loading = ai.isLoading;
   const busy = loading || ai.isNavigating || startingChat;
   const prevUserText = (beforeIndex: number) => {
@@ -314,6 +314,18 @@ export function MotchiPage() {
     }
     return '';
   };
+  // Per-message quiz visibility is index-stable during a stream (messages
+  // before the streaming reply never change), so memoize the map once per
+  // messages array instead of rescanning backwards on every token drain.
+  const quizByIndex = useMemo(() => {
+    const map = new Map<number, boolean>();
+    let lastUser = '';
+    for (let i = 0; i < allMsgs.length; i++) {
+      map.set(i, userAskedForVisibleQuiz(lastUser));
+      if (allMsgs[i].role === 'user') lastUser = allMsgs[i].content;
+    }
+    return map;
+  }, [allMsgs]);
 
   const hasStream = ai.draftResponse !== '' || ai.draftReasoning !== '' || ai.activeTools.length > 0 || toolResults.length > 0;
   const draftDetails = detailsFromResults(toolResults);
@@ -420,7 +432,7 @@ export function MotchiPage() {
                         text={msg.content}
                         isUser={isUserMsg}
                         showArtifacts
-                        keepFullText={!isUserMsg && userAskedForVisibleQuiz(prevUserText(allMsgs.length === 0 ? 0 : i))}
+                        keepFullText={!isUserMsg && (quizByIndex.get(i) ?? false)}
                         timestamp={msg.timestamp}
                         imageUrls={msg.imageUrls}
                         onUseAsDraft={isUserMsg && !busy && msg.content ? () => setInputText(msg.content) : undefined}

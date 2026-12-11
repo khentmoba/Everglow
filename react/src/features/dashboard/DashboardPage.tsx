@@ -33,10 +33,9 @@ const LazyDashboardLowerZones = lazy(() =>
 /**
  * A failed lower-zones chunk (deploy window, flaky network) used to bubble
  * to the root RouteErrorBoundary and blank Clair's whole home screen, even
- * though only the below-fold zones were affected. Contain it here: the
- * error block reuses the placeholder height so scroll position holds, and
- * retry reloads the page — React.lazy caches a rejected chunk for the
- * session, so resetting hasError alone would just rethrow instantly.
+ * though only the below-fold zones were affected. Contain it here (shared
+ * shape: core/router/LazyTabBoundary.tsx): the error block keeps the
+ * placeholder height so scroll position holds.
  */
 class LowerZonesBoundary extends Component<
   { children: ReactNode; height: number },
@@ -54,43 +53,47 @@ class LowerZonesBoundary extends Component<
 
   render() {
     if (!this.state.hasError) return this.props.children;
-    return (
-      <div
-        role="alert"
+    return <LazyTabBoundaryFallback height={this.props.height} />;
+  }
+}
+
+function LazyTabBoundaryFallback({ height }: { height: number }) {
+  return (
+    <div
+      role="alert"
+      style={{
+        minHeight: height,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 12,
+        padding: 24,
+        textAlign: 'center',
+      }}
+    >
+      <div style={{ fontSize: 16, fontWeight: 700, color: AppColors.petalWhite }}>
+        The lower garden didn't load
+      </div>
+      <div style={{ fontSize: 13.5, color: withAlpha(AppColors.petalWhite, 0.78), maxWidth: 300 }}>
+        Your home screen above is fine — this is just the part below.
+      </div>
+      <button
+        type="button"
+        className="bare-button"
+        onClick={() => window.location.reload()}
         style={{
-          minHeight: this.props.height,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 12,
-          padding: 24,
-          textAlign: 'center',
+          padding: '9px 16px',
+          borderRadius: 12,
+          background: AppColors.deepRose,
+          color: AppColors.petalWhite,
+          fontWeight: 600,
         }}
       >
-        <div style={{ fontSize: 16, fontWeight: 700, color: AppColors.petalWhite }}>
-          The lower garden didn't load
-        </div>
-        <div style={{ fontSize: 13.5, color: withAlpha(AppColors.petalWhite, 0.78), maxWidth: 300 }}>
-          Your home screen above is fine — this is just the part below.
-        </div>
-        <button
-          type="button"
-          className="bare-button"
-          onClick={() => window.location.reload()}
-          style={{
-            padding: '9px 16px',
-            borderRadius: 12,
-            background: AppColors.deepRose,
-            color: AppColors.petalWhite,
-            fontWeight: 600,
-          }}
-        >
-          Try again
-        </button>
-      </div>
-    );
-  }
+        Try again
+      </button>
+    </div>
+  );
 }
 
 /**

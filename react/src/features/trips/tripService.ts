@@ -18,7 +18,7 @@ import {
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
-import { just, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type TripPackItem = { id: string; label: string; packed: boolean; packedBy: string | null };
 export type TripExpense = { id: string; label: string; amount: number; paidBy: string | null };
@@ -223,7 +223,7 @@ class TripService {
   async create(trip: Trip): Promise<string> {
     if (AgentMode.demo) return demoTrips[0].id;
     try {
-      const ref = await addDoc(collection(db, COLLECTION), tripToMap(trip));
+      const ref = await withGetTimeout(addDoc(collection(db, COLLECTION), tripToMap(trip)), 'trip create', 15_000, true);
       return ref.id;
     } catch (e) {
       Logger.e('TripKit: error creating trip', e);
@@ -234,14 +234,19 @@ class TripService {
   async updateDetails(trip: Trip): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await updateDoc(doc(db, COLLECTION, trip.id), {
-        title: trip.title,
-        destination: trip.destination,
-        startDate: trip.startDate ? Timestamp.fromDate(trip.startDate) : deleteField(),
-        endDate: trip.endDate ? Timestamp.fromDate(trip.endDate) : deleteField(),
-        notes: trip.notes,
-        budgetTotal: trip.budgetTotal,
-      });
+      await withGetTimeout(
+        updateDoc(doc(db, COLLECTION, trip.id), {
+          title: trip.title,
+          destination: trip.destination,
+          startDate: trip.startDate ? Timestamp.fromDate(trip.startDate) : deleteField(),
+          endDate: trip.endDate ? Timestamp.fromDate(trip.endDate) : deleteField(),
+          notes: trip.notes,
+          budgetTotal: trip.budgetTotal,
+        }),
+        'trip update details',
+        15_000,
+        true,
+      );
     } catch (e) {
       Logger.e('TripKit: error updating details', e);
       throw e;
@@ -286,12 +291,17 @@ class TripService {
     if (AgentMode.demo) return;
     try {
       const ref = doc(db, COLLECTION, id);
-      await runTransaction(db, async (tx) => {
-        const snap = await tx.get(ref);
-        const data = snap.data();
-        if (!snap.exists() || !data) throw new Error(`Trip ${id} no longer exists`);
-        tx.update(ref, { [field]: change(tripFromMap(data, id)) });
-      });
+      await withGetTimeout(
+        runTransaction(db, async (tx) => {
+          const snap = await tx.get(ref);
+          const data = snap.data();
+          if (!snap.exists() || !data) throw new Error(`Trip ${id} no longer exists`);
+          tx.update(ref, { [field]: change(tripFromMap(data, id)) });
+        }),
+        `trip update ${field}`,
+        15_000,
+        true,
+      );
     } catch (e) {
       Logger.e(`TripKit: error updating ${field} for ${id}`, e);
       throw e;
@@ -301,7 +311,7 @@ class TripService {
   async delete(id: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await deleteDoc(doc(db, COLLECTION, id));
+      await withGetTimeout(deleteDoc(doc(db, COLLECTION, id)), 'trip delete', 15_000, true);
     } catch (e) {
       Logger.e('TripKit: error deleting trip', e);
       throw e;

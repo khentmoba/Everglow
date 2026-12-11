@@ -1,7 +1,7 @@
 // Port of lib/features/ai/presentation/widgets/motchi_widgets.dart,
 // motchi_widgets_streaming.dart, motchi_widgets_extra.dart,
 // motchi_widgets_markdown.dart and motchi_widgets_tools.dart.
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
@@ -582,7 +582,17 @@ export function ThinkingIndicator() {
   );
 }
 
-export function MessageBubble({
+/**
+ * Memoized: MotchiPage re-renders on every streamed-token drain (draftRevision
+ * bumps per chunk). A completed message's props — text, timestamp, imageUrls
+ * (stable per message object), keepFullText — are unchanged across drains,
+ * so memo skips reconciling up to 50 finished bubbles (some with images/
+ * artifacts) per animation frame; only the live draft bubble updates.
+ * `onUseAsDraft` presence gates the edit-as-draft button (the parent passes
+ * undefined while busy), so presence joins the comparison; identity comes
+ * from the latest-callback ref below.
+ */
+export const MessageBubble = memo(function MessageBubble({
   text,
   isUser,
   timestamp,
@@ -608,6 +618,11 @@ export function MessageBubble({
   const [speaking, setSpeaking] = useState(false);
   const speakingRef = useRef(false);
   speakingRef.current = speaking;
+  // Latest onUseAsDraft for the memoized body (see the memo note above):
+  // the parent passes a fresh closure per render; calling the ref always
+  // invokes the newest one without breaking memo equality.
+  const onUseAsDraftRef = useRef(onUseAsDraft);
+  onUseAsDraftRef.current = onUseAsDraft;
 
   useEffect(() => {
     return () => {
@@ -821,13 +836,13 @@ export function MessageBubble({
               color={Derived.textMuted}
               onPressed={() => copyText(displayText)}
             />
-            {onUseAsDraft && (
+            {onUseAsDraftRef.current && (
               <MaterialIconButton
                 icon="edit_note"
                 size={20}
                 tooltip="Use as draft"
                 color={Derived.textMuted}
-                onPressed={onUseAsDraft}
+                onPressed={() => onUseAsDraftRef.current?.()}
               />
             )}
             {timestamp && (
@@ -843,7 +858,17 @@ export function MessageBubble({
       </div>
     </div>
   );
-}
+}, (prev, next) =>
+  prev.text === next.text &&
+  prev.isUser === next.isUser &&
+  prev.timestamp === next.timestamp &&
+  prev.isStreaming === next.isStreaming &&
+  prev.reasoning === next.reasoning &&
+  prev.imageUrls === next.imageUrls &&
+  prev.showArtifacts === next.showArtifacts &&
+  prev.keepFullText === next.keepFullText &&
+  Boolean(prev.onUseAsDraft) === Boolean(next.onUseAsDraft),
+);
 
 export function ErrorBanner({ lastSentMessage, onRetry }: { lastSentMessage: string | null; onRetry: () => void }) {
   const ai = useAIChat();
