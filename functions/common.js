@@ -590,6 +590,18 @@ async function readJsonOrAbort(resp) {
 // readJsonOrAbort; a malformed-JSON SyntaxError still throws (parse errors
 // are a caller-visible bug, not upstream slowness).
 async function readBoundedJson(resp, maxBytes = 2 * 1024 * 1024) {
+  // No readable body stream (e.g. a stubbed fetch response whose payload is
+  // only reachable via resp.json(), or a null-body 204): fall back to
+  // resp.json(), matching readJsonOrAbort. Real fetch responses always
+  // carry a web ReadableStream body and take the bounded path.
+  if (!resp.body || typeof resp.body.getReader !== 'function') {
+    try {
+      return await resp.json();
+    } catch (error) {
+      if (isAbortError(error)) return null;
+      throw error;
+    }
+  }
   try {
     return JSON.parse(await readLimitedText(resp.body, maxBytes));
   } catch (error) {
@@ -599,26 +611,36 @@ async function readBoundedJson(resp, maxBytes = 2 * 1024 * 1024) {
 }
 
 /**
- * Fetch + JSON where the AbortSignal timeout covers the body too: a body
- * that stalls past the deadline aborts the JSON read. For tool/search
- * handlers whose contract is `{ error: string }`, resolve that shape on
- * abort or slow-body failure instead of throwing a raw TimeoutError into
- * the chat turn.
+ * Fetch + JSON with split budgets: `timeoutMs` bounds time-to-headers
+ * (ttfbSignal, cleared once fetch resolves), and the body read is bounded
+ * by byte cap + idle deadline (readBoundedJson), so a slow-but-progressing
+ * body completes instead of being discarded by a body-spanning
+ * AbortSignal.timeout. Callers pass `timeoutMs` in options (or a timeout
+ * fragment merged from it); a pre-built `signal` in options is honored as
+ * an additional bound. For tool/search handlers whose contract is
+ * `{ error: string }`, resolve that shape on abort or slow-body failure
+ * instead of throwing a raw TimeoutError into the chat turn.
  */
 async function fetchModelJson(url, options, failMessage) {
+  const opts = options || {};
+  const { timeoutMs, ...rest } = opts;
+  const ttfb = timeoutMs != null ? ttfbSignal(timeoutMs) : null;
+  if (ttfb && !rest.signal) rest.signal = ttfb.signal;
   let resp;
   try {
-    resp = await fetch(url, options);
+    resp = await fetch(url, rest);
   } catch (_) {
+    if (ttfb) ttfb.clear();
     return { error: failMessage };
   }
+  if (ttfb) ttfb.clear();
   if (!resp.ok) {
     await resp.body?.cancel?.().catch(() => {});
     return { error: `${failMessage} (HTTP ${resp.status})` };
   }
   let data;
   try {
-    data = await readJsonOrAbort(resp);
+    data = await readBoundedJson(resp);
   } catch (_) {
     return { error: failMessage };
   }

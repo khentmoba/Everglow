@@ -1,7 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { fetchModelJson, readJsonOrAbort } = require('./common.js');
+const { fetchModelJson, readBoundedJson, ttfbSignal } = require('./common.js');
 
 async function upsertWatchlistItem(ctx, { tmdbId, title, mediaType, posterUrl }) {
     const col = ctx.db.collection('watch_list');
@@ -68,7 +68,7 @@ async function exec_add_to_watchlist(ctx, args) {
       } else {
         detail = await fetchModelJson(
           `https://api.themoviedb.org/3/${detailType}/${providedId}?api_key=${ctx.getTmdbKey()}`,
-          { signal: AbortSignal.timeout(10000) },
+          { timeoutMs: 10000 },
           `TMDB ID ${providedId} lookup failed for ${detailType}`,
         );
         if (detail.error) {
@@ -108,7 +108,7 @@ async function exec_add_to_watchlist(ctx, args) {
     } else {
       tmdbData = await fetchModelJson(
         `https://api.themoviedb.org/3/search/${mediaType}?query=${encodeURIComponent(queryRaw)}&api_key=${ctx.getTmdbKey()}`,
-        { signal: AbortSignal.timeout(10000) },
+        { timeoutMs: 10000 },
         'TMDB search failed',
       );
       if (tmdbData.error) return JSON.stringify(tmdbData);
@@ -168,7 +168,7 @@ async function exec_search_movies(ctx, args) {
     } else {
       tmdbData = await fetchModelJson(
         `https://api.themoviedb.org/3/search/${endpoint}?query=${encodeURIComponent(queryRaw)}&api_key=${ctx.getTmdbKey()}`,
-        { signal: AbortSignal.timeout(10000) },
+        { timeoutMs: 10000 },
         'TMDB search failed',
       );
       if (tmdbData.error) return JSON.stringify(tmdbData);
@@ -291,17 +291,23 @@ query ($search: String, $perPage: Int) {
 `;
 
 async function fetchAniListAnime(query, limit = 5) {
-  const res = await fetch('https://graphql.anilist.co', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify({
-      query: ANILIST_SEARCH_QUERY,
-      variables: { search: query, perPage: limit },
-    }),
-    signal: AbortSignal.timeout(6000),
-  });
+  const ttfb = ttfbSignal(6000);
+  let res;
+  try {
+    res = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+      body: JSON.stringify({
+        query: ANILIST_SEARCH_QUERY,
+        variables: { search: query, perPage: limit },
+      }),
+      signal: ttfb.signal,
+    });
+  } finally {
+    ttfb.clear();
+  }
   if (!res.ok) throw new Error(`AniList HTTP ${res.status}`);
-  const data = await readJsonOrAbort(res);
+  const data = await readBoundedJson(res);
   if (data == null) throw new Error('AniList request aborted');
   const list = data?.data?.Page?.media;
   if (!Array.isArray(list)) return [];
@@ -328,12 +334,18 @@ async function fetchAniListAnime(query, limit = 5) {
 }
 
 async function fetchJikanAnime(query, limit = 5) {
-  const animeRes = await fetch(
-    `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(query)}&limit=${limit}&sfw=true`,
-    { signal: AbortSignal.timeout(5000) }
-  );
+  const ttfb = ttfbSignal(5000);
+  let animeRes;
+  try {
+    animeRes = await fetch(
+      `https://api.jikan.moe/v4/anime?q=${encodeURIComponent(query)}&limit=${limit}&sfw=true`,
+      { signal: ttfb.signal },
+    );
+  } finally {
+    ttfb.clear();
+  }
   if (!animeRes.ok) throw new Error(`Jikan HTTP ${animeRes.status}`);
-  const animeData = await readJsonOrAbort(animeRes);
+  const animeData = await readBoundedJson(animeRes);
   if (animeData == null) throw new Error('Jikan request aborted');
   return (animeData.data || []).slice(0, limit).map((a) => ({
     title: a.title,
@@ -386,7 +398,7 @@ async function exec_search_books(ctx, args) {
     } else {
       searchData = await fetchModelJson(
         `https://openlibrary.org/search.json?q=${encodeURIComponent(queryRaw)}&limit=5&fields=key,title,author_name,first_publish_year,isbn,cover_i`,
-        { signal: AbortSignal.timeout(10000) },
+        { timeoutMs: 10000 },
         'Book search failed',
       );
       if (searchData.error) return JSON.stringify(searchData);
@@ -414,7 +426,7 @@ async function exec_add_book_to_our_books(ctx, args) {
     } else {
       searchData = await fetchModelJson(
         `https://openlibrary.org/search.json?q=${encodeURIComponent(queryRaw)}&limit=5&fields=key,title,author_name,first_publish_year,isbn,cover_i`,
-        { signal: AbortSignal.timeout(10000) },
+        { timeoutMs: 10000 },
         'Book search failed',
       );
       if (searchData.error) return JSON.stringify(searchData);
@@ -524,12 +536,18 @@ async function exec_search_spotify(ctx, args) {
     if (!token) return JSON.stringify({ error: 'Spotify not configured' });
     try {
       const url = 'https://api.spotify.com/v1/search?' + new URLSearchParams({ q: query, type: 'track', limit: '5', market: 'US' }).toString();
-      const r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: AbortSignal.timeout(10000) });
+      const ttfb = ttfbSignal(10000);
+      let r;
+      try {
+        r = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token }, signal: ttfb.signal });
+      } finally {
+        ttfb.clear();
+      }
       if (!r.ok) {
         await r.body?.cancel?.().catch(() => {});
         return JSON.stringify({ error: `Spotify search failed ${r.status}` });
       }
-      const data = await readJsonOrAbort(r);
+      const data = await readBoundedJson(r);
       if (data == null) return JSON.stringify({ error: 'Spotify search failed' });
       const items = data.tracks && data.tracks.items;
       if (!Array.isArray(items) || items.length === 0) return JSON.stringify({ tracks: [], count: 0 });

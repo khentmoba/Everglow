@@ -1,7 +1,7 @@
 'use strict';
 
 const net = require('node:net');
-const { isPrivateIp, readJsonOrAbort, readBoundedJson, readTextOrAbort, readLimitedText, ttfbSignal } = require('./common.js');
+const { isPrivateIp, readBoundedJson, readTextOrAbort, readLimitedText, ttfbSignal } = require('./common.js');
 const { computeInsights, generateTrivia, composeTodayRecap } = require('./motchi_core.js');
 const { fetchAniListAnime, fetchJikanAnime } = require('./motchi_exec_media.js');
 
@@ -267,14 +267,22 @@ function parseFreeSearch(html, limit) {
 }
 
 async function freeSearch(query, limit) {
+  const ttfb = ttfbSignal(6000);
+  let res;
   try {
-    const res = await fetch(FREE_SEARCH_URL + encodeURIComponent(query), {
+    res = await fetch(FREE_SEARCH_URL + encodeURIComponent(query), {
       headers: {
         'User-Agent': FREE_BROWSER_UA,
         'Accept-Language': 'en-US,en;q=0.9',
       },
-      signal: AbortSignal.timeout(6000),
+      signal: ttfb.signal,
     });
+  } catch (_) {
+    ttfb.clear();
+    return [];
+  }
+  ttfb.clear();
+  try {
     if (!res.ok) {
       await res.body?.cancel?.().catch(() => {});
       return [];
@@ -328,13 +336,19 @@ async function readBodyPrefix(res, maxBytes) {
 
 async function freeReadPage(url, timeoutMs) {
   if (!isSafeExternalWebUrl(url)) return null;
+  const ttfb = ttfbSignal(Math.min(timeoutMs || FREE_READ_TIMEOUT_MS, FREE_READ_TIMEOUT_MS));
+  let res;
   try {
-    const res = await fetch(FREE_READER_URL + url, {
+    res = await fetch(FREE_READER_URL + url, {
       headers: { Accept: 'text/plain', 'X-Return-Format': 'markdown' },
-      signal: AbortSignal.timeout(
-        Math.min(timeoutMs || FREE_READ_TIMEOUT_MS, FREE_READ_TIMEOUT_MS),
-      ),
+      signal: ttfb.signal,
     });
+  } catch (_) {
+    ttfb.clear();
+    return null;
+  }
+  ttfb.clear();
+  try {
     if (!res.ok) {
       await res.body?.cancel?.().catch(() => {});
       return null;
@@ -354,10 +368,16 @@ async function freeReadPage(url, timeoutMs) {
 
 async function tinyfishSearch(apiKey, params) {
   try {
-    const res = await fetch(`https://api.search.tinyfish.ai?${params.toString()}`, {
-      headers: { 'X-API-Key': apiKey },
-      signal: AbortSignal.timeout(8000),
-    });
+    const ttfb = ttfbSignal(8000);
+    let res;
+    try {
+      res = await fetch(`https://api.search.tinyfish.ai?${params.toString()}`, {
+        headers: { 'X-API-Key': apiKey },
+        signal: ttfb.signal,
+      });
+    } finally {
+      ttfb.clear();
+    }
     if (!res.ok) {
       await res.body?.cancel?.().catch(() => {});
       if (res.status === 401 || res.status === 403) return { error: 'Web search API key is invalid or forbidden.' };
@@ -365,7 +385,7 @@ async function tinyfishSearch(apiKey, params) {
       if (res.status === 429) return { error: 'Web search rate limit hit — try again in a minute.' };
       return { error: `Web search failed (HTTP ${res.status}).` };
     }
-    const data = await readJsonOrAbort(res);
+    const data = await readBoundedJson(res);
     if (!data) return { error: 'Web search timed out — answer from what you know and say the web was slow.' };
     return { data };
   } catch (_) {
@@ -451,12 +471,18 @@ async function readOnePage(ctx, apiKey, url, timeoutMs) {
     let paidError = apiKey ? null : 'Web page reading is not configured on the server yet.';
     for (let attempt = 1; paidError === null; attempt++) {
       try {
-        const res = await fetch('https://api.fetch.tinyfish.ai', {
-          method: 'POST',
-          headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ urls: [url], format: 'markdown' }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+        const ttfb = ttfbSignal(timeoutMs);
+        let res;
+        try {
+          res = await fetch('https://api.fetch.tinyfish.ai', {
+            method: 'POST',
+            headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ urls: [url], format: 'markdown' }),
+            signal: ttfb.signal,
+          });
+        } finally {
+          ttfb.clear();
+        }
         if (!res.ok) {
           await res.body?.cancel?.().catch(() => {});
           if (res.status === 401 || res.status === 403) throw new Error('Web page reading API key is invalid or forbidden.');
@@ -464,7 +490,7 @@ async function readOnePage(ctx, apiKey, url, timeoutMs) {
           if (res.status === 429) throw new Error('Web page reading rate limit hit — try again in a minute.');
           throw new Error(`Web page reading failed (HTTP ${res.status}).`);
         }
-        const data = await readJsonOrAbort(res);
+        const data = await readBoundedJson(res);
         if (!data) throw new Error('Web page reading timed out.');
         const first = (data.results || [])[0];
         if (!first || !first.text) {
@@ -560,15 +586,15 @@ async function exec_browse_web(ctx, args) {
       }
       let queued;
       try {
-        queued = await readJsonOrAbort(queueRes);
+        queued = await readBoundedJson(queueRes);
       } catch (_) {
         queued = {};
       }
       if (queued == null) {
-        // The 10s queueSignal spans the body too. The server may have
-        // accepted the run but its response arrived too slowly to read;
-        // report a retryable start failure instead of claiming the browse
-        // failed to start, so the caller does not re-queue a duplicate.
+        // The body read timed out (idle budget) even though the server may
+        // have accepted the run; report a retryable start failure instead
+        // of claiming the browse failed to start, so the caller does not
+        // re-queue a duplicate.
         return JSON.stringify({ error: 'Browsing timed out while starting — try again in a moment.' });
       }
       runId = String(queued.run_id || '');
@@ -603,7 +629,7 @@ async function exec_browse_web(ctx, args) {
       }
       let run;
       try {
-        run = await readJsonOrAbort(runRes);
+        run = await readBoundedJson(runRes);
       } catch (_) {
         run = null;
       }
