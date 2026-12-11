@@ -288,9 +288,18 @@ class GalleryService {
   private set partialIndexAt(v: number) { this.searchIndexAt = v; }
   private searchIndexTimer: number | null = null;
 
-  clearCache(): void {
+  /** Drops the retained scan and its expiry timer (timer alone would pin it). */
+  private dropSearchIndex(): void {
     this.searchIndex = null;
     this.searchIndexAt = 0;
+    if (this.searchIndexTimer != null) {
+      window.clearTimeout(this.searchIndexTimer);
+      this.searchIndexTimer = null;
+    }
+  }
+
+  clearCache(): void {
+    this.dropSearchIndex();
   }
 
   /** Keeps a scan briefly (SEARCH_INDEX_TTL_MS), then drops it by timer. */
@@ -593,8 +602,7 @@ class GalleryService {
         'gallery upload dup-check',
       );
       if (existing.exists()) {
-        this.searchIndex = null;
-        this.partialIndexAt = 0;
+        this.dropSearchIndex();
         return mapDoc(existing as QueryDocumentSnapshot<DocumentData>);
       }
     }
@@ -714,8 +722,7 @@ class GalleryService {
       throw e;
     }
     // A cached fallback search index would miss this new photo until logout.
-    this.searchIndex = null;
-    this.partialIndexAt = 0;
+    this.dropSearchIndex();
     return {
       id: refDoc.id,
       imageUrl,
@@ -753,10 +760,10 @@ class GalleryService {
           complete: scanned.complete,
         }));
         derived.catch(() => {
-          if (this.searchIndex === derived) { this.searchIndex = null; this.partialIndexAt = 0; }
+          if (this.searchIndex === derived) this.dropSearchIndex();
         });
         this.searchIndex = derived;
-        this.partialIndexAt = 0;
+        this.searchIndexAt = 0;
       }
     } catch (e) {
       Logger.e(`Error deleting photo: ${photo.id}`, e);
@@ -773,8 +780,7 @@ class GalleryService {
     const { db, fs } = await loadFirestore();
     await withGetTimeout(fs.updateDoc(fs.doc(db, COLLECTION, id), { caption, captionLower: caption.toLowerCase() }), 'gallery caption', 15_000, true);
     // Caption changes change search results; drop the cached fallback index.
-    this.searchIndex = null;
-    this.partialIndexAt = 0;
+    this.dropSearchIndex();
   }
 }
 

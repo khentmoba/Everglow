@@ -192,7 +192,10 @@ class LetterboxService {
             if (!cancelled) listener.error?.(e);
           }
         };
-        void emitCount();
+        // Guard the initial emit too: the wrapper re-attaches on its idle
+        // watchdog regardless of visibility, and the visibilitychange
+        // handler below covers the refresh-on-return case.
+        if (document.visibilityState === 'visible') void emitCount();
         // Refresh on a slow cadence so the badge does not need a snapshot
         // subscription (which would download every matching doc just to
         // count them). The wrapper's idle re-attach also rebuilds this
