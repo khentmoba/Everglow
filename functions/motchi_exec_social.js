@@ -96,7 +96,7 @@ async function exec_send_sanctuary_message(ctx, args) {
     if (partner) {
       await ctx.sendFCMToUser(partner, {
         title: `💌 New message from ${sender === 'khentsgdz' ? 'Khent' : 'Clair'} via Motchi`,
-        body: text.slice(0, 120),
+        body: 'Open Everglow to read it',
         data: { type: 'chat_message', sender },
       });
     }
@@ -120,7 +120,7 @@ async function exec_send_note_to_partner(ctx, args) {
     });
     await ctx.sendFCMToUser(partnerUid, {
       title: '💌 Motchi has a note for you',
-      body: note.slice(0, 120),
+      body: 'Open Everglow to read it',
       data: { type: 'motchi_note', from: ctx.callerUid },
     });
     return JSON.stringify({ success: true, to: partnerUid });

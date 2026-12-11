@@ -42,7 +42,7 @@ export function FadeIn({
     return controller.addListener(write);
   }, [controller, direction, from]);
   return (
-    <div ref={ref} style={style}>
+    <div ref={ref} style={{ ...style, opacity: style?.opacity ?? 0 }}>
       {children}
     </div>
   );

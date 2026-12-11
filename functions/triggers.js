@@ -202,13 +202,10 @@ const onNewGalleryPhoto = functions.firestore
 
 const onNewMilestone = functions.firestore
   .document('milestones/{milestoneId}')
-  .onCreate(async (snap) => {
-    const data = snap.data();
-    const title = data.title || 'New milestone';
-
+  .onCreate(async (_snap) => {
     await sendFCMToBoth({
       title: '🎉 Milestone reached!',
-      body: title,
+      body: 'Open Everglow to celebrate',
       data: { type: 'milestone' },
     });
   });

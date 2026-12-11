@@ -2,6 +2,7 @@
 import { collection, doc, getDocs, limit, orderBy, query, where, type QuerySnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { db } from '../../core/services/firebase';
+import { Prefs } from '../../core/system/prefs';
 import { Logger } from '../../core/system/logger';
 import { withGetTimeout } from '../../core/utils/liveSource';
 import { memoryFactFromJson, monthDayOf, type MemoryFact, type Mood } from './memory';
@@ -32,14 +33,10 @@ if (typeof window !== 'undefined') {
 }
 
 // Services must not import the auth module (circular-init crashes), so the
-// couple check reads the same localStorage identity the session uses.
+// couple check reads the same Prefs identity the session uses.
 function currentIsCouple(): boolean {
-  try {
-    const name = window.localStorage.getItem('everglow:username') || '';
-    return name === 'khentsgdz' || name === 'clairjassen';
-  } catch {
-    return false;
-  }
+  const name = Prefs.getString('current_user_name') || '';
+  return name === 'khentsgdz' || name === 'clairjassen';
 }
 
 export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {

@@ -175,4 +175,7 @@ test('push previews never carry private message, photo, or title text', async (t
     userName: 'khentsgdz', title: 'Secret movie title',
   }) });
   assert.equal(sent.at(-1).notification.body, 'Something new to watch together');
+
+  await triggers.onNewMilestone.run({ data: () => ({ title: 'Secret milestone title' }) });
+  assert.equal(sent.at(-1).notification.body, 'Open Everglow to celebrate');
 });
