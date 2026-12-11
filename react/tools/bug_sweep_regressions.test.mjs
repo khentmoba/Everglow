@@ -348,7 +348,8 @@ test('Manga reading list backfills addedAt before the ordered stream, and bookma
   assert.match(migration, /where\('userName', '==', userName\)/);
   assert.match(migration, /lastReadAt/);
   assert.match(migration, /katana_bookmarks/);
-  assert.match(migration, /updateDoc\(d\.ref, \{ addedAt:/);
+  assert.match(migration, /batch\.update\(ref, \{ addedAt: mod\.Timestamp\.fromDate\(added\) \}\)/);
+  assert.match(migration, /batch\.commit\(\)/);
 
   for (const [fn, nextFn] of [
     ['export async function saveKatanaReadingProgress', 'export async function setKatanaLibraryStatus'],

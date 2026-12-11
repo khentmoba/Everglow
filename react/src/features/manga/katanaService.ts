@@ -3136,17 +3136,24 @@ async function migrateKatanaBookmarkAddedAt(userName: string): Promise<number> {
         const snap = await withGetTimeout(mod.getDocs(pageQuery), 'katana bookmark addedAt migration scan');
         if (snap.empty) break;
         cursor = snap.docs[snap.docs.length - 1];
+        const patches: Array<{ ref: import('firebase/firestore').DocumentReference; added: Date }> = [];
         for (const d of snap.docs) {
           const data = d.data();
           if (data.addedAt != null) continue;
           const lastRead = (data.lastReadAt as Timestamp | undefined)?.toDate?.();
           const added = lastRead && !Number.isNaN(lastRead.getTime()) ? lastRead : new Date(0);
+          patches.push({ ref: d.ref, added });
+        }
+        for (let i = 0; i < patches.length; i += 450) {
+          const chunk = patches.slice(i, i + 450);
           try {
-            await mod.updateDoc(d.ref, { addedAt: mod.Timestamp.fromDate(added) });
-            migrated++;
+            const batch = mod.writeBatch(db);
+            for (const { ref, added } of chunk) batch.update(ref, { addedAt: mod.Timestamp.fromDate(added) });
+            await withGetTimeout(batch.commit(), 'katana bookmark migration patch', 15_000, true);
+            migrated += chunk.length;
           } catch (e) {
-            skipped++;
-            Logger.w(`[KatanaBookmarkMigration] skipped doc ${d.id}: ${e instanceof Error ? e.message : String(e)}`);
+            skipped += chunk.length;
+            Logger.w(`[KatanaBookmarkMigration] skipped batch at ${i}: ${e instanceof Error ? e.message : String(e)}`);
           }
         }
         if (snap.docs.length < 500) break;
