@@ -197,6 +197,26 @@ export const academyService = {
 
   async getQuestionsByIds(ids: string[]): Promise<AcademyQuestion[]> {
     if (ids.length === 0) return [];
+    if (AgentMode.demo) {
+      // Demo match ids (demo_<cat>_<i> seed ids, or Motchi hash ids a demo
+      // upgrade set) never exist in Firestore — resolve them from the local
+      // seed set so the demo GameBoard is reachable end-to-end.
+      const seed = await loadDemoQuestions('', Number.POSITIVE_INFINITY);
+      const byId = new Map(seed.map((q) => [q.id, q]));
+      // Motchi-generated demo questions aren't in the seed file; synthesize
+      // a stable placeholder per unknown id so the board still renders.
+      return ids.map(
+        (id) =>
+          byId.get(id) ?? {
+            id,
+            questionText: 'Demo question',
+            options: ['A', 'B', 'C', 'D'],
+            correctOptionIndex: 0,
+            category: 'general',
+            explanation: null,
+          },
+      );
+    }
     const found = new Map<string, AcademyQuestion>();
     for (let i = 0; i < ids.length; i += 10) {
       const chunk = ids.slice(i, i + 10);

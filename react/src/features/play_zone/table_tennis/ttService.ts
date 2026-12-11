@@ -275,7 +275,28 @@ export const ttService = {
 
   deleteRoom(roomId: string) {
     if (AgentMode.demo) {
+      // Emit a waiting shell so subscribers learn the room is gone (mirrors
+      // the real path's roomFromDoc(undefined) and academy's null emit);
+      // emitDemoRoom alone would early-return on the missing room.
       demoRooms.delete(roomId);
+      const listeners = demoRoomListeners.get(roomId);
+      if (listeners) {
+        const shell: TTRoom = {
+          id: roomId,
+          hostUid: '',
+          guestUid: null,
+          hostSide: 'near',
+          status: 'waiting',
+          hostPaddleY: 0.5,
+          guestPaddleY: 0.5,
+          ball: zeroBall(),
+          hostScore: 0,
+          guestScore: 0,
+          lastTick: 0,
+          updatedAt: Timestamp.now(),
+        };
+        for (const l of listeners) l(shell);
+      }
       return Promise.resolve();
     }
     return withGetTimeout(deleteDoc(roomDoc(roomId)), 'table tennis delete room', 15_000, true);

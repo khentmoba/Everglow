@@ -390,6 +390,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         setChapters(list);
         setChapterIdx(initial);
         setPageIdx(restoredPage);
+        // Sync focus refs with the restored position (programmatic restore
+        // doesn't fire a scroll in page-turn mode, where the slice fits).
+        const restoredPara =
+          loadSettings().pageTurn ? restoredPage * initPerPage : saved && saved.chapter === initial && saved.paragraphIndex != null && saved.paragraphIndex >= 0 ? saved.paragraphIndex : restoredScroll > 0 && initParas.length > 0 ? Math.floor(restoredScroll * initParas.length) : 0;
+        focusParaRef.current = restoredPara;
+        setFocusPara(restoredPara);
         setScrollPct(restoredScroll);
         chapterRef.current = initial;
         scrollFracRef.current = restoredScroll;
@@ -492,6 +498,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         : 0;
     setChapterIdx(idx);
     setPageIdx(syncPage);
+    // Sync focus refs with the remotely restored position (same no-op-scroll
+    // hazard as the initial restore in page-turn mode).
+    const syncPara =
+      settings.pageTurn ? syncPage * syncPerPage : remote.paragraphIndex != null && remote.paragraphIndex >= 0 ? remote.paragraphIndex : remote.scroll > 0 && syncParas.length > 0 ? Math.floor(remote.scroll * syncParas.length) : 0;
+    focusParaRef.current = syncPara;
+    setFocusPara(syncPara);
     chapterRef.current = idx;
     setScrollPct(remote.scroll);
     scrollFracRef.current = remote.scroll;
@@ -512,7 +524,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
       }
       el.scrollTop = remote.scroll * Math.max(0, el.scrollHeight - el.clientHeight);
     });
-  }, [syncedState.loading, synced, syncedKey, book, chapters, readerHeight, settings.fontSize, settings.lineHeight]);
+  }, [syncedState.loading, synced, syncedKey, book, chapters, readerHeight, settings.fontSize, settings.lineHeight, settings.pageTurn]);
 
   const currentChapter = chapters[chapterIdx] ?? null;
   const paragraphs = useMemo(() => (currentChapter ? toParagraphs(currentChapter.body) : []), [currentChapter]);
