@@ -317,9 +317,26 @@ async function readBodyPrefix(res, maxBytes) {
   const reader = body.getReader();
   const chunks = [];
   let total = 0;
+  // Idle deadline mirroring readLimitedText: the TTFB split removed the
+  // body-spanning timeout, so without this a stalled body hangs the read
+  // until the platform timeout instead of failing over.
+  const idleMs = 6000;
   try {
     while (total < maxBytes) {
-      const { done, value } = await reader.read();
+      const { done, value } = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleMs);
+        if (typeof timer.unref === 'function') timer.unref();
+        reader.read().then(
+          (result) => {
+            clearTimeout(timer);
+            resolve(result);
+          },
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+      });
       if (done) break;
       if (!value) continue;
       const remaining = maxBytes - total;
