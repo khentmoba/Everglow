@@ -1434,6 +1434,10 @@ async function runWatchlistMigration(): Promise<number> {
         // On This Day's monthDay fast path: backfill from addedAt when the
         // field is missing (older docs predate writers storing it).
         const needsMonthDay = !(typeof data.monthDay === 'string' && data.monthDay !== '') && data.addedAt != null;
+        // A `*-both` legacy doc already split by an earlier run: skip it
+        // entirely (see the split branch below) so later runs never
+        // re-merge stale copies over the owners' live docs.
+        if (data.splitMigratedAt != null) continue;
         if (!needsUserName && !needsAddedAt && !needsMonthDay) continue;
         const patch: Record<string, unknown> = {};
         if (needsAddedAt) patch.addedAt = fs.Timestamp.fromDate(new Date(0));
@@ -1449,15 +1453,20 @@ async function runWatchlistMigration(): Promise<number> {
           } else if (/both$/.test(status)) {
             // `*-both` items live on two docs (one per partner) in the
             // current model, so emit one add per owner in the same batch.
-            // The legacy ambiguous doc itself is left unstamped; its
-            // unowned copy is invisible to the per-user streams.
+            // Stamp the legacy doc `splitMigratedAt` once: without it every
+            // weekly run would re-merge this stale snapshot over each
+            // owner's live doc (rolling back progress/status and
+            // resurrecting items both users deleted). The mediaType in the
+            // id keeps a movie and a series sharing a catalog id apart.
+            patches.push({ ref: d.ref, patch: { ...patch, splitMigratedAt: fs.serverTimestamp() } });
+            const mediaType = typeof data.mediaType === 'string' ? data.mediaType : 'movie';
             for (const bothOwner of ['khentsgdz', 'clairjassen']) {
               // Full copy of the legacy doc (minus any stale userName),
               // so the new per-owner docs render identically in streams.
               const { userName: _legacyOwner, ...legacyRest } = data as Record<string, unknown>;
               const copy = { ...legacyRest, userName: bothOwner, ...patch, status };
               patches.push({
-                ref: fs.doc(db, 'watch_list', `${bothOwner}:${status}:${String(data.tmdbId ?? data.anilistId ?? d.id)}`),
+                ref: fs.doc(db, 'watch_list', `${bothOwner}:${status}:${mediaType}:${String(data.tmdbId ?? data.anilistId ?? d.id)}`),
                 patch: copy,
                 isAdd: true,
               });
