@@ -6,7 +6,7 @@ import { AgentFixtures, type CalendarEventFixture, type CalendarEventType } from
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
-import { Changes, just, lazySource, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, type Listener, type Source } from '../../core/utils/liveSource';
+import { Changes, just, lazySource, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, withGetTimeout, type Listener, type Source } from '../../core/utils/liveSource';
 
 export type { CalendarEventType };
 
@@ -488,18 +488,18 @@ class CalendarService {
     try {
       const { db, fs } = await loadFirestore();
       if (ev.bucketItemId == null) {
-        await fs.addDoc(fs.collection(db, 'calendar_events'), eventPayload(ev, fs.Timestamp.fromDate));
+        await withGetTimeout(fs.addDoc(fs.collection(db, 'calendar_events'), eventPayload(ev, fs.Timestamp.fromDate)), 'calendar event add', 15_000, true);
       } else {
         const bucket = fs.doc(db, 'bucket_list', ev.bucketItemId);
         const eventRef = fs.doc(db, 'calendar_events', `bucket_${ev.bucketItemId}`);
-        await fs.runTransaction(db, async (tx) => {
+        await withGetTimeout(fs.runTransaction(db, async (tx) => {
           const wish = await tx.get(bucket);
           const existing = await tx.get(eventRef);
           if (!wish.exists()) throw new Error('This wish no longer exists');
           if (existing.exists()) throw new Error('This wish already has a calendar plan');
           tx.set(eventRef, eventPayload(ev, fs.Timestamp.fromDate));
           tx.update(bucket, { calendarEventId: eventRef.id, status: 'planned', dueDate: fs.Timestamp.fromDate(ev.date) });
-        });
+        }), 'calendar wish plan add', 15_000, true);
       }
     } catch (e) {
       Logger.e('Error adding calendar event', e);
@@ -515,7 +515,7 @@ class CalendarService {
     }
     try {
       const { db, fs } = await loadFirestore();
-      await fs.updateDoc(fs.doc(db, 'calendar_events', id), data);
+      await withGetTimeout(fs.updateDoc(fs.doc(db, 'calendar_events', id), data), 'calendar event update', 15_000, true);
     } catch (e) {
       Logger.e('Error updating calendar event', e);
       throw e;
@@ -530,7 +530,7 @@ class CalendarService {
     }
     try {
       const { db, fs } = await loadFirestore();
-      await fs.deleteDoc(fs.doc(db, 'calendar_events', id));
+      await withGetTimeout(fs.deleteDoc(fs.doc(db, 'calendar_events', id)), 'calendar event delete', 15_000, true);
     } catch (e) {
       Logger.e('Error deleting calendar event', e);
       throw e;
@@ -620,7 +620,7 @@ class CalendarPollService {
         status: poll.status,
       };
       if (poll.decidedOptionId != null) payload.decidedOptionId = poll.decidedOptionId;
-      await fs.addDoc(fs.collection(db, POLLS), payload);
+      await withGetTimeout(fs.addDoc(fs.collection(db, POLLS), payload), 'calendar poll create', 15_000, true);
     } catch (e) {
       Logger.e('Error creating poll', e);
       throw e;
@@ -631,7 +631,7 @@ class CalendarPollService {
     if (AgentMode.demo) return this.demoUpdate(pollId, (p) => ({ ...p, votes: { ...p.votes, [username]: optionId } }));
     try {
       const { db, fs } = await loadFirestore();
-      await fs.updateDoc(fs.doc(db, POLLS, pollId), { [`votes.${username}`]: optionId });
+      await withGetTimeout(fs.updateDoc(fs.doc(db, POLLS, pollId), { [`votes.${username}`]: optionId }), 'calendar poll vote', 15_000, true);
     } catch (e) {
       Logger.e('Error voting', e);
       throw e;
@@ -650,7 +650,7 @@ class CalendarPollService {
       const batch = fs.writeBatch(db);
       batch.set(fs.doc(db, 'calendar_events', `poll_${pollId}`), eventPayload(event, fs.Timestamp.fromDate));
       batch.update(fs.doc(db, POLLS, pollId), { status: 'closed', decidedOptionId: winning });
-      await batch.commit();
+      await withGetTimeout(batch.commit(), 'calendar poll finalize', 15_000, true);
     } catch (e) {
       Logger.e('Error finalizing calendar poll', e);
       throw e;
@@ -661,7 +661,7 @@ class CalendarPollService {
     if (AgentMode.demo) return this.demoUpdate(pollId, (p) => ({ ...p, status: 'open', decidedOptionId: undefined }));
     try {
       const { db, fs } = await loadFirestore();
-      await fs.updateDoc(fs.doc(db, POLLS, pollId), { status: 'open', decidedOptionId: fs.deleteField() });
+      await withGetTimeout(fs.updateDoc(fs.doc(db, POLLS, pollId), { status: 'open', decidedOptionId: fs.deleteField() }), 'calendar poll reopen', 15_000, true);
     } catch (e) {
       Logger.e('Error reopening poll', e);
       throw e;
@@ -676,7 +676,7 @@ class CalendarPollService {
     }
     try {
       const { db, fs } = await loadFirestore();
-      await fs.deleteDoc(fs.doc(db, POLLS, pollId));
+      await withGetTimeout(fs.deleteDoc(fs.doc(db, POLLS, pollId)), 'calendar poll delete', 15_000, true);
     } catch (e) {
       Logger.e('Error deleting poll', e);
       throw e;

@@ -4,7 +4,7 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
-import { clearOnLogout, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
+import { clearOnLogout, logoutEpochNow, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { timestampMillis } from '../../core/utils/timestamp';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import {
@@ -755,7 +755,7 @@ export async function saveCoupleGoal(goal: number): Promise<void> {
   if (AgentMode.demo) return;
   try {
     const { db, fs } = await loadFirestore();
-    await fs.setDoc(fs.doc(db, 'couple_prefs', 'main'), { goal }, { merge: true });
+    await withGetTimeout(fs.setDoc(fs.doc(db, 'couple_prefs', 'main'), { goal }, { merge: true }), 'couple goal save', 15_000, true);
   } catch (e) {
     Logger.w(`saveCoupleGoal failed: ${String(e)}`);
     throw e;
@@ -804,11 +804,11 @@ export async function saveReaderState(userName: string, workKey: string, state: 
   try {
     const { db, fs } = await loadFirestore();
     const stampedProgress = state.progress ? { ...state.progress, updatedAt: fs.serverTimestamp() } : state.progress;
-    await fs.setDoc(
+    await withGetTimeout(fs.setDoc(
       fs.doc(db, READER_STATE_COL, readerStateId(userName, workKey)),
       { ...state, progress: stampedProgress, userName, workKey, updatedAt: fs.serverTimestamp() },
       { merge: true },
-    );
+    ), 'reader state save', 15_000, true);
   } catch (e) {
     Logger.w(`saveReaderState failed: ${String(e)}`);
     throw e;
@@ -818,11 +818,22 @@ export async function saveReaderState(userName: string, workKey: string, state: 
 const bookWriteChains = new Map<string, Promise<unknown>>();
 clearOnLogout(bookWriteChains);
 
-export function saveToReadList(item: BookItem, status: string, userName: string): Promise<void> {
-  return serialiseByKey(bookWriteChains, `readlist:${userName}:${item.workKey}`, () => saveToReadListUnlocked(item, status, userName));
+// Same stale-write guard as the cinema watchlist (tmdbService.watchGuard):
+// `clearOnLogout` empties the chain map but cannot stop an in-flight task,
+// so capture the monotonic logout epoch + UID at enqueue time and bail if
+// either changes across an await.
+function bookGuard(): () => boolean {
+  const epoch = logoutEpochNow();
+  const uid = auth.currentUser?.uid ?? '';
+  return () => epoch !== logoutEpochNow() || (auth.currentUser?.uid ?? '') !== uid;
 }
 
-async function saveToReadListUnlocked(item: BookItem, status: string, userName: string): Promise<void> {
+export function saveToReadList(item: BookItem, status: string, userName: string): Promise<void> {
+  const guard = bookGuard();
+  return serialiseByKey(bookWriteChains, `readlist:${userName}:${item.workKey}`, () => saveToReadListUnlocked(item, status, userName, guard));
+}
+
+async function saveToReadListUnlocked(item: BookItem, status: string, userName: string, guard: () => boolean): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     const prev = demoReadlist.get(userName) ?? [];
@@ -835,19 +846,24 @@ async function saveToReadListUnlocked(item: BookItem, status: string, userName: 
     demoBookChanges.emit();
     return;
   }
+  if (guard()) return;
   const { db, fs } = await loadFirestore();
+  if (guard()) return;
   const col = fs.collection(db, 'read_list');
   const existing = await withGetTimeout(
     fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(10))),
     'readlist lookup',
   );
+  if (guard()) return;
   if (existing.docs.length > 0) {
-    await fs.updateDoc(existing.docs[0].ref, { status, addedAt: fs.serverTimestamp() });
+    await withGetTimeout(fs.updateDoc(existing.docs[0].ref, { status, addedAt: fs.serverTimestamp() }), 'readlist save', 15_000, true);
+    if (guard()) return;
     for (const dup of existing.docs.slice(1)) {
-      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate readlist cleanup failed: ${String(e)}`));
+      await withGetTimeout(fs.deleteDoc(dup.ref), 'readlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate readlist cleanup failed: ${String(e)}`));
+      if (guard()) return;
     }
   } else {
-    await fs.addDoc(col, {
+    await withGetTimeout(fs.addDoc(col, {
       workKey: item.workKey,
       editionKey: item.editionKey,
       iaId: item.iaId,
@@ -864,34 +880,42 @@ async function saveToReadListUnlocked(item: BookItem, status: string, userName: 
       readSourceUrl: item.readSourceUrl,
       readSourceLabel: item.readSourceLabel,
       addedAt: fs.serverTimestamp(),
-    });
+    }), 'readlist save', 15_000, true);
   }
 }
 
 export function removeFromReadList(workKey: string, userName: string): Promise<void> {
-  return serialiseByKey(bookWriteChains, `readlist:${userName}:${workKey}`, () => removeFromReadListUnlocked(workKey, userName));
+  const guard = bookGuard();
+  return serialiseByKey(bookWriteChains, `readlist:${userName}:${workKey}`, () => removeFromReadListUnlocked(workKey, userName, guard));
 }
 
-async function removeFromReadListUnlocked(workKey: string, userName: string): Promise<void> {
+async function removeFromReadListUnlocked(workKey: string, userName: string, guard: () => boolean): Promise<void> {
   if (!userName || !workKey) return;
   if (AgentMode.demo) {
     demoReadlist.set(userName, (demoReadlist.get(userName) ?? []).filter((b) => b.workKey !== workKey));
     demoBookChanges.emit();
     return;
   }
+  if (guard()) return;
   const { db, fs } = await loadFirestore();
+  if (guard()) return;
   const existing = await withGetTimeout(
     fs.getDocs(fs.query(fs.collection(db, 'read_list'), fs.where('workKey', '==', workKey), fs.where('userName', '==', userName), fs.limit(10))),
     'readlist removal lookup',
   );
-  for (const d of existing.docs) await fs.deleteDoc(d.ref);
+  if (guard()) return;
+  for (const d of existing.docs) {
+    await withGetTimeout(fs.deleteDoc(d.ref), 'readlist remove', 15_000, true);
+    if (guard()) return;
+  }
 }
 
 export function toggleBookFavorite(item: BookItem, userName: string, add: boolean): Promise<void> {
-  return serialiseByKey(bookWriteChains, `bookfav:${userName}:${item.workKey}`, () => toggleBookFavoriteUnlocked(item, userName, add));
+  const guard = bookGuard();
+  return serialiseByKey(bookWriteChains, `bookfav:${userName}:${item.workKey}`, () => toggleBookFavoriteUnlocked(item, userName, add, guard));
 }
 
-async function toggleBookFavoriteUnlocked(item: BookItem, userName: string, add: boolean): Promise<void> {
+async function toggleBookFavoriteUnlocked(item: BookItem, userName: string, add: boolean, guard: () => boolean): Promise<void> {
   if (!userName) return;
   if (AgentMode.demo) {
     const prev = demoFavorites.get(userName) ?? [];
@@ -904,19 +928,23 @@ async function toggleBookFavoriteUnlocked(item: BookItem, userName: string, add:
     demoBookChanges.emit();
     return;
   }
+  if (guard()) return;
   const { db, fs } = await loadFirestore();
+  if (guard()) return;
   const col = fs.collection(db, 'book_favorites');
   const existing = await withGetTimeout(
     fs.getDocs(fs.query(col, fs.where('workKey', '==', item.workKey), fs.where('userName', '==', userName), fs.limit(10))),
     'book favorite lookup',
   );
+  if (guard()) return;
   if (add && existing.docs.length > 1) {
     for (const dup of existing.docs.slice(1)) {
-      await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate book favorite cleanup failed: ${String(e)}`));
+      await withGetTimeout(fs.deleteDoc(dup.ref), 'book favorite duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate book favorite cleanup failed: ${String(e)}`));
+      if (guard()) return;
     }
   }
   if (add && existing.docs.length === 0) {
-    await fs.addDoc(col, {
+    await withGetTimeout(fs.addDoc(col, {
       workKey: item.workKey,
       iaId: item.iaId,
       title: item.title,
@@ -926,17 +954,21 @@ async function toggleBookFavoriteUnlocked(item: BookItem, userName: string, add:
       status: 'favorite',
       userName,
       addedAt: fs.serverTimestamp(),
-    });
+    }), 'book favorite save', 15_000, true);
   } else if (!add) {
-    for (const d of existing.docs) await fs.deleteDoc(d.ref);
+    for (const d of existing.docs) {
+      await withGetTimeout(fs.deleteDoc(d.ref), 'book favorite remove', 15_000, true);
+      if (guard()) return;
+    }
   }
 }
 
 export function recordBookDownload(item: BookItem, format: string, userName: string): Promise<void> {
-  return serialiseByKey(bookWriteChains, `bookdl:${userName}:${item.workKey}:${format}`, () => recordBookDownloadUnlocked(item, format, userName));
+  const guard = bookGuard();
+  return serialiseByKey(bookWriteChains, `bookdl:${userName}:${item.workKey}:${format}`, () => recordBookDownloadUnlocked(item, format, userName, guard));
 }
 
-async function recordBookDownloadUnlocked(item: BookItem, format: string, userName: string): Promise<void> {
+async function recordBookDownloadUnlocked(item: BookItem, format: string, userName: string, guard: () => boolean): Promise<void> {
   if (!userName || !item.workKey) return;
   if (AgentMode.demo) {
     const prev = demoDownloads.get(userName) ?? [];
@@ -946,7 +978,9 @@ async function recordBookDownloadUnlocked(item: BookItem, format: string, userNa
     return;
   }
   try {
+    if (guard()) return;
     const { db, fs } = await loadFirestore();
+    if (guard()) return;
     const col = fs.collection(db, 'book_download_history');
     const existing = await withGetTimeout(
       fs.getDocs(
@@ -954,14 +988,17 @@ async function recordBookDownloadUnlocked(item: BookItem, format: string, userNa
       ),
       'book download history lookup',
     );
+    if (guard()) return;
     if (existing.docs.length > 0) {
-      await fs.updateDoc(existing.docs[0].ref, { addedAt: fs.serverTimestamp() });
+      await withGetTimeout(fs.updateDoc(existing.docs[0].ref, { addedAt: fs.serverTimestamp() }), 'book download record', 15_000, true);
+      if (guard()) return;
       for (const dup of existing.docs.slice(1)) {
-        await fs.deleteDoc(dup.ref).catch((e) => Logger.w(`Duplicate book download cleanup failed: ${String(e)}`));
+        await withGetTimeout(fs.deleteDoc(dup.ref), 'book download duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate book download cleanup failed: ${String(e)}`));
+        if (guard()) return;
       }
       return;
     }
-    await fs.addDoc(col, {
+    await withGetTimeout(fs.addDoc(col, {
       workKey: item.workKey,
       editionKey: item.editionKey,
       iaId: item.iaId,
@@ -979,7 +1016,7 @@ async function recordBookDownloadUnlocked(item: BookItem, format: string, userNa
       readSourceUrl: item.readSourceUrl,
       readSourceLabel: item.readSourceLabel,
       addedAt: fs.serverTimestamp(),
-    });
+    }), 'book download record', 15_000, true);
   } catch (e) {
     Logger.w(`recordBookDownload failed: ${String(e)}`);
     throw e;
@@ -1057,7 +1094,7 @@ export async function addToOurBooks(item: BookItem, addedBy: string): Promise<vo
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const docId = Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
   const ref = fs.doc(db, 'our_books', docId);
-  await fs.runTransaction(db, async (tx) => {
+  await withGetTimeout(fs.runTransaction(db, async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists()) {
       tx.set(ref, {
@@ -1074,7 +1111,7 @@ export async function addToOurBooks(item: BookItem, addedBy: string): Promise<vo
         sourceLabel: item.readSourceLabel,
       });
     }
-  });
+  }), 'our books add', 15_000, true);
 }
 
 export async function setOurBookReadFlag(workKey: string, userName: string, read: boolean): Promise<void> {
@@ -1099,7 +1136,7 @@ export async function setOurBookReadFlag(workKey: string, userName: string, read
   );
   if (!snap.docs.length) return;
   const field = isKhent(userName) ? 'khentReadAt' : 'clairReadAt';
-  await fs.updateDoc(snap.docs[0].ref, { [field]: read ? fs.serverTimestamp() : null });
+  await withGetTimeout(fs.updateDoc(snap.docs[0].ref, { [field]: read ? fs.serverTimestamp() : null }), 'our books read flag', 15_000, true);
 }
 
 export async function removeFromOurBooks(workKey: string): Promise<void> {
@@ -1113,5 +1150,5 @@ export async function removeFromOurBooks(workKey: string): Promise<void> {
     fs.getDocs(fs.query(fs.collection(db, 'our_books'), fs.where('workKey', '==', workKey), fs.limit(1))),
     'our books lookup',
   );
-  for (const d of snap.docs) await fs.deleteDoc(d.ref);
+  for (const d of snap.docs) await withGetTimeout(fs.deleteDoc(d.ref), 'our books remove', 15_000, true);
 }

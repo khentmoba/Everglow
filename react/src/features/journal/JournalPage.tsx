@@ -851,6 +851,9 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
   const [older, setOlder] = useState<JournalEntry[]>([]);
   const [cursor, setCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Synchronous double-tap guard: `loadingMore` state is stale within the
+  // same tick, so two rapid taps could both fetch the same page.
+  const loadingMoreRef = useRef(false);
   const [exhausted, setExhausted] = useState(false);
   const [error, setError] = useState(false);
   const scrollRef = useRememberedScroll<HTMLDivElement>('journal:entries:paged');
@@ -898,7 +901,8 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
   }, [firstPageTailId]);
 
   const loadMore = async () => {
-    if (loadingMore || !canPage) return;
+    if (loadingMoreRef.current || !canPage) return;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     setError(false);
     const requestFilterKey = filterKeyRef.current;
@@ -918,6 +922,7 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
       Logger.e('Journal: loading older entries failed', e);
       setError(true);
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
   };

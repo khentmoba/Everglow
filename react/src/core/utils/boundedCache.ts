@@ -56,3 +56,26 @@ export function isAfterLogout(): boolean {
 export function resetLogoutGeneration(): void {
   logoutGeneration = 0;
 }
+
+/** Current logout generation, for write paths that span awaits (see `isAfterLogout`). */
+export function logoutGenerationNow(): number {
+  return logoutGeneration;
+}
+
+// Monotonic logout epoch: incremented on every `everglow:logout`, NEVER
+// reset (unlike `logoutGeneration`, which a relogin resets to 0). Serialised
+// write chains must capture this at enqueue time: a task queued behind
+// another write starts after dequeue, so capturing inside the task would
+// read the post-logout epoch and pass; and a same-UID relogin resets the
+// other counter, making a pre-logout task indistinguishable from a fresh one.
+let logoutEpoch = 0;
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    logoutEpoch += 1;
+  });
+}
+
+/** Current monotonic logout epoch (never resets). */
+export function logoutEpochNow(): number {
+  return logoutEpoch;
+}

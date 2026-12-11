@@ -505,20 +505,29 @@ function AcademyModeCard({
 function CategoryPickerSheet({ allowTopic, onPick }: { allowTopic: boolean; onPick: (category: string, topic: string) => void }) {
   const [topic, setTopic] = useState('');
   const [focused, setFocused] = useState(false);
-  const [t, setT] = useState(motionReduced() ? 1 : 0);
+  // Entrance stagger writes transforms straight to the card DOM nodes
+  // (no per-frame React state — CODING_STANDARDS), like DashboardLoadVeil.
+  const cardRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const reducedMotion = motionReduced();
 
   useEffect(() => {
-    if (motionReduced()) return;
+    if (reducedMotion) return;
     let raf = 0;
     const start = performance.now();
     const tick = (now: number) => {
-      const v = Math.min(1, (now - start) / 500);
-      setT(v);
-      if (v < 1) raf = requestAnimationFrame(tick);
+      const t = Math.min(1, (now - start) / 500);
+      cardRefs.current.forEach((el, i) => {
+        if (!el) return;
+        const from = Math.min(i * 0.06, 1);
+        const v = interval(from, Math.min(from + 0.4, 1), AppMotion.easeOutExpo)(t);
+        el.style.opacity = String(v);
+        el.style.transform = `translateY(${(1 - v) * 15}%)`;
+      });
+      if (t < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [reducedMotion]);
 
   return (
     <div style={{ margin: '0 auto', maxWidth: 640, maxHeight: '100dvh', display: 'flex', flexDirection: 'column' }}>
@@ -630,15 +639,21 @@ function CategoryPickerSheet({ allowTopic, onPick }: { allowTopic: boolean; onPi
             flexShrink: 0,
           }}
         >
-          {categories.map((c, i) => {
-            const start = Math.min(i * 0.06, 1);
-            const v = interval(start, Math.min(start + 0.4, 1), AppMotion.easeOutExpo)(t);
-            return (
-              <div key={c.key} style={{ aspectRatio: '1 / 0.85', opacity: v, transform: `translateY(${(1 - v) * 15}%)` }}>
-                <CategoryCard data={c} onTap={() => onPick(c.key, topic.trim())} />
-              </div>
-            );
-          })}
+          {categories.map((c, i) => (
+            <div
+              key={c.key}
+              ref={(el) => {
+                cardRefs.current[i] = el;
+              }}
+              style={{
+                aspectRatio: '1 / 0.85',
+                opacity: reducedMotion ? 1 : 0,
+                transform: reducedMotion ? undefined : 'translateY(15%)',
+              }}
+            >
+              <CategoryCard data={c} onTap={() => onPick(c.key, topic.trim())} />
+            </div>
+          ))}
         </div>
       </div>
     </div>

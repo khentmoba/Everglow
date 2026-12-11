@@ -579,10 +579,14 @@ export function BooksPage() {
   const [olderBooks, setOlderBooks] = useState<BookItem[]>([]);
   const [olderExhausted, setOlderExhausted] = useState(false);
   const [olderLoading, setOlderLoading] = useState(false);
+  // Synchronous double-tap guard: `olderLoading` state is stale within the
+  // same tick, so two rapid taps could both fetch the same page.
+  const olderLoadingRef = useRef(false);
   const [olderError, setOlderError] = useState(false);
   const olderGenRef = useRef(0);
   useEffect(() => {
     olderGenRef.current += 1;
+    olderLoadingRef.current = false;
     setOlderBooks([]);
     setOlderExhausted(false);
     setOlderError(false);
@@ -597,11 +601,12 @@ export function BooksPage() {
   const liveStreamLength = librarySegment === 2 ? favorites.length : librarySegment === 3 ? downloads.length : readlist.length;
   const canLoadOlderBooks = !olderExhausted && (liveStreamLength >= 100 || olderBooks.length > 0) && !libraryError && !libraryLoading;
   const loadOlderBooks = async () => {
-    if (olderLoading || olderExhausted) return;
+    if (olderLoadingRef.current || olderExhausted) return;
     const colName = librarySegment === 2 ? 'book_favorites' : librarySegment === 3 ? 'book_download_history' : 'read_list';
     const source = librarySegment === 2 ? favorites : librarySegment === 3 ? downloads : readlist;
     const tail = olderBooks.length > 0 ? olderBooks[olderBooks.length - 1] : source[source.length - 1];
     if (!tail) return;
+    olderLoadingRef.current = true;
     setOlderLoading(true);
     setOlderError(false);
     const gen = olderGenRef.current;
@@ -616,7 +621,10 @@ export function BooksPage() {
       Logger.e('Books: loading older entries failed', e);
       setOlderError(true);
     } finally {
-      if (gen === olderGenRef.current) setOlderLoading(false);
+      if (gen === olderGenRef.current) {
+        olderLoadingRef.current = false;
+        setOlderLoading(false);
+      }
     }
   };
   const loadOlderControl = canLoadOlderBooks ? (

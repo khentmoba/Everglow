@@ -281,17 +281,26 @@ async function isTokenNotRevoked(rawToken, payload) {
     return failOpen;
   };
   try {
+    // Split budgets like loadFirebaseJwks: the header timer is cleared once
+    // headers arrive, then the body reads under its own deadline. One
+    // AbortSignal.timeout spanning both meant a slow-but-valid Identity
+    // Toolkit body past 5s aborted mid-read and failed open on slowness
+    // alone (not a real outage), skipping revocation for that request.
+    const controller = new AbortController();
+    const headerTimer = setTimeout(() => controller.abort(), 5000);
     const res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ idToken: rawToken }),
-      signal: AbortSignal.timeout(5000),
+      signal: controller.signal,
     });
+    clearTimeout(headerTimer);
     if (!res.ok) {
       console.warn('[worker] revocation lookup failed; failing open for this token');
       return noteOutage();
     }
-    const body = await res.json().catch(() => null);
+    const bodyText = await readLimitedText(res, 8000, 8000).catch(() => null);
+    const body = bodyText == null ? null : JSON.parse(bodyText);
     const user = body?.users?.[0];
     if (!user) {
       console.warn('[worker] revocation lookup failed; failing open for this token');

@@ -315,7 +315,7 @@ class JournalService {
     }
     try {
       const ref = doc(db, COLLECTION, id);
-      return await runTransaction(db, async (tx) => {
+      return await withGetTimeout(runTransaction(db, async (tx) => {
         const current = await tx.get(ref);
         if (current.exists()) {
           const saved = fromDoc(current);
@@ -327,7 +327,7 @@ class JournalService {
         }
         tx.set(ref, toFirestore(entry));
         return entry;
-      });
+      }), 'journal open shared memory', 15_000, true);
     } catch (e) {
       Logger.e('Could not open shared memory', e);
       throw e;
@@ -345,7 +345,7 @@ class JournalService {
       return;
     }
     try {
-      await updateDoc(doc(db, COLLECTION, id), { [`perspectives.${username}`]: words.trim(), updatedAt: Timestamp.now() });
+      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { [`perspectives.${username}`]: words.trim(), updatedAt: Timestamp.now() }), 'journal perspective save', 15_000, true);
     } catch (e) {
       Logger.e('Could not save memory contribution', e);
       throw e;
@@ -361,7 +361,7 @@ class JournalService {
       return;
     }
     try {
-      await updateDoc(doc(db, COLLECTION, id), { photoIds: unique, updatedAt: Timestamp.now() });
+      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { photoIds: unique, updatedAt: Timestamp.now() }), 'journal memory photos save', 15_000, true);
     } catch (e) {
       Logger.e('Could not link memory photos', e);
       throw e;
@@ -374,13 +374,13 @@ class JournalService {
     }
     try {
       const ref = doc(db, COLLECTION, id);
-      await runTransaction(db, async (tx) => {
+      await withGetTimeout(runTransaction(db, async (tx) => {
         const current = await tx.get(ref);
         if (!current.exists()) throw new Error('Memory no longer exists');
         const photos = [...new Set([...fromDoc(current).photoIds, photoId])];
         if (photos.length > 20) throw new Error('Memory already has 20 photos');
         tx.update(ref, { photoIds: photos, updatedAt: Timestamp.now() });
-      });
+      }), 'journal add memory photo', 15_000, true);
     } catch (e) {
       Logger.e('Could not add memory photo', e);
       throw e;
@@ -554,8 +554,8 @@ class JournalService {
       return;
     }
     try {
-      if (id == null) await addDoc(collection(db, COLLECTION), toFirestore(entry));
-      else await setDoc(doc(db, COLLECTION, id), toFirestore(entry));
+      if (id == null) await withGetTimeout(addDoc(collection(db, COLLECTION), toFirestore(entry)), 'journal add', 15_000, true);
+      else await withGetTimeout(setDoc(doc(db, COLLECTION, id), toFirestore(entry)), 'journal add', 15_000, true);
       Logger.i(`Journal added: ${entry.title}`);
     } catch (e) {
       Logger.e('Error adding journal', e);
@@ -593,7 +593,7 @@ class JournalService {
 
     try {
       const ref = doc(db, COLLECTION, entry.id);
-      await runTransaction(db, async (tx) => {
+      await withGetTimeout(runTransaction(db, async (tx) => {
         const snapshot = await tx.get(ref);
         const data = snapshot.data();
         if (!snapshot.exists() || data == null) throw new Error(`Journal entry ${entry.id} no longer exists`);
@@ -608,7 +608,7 @@ class JournalService {
           patch.searchKey = `${title} ${content.slice(0, 500)}`.toLowerCase();
         }
         tx.update(ref, patch);
-      });
+      }), 'journal update', 15_000, true);
       Logger.i(`Journal updated: ${entry.id}`);
     } catch (e) {
       Logger.e('Error updating journal', e);
@@ -622,7 +622,7 @@ class JournalService {
       return;
     }
     try {
-      await deleteDoc(doc(db, COLLECTION, id));
+      await withGetTimeout(deleteDoc(doc(db, COLLECTION, id)), 'journal delete', 15_000, true);
       Logger.i(`Journal deleted: ${id}`);
     } catch (e) {
       Logger.e('Error deleting journal', e);
@@ -636,7 +636,7 @@ class JournalService {
       return;
     }
     try {
-      await updateDoc(doc(db, COLLECTION, id), { isPinned: pinned, updatedAt: Timestamp.now() });
+      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { isPinned: pinned, updatedAt: Timestamp.now() }), 'journal toggle pin', 15_000, true);
     } catch (e) {
       Logger.e('Error toggling pin', e);
       throw e;
@@ -649,7 +649,7 @@ class JournalService {
       return;
     }
     try {
-      await updateDoc(doc(db, COLLECTION, id), { isLocked: locked, updatedAt: Timestamp.now() });
+      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { isLocked: locked, updatedAt: Timestamp.now() }), 'journal toggle lock', 15_000, true);
       Logger.i(`Journal lock toggled: ${id} -> ${locked}`);
     } catch (e) {
       Logger.e('Error toggling lock', e);
