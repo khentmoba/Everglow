@@ -882,10 +882,12 @@ export function findMechanicalViolations({
     // stores outside features/ are checked explicitly. Fixed allowlists,
     // InFlight dedup maps, write chains, listener registries and demo stores
     // are self-cleaning or static and out of scope.
-    const checkStore = (storeName, declLine) => {
+    const checkStore = (storeName, declLine, kind) => {
       const bounded =
         new RegExp(`setBoundedCache\\(\\s*${storeName}\\b`).test(content) ||
-        new RegExp(`${storeName}\\.size\\s*>`).test(content) ||
+        // Set stores cannot use the Map-shaped setBoundedCache, so a numeric
+        // ceiling (`name.size > 64`) counts as their bounded proof — Sets only.
+        (kind === 'Set' && new RegExp(`${storeName}\\.size\\s*>\\s*\\d+`).test(content)) ||
         waivedNearLine(content, declLine, 'ci:unbounded-cache', 5, 5);
       if (!bounded) {
         errors.push(`${path}: module-level ${storeName} Map/Set without setBoundedCache() (use react/src/core/utils/boundedCache.ts or // ci:unbounded-cache near the declaration).`);
@@ -906,18 +908,18 @@ export function findMechanicalViolations({
       for (const m of content.matchAll(cacheRe)) {
         if (checked.has(m[1])) continue;
         checked.add(m[1]);
-        checkStore(m[1], lineOfIndex(content, m.index));
+        checkStore(m[1], lineOfIndex(content, m.index), 'Map');
       }
-      const extraRe = /^(?:export\s+)?(?:const|let|var)\s+(unlockedRooms)\s*=\s*new\s+(?:Map|Set)\b/gm;
+      const extraRe = /^(?:export\s+)?(?:const|let|var)\s+(unlockedRooms)\s*=\s*new\s+(Map|Set)\b/gm;
       for (const m of content.matchAll(extraRe)) {
         if (checked.has(m[1])) continue;
         checked.add(m[1]);
-        checkStore(m[1], lineOfIndex(content, m.index));
+        checkStore(m[1], lineOfIndex(content, m.index), m[2]);
       }
     }
     if (path === 'react/src/core/router/scrollMemory.ts' || path === 'react/src/shared/utils/scrollMemory.ts') {
-      const storeRe = /^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*new\s+(?:Map|Set)\b/gm;
-      for (const m of content.matchAll(storeRe)) checkStore(m[1], lineOfIndex(content, m.index));
+      const storeRe = /^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*=\s*new\s+(Map|Set)\b/gm;
+      for (const m of content.matchAll(storeRe)) checkStore(m[1], lineOfIndex(content, m.index), m[2]);
     }
   }
   if (outlineNoneFiles.length > outlineNoneMax) {
