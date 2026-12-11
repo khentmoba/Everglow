@@ -148,11 +148,18 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
   useEffect(() => {
     let observed: Element | null = null;
     let id = 0;
-    const stop = () => {
-      if (id) {
-        window.clearInterval(id);
-        id = 0;
-      }
+    const startPoll = () => {
+      if (id || observed) return;
+      id = window.setInterval(sync, 250);
+    };
+    const stopPoll = () => {
+      if (!id) return;
+      window.clearInterval(id);
+      id = 0;
+    };
+    const onVisibility = () => {
+      if (document.hidden) stopPoll();
+      else startPoll();
     };
     // The scroller mounts in the same commit as this canvas, so one sync
     // usually finds it; keep polling only until it appears, then stop —
@@ -162,12 +169,16 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       if (el !== observed) {
         observed = el;
         setScrollElVersion((n) => n + 1);
-        if (el) stop();
+        if (el) stopPoll();
       }
     };
     sync();
-    if (!observed) id = window.setInterval(sync, 250);
-    return stop;
+    if (!observed) startPoll();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopPoll();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [scrollRef]);
 
   const scrollerEl = scrollRef.current;

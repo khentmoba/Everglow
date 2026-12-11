@@ -232,7 +232,7 @@ export function AnimeXMotchiSidebar({
           `What anime are similar in vibe and genre to "${watchItem.title}"? Give 3 recommendations.`,
           'auto_awesome',
         ],
-        ['Plan a watch night', 'Plan a cozy anime night for us', 'favorite_border'],
+        ['Plan a watch night', 'Plan a cozy anime night', 'favorite_border'],
         [
           'What’s airing?',
           'What are the most popular and highly rated anime currently airing this season?',
@@ -246,8 +246,8 @@ export function AnimeXMotchiSidebar({
           'auto_awesome',
         ],
         [
-          'Couple romance',
-          'What are the best cute, heartfelt romance anime for a couple to watch together?',
+          'Romance picks',
+          'What are the best cute, heartfelt romance anime?',
           'favorite_border',
         ],
         [
