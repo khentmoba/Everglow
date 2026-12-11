@@ -409,7 +409,7 @@ function SidebarPanel({
           label="Today"
           onTap={() => {
             if (!desktop) onClose();
-            navigate('/motchi-today');
+            void navigate('/motchi-today');
           }}
         />
         <HubTile
@@ -417,7 +417,7 @@ function SidebarPanel({
           label="Memories"
           onTap={() => {
             if (!desktop) onClose();
-            navigate('/motchi-memory');
+            void navigate('/motchi-memory');
           }}
         />
         <HubTile
@@ -425,7 +425,7 @@ function SidebarPanel({
           label="Trivia"
           onTap={() => {
             if (!desktop) onClose();
-            navigate('/motchi-trivia');
+            void navigate('/motchi-trivia');
           }}
         />
       </div>

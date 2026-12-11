@@ -312,7 +312,7 @@ function RootLayout() {
       ) {
         return;
       }
-      navigate(`/?${new URLSearchParams({ from: location.pathname + location.search })}`, { replace: true });
+      void navigate(`/?${new URLSearchParams({ from: location.pathname + location.search })}`, { replace: true });
     };
     checkSession();
     const unsub = authService.subscribe(checkSession);
@@ -432,7 +432,7 @@ function RootLayout() {
         onGoHome={() => {
           const home = !authService.hasActiveSession ? '/' : authService.isCinemaOnlyUser ? '/cinema' : '/dashboard';
           if (location.pathname === home) window.location.reload();
-          else navigate(home);
+          else void navigate(home);
         }}
       >
         <Suspense fallback={<RouteFallback />}>

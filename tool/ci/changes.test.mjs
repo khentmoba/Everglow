@@ -13,7 +13,7 @@ const all = {app:true, browser:true, web:true, backend:true, security:true, audi
 for (const [name, paths, want] of [
   ['docs retain every deployment prerequisite without extra browser coverage', ['AGENTS.md', 'README.md', 'docs/PERF_NOTES.md', '.agents/skills/everglow-ship/SKILL.md'], baseline],
   ['PR template edits retain deployment prerequisites', ['.github/pull_request_template.md'], baseline],
-  ['ordinary app feature keeps app verification and its release build', ['react/src/features/notes/note.ts'], {...baseline, app:true, web:true}],
+  ['ordinary app feature gets browser coverage like every other app path', ['react/src/features/notes/note.ts'], {...baseline, app:true, browser:true, web:true}],
   ['shared app code also keeps browser coverage', ['react/src/shared/widgets/button.tsx'], {...baseline, app:true, browser:true, web:true}],
   ['anime changes keep browser-only app coverage', ['react/src/features/anime/player.tsx'], {...baseline, app:true, browser:true, web:true}],
   ['unit test edits retain deployment prerequisites', ['react/tools/notes.test.mjs'], {...baseline, app:true, web:true}],
@@ -28,7 +28,7 @@ for (const [name, paths, want] of [
   ['CI changes verify every affected execution path', ['.github/workflows/quality.yml'], all],
   ['selection logic changes cannot skip their own consumers', ['tool/ci/changes.mjs'], all],
   ['unrecognized inputs conservatively run everything', ['new-build-system/config.toml'], all],
-  ['mixed changes retain each relevant check', ['docs/note.md', 'functions/media.js', 'react/src/features/notes/note.ts'], {...baseline, app:true, web:true, backend:true, security:true}],
+  ['mixed changes retain each relevant check', ['docs/note.md', 'functions/media.js', 'react/src/features/notes/note.ts'], {...baseline, app:true, browser:true, web:true, backend:true, security:true}],
   ['an unavailable diff runs everything', null, all],
 ]) {
   test(name, () => assert.deepEqual(selectChecks(paths), want));

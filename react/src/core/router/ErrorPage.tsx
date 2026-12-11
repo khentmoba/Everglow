@@ -19,7 +19,7 @@ export function ErrorPage({ uri }: { uri?: string }) {
   const displayUri = uri ?? `${location.pathname}${location.search}${location.hash}`;
 
   const handleGoHome = () => {
-    navigate(homeRouteFor(auth.hasActiveSession, auth.isCinemaOnlyUser));
+    void navigate(homeRouteFor(auth.hasActiveSession, auth.isCinemaOnlyUser));
   };
 
   return (

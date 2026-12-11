@@ -150,7 +150,7 @@ export function KatanaDownloadsView({
       .then((v) => {
         if (active) setPersisted(v);
       })
-      .catch(() => {});
+      .catch((e) => Logger.w(`MangaDownloads: storage.persisted() probe failed: ${e instanceof Error ? e.message : String(e)}`));
     return () => {
       active = false;
     };
@@ -188,7 +188,7 @@ export function KatanaDownloadsView({
             setQuotaInfo({ usage: est.usage, quota: est.quota });
           }
         })
-        .catch(() => {});
+        .catch((e) => Logger.w(`MangaDownloads: storage.estimate() probe failed: ${e instanceof Error ? e.message : String(e)}`));
     }
     return () => {
       active = false;

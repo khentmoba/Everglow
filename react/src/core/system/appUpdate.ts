@@ -176,7 +176,7 @@ class AppUpdateService {
           warmed = true;
         } else if (targetCore) {
           try {
-            const res = await fetch(targetCore, { signal: AbortSignal.timeout(WARM_TIMEOUT_MS) });
+            const res = await fetchBounded(targetCore, undefined, WARM_TIMEOUT_MS);
             warmed = res.ok;
             // The SW already cached its clone; don't leave this body dangling.
             await res.body?.cancel().catch(() => {});

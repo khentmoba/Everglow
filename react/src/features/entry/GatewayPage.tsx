@@ -78,7 +78,7 @@ export function GatewayPage() {
             }
             if (isCinemaOnly) {
               hasNavigated.current = true;
-              navigate(postLoginTarget(true, '/cinema'));
+              void navigate(postLoginTarget(true, '/cinema'));
             } else {
               notifier.updateState('revealingSite');
             }
@@ -98,7 +98,7 @@ export function GatewayPage() {
             notifier.clearInput();
             notifier.updateState('awaitingInput');
           });
-        });
+        }).catch((e) => Logger.e('Gateway auth-wait failed', e));
       };
       armAuthWait();
       if (authService.lastAuthError != null && mounted.current) {
@@ -110,7 +110,7 @@ export function GatewayPage() {
       });
     } else if (state === 'complete' && !hasNavigated.current) {
       hasNavigated.current = true;
-      navigate(postLoginTarget(false, '/dashboard'));
+      void navigate(postLoginTarget(false, '/dashboard'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
@@ -122,14 +122,14 @@ export function GatewayPage() {
     authService.enableAgentSession(profile);
     const isCinema = profile === 'breyan';
     hasNavigated.current = true;
-    navigate(postLoginTarget(isCinema, isCinema ? '/cinema' : '/dashboard'));
+    void navigate(postLoginTarget(isCinema, isCinema ? '/cinema' : '/dashboard'));
   };
 
   const agentJump = (route: string) => {
     AgentMode.enable('khentsgdz');
     authService.enableAgentSession('khentsgdz');
     hasNavigated.current = true;
-    navigate(route);
+    void navigate(route);
   };
 
   const size: [number, number] = [viewport.width, viewport.height];
@@ -181,7 +181,7 @@ export function GatewayPage() {
           onAccountSuccess={() => {
             if (hasNavigated.current) return;
             hasNavigated.current = true;
-            navigate(postLoginTarget(true, '/cinema'));
+            void navigate(postLoginTarget(true, '/cinema'));
           }}
         />
       )}

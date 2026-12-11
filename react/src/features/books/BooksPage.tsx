@@ -442,7 +442,7 @@ export function BooksPage() {
         Prefs.set('recent_book_searches', nextRecent);
         return nextRecent;
       });
-      searchBooksCatalog(q, {
+      void searchBooksCatalog(q, {
         filetype: searchFormat || undefined,
         language: searchLang !== 'All' ? LANG_CODES[searchLang] : undefined,
         title: appliedAdv.title || undefined,
@@ -492,6 +492,11 @@ export function BooksPage() {
         setSearchTotal(advancedFilter ? list.length : res.total);
         setSearchError(list.length === 0 && catalogFailureAt() > failureAt);
         setSearching(false);
+      }).catch((e) => {
+        if (!alive) return;
+        Logger.e('Books catalog search failed', e);
+        setSearchError(true);
+        setSearching(false);
       });
     }, 250);
     return () => {
@@ -501,15 +506,15 @@ export function BooksPage() {
   }, [searchQuery, searchFormat, searchLang, searchOrder, appliedAdv, searchRetryKey, searchLimit]);
 
   const openDetails = (r: BookSearchResult) => {
-    navigate(`/books/detail?workKey=${encodeURIComponent(r.workKey)}`, { state: { result: r } });
+    void navigate(`/books/detail?workKey=${encodeURIComponent(r.workKey)}`, { state: { result: r } });
   };
 
   const openItemDetails = (b: BookItem) => {
-    navigate(`/books/detail?workKey=${encodeURIComponent(b.workKey)}`, { state: { result: bookItemToSearchResult(b), saved: b } });
+    void navigate(`/books/detail?workKey=${encodeURIComponent(b.workKey)}`, { state: { result: bookItemToSearchResult(b), saved: b } });
   };
 
   const openReader = (item: BookItem) => {
-    navigate(`/books/reader?workKey=${encodeURIComponent(item.workKey)}`, { state: { book: item } });
+    void navigate(`/books/reader?workKey=${encodeURIComponent(item.workKey)}`, { state: { book: item } });
   };
 
   const spotlight = popular[0] ?? recent[0] ?? null;

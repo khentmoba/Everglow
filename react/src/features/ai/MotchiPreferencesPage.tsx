@@ -48,7 +48,7 @@ export function MotchiPreferencesPage() {
     try {
       await companionOperation('preferences', preferences!);
       showSnackBar('Your Motchi preferences are saved.');
-      if (canPop()) navigate(-1);
+      if (canPop()) void navigate(-1);
     } catch (e) {
       Logger.e('Motchi preferences failed to save', e);
       setError('Could not save your preferences. Try again.');

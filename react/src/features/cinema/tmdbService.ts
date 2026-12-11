@@ -518,7 +518,9 @@ export function watchCinemaWatchlist(userName: string): Source<MediaItem[]> {
   // Lazy-imported to avoid a tmdbService <-> dashboard cycle: watchlistService
   // only needs dashboardLive, not this module.
   return lazySource(async () => {
-    void migrateWatchListOwnership().catch(() => 0);
+    // The ownership migration is triggered once per unlock at the Gateway;
+    // firing it here too made every weekly Cinema open scan the whole
+    // watch_list collection on the phone.
     const { watchUserWatchList } = await import('./watchlistService');
     const shared = watchUserWatchList(userName, 500);
     // Adapt the shared WatchMediaItem shape to MediaItem with explicit field

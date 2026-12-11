@@ -46,7 +46,7 @@ export function CinemaDownloadsTab({ width, onBrowseCinema }: { width: number; o
 
   const play = (item: OfflineMediaItem) => {
     const title = encodeURIComponent(item.title);
-    navigate(
+    void navigate(
       item.type === 'tv'
         ? `/cinema/video/${item.mediaId}?type=tv&season=${item.season ?? 1}&episode=${item.episode ?? 1}&title=${title}`
         : `/cinema/video/${item.mediaId}?type=movie&title=${title}`,

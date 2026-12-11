@@ -1473,7 +1473,7 @@ function VideoPlayerScreen(props: PlayerProps) {
   c.playerAreaHeight = Math.min(maxPlayerHeight, (width * 9) / 16);
 
   const goBack = () => {
-    if (window.history.length > 1) navigate(-1);
+    if (window.history.length > 1) void navigate(-1);
     else void navigate('/cinema');
   };
 

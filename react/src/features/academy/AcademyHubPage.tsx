@@ -127,7 +127,7 @@ export function AcademyHubPage() {
         setStatusMessage('No questions right now — try again in a bit.');
         return;
       }
-      navigate('/academy/match', { replace: true, state: { matchId: match.matchId, username, questions } });
+      void navigate('/academy/match', { replace: true, state: { matchId: match.matchId, username, questions } });
     } catch (e) {
       if (!mounted.current) return;
       setSearching(false);
@@ -225,7 +225,7 @@ export function AcademyHubPage() {
         return;
       }
       setSearching(false);
-      navigate('/academy/solo', { state: { questions, category, topic } });
+      void navigate('/academy/solo', { state: { questions, category, topic } });
     } catch (e) {
       if (!mounted.current) return;
       setSearching(false);

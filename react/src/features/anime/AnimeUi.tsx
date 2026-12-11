@@ -1667,7 +1667,7 @@ export function AnimeXPosterCard({
     const onScroll = () => closePopover();
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => window.removeEventListener('scroll', onScroll, { capture: true });
-  }, [popoverRect]);
+  }, [popoverRect, closePopover]);
 
   useEffect(() => {
     return () => {

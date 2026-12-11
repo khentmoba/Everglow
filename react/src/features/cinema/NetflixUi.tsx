@@ -1071,13 +1071,18 @@ export function NetflixBillboard({
 
   const safeIndex = items.length === 0 ? 0 : index % items.length;
   const item = items[safeIndex];
+  // Depend on the identity primitives, not the item object: watchlist
+  // snapshots mint fresh objects per emission, and refetching hero details
+  // (uncached) on every progress write would flicker the billboard.
+  const tmdbId = item?.tmdbId;
+  const mediaType = item?.mediaType;
 
   useEffect(() => {
-    if (!item) return;
+    if (tmdbId == null) return;
     setImgErr(false);
     setDetails(null);
     let alive = true;
-    void fetchMediaDetails(item.tmdbId, item.mediaType)
+    void fetchMediaDetails(tmdbId, mediaType)
       .then((d) => {
         if (alive) setDetails(d);
       })
@@ -1087,7 +1092,7 @@ export function NetflixBillboard({
     return () => {
       alive = false;
     };
-  }, [item?.tmdbId, item?.mediaType]);
+  }, [tmdbId, mediaType]);
 
   if (!item) return null;
   const h = isDesktop ? 560 : Math.max(380, Math.min(540, Math.round(viewportHeight * 0.58)));
@@ -1682,7 +1687,7 @@ export function NetflixCinemaTopBar({
               className="bare-button"
               onClick={() => {
                 setMenuOpen(false);
-                navigate('/manga');
+                void navigate('/manga');
               }}
               style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
             >
@@ -1693,7 +1698,7 @@ export function NetflixCinemaTopBar({
               className="bare-button"
               onClick={() => {
                 setMenuOpen(false);
-                navigate('/books');
+                void navigate('/books');
               }}
               style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
             >
@@ -1704,7 +1709,7 @@ export function NetflixCinemaTopBar({
               className="bare-button"
               onClick={() => {
                 setMenuOpen(false);
-                navigate('/watch-party');
+                void navigate('/watch-party');
               }}
               style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
             >
@@ -1715,7 +1720,7 @@ export function NetflixCinemaTopBar({
               className="bare-button"
               onClick={() => {
                 setMenuOpen(false);
-                navigate('/global-chat');
+                void navigate('/global-chat');
               }}
               style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
             >

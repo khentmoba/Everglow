@@ -66,8 +66,8 @@ function SoloStudy({ questions: initial, category, topic }: { questions: Academy
   const setLabel = topic !== '' ? topic : category === '' ? 'Study' : category[0].toUpperCase() + category.slice(1);
   const pop = (result?: string) => {
     soloResult = result ?? null;
-    if (canPop()) navigate(-1);
-    else navigate('/academy', { replace: true });
+    if (canPop()) void navigate(-1);
+    else void navigate('/academy', { replace: true });
   };
 
   const practiceAgain = async () => {

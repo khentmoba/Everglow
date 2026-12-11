@@ -19,8 +19,7 @@ export function selectChecks(paths) {
     } else if (['firestore.rules', 'storage.rules', 'firestore.indexes.json', 'firebase.emulators.json'].includes(path)) {
       enable('security');
     } else if (path.startsWith('react/src/')) {
-      enable('app', 'web');
-      if (!path.startsWith('react/src/features/') || /^react\/src\/features\/(?:anime|ai|cinema|jukebox)\//.test(path)) enable('browser');
+      enable('app', 'browser', 'web');
       if (/auth|access|permission|firebase|notifications/.test(path)) enable('security');
     } else if (path.startsWith('react/tools/')) {
       enable('app', 'web');

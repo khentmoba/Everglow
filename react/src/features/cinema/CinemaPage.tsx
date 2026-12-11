@@ -252,7 +252,7 @@ export function CinemaPage() {
     }
     if (resume != null && resume > 0) qs.set('start', String(resume));
     if (item.originalLanguage) qs.set('lang', item.originalLanguage);
-    navigate(`/cinema/video/${item.tmdbId}?${qs.toString()}`);
+    void navigate(`/cinema/video/${item.tmdbId}?${qs.toString()}`);
   };
 
   // Tapping a Continue Watching tile resumes; the sheet lives behind the tile's ⋯.

@@ -1,4 +1,5 @@
 import { ValueNotifier } from '../system/store';
+import { fetchBounded } from '../utils/abortTimeout';
 
 class ConnectivityServiceImpl {
   readonly isOnlineNotifier = new ValueNotifier<boolean>(
@@ -31,12 +32,13 @@ class ConnectivityServiceImpl {
       return false;
     }
     try {
-      const resp = await fetch('/favicon.ico', {
-        method: 'HEAD',
-        cache: 'no-store',
-        signal: AbortSignal.timeout(4000),
-      });
-      const ok = resp.ok;
+      // Probe a file guaranteed in dist (regression guards require
+      // version.json) instead of /favicon.ico, which does not ship and only
+      // answered 200 via the SPA catch-all. Any non-5xx means the host
+      // responded; fetchBounded splits header/body timeouts so a slow body
+      // never reads as offline.
+      const resp = await fetchBounded('/version.json', { method: 'HEAD', cache: 'no-store' }, 4000);
+      const ok = resp.status < 500;
       this.isOnlineNotifier.value = ok;
       return ok;
     } catch {
