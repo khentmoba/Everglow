@@ -177,8 +177,9 @@ function RecommendationFeedbackRow({ title, onSelect }: { title: string; onSelec
 /**
  * Memoized (details identity is stable per completed message) so streamed
  * draft re-renders in MotchiPage don't reconcile every finished card. The
- * callbacks are fresh closures per render; latest values are read through
- * refs inside the memoized body.
+ * callbacks are fresh closures per render; their PRESENCE gates buttons
+ * (parent passes undefined while busy), so presence joins the comparison
+ * and identity is read through refs.
  */
 export const MotchiReplyDetailsCard = memo(function MotchiReplyDetailsCard({
   details,
@@ -329,7 +330,13 @@ export const MotchiReplyDetailsCard = memo(function MotchiReplyDetailsCard({
       )}
     </div>
   );
-}, (prev, next) => prev.details === next.details);
+}, (prev, next) =>
+  prev.details === next.details &&
+  Boolean(prev.onCorrectMemory) === Boolean(next.onCorrectMemory) &&
+  Boolean(prev.onOpenMemoryBook) === Boolean(next.onOpenMemoryBook) &&
+  Boolean(prev.onContinue) === Boolean(next.onContinue) &&
+  Boolean(prev.onRecommendationFeedback) === Boolean(next.onRecommendationFeedback),
+);
 
 function StepRow({ step }: { step: Json }) {
   const status = `${step.status ?? ''}`;

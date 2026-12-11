@@ -339,7 +339,7 @@ export function AnimePage() {
           {page === 'home' ? (
             <AnimeXHomePage nav={navActions} />
           ) : (
-            <LazyTabBoundary label="This section didn't load" accent={AnimeXTokens.accent}>
+            <LazyTabBoundary key={page} label="This section didn't load" accent={AnimeXTokens.accent}>
               <Suspense fallback={null}>
                 {page === 'browse' ? (
                   <AnimeXBrowsePage nav={navActions} initialPreset={browsePreset} />

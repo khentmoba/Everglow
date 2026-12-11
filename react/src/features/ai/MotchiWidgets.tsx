@@ -588,8 +588,9 @@ export function ThinkingIndicator() {
  * (stable per message object), keepFullText — are unchanged across drains,
  * so memo skips reconciling up to 50 finished bubbles (some with images/
  * artifacts) per animation frame; only the live draft bubble updates.
- * `onUseAsDraft` is a fresh closure per message per render, so it is excluded
- * from the comparison (refreshed via latest-prop ref below).
+ * `onUseAsDraft` presence gates the edit-as-draft button (the parent passes
+ * undefined while busy), so presence joins the comparison; identity comes
+ * from the latest-callback ref below.
  */
 export const MessageBubble = memo(function MessageBubble({
   text,
@@ -865,7 +866,8 @@ export const MessageBubble = memo(function MessageBubble({
   prev.reasoning === next.reasoning &&
   prev.imageUrls === next.imageUrls &&
   prev.showArtifacts === next.showArtifacts &&
-  prev.keepFullText === next.keepFullText,
+  prev.keepFullText === next.keepFullText &&
+  Boolean(prev.onUseAsDraft) === Boolean(next.onUseAsDraft),
 );
 
 export function ErrorBanner({ lastSentMessage, onRetry }: { lastSentMessage: string | null; onRetry: () => void }) {

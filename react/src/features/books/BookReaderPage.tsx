@@ -248,19 +248,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     });
   };
 
-  const currentParagraphIndex = () => {
-    const el = scrollRef.current;
-    if (!el) return 0;
-    const nodes = Array.from(el.querySelectorAll('article p')) as HTMLElement[];
-    if (nodes.length === 0) return 0;
-    const top = el.scrollTop + 60;
-    let idx = 0;
-    for (let i = 0; i < nodes.length; i++) {
-      if (nodes[i].offsetTop <= top) idx = i;
-      else break;
-    }
-    return idx;
-  };
+  const currentParagraphIndex = () => focusParaRef.current;
 
   const syncState = () => {
     if (!book || !remoteSettledRef.current) return;
@@ -612,6 +600,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const goToPage = (nextPage: number) => {
     const clamped = Math.max(0, Math.min(pageCount - 1, nextPage));
     setPageIdx(clamped);
+    // Keep the focus ref in step with page-turn navigation (scroll events
+    // don't fire for programmatic page changes, so focus-mode dimming would
+    // otherwise lag until Clair scrolls).
+    const start = settings.pageTurn ? clamped * perPage : 0;
+    focusParaRef.current = start;
+    setFocusPara(start);
     const frac = pageCount > 1 ? clamped / (pageCount - 1) : 0;
     scrollFracRef.current = frac;
     saveProgressNow(chapterRef.current, frac);
@@ -624,6 +618,8 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     setPageIdx(0);
     setMenuOpen(false);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    focusParaRef.current = 0;
+    setFocusPara(0);
     scrollFracRef.current = 0;
     saveProgressNow(nextIdx, 0);
     if (speaking && chapters[nextIdx]) {
@@ -706,11 +702,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
 
   const toggleThisBookmark = () => {
     if (!book) return;
+    const paraIdx = currentParagraphIndex();
     setBookmarks(toggleBookmark(book.workKey, {
       chapter: chapterIdx,
       scroll: scrollFracRef.current,
-      paragraphIndex: currentParagraphIndex(),
-      excerpt: paragraphs[currentParagraphIndex()]?.slice(0, 90),
+      paragraphIndex: paraIdx,
+      excerpt: paragraphs[paraIdx]?.slice(0, 90),
       createdAt: Date.now(),
     }));
     syncState();

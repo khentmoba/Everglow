@@ -250,7 +250,10 @@ class CanvasService {
       if (snap.empty) break;
       const batch = writeBatch(db);
       for (const d of snap.docs) batch.delete(d.ref);
-      await batch.commit();
+      // Deadline-bounded like the other canvas writes: an unbounded commit
+      // hung an offline clear forever. Deletes are idempotent if the batch
+      // lands after the timeout.
+      await withGetTimeout(batch.commit(), 'canvas clear batch', 15_000, true);
       if (snap.docs.length < 500) break;
     }
   }

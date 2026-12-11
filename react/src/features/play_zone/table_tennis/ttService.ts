@@ -19,7 +19,7 @@ import {
 import { db } from '../../../core/services/firebase';
 import { Logger } from '../../../core/system/logger';
 import { AgentMode } from '../../../core/agent/agentMode';
-import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../../core/utils/liveSource';
+import { snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../../core/utils/liveSource';
 
 export type TTRoomStatus = 'waiting' | 'playing' | 'finished' | 'abandoned';
 export type BallState = { x: number; y: number; vx: number; vy: number };
@@ -80,9 +80,18 @@ function generateId() {
 
 // Demo rooms live only in memory (AgentMode): proof/demo sessions for Play
 // Zone must complete locally and never create real tt_rooms docs. watchRoom
-// reads the map at subscription time (a one-shot `just` of the current room
-// or a waiting shell), so the lobby renders without Firestore.
+// is a LIVE stream (listener registry keyed by id): bridge/host consumers
+// must see joins and remote state, matching the real Source contract.
 const demoRooms = new Map<string, TTRoom>();
+const demoRoomListeners = new Map<string, Set<(r: TTRoom) => void>>();
+
+function emitDemoRoom(roomId: string) {
+  const room = demoRooms.get(roomId);
+  if (!room) return;
+  const listeners = demoRoomListeners.get(roomId);
+  if (!listeners) return;
+  for (const l of listeners) l(room);
+}
 
 function demoRoom(id: string): TTRoom | null {
   return demoRooms.get(id) ?? null;
@@ -106,6 +115,7 @@ export const ttService = {
     };
     if (AgentMode.demo) {
       demoRooms.set(room.id, room);
+      emitDemoRoom(room.id);
       return room;
     }
     const { id, ...fields } = room;
@@ -145,6 +155,7 @@ export const ttService = {
       if (current.hostUid === guestUid) return Promise.reject(new Error('Bad state: You cannot join your own room'));
       const joined: TTRoom = { ...current, guestUid, status: 'playing', lastTick: current.lastTick + 1, updatedAt: Timestamp.now() };
       demoRooms.set(roomId, joined);
+      emitDemoRoom(roomId);
       return Promise.resolve(joined);
     }
     const ref = roomDoc(roomId);
@@ -168,24 +179,41 @@ export const ttService = {
 
   watchRoom(roomId: string): Source<TTRoom> {
     if (AgentMode.demo) {
-      const room = demoRoom(roomId);
-      if (room) return just(room);
-      // Unknown demo room: stream null-ish placeholder would crash callers
-      // expecting a room; fall back to a waiting shell so the lobby renders.
-      return just({
-        id: roomId,
-        hostUid: '',
-        guestUid: null,
-        hostSide: 'near',
-        status: 'waiting',
-        hostPaddleY: 0.5,
-        guestPaddleY: 0.5,
-        ball: zeroBall(),
-        hostScore: 0,
-        guestScore: 0,
-        lastTick: 0,
-        updatedAt: Timestamp.now(),
-      });
+      return (listener) => {
+        let live = true;
+        const push = (r: TTRoom) => {
+          if (live) listener.data(r);
+        };
+        let set = demoRoomListeners.get(roomId);
+        if (!set) {
+          set = new Set();
+          demoRoomListeners.set(roomId, set);
+        }
+        set.add(push);
+        queueMicrotask(() => {
+          push(
+            demoRoom(roomId) ?? {
+              id: roomId,
+              hostUid: '',
+              guestUid: null,
+              hostSide: 'near',
+              status: 'waiting',
+              hostPaddleY: 0.5,
+              guestPaddleY: 0.5,
+              ball: zeroBall(),
+              hostScore: 0,
+              guestScore: 0,
+              lastTick: 0,
+              updatedAt: Timestamp.now(),
+            },
+          );
+        });
+        return () => {
+          live = false;
+          set!.delete(push);
+          if (set!.size === 0) demoRoomListeners.delete(roomId);
+        };
+      };
     }
     const ref = roomDoc(roomId);
     return withFirestoreTimeout(
@@ -220,6 +248,7 @@ export const ttService = {
       if (typeof fields.guestScore === 'number') next.guestScore = fields.guestScore;
       if (typeof fields.status === 'string') next.status = statusFrom(fields.status);
       demoRooms.set(roomId, next);
+      emitDemoRoom(roomId);
       void label;
       return true;
     }
@@ -235,7 +264,10 @@ export const ttService = {
   endMatch(roomId: string) {
     if (AgentMode.demo) {
       const current = demoRoom(roomId);
-      if (current) demoRooms.set(roomId, { ...current, status: 'finished', updatedAt: Timestamp.now() });
+      if (current) {
+        demoRooms.set(roomId, { ...current, status: 'finished', updatedAt: Timestamp.now() });
+        emitDemoRoom(roomId);
+      }
       return Promise.resolve();
     }
     return withGetTimeout(updateDoc(roomDoc(roomId), { status: 'finished', updatedAt: serverTimestamp() }), 'table tennis end match', 15_000, true);

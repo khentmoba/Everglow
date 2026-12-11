@@ -523,7 +523,7 @@ export function CinemaPage() {
             onExploreBrowse={() => handleNavSelect(2)}
           />
         )}
-        <LazyTabBoundary label="This tab didn't load">
+        <LazyTabBoundary key={currentTab} label="This tab didn't load">
           <Suspense fallback={null}>
             {currentTab === 1 && (
               <CinemaSearchTab

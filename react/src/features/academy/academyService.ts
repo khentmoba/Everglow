@@ -138,9 +138,18 @@ const matchesRef = () => collection(db, 'active_matches');
 
 // Demo matches live only in memory (AgentMode): joinOrCreateMatch/submitAnswer/
 // watchMatch must complete locally so ?agent=1 proof sessions never create
-// real active_matches docs. A single waiting demo match is kept and joined
-// by the next caller, mirroring the real create-then-claim flow.
+// real active_matches docs. watchMatch is a LIVE stream (listener registry),
+// not a one-shot snapshot — the GameBoard must advance when submitAnswer
+// mutates the map, matching the real Source contract.
 const demoMatches = new Map<string, GameMatch>();
+const demoMatchListeners = new Map<string, Set<(m: GameMatch | null) => void>>();
+
+function emitDemoMatch(matchId: string) {
+  const listeners = demoMatchListeners.get(matchId);
+  if (!listeners) return;
+  const value = demoMatches.get(matchId) ?? null;
+  for (const l of listeners) l(value);
+}
 
 function demoMatchMap(): GameMatch | null {
   for (const m of demoMatches.values()) {
@@ -231,6 +240,7 @@ export const academyService = {
       if (waiting && waiting.hostId !== userUid && waiting.category === category) {
         const claimed: GameMatch = { ...waiting, status: 'active', participantId: userUid, participantUsername: username };
         demoMatches.set(waiting.matchId, claimed);
+        emitDemoMatch(waiting.matchId);
         return claimed;
       }
       const ids =
@@ -256,6 +266,7 @@ export const academyService = {
         isReplenishing: false,
       };
       demoMatches.set(match.matchId, match);
+      emitDemoMatch(match.matchId);
       return match;
     }
     await cleanupStaleMatches(userUid);
@@ -339,6 +350,7 @@ export const academyService = {
       if (!match || match.status !== 'waiting') return false;
       const ids = questionIds.slice(0, MATCH_LENGTH);
       demoMatches.set(matchId, { ...match, questionIds: ids, currentQuestionId: ids[0], questionIndex: 0 });
+      emitDemoMatch(matchId);
       return true;
     }
     try {
@@ -365,7 +377,10 @@ export const academyService = {
   async cancelWaitingMatch(matchId: string): Promise<void> {
     if (AgentMode.demo) {
       const match = demoMatches.get(matchId);
-      if (match && match.status === 'waiting') demoMatches.delete(matchId);
+      if (match && match.status === 'waiting') {
+        demoMatches.delete(matchId);
+        emitDemoMatch(matchId);
+      }
       return;
     }
     try {
@@ -410,6 +425,7 @@ export const academyService = {
         winnerId: isFinished ? winner(hostScore, guestScore, match.hostUsername, match.participantUsername) : null,
       };
       demoMatches.set(matchId, updated);
+      emitDemoMatch(matchId);
       return Promise.resolve(true);
     }
     const ref = doc(matchesRef(), matchId);
@@ -448,7 +464,26 @@ export const academyService = {
   },
 
   watchMatch(matchId: string): Source<GameMatch | null> {
-    if (AgentMode.demo) return just(demoMatches.get(matchId) ?? null);
+    if (AgentMode.demo) {
+      return (listener) => {
+        let live = true;
+        const push = (v: GameMatch | null) => {
+          if (live) listener.data(v);
+        };
+        let set = demoMatchListeners.get(matchId);
+        if (!set) {
+          set = new Set();
+          demoMatchListeners.set(matchId, set);
+        }
+        set.add(push);
+        queueMicrotask(() => push(demoMatches.get(matchId) ?? null));
+        return () => {
+          live = false;
+          set!.delete(push);
+          if (set!.size === 0) demoMatchListeners.delete(matchId);
+        };
+      };
+    }
     return withFirestoreTimeout(
       snapshots<DocumentSnapshot, GameMatch | null>(
         (next, error) => onSnapshot(doc(matchesRef(), matchId), next, error),
@@ -524,6 +559,8 @@ async function readSeenIds(): Promise<Set<string>> {
 const seenChains = new Map<string, Promise<unknown>>();
 
 async function recordSeen(ids: string[]): Promise<void> {
+  // Demo: skip real progress writes (mirrors watchSoloStats' demo branch).
+  if (AgentMode.demo) return;
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   try {
@@ -591,6 +628,8 @@ async function saveQuestions(
   source: string,
   keepItemCategory = false,
 ): Promise<void> {
+  // Demo: never persist generated questions to real academy_questions docs.
+  if (AgentMode.demo) return;
   if (questions.length === 0) return;
   const unique = new Map<string, AcademyQuestion>();
   for (const q of questions) {
@@ -655,6 +694,8 @@ export const studySetService = {
   },
 
   async saveSoloResult(category: string, score: number, total: number): Promise<boolean> {
+    // Demo: no real progress docs under the agent identity.
+    if (AgentMode.demo) return false;
     try {
       const uid = auth.currentUser?.uid;
       if (!uid) return false;
@@ -850,6 +891,8 @@ async function fetchTrivia(categoryId: number, amount = 50, retry = 0): Promise<
 export const academySyncService = {
   async triggerAutoFill(category: string, isHost = true, matchId?: string): Promise<void> {
     if (!isHost) return;
+    // Demo: no Firestore counts, no match docs, no real question writes.
+    if (AgentMode.demo) return;
     const ids = apiCategoryIds(category);
     if (ids.length === 0) return;
     const apiCategoryId = shuffle([...ids])[0];
