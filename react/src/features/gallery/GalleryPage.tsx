@@ -114,7 +114,11 @@ export function GalleryPage() {
         // on those browsers.
         const MAX_OLDER = supportsOverflowAnchor ? 400 : 200;
         if (o.length + fresh.length <= MAX_OLDER) return [...o, ...fresh];
-        return [...o.slice(0, Math.max(0, MAX_OLDER - fresh.length)), ...fresh];
+        // `o` is newest-first: keep its OLDEST tail (the end adjacent to
+        // fresh) plus fresh, dropping from the seam end. Keeping the head
+        // dropped the photos right before fresh while the cursor still
+        // advanced past them — a permanent in-session gap.
+        return [...o.slice(Math.max(0, o.length - (MAX_OLDER - fresh.length))), ...fresh];
       });
       olderCursorRef.current = page.nextCursor;
       setOlderDone(!page.hasMore);
