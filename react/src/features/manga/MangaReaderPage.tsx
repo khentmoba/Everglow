@@ -1536,6 +1536,13 @@ export function MangaReaderView({
     const active = parseKey(activeKeyRef.current);
     if (!active) return null;
     if (contains(activeKeyRef.current)) return active;
+    // Walk further than the old 4-page budget: a long scrollIntoView jump
+    // (chapter seam, resume) can seat the probe many pages from the last
+    // stamped page. Returning null kept identity parked on the old chapter
+    // indefinitely (the HUD disagreed with the probe after every jump),
+    // while the test probe saw the truth — so walk the whole strip and let
+    // the first containing page win. Bounded by segment count, not scroll
+    // frames: stops at the first hit, and contains() is a rect read.
     const stepKey = (chId: string, idx: number, dir: 1 | -1): string | null => {
       const si = segs.findIndex((s) => s.chapter.id === chId);
       if (si < 0) return null;
@@ -1548,7 +1555,7 @@ export function MangaReaderView({
     };
     for (const dir of [1, -1] as const) {
       let cur = active;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 300; i++) {
         const nextKey = stepKey(cur.chId, cur.pIdx, dir);
         if (!nextKey) break;
         if (contains(nextKey)) return parseKey(nextKey);

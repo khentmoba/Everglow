@@ -258,6 +258,62 @@
         "function": "deleteGalleryPhoto"
       },
       {
+        "source": "/api/proxyCatalog",
+        "function": "proxyCatalog"
+      },
+      {
+        "source": "/api/proxyMangaImage",
+        "function": "proxyMangaImage"
+      },
+      {
+        "source": "/api/proxyMangaKakalotImage",
+        "function": "proxyMangaKakalotImage"
+      },
+      {
+        "source": "/api/proxyMangaKatana",
+        "function": "proxyMangaKatana"
+      },
+      {
+        "source": "/api/proxyComick",
+        "function": "proxyComick"
+      },
+      {
+        "source": "/api/proxyMangaDex",
+        "function": "proxyMangaDex"
+      },
+      {
+        "source": "/api/proxyAnimeImage",
+        "function": "proxyAnimeImage"
+      },
+      {
+        "source": "/api/proxyLastfmImage",
+        "function": "proxyLastfmImage"
+      },
+      {
+        "source": "/api/proxyGalleryImage",
+        "function": "proxyGalleryImage"
+      },
+      {
+        "source": "/api/proxyScanlation",
+        "function": "proxyScanlation"
+      },
+      {
+        "source": "/api/proxyFetchHtml",
+        "function": "proxyFetchHtml"
+      },
+      {
+        "source": "/api/proxyWatchStream",
+        "function": "proxyWatchStream"
+      },
+      {
+        "source": "/api/generateStudySet",
+        "function": "generateStudySet"
+      },
+      {
+        "source": "/api/proxyAIv2",
+        "function": "proxyAIv2"
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

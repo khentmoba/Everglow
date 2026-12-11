@@ -72,7 +72,7 @@ function Podium({ match }: { match: GameMatch }) {
         <div style={{ height: 50 }} />
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
           <ScoreDisplay name={displayNameFor(match.hostUsername)} score={match.hostScore} />
-          <span style={{ padding: '0 30px', fontSize: 32, fontWeight: 700, color: '#FFF5F566' }}>-</span>
+          <span style={{ padding: '0 30px', fontSize: 32, fontWeight: 700, color: withAlpha(AppColors.petalWhite, 0.4) }}>-</span>
           <ScoreDisplay name={displayNameFor(match.participantUsername)} score={match.guestScore} />
         </div>
         <div style={{ height: 60 }} />

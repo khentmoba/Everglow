@@ -2,9 +2,14 @@
 // it was, in the same `scroll:<key>` prefs the Flutter app writes.
 import { useCallback, useEffect, useRef } from 'react';
 import { Prefs } from '../../core/system/prefs';
+import { clearOnLogout, isAfterLogout } from '../../core/utils/boundedCache';
 
 const offsets = new Map<string, number>();
 const SAVE_DELAY_MS = 500;
+
+// Same logout contract as core/router/scrollMemory: never hand the next
+// profile this profile's remembered scroll depths.
+clearOnLogout(offsets);
 
 function initialOffset(key: string): number {
   if (offsets.has(key)) return offsets.get(key)!;
@@ -13,6 +18,7 @@ function initialOffset(key: string): number {
 }
 
 function persist(key: string, offset: number) {
+  if (isAfterLogout()) return;
   offsets.set(key, offset);
   if (offset <= 0) Prefs.remove(`scroll:${key}`);
   else Prefs.set(`scroll:${key}`, offset);

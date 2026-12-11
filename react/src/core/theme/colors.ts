@@ -31,6 +31,9 @@ export const AppColors = {
   cinemaMatch: '#7ED69A',
   cinemaOrange: '#FF6D00',
   cinemaPink: '#E91E8C',
+  /** Material pink 500/400; the trivia board's accent (withAlpha at 0.3/0.2). */
+  pink500: '#E91E63',
+  pink400: '#EC407A',
   cinemaGreen: '#2E7D32',
   cinemaAmber: '#FF9800',
   cinemaBlue: '#1976D2',

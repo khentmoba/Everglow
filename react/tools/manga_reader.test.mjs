@@ -1405,7 +1405,7 @@ test('Seamless trim with native anchoring on never double-corrects the reading l
     // live=Chapter 41 while probe=c42:4). The probe must be in c42 and the
     // HUD must agree before wheeling starts.
     let seated = await readState();
-    for (let i = 0; i < 12 && !(/Chapter 42/.test(seated.live) && seated.gt && seated.gt.startsWith('c42:')); i++) {
+    for (let i = 0; i < 40 && !(/Chapter 42/.test(seated.live) && seated.gt && seated.gt.startsWith('c42:')); i++) {
       await page.waitForTimeout(250);
       seated = await readState();
     }

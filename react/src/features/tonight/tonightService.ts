@@ -275,13 +275,28 @@ class TonightService {
   private async fetchMovieSuggestion(maxMinutes: number | null): Promise<TonightOption> {
     try {
       const { db, fs: mod } = await loadFirestore();
-      const snap = await withGetTimeout(
-        mod.getDocs(
-          mod.query(mod.collection(db, 'watch_list'), mod.where('userName', 'in', ['khentsgdz', 'clairjassen']), mod.limit(25)),
+      // Two bounded arms (newest 50 per partner), merged client-side. A single
+      // `in` query with no orderBy returns an arbitrary first-25 window, so
+      // most of a long-used combined list was permanently invisible to picks.
+      // where+orderBy needs the watch_list userName+addedAt composite index
+      // (firestore.indexes.json) — the identical query already runs in prod
+      // (watchlistService.ts); do not delete that index.
+      const arms = await Promise.all(
+        ['khentsgdz', 'clairjassen'].map((userName) =>
+          withGetTimeout(
+            mod.getDocs(
+              mod.query(
+                mod.collection(db, 'watch_list'),
+                mod.where('userName', '==', userName),
+                mod.orderBy('addedAt', 'desc'),
+                mod.limit(50),
+              ),
+            ),
+            'tonight movie suggestions',
+          ),
         ),
-        'tonight movie suggestions',
       );
-      const movies = snap.docs.filter((d) => {
+      const movies = arms.flatMap((s) => s.docs).filter((d) => {
         const data = d.data();
         const mediaType = String(data.mediaType ?? 'movie').toLowerCase();
         const dur = data.durationSeconds;
@@ -306,7 +321,7 @@ class TonightService {
     try {
       const { db, fs: mod } = await loadFirestore();
       const snap = await withGetTimeout(
-        mod.getDocs(mod.query(mod.collection(db, 'date_ideas'), mod.limit(25))),
+        mod.getDocs(mod.query(mod.collection(db, 'date_ideas'), mod.orderBy('createdAt', 'desc'), mod.limit(100))),
         'tonight date suggestions',
       );
       if (!snap.empty) {
