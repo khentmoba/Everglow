@@ -54,6 +54,7 @@ export async function load(url, context, nextLoad) {
         'export function snapshots() { return () => () => {}; }',
         'export function withFirestoreTimeout(s) { return s; }',
         'export function withGetTimeout(p) { return p; }',
+        "export function isPermissionDeniedError(e) { return !!e && typeof e === 'object' && e.code === 'permission-denied'; }",
       ].join('\n'),
     };
   }

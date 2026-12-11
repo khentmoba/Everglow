@@ -232,7 +232,7 @@ export const ttService = {
   },
 
   /**
-   * Plain updateDoc instead of a read+write transaction every 200ms tick:
+   * Plain updateDoc instead of a read+write transaction every TT_SYNC_MS tick:
    * rules keep host/guest immutable after the seat claim, and both clients
    * sync lastTick from room snapshots before incrementing it. Host and
    * guest write disjoint fields, so a raced tick cannot clobber the peer.
@@ -361,7 +361,9 @@ function post(iframe: HTMLIFrameElement, type: string, data: Record<string, unkn
   }
 }
 
-/** TTBridgeService: Firestore room <-> game iframe, newest-only writes every 200ms. */
+/** TTBridgeService: Firestore room <-> game iframe, newest-only writes on this tick. */
+const TT_SYNC_MS = 400;
+
 export class TTBridge {
   private roomId: string | null = null;
   private isHost = false;
@@ -385,7 +387,7 @@ export class TTBridge {
         this.timer = 0;
       }
     } else if (this.running && !this.timer) {
-      this.timer = window.setInterval(() => this.sendState(), 200);
+      this.timer = window.setInterval(() => this.sendState(), TT_SYNC_MS);
       this.sendState();
     }
   };
@@ -420,7 +422,7 @@ export class TTBridge {
         post(f, 'REMOTE_SCORE', { hostScore: room.hostScore, guestScore: room.guestScore });
       },
     });
-    this.timer = window.setInterval(() => this.sendState(), 200);
+    this.timer = window.setInterval(() => this.sendState(), TT_SYNC_MS);
     if (!this.visibilityListenerBound && typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this.onVisibilityChange);
       this.visibilityListenerBound = true;
@@ -443,8 +445,12 @@ export class TTBridge {
       ? `${paddle}|${ball.x}|${ball.y}|${ball.vx}|${ball.vy}|${hostScore}|${guestScore}`
       : `${guestPaddle}`;
     if (this.lastState === signature) return;
+    // Host ball state changes nearly every tick during a rally; the 400ms
+    // cadence above still writes ~150x/minute. A dead ball (no velocity,
+    // scores unchanged) is fully covered by the signature dedupe, so idle
+    // ticks cost nothing — only real rallies write, as they must.
     // Failure backoff: a failing write used to retry on the very next
-    // 200ms tick forever — a steady write storm exactly when the network
+    // tick forever — a steady write storm exactly when the network
     // is worst. Wait out an exponentially backed-off window instead
     // (1s -> 2s -> 4s -> 5s cap); the newest state still goes out the
     // moment the window lapses.

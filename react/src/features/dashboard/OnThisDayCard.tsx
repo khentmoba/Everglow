@@ -12,9 +12,15 @@ import { AppTypography } from '../../core/theme/typography';
 import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { isoDay } from '../../shared/utils/text';
 
-/** True when today's key already holds a completed snapshot (even an empty one). */
+/**
+ * True when today's key already holds a completed snapshot (even an empty
+ * one) in the current shape. Snapshots written before `id` joined
+ * OnThisDayMemory lack it; treating those as a cache miss refetches fresh
+ * ids instead of rendering duplicate `source:undefined` keys all day.
+ */
 function hasTodaySnapshot(key: string): boolean {
-  return readInstantSnapshot<OnThisDayMemory[] | null>(key, null) !== null;
+  const snap = readInstantSnapshot<OnThisDayMemory[] | null>(key, null);
+  return snap !== null && snap.every((m) => typeof m.id === 'string');
 }
 import { Icon } from '../../shared/widgets/Icon';
 import { chatService } from '../chat/chatService';
@@ -25,6 +31,8 @@ import { FeatureSection, SectionChevron } from './FeatureSection';
 type OnThisDaySource = 'gallery' | 'cinema' | 'chat';
 type OnThisDayMemory = {
   source: OnThisDaySource;
+  /** Stable source identity (photo/item/message id) for React keys; MemoryCard keeps image-failure state per card. */
+  id: string;
   date: Date;
   title: string;
   subtitle: string;
@@ -76,6 +84,7 @@ async function getAllMemories(): Promise<MemoriesResult> {
     const all: OnThisDayMemory[] = [
       ...photos.map((p) => ({
         source: 'gallery' as const,
+        id: p.id,
         date: p.uploadedAt,
         title: p.caption.length > 0 ? p.caption : 'A photo memory',
         subtitle: 'Gallery photo',
@@ -83,6 +92,7 @@ async function getAllMemories(): Promise<MemoriesResult> {
       })),
       ...items.map((item) => ({
         source: 'cinema' as const,
+        id: item.id,
         date: item.addedAt,
         title: item.title,
         subtitle: `You ${isWatchedItem(item) ? 'watched together' : 'added to your list'}`,
@@ -90,6 +100,7 @@ async function getAllMemories(): Promise<MemoriesResult> {
       })),
       ...messages.slice(0, 3).map((m) => ({
         source: 'chat' as const,
+        id: m.id,
         date: m.timestamp,
         title: m.text.length > 80 ? `${m.text.slice(0, 80)}...` : m.text,
         subtitle: `${m.sender} said`,
@@ -127,9 +138,11 @@ export function OnThisDayCard() {
   const navigate = useNavigate();
   const { width } = useViewport();
   const hPad = AppSpacing.pageH(width);
-  const [memories, setMemories] = useState<OnThisDayMemory[]>(() =>
-    readInstantSnapshot<OnThisDayMemory[]>(todayCacheKey(), []),
-  );
+  const [memories, setMemories] = useState<OnThisDayMemory[]>(() => {
+    const snap = readInstantSnapshot<OnThisDayMemory[]>(todayCacheKey(), []);
+    // Old-shape snapshot (no string id): ignore it; the mount effect refetches.
+    return snap.every((m) => typeof m.id === 'string') ? snap : [];
+  });
   const [revealed, setRevealed] = useState(() => memories.length > 0);
 
   useEffect(() => {
@@ -181,7 +194,10 @@ export function OnThisDayCard() {
               const delay = Math.min(i * 100, 600);
               return (
                 <div
-                  key={i}
+                  // Stable identity, not index: the list re-sorts/rebuilds on
+                  // load, and MemoryCard holds image-failure state — index keys
+                  // would pin a broken-poster placeholder to the wrong memory.
+                  key={`${m.source}:${m.id}`}
                   style={{
                     paddingRight: 12,
                     opacity: revealed ? 1 : 0,

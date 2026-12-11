@@ -4,7 +4,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type ChatMessageFixture } from '../../core/agent/fixtures';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { just, lazySource, parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { isPermissionDeniedError, just, lazySource, parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { monthDay } from '../../shared/utils/text';
 
 export type ChatMessage = ChatMessageFixture & {
@@ -114,13 +114,25 @@ class ChatService {
     // sanctuary_messages update rule only allows text/updatedAt/editedAt/
     // edited — a fresh serverTimestamp would be permission-denied. So
     // pre-check: if the doc already exists, the first send landed; skip
-    // the write and report success. (Residual race: two truly simultaneous
-    // retries both pass the check — the UI only retries sequentially.)
+    // the write and report success. Two truly simultaneous attempts can
+    // both pass the check; the loser's setDoc then throws permission-denied —
+    // re-check and treat as landed (the winner wrote the same doc).
     if (clientId) {
       const ref = fs.doc(db, 'sanctuary_messages', clientId);
       const existing = await withGetTimeout(fs.getDoc(ref), 'sanctuary send dup-check');
       if (existing.exists()) return;
-      await withGetTimeout(fs.setDoc(ref, payload), 'sanctuary send');
+      try {
+        await withGetTimeout(fs.setDoc(ref, payload), 'sanctuary send');
+      } catch (e) {
+        if (!isPermissionDeniedError(e)) throw e;
+        let landedExists = false;
+        try {
+          landedExists = (await withGetTimeout(fs.getDoc(ref), 'sanctuary send race-check')).exists();
+        } catch {
+          throw e; // keep the original error; a retry self-heals via the dup-check
+        }
+        if (!landedExists) throw e;
+      }
     } else {
       await withGetTimeout(fs.addDoc(fs.collection(db, 'sanctuary_messages'), payload), 'sanctuary send');
     }
