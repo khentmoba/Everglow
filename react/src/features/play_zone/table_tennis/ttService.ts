@@ -6,6 +6,7 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -132,14 +133,19 @@ export const ttService = {
       }
       return null;
     }
+    // Newest waiting rooms first: an unordered limit(10) returned doc-ID
+    // order, so once abandoned rooms accumulated past 10 a fresh room could
+    // never appear in the result set. hostUid filtering is client-side
+    // (Firestore requires the first orderBy to match an inequality field).
     const snap = await withGetTimeout(
-      getDocs(query(collection(db, COLLECTION), where('status', '==', 'waiting'), where('hostUid', '!=', myUid), limit(10))),
+      getDocs(query(collection(db, COLLECTION), where('status', '==', 'waiting'), orderBy('updatedAt', 'desc'), limit(20))),
       'table tennis open room',
     );
     if (snap.empty) return null;
     const cutoffMs = Date.now() - 10 * 60 * 1000;
     for (const d of snap.docs) {
       const room = roomFromDoc(d.id, d.data());
+      if (room.hostUid === myUid) continue;
       const updatedMs = room.updatedAt?.toMillis?.() ?? 0;
       if (updatedMs >= cutoffMs) return room;
     }

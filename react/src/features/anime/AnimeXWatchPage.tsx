@@ -156,6 +156,7 @@ interface WatchState {
   probeSeq: number;
   retrySeq: number;
   offlineBlobUrl?: string;
+  offlineErrorRetried: boolean;
   mounted: boolean;
 }
 
@@ -200,6 +201,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       showErrorCard: false,
       probeSeq: 0,
       retrySeq: 0,
+      offlineErrorRetried: false,
       mounted: true,
     };
     s.current = init;
@@ -289,6 +291,10 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
 
   // --- actions ---
   const checkOfflinePlayback = async () => {
+    // Snapshot synchronously: after the await below, the old episode's
+    // still-mounted <video> can repopulate st.playbackPosition during an
+    // episode switch, and the new episode must not inherit its timestamp.
+    const livePositionAtEntry = st.playbackPosition;
     const animeId = item.anilistId ?? item.tmdbId;
     offlineMedia.init();
     let offlineItem = offlineMedia.getItem(OfflineIds.animeEpisodeId(animeId, st.playerEpisode));
@@ -301,6 +307,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
         return;
       }
       if (url) {
+        st.offlineErrorRetried = false;
         const prev = st.offlineBlobUrl;
         const savedOfflinePos =
           offlineItem.lastPositionSeconds != null && offlineItem.lastPositionSeconds > 0
@@ -308,7 +315,13 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
             : undefined;
         setState(() => {
           st.offlineBlobUrl = url;
-          if (st.startSeconds == null && savedOfflinePos != null) {
+          // Mirror the cinema retry: seek to the live position, not the
+          // mount-time start (st.startSeconds never advances on its own).
+          // Use the entry snapshot: the old episode's <video> can repopulate
+          // st.playbackPosition during the await on an episode switch.
+          if (livePositionAtEntry != null) {
+            st.startSeconds = Math.round(livePositionAtEntry);
+          } else if (st.startSeconds == null && savedOfflinePos != null) {
             st.startSeconds = savedOfflinePos;
           }
         });
@@ -465,6 +478,13 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
 
   const handleContentError = (reason: FailoverReason = 'content-error') => {
     if (!st.mounted) return;
+    // Offline blob URLs can be evicted by the registry cap while playing.
+    // Re-resolve once (fresh URL) before treating it as a content failure.
+    if (st.offlineBlobUrl && !st.offlineErrorRetried) {
+      st.offlineErrorRetried = true;
+      void checkOfflinePlayback();
+      return;
+    }
     const { state } = stepFailover(currentFailoverState(), { type: 'failed', reason });
     syncFailedIndices(state);
     setState(() => (st.showErrorCard = state.showingError));

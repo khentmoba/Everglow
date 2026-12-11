@@ -361,6 +361,117 @@ test('Manga reading list backfills addedAt before the ordered stream, and bookma
   }
 });
 
+test('FCM token fetch races serviceWorker.ready and getToken against timeouts', () => {
+  const src = read('src/core/services/notifications.ts');
+  // serviceWorker.ready never rejects/resolves when registration is stuck:
+  // the bare await wedged the serialized token queue (incl. logout unregister).
+  assert.match(src, /navigator\.serviceWorker\.ready\.catch\(\(\) => undefined\)/);
+  assert.match(src, /new Promise<undefined>\(\(resolve\) => setTimeout\(\(\) => resolve\(undefined\), 3000\)\)/);
+  assert.match(src, /new Promise<null>\(\(resolve\) => setTimeout\(\(\) => resolve\(null\), 10_000\)\)/);
+  const main = read('src/main.tsx');
+  assert.match(main, /navigator\.serviceWorker[\s\S]{0,200}\.register\('\/sw\.js'\)/);
+  assert.match(main, /Logger\.e\('Service worker registration failed', e\)/);
+});
+
+test('offline media downloads persist parts and resume with a verified Range', () => {
+  const src = read('src/core/services/offlineMedia.ts');
+  assert.match(src, /const PART_SIZE = 16 \* MB;/);
+  assert.match(src, /async function saveStreamToCacheParts\(/);
+  assert.match(src, /async function assemblePartsIntoCache\(/);
+  assert.match(src, /Range: `bytes=\$\{resumeFrom\}-`/);
+  assert.match(src, /headers\.get\('content-range'\)/);
+  assert.match(src, /status !== 206/);
+  // Failed downloads keep stored bytes + resumeBytes instead of zeroing.
+  assert.match(src, /status: 'failed',[\s\S]{0,200}resumeBytes: kept > 0 \? kept : undefined/);
+  // D1: the pump reports flushed (stored) bytes for resume accounting, not
+  // read bytes; the fallback stores a resumed tail as a part, not the main key.
+  assert.match(src, /onProgress\(storedBytes, total\)/);
+  assert.match(src, /saveBlob\(partKey\(key, partIndex\), blob, false, mimeType\)/);
+  // Round-1 review: single-part downloads must assemble, parts are deleted
+  // after assembly, and the exception path reports flushed bytes.
+  assert.match(src, /result\.parts >= 1[\s\S]{0,120}assemblePartsIntoCache/);
+  assert.match(src, /return \{ ok: false, bytes: storedBytes, parts: partIndex \}/);
+  assert.match(src, /cache\.delete\(cacheKey\(partKey\(key, i\), false\)\)/);
+  const anime = read('src/features/anime/AnimeXWatchPage.tsx');
+  assert.match(anime, /if \(st\.offlineBlobUrl && !st\.offlineErrorRetried\)/);
+  assert.match(anime, /void checkOfflinePlayback\(\);/);
+  // Round-4 review: the anime retry seeks to the live position too,
+  // snapshotted at entry so an episode switch cannot inherit the old
+  // episode's timestamp through the await gap.
+  assert.match(anime, /st\.startSeconds = Math\.round\(livePositionAtEntry\)/);
+  assert.match(anime, /const livePositionAtEntry = st\.playbackPosition;/);
+  // Round-2 review: exact-size parts, verified assembly size, restart
+  // accounting, and position-preserving cinema retry.
+  assert.match(src, /const flushExactPart = async/);
+  assert.match(src, /whole\.size !== expectedBytes/);
+  assert.match(src, /partsDeletedForRestart/);
+  const player = read('src/features/cinema/VideoPlayerPage.tsx');
+  assert.match(player, /this\.positionSeconds \|\| retryItem\.lastPositionSeconds/);
+  // Round-3 review: all-missing parts fall through to the main-blob check,
+  // and the restart clears the stale resume offset immediately.
+  assert.match(src, /if \(missingAny\) return false;/);
+  assert.match(src, /resumeBytes: undefined,[\s\S]{0,120}this\.save\(\);/);
+});
+
+test('blob URL cap counts pinned media URLs and the player retries once on error', () => {
+  const src = read('src/core/services/offlineMedia.ts');
+  assert.match(src, /while \(objectUrls\.size > MAX_OBJECT_URLS\)/);
+  assert.match(src, /u === url\) continue/);
+  assert.match(src, /\(objectUrlHolders\.get\(u\) \?\? 1\) <= 1/);
+  const player = read('src/features/cinema/VideoPlayerPage.tsx');
+  assert.match(player, /offlineErrorRetried/);
+  assert.match(player, /getPlayableUrl\(retryItem\)/);
+});
+
+test('gallery fallback scan index expires for complete scans too', () => {
+  const src = read('src/features/gallery/galleryService.ts');
+  assert.match(src, /const SEARCH_INDEX_TTL_MS = 5 \* 60 \* 1000;/);
+  assert.match(src, /Date\.now\(\) - this\.searchIndexAt > SEARCH_INDEX_TTL_MS/);
+  // Both scan consumers stamp the index (complete or partial) before reuse.
+  assert.equal((src.match(/this\.retainPartialIndex\(index\);/g) || []).length, 2);
+});
+
+test('register lockout counts only failures and resets on success', () => {
+  const src = readFileSync(resolve(root, '..', 'functions', 'accounts.js'), 'utf8');
+  assert.match(src, /async function _registerIsLocked\(db, ip\)/);
+  assert.match(src, /function _recordRegisterFailure\(db, ip\)/);
+  assert.match(src, /async function _registerSuccess\(db, ip\)/);
+  assert.match(src, /await _registerSuccess\(lockDb, ip\);/);
+  assert.doesNotMatch(src, /_registerLockoutCheck/);
+  // Failure paths record; the handler never increments on success.
+  assert.equal((src.match(/await recordFailure\(\)/g) || []).length, 5);
+});
+
+test('table-tennis matchmaking queries newest waiting rooms first', () => {
+  const src = read('src/features/play_zone/table_tennis/ttService.ts');
+  assert.match(src, /orderBy\('updatedAt', 'desc'\), limit\(20\)/);
+  assert.doesNotMatch(src, /where\('hostUid', '!=', myUid\)/);
+  assert.match(src, /if \(room\.hostUid === myUid\) continue;/);
+});
+
+test('update pre-warm gives up after repeated failures and prompts unwarmed', () => {
+  const src = read('src/core/system/appUpdate.ts');
+  assert.match(src, /warmFailures = new Map<string, number>\(\)/);
+  assert.match(src, /\(this\.warmFailures\.get\(build\) \?\? 0\) >= 2/);
+  assert.match(src, /prompting unwarmed/);
+});
+
+test('WebTts chunk offsets track real start indexes instead of assuming length+1', () => {
+  const src = read('src/core/system/webTts.ts');
+  assert.match(src, /function chunkTextWithOffsets\(/);
+  assert.match(src, /offsets\.push\(consumed \+ leadingTrim\)/);
+  assert.match(src, /chunkOffsets = chunked\.offsets;/);
+  const ttsTest = src;
+  assert.doesNotMatch(ttsTest, /total \+= chunk\.length \+ 1/);
+});
+
+test('motchi context builders log once per builder instead of swallowing errors', () => {
+  const src = readFileSync(resolve(root, '..', 'functions', 'motchi_context.js'), 'utf8');
+  assert.doesNotMatch(src, /catch \(_\) \{ return ''; \}/);
+  assert.equal((src.match(/_warnBuilder\('get/g) || []).length, 22);
+  assert.match(src, /console\.warn\(`\[motchi_context\] \$\{builder\} failed/);
+});
+
 test('AnimeXWatchPage Playback and More actions sheets use sheetBox and reactive store state', () => {
   const src = read('src/features/anime/AnimeXWatchPage.tsx');
   assert.match(src, /const sheetBox: CSSProperties = \{[\s\S]*?background: T\.surfaceRaised,[\s\S]*?maxWidth: 640,/);

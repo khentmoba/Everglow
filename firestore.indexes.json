@@ -153,8 +153,8 @@
           "order": "ASCENDING"
         },
         {
-          "fieldPath": "hostUid",
-          "order": "ASCENDING"
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
         }
       ]
     },

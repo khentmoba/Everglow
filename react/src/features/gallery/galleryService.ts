@@ -19,9 +19,10 @@ export type MemoryPhoto = MemoryPhotoFixture & {
 };
 
 const COLLECTION = 'gallery';
-// How long a partial (deadline/page-cap-stopped) scan index stays reusable
-// for zero-hit searches before the next search re-scans.
-const PARTIAL_INDEX_TTL_MS = 5 * 60 * 1000;
+// How long a fallback scan index (complete or partial) stays reusable for
+// zero-hit searches before the next search re-scans. Partner-side uploads
+// and deletions only become visible to substring search after this expires.
+const SEARCH_INDEX_TTL_MS = 5 * 60 * 1000;
 
 export function displayGalleryUrl(url: string, _thumb = false): string {
   if (!url) return '';
@@ -300,29 +301,33 @@ class GalleryService {
     };
   }
 
-  // A photo the partner deletes stays searchable until the page is reopened (same as Flutter).
+  // A photo the partner deletes stays searchable until the index expires
+  // (SEARCH_INDEX_TTL_MS below) or this client uploads/edits/deletes locally.
   private searchIndex: Promise<{ photos: MemoryPhoto[]; complete: boolean }> | null = null;
-  // When a deadline/page-cap-stopped scan was kept as a partial index: zero-hit
-  // searches reuse it briefly instead of re-reading up to 2,000 docs per term.
-  // Invalidated wherever searchIndex is (upload/delete/logout/clearCache).
-  private partialIndexAt = 0;
+  // When the current fallback scan index was built (complete or partial):
+  // zero-hit searches reuse it briefly instead of re-reading up to 2,000 docs
+  // per term. Invalidated wherever searchIndex is (upload/delete/logout/clearCache).
+  private searchIndexAt = 0;
+  // Compat alias kept for the mutation sites that already clear the stamp.
+  private get partialIndexAt(): number { return this.searchIndexAt; }
+  private set partialIndexAt(v: number) { this.searchIndexAt = v; }
 
   clearCache(): void {
     this.searchIndex = null;
     this.partialIndexAt = 0;
   }
 
-  /** Keeps an incomplete scan briefly (PARTIAL_INDEX_TTL_MS); drops it once stale. */
+  /** Keeps a scan briefly (SEARCH_INDEX_TTL_MS); drops it once stale. */
   private retainPartialIndex(index: Promise<{ photos: MemoryPhoto[]; complete: boolean }>): void {
     if (this.searchIndex !== index) return;
-    if (this.partialIndexAt === 0) this.partialIndexAt = Date.now();
+    if (this.searchIndexAt === 0) this.searchIndexAt = Date.now();
   }
 
-  /** Drops a partial index past its reuse window, before a caller awaits it. */
+  /** Drops any index past its reuse window, before a caller awaits it. */
   private expirePartialIndexIfStale(): void {
-    if (this.searchIndex != null && this.partialIndexAt !== 0 && Date.now() - this.partialIndexAt > PARTIAL_INDEX_TTL_MS) {
+    if (this.searchIndex != null && this.searchIndexAt !== 0 && Date.now() - this.searchIndexAt > SEARCH_INDEX_TTL_MS) {
       this.searchIndex = null;
-      this.partialIndexAt = 0;
+      this.searchIndexAt = 0;
     }
   }
 
@@ -444,10 +449,13 @@ class GalleryService {
     try {
       const scanned = await index;
       all = scanned.photos;
-      // A cached complete index never expires, so a failed first stamp
-      // commit needs this re-kick (the latch makes it a no-op after success).
-      // A partial scan instead gets the short reuse window below.
-      if (scanned.complete) void backfillGallerySearchStamps(all); else this.retainPartialIndex(index);
+      // Stamp every completed scan (complete or partial) so the index
+      // expires after SEARCH_INDEX_TTL_MS and partner-side uploads/deletes
+      // become visible to substring search. A cached complete index no
+      // longer lives forever; a failed first stamp commit still gets its
+      // backfill re-kick on the next search within the window.
+      this.retainPartialIndex(index);
+      if (scanned.complete) void backfillGallerySearchStamps(all);
     } catch (e) {
       if (this.searchIndex === index) { this.searchIndex = null; this.partialIndexAt = 0; }
       Logger.e('Gallery searchPhotos failed', e);
@@ -514,7 +522,8 @@ class GalleryService {
     try {
       const scanned = await index;
       all = scanned.photos;
-      if (scanned.complete) void backfillGallerySearchStamps(all); else this.retainPartialIndex(index);
+      this.retainPartialIndex(index);
+      if (scanned.complete) void backfillGallerySearchStamps(all);
     } catch (e) {
       if (this.searchIndex === index) { this.searchIndex = null; this.partialIndexAt = 0; }
       // Stamped pins already in hand beat failing the whole Map open.

@@ -12,6 +12,15 @@ const {
 } = require('./common.js');
 const { selectBlockKeys, formatChatContext, formatSessionContext, phtDateLabel, phtDateString, PHT_OFFSET_MS } = require('./motchi_core.js');
 
+// Context builders degrade to '' on failure (right shape), but log once per
+// builder so a Firestore outage is visible instead of looking like "no data".
+const _builderWarned = new Set();
+function _warnBuilder(builder, err) {
+  if (_builderWarned.has(builder)) return;
+  _builderWarned.add(builder);
+  console.warn(`[motchi_context] ${builder} failed, returning empty context:`, err && err.message ? err.message : err);
+}
+
 const _blockCache = new Map();
 const _inFlightBlocks = new Map();
 const _blockGenerations = new Map();
@@ -171,7 +180,7 @@ async function getMoodContext() {
       }
     });
     return moodParts.length ? `Recent moods:\n${moodParts.join('\n')}` : '';
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getMoodContext', err); return ''; }
 }
 
 async function getWatchContext() {
@@ -198,7 +207,7 @@ async function getWatchContext() {
       }
     });
     return watchParts.length ? watchParts.join('\n\n') : '';
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getWatchContext', err); return ''; }
 }
 
 function getTmdbKey() {
@@ -224,7 +233,7 @@ async function getTrendingMovies() {
     const result = `Trending movies this week:\n${movies}`;
     _setExternalCache(cacheKey, result);
     return result;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getTrendingMovies', err); return ''; }
 }
 
 async function getNowPlayingMovies() {
@@ -246,7 +255,7 @@ async function getNowPlayingMovies() {
     const result = `Now playing in theaters:\n${movies}`;
     _setExternalCache(cacheKey, result);
     return result;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getNowPlayingMovies', err); return ''; }
 }
 
 async function getUpcomingMovies() {
@@ -268,7 +277,7 @@ async function getUpcomingMovies() {
     const result = `Coming soon:\n${movies}`;
     _setExternalCache(cacheKey, result);
     return result;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getUpcomingMovies', err); return ''; }
 }
 
 async function getBooksContext() {
@@ -285,7 +294,7 @@ async function getBooksContext() {
       return `${d.title || 'Unknown'} by ${d.author || ''} (added by ${d.addedBy || ''})${readStr}`;
     }).join('\n');
     return `Books:\n${books}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getBooksContext', err); return ''; }
 }
 
 async function getStarlightContext() {
@@ -302,7 +311,7 @@ async function getStarlightContext() {
       return `- "${content}" — ${d.author || ''}`;
     }).join('\n');
     return `Starlight Jar notes (recent):\n${notes}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getStarlightContext', err); return ''; }
 }
 
 async function getRecentChatContext() {
@@ -318,7 +327,7 @@ async function getRecentChatContext() {
       return `${d.sender || d.username || d.senderUid || 'user'}: ${d.text || d.content || ''}`;
     }).toReversed();
     return formatChatContext(lines);
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getRecentChatContext', err); return ''; }
 }
 
 async function getMusicContext() {
@@ -334,7 +343,7 @@ async function getMusicContext() {
       return `${d.title || 'Unknown'} by ${d.artist || 'Unknown'}`;
     }).join('\n');
     return `Recent music:\n${songs}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getMusicContext', err); return ''; }
 }
 
 async function getGardenContext() {
@@ -353,7 +362,7 @@ async function getGardenContext() {
       lines.push(`${uname}: ${d.plantType || 'lily'} (stage ${Number(d.currentStage) || 0}, streak ${Number(d.streakCount) || 0})`);
     }
     return lines.length ? `Garden:\n${lines.join('\n')}` : '';
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getGardenContext', err); return ''; }
 }
 
 async function getRecentActivity() {
@@ -369,7 +378,7 @@ async function getRecentActivity() {
       return `- ${d.description || d.activity || d.text || ''}`;
     }).join('\n');
     return `Recent activity:\n${activities}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getRecentActivity', err); return ''; }
 }
 
 async function getCanvasContext() {
@@ -391,7 +400,7 @@ async function getCanvasContext() {
     const summary = Object.entries(byUser).map(([u, n]) => `${u}: ${n} strokes`).join(', ');
     const notePart = notes.length ? `; notes: ${notes.slice(0, 3).join(', ')}` : '';
     return `Canvas activity:\n${summary}${notePart}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getCanvasContext', err); return ''; }
 }
 
 async function getPlayZoneContext() {
@@ -407,7 +416,7 @@ async function getPlayZoneContext() {
       return `${d.game || 'Game'}: ${d.score || ''} (${d.player || ''})`;
     }).join('\n');
     return `PlayZone:\n${scores}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getPlayZoneContext', err); return ''; }
 }
 
 async function getRelationshipStats() {
@@ -423,7 +432,7 @@ async function getRelationshipStats() {
     if (d.daysTogether) stats.push(`Days together: ${d.daysTogether}`);
     if (d.messagesExchanged) stats.push(`Messages: ${d.messagesExchanged}`);
     return stats.length ? `Relationship:\n${stats.join('\n')}` : '';
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getRelationshipStats', err); return ''; }
 }
 
 async function getSessionHistoryContext() {
@@ -449,7 +458,7 @@ async function getSessionHistoryContext() {
     }
 
     return formatSessionContext(summaries, recentSessions);
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getSessionHistoryContext', err); return ''; }
 }
 
 async function getCalendarContext() {
@@ -464,7 +473,7 @@ async function getCalendarContext() {
       return `${dt} ${v.title || 'Untitled'} (${v.type || 'event'}) ${v.location ? '@'+v.location : ''}`.trim();
     }).join('\n');
     return `Upcoming calendar (14d):\n${lines}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getCalendarContext', err); return ''; }
 }
 
 async function getJournalContext() {
@@ -478,7 +487,7 @@ async function getJournalContext() {
       return `${v.title || 'Untitled'} (${v.category||'daily'}) by ${v.author||''} - ${preview}`;
     }).join('\n');
     return `Recent journal:\n${lines}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getJournalContext', err); return ''; }
 }
 
 async function getBucketContext() {
@@ -491,7 +500,7 @@ async function getBucketContext() {
       return `${v.title || ''} [${v.status||'wish'}] ${v.category||''} ${v.dueDate?.toDate ? '(due '+phtDateString(v.dueDate.toDate().getTime())+')' : ''}`;
     }).join('\n');
     return `Bucket list (recent):\n${lines}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getBucketContext', err); return ''; }
 }
 
 async function getTravelContext() {
@@ -506,7 +515,7 @@ async function getTravelContext() {
       return `${v.title || 'Trip'} ${s}-${e} (${v.status||'planning'})`;
     }).join('\n');
     return `Trips:\n${lines}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getTravelContext', err); return ''; }
 }
 
 async function getWellnessContext() {
@@ -519,7 +528,7 @@ async function getWellnessContext() {
       return `${v.title||''} (${v.category||'health'}) streak:${v.streak||0}`;
     }).join('\n');
     return `Active habits:\n${lines}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getWellnessContext', err); return ''; }
 }
 
 async function getSubsContext() {
@@ -539,7 +548,7 @@ async function getSubsContext() {
       return { line: `${v.name || 'Sub'} ₱${Number(v.price) || 0}${v.cycle === 'yearly' ? '/yr' : '/mo'} paid by ${v.payer || 'shared'}, renews ${when}`, days };
     }).sort((a, b) => a.days - b.days);
     return `Subscriptions:\n${rows.map(r => r.line).join('\n')}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getSubsContext', err); return ''; }
 }
 
 async function getBudgetContext() {
@@ -557,7 +566,7 @@ async function getBudgetContext() {
       return `${v.type || 'expense'}: ${v.category || 'Other'} ₱${Number(v.amount) || 0} by ${v.author || ''}${v.note ? ' — ' + v.note : ''}`;
     }).join('\n');
     return `Recent spending (this month):\n${lines}`;
-  } catch (_) { return ''; }
+  } catch (err) { _warnBuilder('getBudgetContext', err); return ''; }
 }
 
 module.exports = {
