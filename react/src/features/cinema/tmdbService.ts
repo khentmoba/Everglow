@@ -1456,9 +1456,11 @@ async function runWatchlistMigration(): Promise<number> {
             // Stamp the legacy doc `splitMigratedAt` once: without it every
             // weekly run would re-merge this stale snapshot over each
             // owner's live doc (rolling back progress/status and
-            // resurrecting items both users deleted). The mediaType in the
-            // id keeps a movie and a series sharing a catalog id apart.
-            patches.push({ ref: d.ref, patch: { ...patch, splitMigratedAt: fs.serverTimestamp() } });
+            // resurrecting items both users deleted). The stamp is queued
+            // AFTER the copies (see below) so a failed copy write cannot
+            // strand the item: the un-stamped legacy doc retries next run.
+            // The mediaType in the id keeps a movie and a series sharing a
+            // catalog id apart.
             const mediaType = typeof data.mediaType === 'string' ? data.mediaType : 'movie';
             for (const bothOwner of ['khentsgdz', 'clairjassen']) {
               // Full copy of the legacy doc (minus any stale userName),
@@ -1471,6 +1473,9 @@ async function runWatchlistMigration(): Promise<number> {
                 isAdd: true,
               });
             }
+            // Queued last (see comment above): the chunk writer commits
+            // patches in order, so the stamp lands only after its copies.
+            patches.push({ ref: d.ref, patch: { ...patch, splitMigratedAt: fs.serverTimestamp() } });
           } else {
             // Never invent an owner as a fallback: stamping `khentsgdz`
             // mis-files Clair's legacy item as Khent-only, and every
