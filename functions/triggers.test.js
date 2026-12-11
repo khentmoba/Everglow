@@ -146,11 +146,18 @@ test('push previews never carry private message, photo, or title text', async (t
   });
   const sent = [];
   const admin = getAdmin();
-  t.mock.method(admin, 'firestore', () => ({ collection: () => ({ doc: () => ({
-    collection: () => ({ limit() { return this; }, get: async () => ({ docs: [
-      { data: () => ({ token: 'demo-token' }), ref: { delete: async () => {} } },
-    ] }) }) },
-  }) }) }));
+  t.mock.method(admin, 'firestore', () => ({
+    collection: () => ({
+      doc: () => ({
+        collection: () => ({
+          limit() { return this; },
+          get: async () => ({ docs: [
+            { data: () => ({ token: 'demo-token' }), ref: { delete: async () => {} } },
+          ] }),
+        }),
+      }),
+    }),
+  }));
   t.mock.method(admin, 'messaging', () => ({ send: async (message) => sent.push(message) }));
 
   await triggers.onNewChatMessage.run({ data: () => ({
