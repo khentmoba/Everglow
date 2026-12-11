@@ -24,7 +24,9 @@ import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import {
   canvasService,
+  MAX_STROKE_POINTS,
   MAX_STROKES,
+  capStrokePoints,
   isTextAnnotation,
   mapCanvasPointToViewport,
   simplifyCanvasPoints,
@@ -139,6 +141,33 @@ export function CanvasPage() {
   } | null>(null);
   const eraseRafRef = useRef<number | null>(null);
   const erasePendingRef = useRef<{ x: number; y: number } | null>(null);
+  // Pen-move coalescing: accumulate points in the ref and commit to state at
+  // most once per frame (one [...points] copy + one paint per frame instead
+  // of per pointer event). The flush runs before pointer-up saves, so no
+  // point added this frame is lost.
+  const moveRafRef = useRef<number | null>(null);
+  const movePendingRef = useRef<boolean>(false);
+  const flushMove = useCallback(() => {
+    moveRafRef.current = null;
+    movePendingRef.current = false;
+    const cur = activeRef.current;
+    if (!cur) return;
+    // Shallow copy: the same object in state would bail out (React compares
+    // by identity) and the paint effect would never re-run mid-gesture.
+    // The `points` array is shared, so this adds no per-frame point copy.
+    setActive({ ...cur });
+    const now = Date.now();
+    // Live-sync throttle: every 250ms full-doc write kept Firestore and
+    // the partner's screen busy for the whole gesture (and piled up
+    // queued writes offline). 1s keeps the doodle-in-progress feel at a
+    // quarter of the write cost; the final stroke lands on pointer-up.
+    if (now - lastSync.current > 1000) {
+      canvasService
+        .updateActiveStroke(userId, { ...cur, points: simplifyCanvasPoints(cur.points, 0.004) })
+        .catch((e) => Logger.e('Canvas live stroke sync failed', e));
+      lastSync.current = now;
+    }
+  }, [userId]);
 
   useEffect(() => {
     setSaved({ data: null, error: null });
@@ -159,6 +188,7 @@ export function CanvasPage() {
   useEffect(
     () => () => {
       if (eraseRafRef.current != null) cancelAnimationFrame(eraseRafRef.current);
+      if (moveRafRef.current != null) cancelAnimationFrame(moveRafRef.current);
     },
     [],
   );
@@ -398,20 +428,17 @@ export function CanvasPage() {
       const cur = activeRef.current;
       const last = cur.points[cur.points.length - 1];
       if ((p.x - last.x) ** 2 + (p.y - last.y) ** 2 > 0.000001) {
-        const next = { ...cur, points: [...cur.points, p] };
-        activeRef.current = next;
-        setActive(next);
-        const now = Date.now();
-        // Live-sync throttle: every 250ms full-doc write kept Firestore and
-        // the partner's screen busy for the whole gesture (and piled up
-        // queued writes offline). 1s keeps the doodle-in-progress feel at a
-        // quarter of the write cost; the final stroke lands on pointer-up.
-        if (now - lastSync.current > 1000) {
-          canvasService
-            .updateActiveStroke(userId, { ...next, points: simplifyCanvasPoints(next.points, 0.004) })
-            .catch((e) => Logger.e('Canvas live stroke sync failed', e));
-          lastSync.current = now;
-        }
+        // Mutate the in-progress stroke in place and decimate mid-gesture
+        // past the saved-point cap, so a long scribble's working set (and the
+        // per-frame array copy) stays bounded instead of only shrinking at
+        // the 1s sync / pointer-up.
+        cur.points.push(p);
+        if (cur.points.length > MAX_STROKE_POINTS) cur.points = capStrokePoints(cur.points);
+        // Commit to state at most once per frame; flushMove carries the 1s
+        // live-sync throttle. Pending points are in the ref already, so
+        // pointer-up saves them even if this frame never fires.
+        movePendingRef.current = true;
+        if (moveRafRef.current == null) moveRafRef.current = requestAnimationFrame(flushMove);
       }
     }
     bumpPresence();
@@ -426,6 +453,14 @@ export function CanvasPage() {
       const pending = erasePendingRef.current;
       erasePendingRef.current = null;
       if (pending) erase(pending.x, pending.y);
+    }
+    // Cancel a pending pen-move commit so it cannot re-set `active` after
+    // pointer-up clears it; the points it would have rendered are already
+    // in activeRef and are saved below.
+    if (moveRafRef.current != null) {
+      cancelAnimationFrame(moveRafRef.current);
+      moveRafRef.current = null;
+      movePendingRef.current = false;
     }
     erasedThisGesture.current.clear();
     const cur = activeRef.current;

@@ -112,24 +112,42 @@ function perpendicularDistanceSquared(p: CanvasPoint, a: CanvasPoint, b: CanvasP
   return (p.x - nx) ** 2 + (p.y - ny) ** 2;
 }
 
-/** Ramer–Douglas–Peucker, as in canvas_point_utils.dart. */
+/**
+ * Ramer–Douglas–Peucker, as in canvas_point_utils.dart. Iterative with an
+ * explicit stack: the old recursive form sliced both halves at every split,
+ * so an unbalanced split (max deviation near an end) made depth approach the
+ * point count — slow O(n²) slicing plus a stack-overflow risk on long
+ * strokes. Results are identical; the keep-mask walks index ranges instead.
+ */
 export function simplifyCanvasPoints(points: CanvasPoint[], epsilon = 0.001): CanvasPoint[] {
   if (points.length <= 2) return points;
-  let index = -1;
-  let maxDist = 0;
-  for (let i = 1; i < points.length - 1; i++) {
-    const d = perpendicularDistanceSquared(points[i], points[0], points[points.length - 1]);
-    if (d > maxDist) {
-      index = i;
-      maxDist = d;
+  const epsSq = epsilon * epsilon;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const stack: Array<[number, number]> = [[0, points.length - 1]];
+  while (stack.length > 0) {
+    const [lo, hi] = stack.pop()!;
+    if (hi - lo < 2) continue;
+    const a = points[lo]!;
+    const b = points[hi]!;
+    let index = -1;
+    let maxDist = 0;
+    for (let i = lo + 1; i < hi; i++) {
+      const d = perpendicularDistanceSquared(points[i]!, a, b);
+      if (d > maxDist) {
+        index = i;
+        maxDist = d;
+      }
+    }
+    if (maxDist > epsSq && index > lo && index < hi) {
+      keep[index] = 1;
+      stack.push([lo, index], [index, hi]);
     }
   }
-  if (maxDist > epsilon * epsilon) {
-    const left = simplifyCanvasPoints(points.slice(0, index + 1), epsilon);
-    const right = simplifyCanvasPoints(points.slice(index), epsilon);
-    return [...left.slice(0, left.length - 1), ...right];
-  }
-  return [points[0], points[points.length - 1]];
+  const out: CanvasPoint[] = [];
+  for (let i = 0; i < points.length; i++) if (keep[i]) out.push(points[i]!);
+  return out;
 }
 
 const STROKES = 'canvas_strokes';

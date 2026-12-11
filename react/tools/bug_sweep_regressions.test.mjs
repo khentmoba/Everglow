@@ -340,8 +340,10 @@ test('Manga reading list backfills addedAt before the ordered stream, and bookma
   assert.match(watch, /migrateKatanaBookmarkAddedAt\(userName\)/);
   assert.match(watch, /orderBy\('addedAt', 'desc'\)/);
   assert.match(watch, /where\('userName', '==', userName\)/);
-  // Client-side sort by addedAt stays as a stable tiebreak.
-  assert.match(watch, /\.sort\(\(a, b\) => b\.addedAt\.getTime\(\) - a\.addedAt\.getTime\(\)\)/);
+  // Server order is authoritative (no client re-sort); the window over-
+  // fetches by META_ALLOWANCE so `_meta` docs cannot shrink it below max.
+  assert.match(watch, /mod\.limit\(max \+ META_ALLOWANCE\)/);
+  assert.doesNotMatch(watch, /\.sort\(\(a, b\) => b\.addedAt\.getTime\(\) - a\.addedAt\.getTime\(\)\)/);
   // The migration must backfill from lastReadAt, else epoch (sorts last),
   // scoped to the signed-in user's own docs (cinema rules deny other users').
   const migration = src.slice(src.indexOf('async function migrateKatanaBookmarkAddedAt'), src.indexOf('export function watchKatanaBookmarks'));

@@ -419,11 +419,16 @@ function checkReleaseSync() {
 function checkDemoPrivacy() {
   let tracked = '';
   let gitOk = true;
+  let gitTimedOut = false;
   try {
-    tracked = execFileSync('git', ['ls-files', 'assets/env.txt'], { encoding: 'utf8' }).trim();
-  } catch {
-    gitOk = false; // outside a git checkout; the assert below only runs when git answered
+    tracked = execFileSync('git', ['ls-files', 'assets/env.txt'], { encoding: 'utf8', timeout: 30_000 }).trim();
+  } catch (e) {
+    // A timeout is a hung git, not "no git": fail loudly instead of
+    // silently skipping the env.txt-tracked assert (vacuous pass).
+    if (e && e.code === 'ETIMEDOUT') gitTimedOut = true;
+    else gitOk = false; // outside a git checkout; the assert below only runs when git answered
   }
+  assert.ok(!gitTimedOut, 'git ls-files timed out after 30s (hung git?) — privacy check cannot pass vacuously');
   if (gitOk) {
     assert.equal(tracked, '', 'assets/env.txt must never be git-tracked');
   }

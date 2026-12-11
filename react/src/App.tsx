@@ -267,12 +267,21 @@ function GuardedOutlet() {
   const location = useLocation();
   useAuth();
   const [, setReadyTick] = useState(0);
+  const [authWaitTimedOut, setAuthWaitTimedOut] = useState(false);
   const { redirectTo, needsAuthWait } = computeGuardSync(location.pathname, location.search);
 
   useEffect(() => {
     if (!needsAuthWait) return;
+    // Fresh wait episode: clear a previous episode's timeout so a later
+    // deep link in this page session gets its own full wait window.
+    setAuthWaitTimedOut(false);
     let alive = true;
     let timer = 0;
+    // Cap the total wait: if the auth chunk never settles (hung import on
+    // bad data), re-arming every ~500ms would strand Clair on "Opening
+    // Everglow…" forever. After ~15s, stop waiting and route to the gateway
+    // with the deep link preserved in `from` so sign-in returns her there.
+    const startedAt = Date.now();
     const arm = () => {
       // waitForAuthReady races a 2.5s timeout: if it resolves by timeout
       // while auth is still pending, re-arm instead of leaving recovery to
@@ -281,6 +290,7 @@ function GuardedOutlet() {
       void authService.waitForAuthReady().then(() => {
         if (!alive) return;
         if (authService.hasResolvedAuthState) setReadyTick((t) => t + 1);
+        else if (Date.now() - startedAt > 15_000) setAuthWaitTimedOut(true);
         else timer = window.setTimeout(arm, 500);
       });
     };
@@ -291,6 +301,10 @@ function GuardedOutlet() {
     };
   }, [needsAuthWait]);
 
+  if (authWaitTimedOut && needsAuthWait) {
+    const from = location.pathname + location.search;
+    return <Navigate to={`/?${new URLSearchParams({ from })}`} replace />;
+  }
   if (redirectTo != null) return <Navigate to={redirectTo} replace />;
   if (needsAuthWait) return <RouteFallback />;
   return <Outlet />;

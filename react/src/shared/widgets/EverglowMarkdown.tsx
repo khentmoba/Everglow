@@ -1,5 +1,5 @@
 // Port of lib/shared/widgets/everglow/everglow_markdown.dart.
-import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { linear } from '../../core/theme/paint';
@@ -41,7 +41,40 @@ export const EverglowMarkdown = memo(function EverglowMarkdown({
   // JSON.stringify keeps dynamic style changes live without re-parsing on
   // every render the way an identity dep would.
   const baseKey = JSON.stringify(base);
-  const blocks = useMemo(() => parseBlocks(text.trim(), base, plain), [text, plain, baseKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Streaming appends (token-by-token Motchi replies) change `text` every
+  // chunk; parsing the whole reply per chunk is O(n²). Throttle the parsed
+  // text to one update per ~150ms while the value keeps moving: a settled
+  // (non-streaming) value renders immediately, only a rapidly-changing one
+  // is coalesced. The timer commits the latest text so the final chunk
+  // always lands even if no further render follows.
+  const [parsedText, setParsedText] = useState(text);
+  const lastParseAt = useRef(0);
+  const pendingTimer = useRef<number | null>(null);
+  const latestTextRef = useRef(text);
+  latestTextRef.current = text;
+  useEffect(() => {
+    const now = Date.now();
+    if (latestTextRef.current === parsedText) return;
+    if (now - lastParseAt.current < 150) {
+      if (pendingTimer.current == null) {
+        pendingTimer.current = window.setTimeout(() => {
+          pendingTimer.current = null;
+          lastParseAt.current = Date.now();
+          setParsedText(latestTextRef.current);
+        }, 150);
+      }
+      return;
+    }
+    lastParseAt.current = now;
+    setParsedText(latestTextRef.current);
+  }, [text, parsedText]);
+  useEffect(
+    () => () => {
+      if (pendingTimer.current != null) window.clearTimeout(pendingTimer.current);
+    },
+    [],
+  );
+  const blocks = useMemo(() => parseBlocks(parsedText.trim(), base, plain), [parsedText, plain, baseKey]); // eslint-disable-line react-hooks/exhaustive-deps
   if (blocks.length === 0) return null;
   const out: ReactNode[] = [];
   blocks.forEach((b, i) => {
@@ -713,10 +746,32 @@ function isTipLead(text: string): boolean {
   return '💡✨📌🔑⭐🎯📝✅⚠️👉💬🧠📚'.includes(String.fromCodePoint(t.codePointAt(0)!));
 }
 
+// One Segmenter for the module: constructing it per list item during a
+// parse is pure overhead (locale resolution + segmenter setup each call).
+let graphemeSegmenter: Intl.Segmenter | null = null;
+function getGraphemeSegmenter(): Intl.Segmenter | null {
+  if (graphemeSegmenter) return graphemeSegmenter;
+  try {
+    graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  } catch {
+    return null;
+  }
+  return graphemeSegmenter;
+}
+
 function splitLeadingEmoji(text: string): [string, string] | null {
   const t = text.trimStart();
   if (t === '' || !startsWithEmoji(t)) return null;
-  const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const seg = getGraphemeSegmenter();
+  if (!seg) {
+    // No Intl.Segmenter (rare legacy engine): fall back to the first code
+    // point. A ZWJ/variation-selector sequence may split, which only
+    // affects the emoji-lead decoration, never correctness of the text.
+    const first = String.fromCodePoint(t.codePointAt(0)!);
+    const rest = t.slice(first.length).trimStart();
+    if (rest === '') return null;
+    return [first, rest];
+  }
   const first = seg.segment(t)[Symbol.iterator]().next().value?.segment ?? '';
   const rest = t.slice(first.length).trimStart();
   if (rest === '') return null;
