@@ -163,7 +163,7 @@ class CanvasService {
         unsub();
       };
     };
-    return withFirestoreTimeout(subscribe, { label: 'canvas-strokes', resubscribe: () => subscribe });
+    return withFirestoreTimeout(subscribe, { label: 'canvas-strokes', idleMs: 240_000, resubscribe: () => subscribe });
   }
 
   async saveStroke(stroke: DoodleStroke): Promise<DoodleStroke> {
@@ -230,7 +230,7 @@ class CanvasService {
         (snap) => l.data(snap.docs.map((d) => strokeFromMap(d.data(), d.id))),
         (e) => l.error?.(e),
       );
-    return withFirestoreTimeout(src, { label: 'canvas-live' });
+    return withFirestoreTimeout(src, { label: 'canvas-live', idleMs: 240_000 });
   }
 
   async clearAllStrokes(): Promise<void> {

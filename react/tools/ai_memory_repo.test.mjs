@@ -52,6 +52,16 @@ export async function load(url, context, nextLoad) {
           state.docs.unshift({ id, data: () => data });
           return { id };
         }
+        export async function getDoc(ref) {
+          const found = state.docs.find((d) => d.id === ref.id);
+          return { exists: () => !!found, id: ref.id, data: () => (found ? found.data() : undefined) };
+        }
+        export async function setDoc(ref, data) {
+          const found = state.docs.find((d) => d.id === ref.id);
+          if (found) found.data = () => data;
+          else state.docs.unshift({ id: ref.id, data: () => data });
+          return { id: ref.id };
+        }
         export async function deleteDoc(ref) {
           state.deletedIds.push(ref.id);
         }
@@ -113,20 +123,23 @@ test('AIMemoryRepository keeps Firestore doc ids on save/saveStructured so pin a
 
   await repo.save('Clair loves iced matcha');
   assert.equal(repo.facts.length, 1);
-  assert.equal(repo.facts[0].id, 'fact_1');
+  const firstId = repo.facts[0].id;
+  assert.ok(firstId.startsWith('fact_'), `expected generated fact id, got ${firstId}`);
 
   await repo.saveStructured({ fact: 'Anniversary is Feb 14', category: 'date' });
   assert.equal(repo.facts.length, 2);
-  assert.equal(repo.facts[0].id, 'fact_2');
+  const secondId = repo.facts[0].id;
+  assert.ok(secondId.startsWith('fact_'), `expected generated fact id, got ${secondId}`);
+  assert.notEqual(secondId, firstId);
 
-  await repo.setPinned('fact_2', true);
-  assert.deepEqual(firestoreState.pinnedUpdates, [{ id: 'fact_2', data: { pinned: true } }]);
+  await repo.setPinned(secondId, true);
+  assert.deepEqual(firestoreState.pinnedUpdates, [{ id: secondId, data: { pinned: true } }]);
   assert.equal(repo.facts[0].pinned, true);
 
-  await repo.delete('fact_2');
-  assert.deepEqual(firestoreState.deletedIds, ['fact_2']);
+  await repo.delete(secondId);
+  assert.deepEqual(firestoreState.deletedIds, [secondId]);
   assert.equal(repo.facts.length, 1);
-  assert.equal(repo.facts[0].id, 'fact_1');
+  assert.equal(repo.facts[0].id, firstId);
 });
 
 test('AIMemoryRepository does not lock loaded=true after a failed Firestore read', async () => {

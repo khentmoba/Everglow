@@ -597,7 +597,7 @@ class CalendarPollService {
           (next, error) => fs.onSnapshot(q, next, error),
           (s) => s.docs.map(mapPoll),
         ),
-        { label: 'polls-all' },
+        { label: 'polls-all', idleMs: 240_000 },
       );
     });
   }

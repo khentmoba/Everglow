@@ -383,5 +383,7 @@ test('service worker bypasses standalone /embed.html and /table_tennis/ navigati
     },
   });
   assert.ok(spaResponse, 'top-level SPA navigation must still be served by SW');
+  // Stale-while-revalidate: the cached shell serves immediately; the fresh
+  // copy lands in the cache in the background for the next navigation.
   assert.equal(await (await spaResponse).text(), '<html>SPA SHELL</html>');
 });

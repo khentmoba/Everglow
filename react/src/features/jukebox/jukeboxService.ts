@@ -277,7 +277,7 @@ export function musicStatusSource(): Source<Record<string, MusicStatus>> {
         return out;
       },
     ),
-    { label: 'music-status' },
+    { label: 'music-status', idleMs: 240_000 },
   );
 }
 
@@ -300,7 +300,7 @@ export function spotifyTokenSource(uid: string | null): Source<SpotifyLinkState>
         };
       },
     ),
-    { label: 'spotify-token' },
+    { label: 'spotify-token', idleMs: 240_000 },
   );
 }
 

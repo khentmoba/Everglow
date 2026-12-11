@@ -227,9 +227,31 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       return sprite;
     });
 
+    // Ambient idle pause: on tablet the full-viewport canvas redraws
+    // ~8x/s for as long as the dashboard stays open, even when nobody is
+    // looking or touching anything. After 30s without scroll/visibility
+    // interaction, stop the loop; any scroll, visibility change or pointer
+    // activity resumes it. The canvas is inset:0 in the fixed root, so it
+    // is always "onscreen" — an IntersectionObserver would never pause it.
+    let pausedByIdle = false;
+    let idleTimer = 0;
+    const resetIdle = () => {
+      pausedByIdle = false;
+      window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => {
+        pausedByIdle = true;
+        cancelAnimationFrame(raf);
+        raf = 0;
+        window.clearTimeout(drawTimer);
+        drawTimer = 0;
+      }, 30_000);
+    };
+    resetIdle();
+    const onPointer = () => resetIdle();
+
     let drawTimer = 0;
     const draw = (now: number) => {
-      if (pausedByScroll || activelyScrolling || document.hidden) {
+      if (pausedByScroll || pausedByIdle || activelyScrolling || document.hidden) {
         raf = 0;
         return;
       }
@@ -359,12 +381,13 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
     };
 
     const ensureRunning = () => {
-      if (!raf && !drawTimer && !pausedByScroll && !activelyScrolling && !document.hidden) {
+      if (!raf && !drawTimer && !pausedByScroll && !pausedByIdle && !activelyScrolling && !document.hidden) {
         raf = requestAnimationFrame(draw);
       }
     };
 
     const onScroll = () => {
+      resetIdle();
       const top = scrollRef.current?.scrollTop ?? 0;
       pausedByScroll = top > 850;
       activelyScrolling = true;
@@ -375,19 +398,27 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       }, 140);
     };
 
-    const onVis = () => ensureRunning();
+    const onVis = () => {
+      resetIdle();
+      ensureRunning();
+    };
     const scroller = scrollerEl;
     scroller?.addEventListener('scroll', onScroll, { passive: true });
     document.addEventListener('visibilitychange', onVis);
+    document.addEventListener('pointerdown', onPointer, { passive: true });
+    document.addEventListener('touchstart', onPointer, { passive: true });
     ensureRunning();
 
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(drawTimer);
       window.clearTimeout(scrollSettleTimer);
+      window.clearTimeout(idleTimer);
       sizeObserver?.disconnect();
       scroller?.removeEventListener('scroll', onScroll);
       document.removeEventListener('visibilitychange', onVis);
+      document.removeEventListener('pointerdown', onPointer);
+      document.removeEventListener('touchstart', onPointer);
     };
   }, [reduced, reduceAmbient, scrollRef, scrollerEl]);
 

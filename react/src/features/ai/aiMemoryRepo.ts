@@ -1,14 +1,15 @@
 // Port of lib/features/ai/data/services/ai_memory_repo.dart.
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   Timestamp,
   updateDoc,
   where,
@@ -79,16 +80,26 @@ export class AIMemoryRepository {
     const clean = fact.trim();
     if (clean === '') return;
     try {
-      const ref = await addDoc(factsRef(), {
-        fact: clean,
-        category,
-        monthDay: monthDayOf(new Date()),
-        addedBy: this.uid,
-        createdAt: serverTimestamp(),
-        confidence: 1.0,
-        accessCount: 0,
-        lastAccessed: null,
-      });
+      const refId = `fact_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const ref = doc(factsRef(), refId);
+      const existing = await withGetTimeout(getDoc(ref), 'AI memory save dup-check');
+      if (!existing.exists()) {
+        await withGetTimeout(
+          setDoc(ref, {
+            fact: clean,
+            category,
+            monthDay: monthDayOf(new Date()),
+            addedBy: this.uid,
+            createdAt: serverTimestamp(),
+            confidence: 1.0,
+            accessCount: 0,
+            lastAccessed: null,
+          }),
+          'AI memory save',
+          15_000,
+          true,
+        );
+      }
       this.memories.unshift(clean);
       this.factList.unshift(memoryFactFromJson({ fact: clean, category, source: this.uid }, ref.id));
     } catch (e) {
@@ -114,13 +125,13 @@ export class AIMemoryRepository {
           'AI memory lookup',
         );
         for (const d of snap.docs) {
-          await deleteDoc(d.ref);
+          await withGetTimeout(deleteDoc(d.ref), 'AI memory delete', 15_000, true);
           this.memories = this.memories.filter((m) => m !== lookup);
           this.factList = this.factList.filter((f) => f.fact !== lookup);
         }
         return;
       }
-      await deleteDoc(doc(factsRef(), factId));
+      await withGetTimeout(deleteDoc(doc(factsRef(), factId)), 'AI memory delete', 15_000, true);
       const removed = new Set(this.factList.filter((f) => f.id === factId).map((f) => f.fact));
       const index = this.memories.findIndex((m) => removed.has(m));
       if (index >= 0) this.memories.splice(index, 1);
@@ -134,7 +145,7 @@ export class AIMemoryRepository {
   async setPinned(factId: string, pinned: boolean): Promise<void> {
     if (factId === '') return;
     try {
-      await updateDoc(doc(factsRef(), factId), { pinned });
+      await withGetTimeout(updateDoc(doc(factsRef(), factId), { pinned }), 'AI memory pin', 15_000, true);
       this.factList = this.factList.map((f) => (f.id === factId ? { ...f, pinned } : f));
     } catch (e) {
       Logger.e(`Failed to pin memory: ${e}`, e);
@@ -162,20 +173,30 @@ export class AIMemoryRepository {
     try {
       const [s, r, o] = parseFactStructure(fact);
       const fields = { subject: subject ?? s, relation: relation ?? r, object: object ?? o };
-      const ref = await addDoc(factsRef(), {
-        fact: clean,
-        category,
-        monthDay: monthDayOf(occurredAt ?? new Date()),
-        ...fields,
-        ...(occurredAt ? { occurredAt: Timestamp.fromDate(occurredAt) } : {}),
-        addedBy: this.uid,
-        createdAt: serverTimestamp(),
-        confidence: 1.0,
-        accessCount: 0,
-        lastAccessed: null,
-        pinned: false,
-        source: this.uid,
-      });
+      const refId = `fact_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const ref = doc(factsRef(), refId);
+      const existing = await withGetTimeout(getDoc(ref), 'AI memory save dup-check');
+      if (!existing.exists()) {
+        await withGetTimeout(
+          setDoc(ref, {
+            fact: clean,
+            category,
+            monthDay: monthDayOf(occurredAt ?? new Date()),
+            ...fields,
+            ...(occurredAt ? { occurredAt: Timestamp.fromDate(occurredAt) } : {}),
+            addedBy: this.uid,
+            createdAt: serverTimestamp(),
+            confidence: 1.0,
+            accessCount: 0,
+            lastAccessed: null,
+            pinned: false,
+            source: this.uid,
+          }),
+          'AI memory save',
+          15_000,
+          true,
+        );
+      }
       this.memories.unshift(clean);
       this.factList.unshift({
         ...memoryFactFromJson({ fact: clean, category, source: this.uid }, ref.id),
