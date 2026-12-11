@@ -75,7 +75,9 @@ export function CinemaPage() {
   const { width, height } = useViewport();
 
   const selectedBrowseId = params.get('browse');
-  const currentTab = selectedBrowseId ? 2 : Math.max(0, Math.min(5, Number(params.get('tab') ?? 0) || 0));
+  const rawTab = selectedBrowseId ? 2 : Math.max(0, Math.min(5, Number(params.get('tab') ?? 0) || 0));
+  // Cinema-only guests must never land on the couple-framed Together tab via a deep-linked ?tab=4.
+  const currentTab = auth.isCinemaOnlyUser && rawTab === 4 ? 0 : rawTab;
 
   const [browseSeed, setBrowseSeed] = useState(selectedBrowseId ? 1 : 0);
   const [scrolled, setScrolled] = useState(false);
