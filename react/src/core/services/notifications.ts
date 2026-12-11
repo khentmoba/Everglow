@@ -347,7 +347,6 @@ class NotificationService {
       // Identity unknown (timeout/stuck read), NOT signed-out: abort the
       // sync, keep activeIdentity/registration, retry on the next sync.
       Logger.e('FCM auth identity check failed; keeping prior registration', e);
-      if (generation === this.sessionGeneration) return;
       return;
     }
     if (generation !== this.sessionGeneration) return;
