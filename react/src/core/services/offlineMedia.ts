@@ -742,7 +742,10 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       if (rawProgress) {
         const progress = JSON.parse(rawProgress) as Record<string, { progress?: unknown; downloadedBytes?: unknown; totalBytes?: unknown; resumeBytes?: unknown }>;
         for (const [id, p] of Object.entries(progress)) {
-          if (!items[id] || !p) continue;
+          // Skip terminal items: completion wrote the registry (progress 1)
+          // but never refreshed this map, so a stale ≤0.99 entry must not
+          // regress a completed/failed download on the next init.
+          if (!items[id] || !p || items[id].status === 'completed' || items[id].status === 'failed') continue;
           items[id] = {
             ...items[id],
             ...(typeof p.progress === 'number' ? { progress: p.progress } : {}),
