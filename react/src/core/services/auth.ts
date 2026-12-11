@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
+import { resetLogoutGeneration } from '../utils/boundedCache';
 import { fetchBounded, getIdTokenBounded } from '../utils/abortTimeout';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
@@ -270,6 +271,7 @@ class AuthService {
     if (this.isAgentSession && this.currentUser === profile) return;
     this.isAgentSession = true;
     this.currentUser = profile;
+    resetLogoutGeneration();
     this.isOfflineMode = true;
     this.isSessionLoaded = true;
     this.lastAuthError = null;
@@ -340,6 +342,7 @@ class AuthService {
         this.user = auth.currentUser;
         this.hasResolvedAuthState = true;
         this.currentUser = data.username;
+        resetLogoutGeneration();
         this.isAgentSession = false;
         await this.saveSession(data.username, this.isCoupleUser ? passcode : null);
         void this.syncUserDoc();
@@ -468,6 +471,7 @@ class AuthService {
         this.user = auth.currentUser;
         this.hasResolvedAuthState = true;
         this.currentUser = data.username;
+        resetLogoutGeneration();
         this.isAgentSession = false;
         await this.saveSession(data.username, null);
         await this.syncUserDoc();
@@ -540,6 +544,7 @@ class AuthService {
       await this.saveSession(remembered, passcode);
     }
     Prefs.remove('offline_passcode_fails');
+    resetLogoutGeneration();
     this.isOfflineMode = true;
     this.lastAuthError = null;
     Logger.i(`[AuthService] offline remembered login for ${remembered}`);
@@ -797,6 +802,11 @@ class AuthService {
     for (const bookTextKey of Prefs.keysWithPrefix('book_text::')) {
       Prefs.remove(bookTextKey);
     }
+    // Scroll depths are per-profile position state; without this the next
+    // signed-in profile on this device reopens lists mid-scroll.
+    for (const scrollKey of Prefs.keysWithPrefix('scroll:')) {
+      Prefs.remove(scrollKey);
+    }
     for (const readerPrefix of [
       'reader_progress::',
       'reader_bookmarks::',
@@ -868,7 +878,7 @@ async function getDocServerFirst(ref: Parameters<typeof import('firebase/firesto
   try {
     return await withGetTimeout(getDocFromServer(ref), label);
   } catch (e) {
-    Logger.d(`getDocServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
+    Logger.w(`getDocServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
   }
   try {
     return await getDocFromCache(ref);
@@ -885,7 +895,7 @@ async function getQueryServerFirst(q: Parameters<typeof import('firebase/firesto
   try {
     return await withGetTimeout(getDocsFromServer(q), label);
   } catch (e) {
-    Logger.d(`getQueryServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
+    Logger.w(`getQueryServerFirst server read failed for ${label}, falling back to cache: ${String(e)}`);
   }
   try {
     return await getDocsFromCache(q);

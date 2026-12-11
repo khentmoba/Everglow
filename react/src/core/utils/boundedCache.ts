@@ -33,3 +33,26 @@ export function clearOnLogout(...caches: { clear(): void }[]): void {
     for (const cache of caches) cache.clear();
   });
 }
+
+let logoutGeneration = 0;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    logoutGeneration += 1;
+  });
+}
+
+/**
+ * True from `everglow:logout` until the next session takes ownership. Logout
+ * cleanups run during unmount in the same tick — after the auth clear — so
+ * persistence must refuse to re-write scroll depths in that window; a stale
+ * write would hand the next profile this profile's positions (B3/D1).
+ */
+export function isAfterLogout(): boolean {
+  return logoutGeneration > 0;
+}
+
+/** Called when a new profile takes ownership; re-enables persistence. */
+export function resetLogoutGeneration(): void {
+  logoutGeneration = 0;
+}

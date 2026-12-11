@@ -1,8 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import { Prefs } from '../system/prefs';
+import { clearOnLogout, isAfterLogout } from '../utils/boundedCache';
 
 const PREFIX = 'scroll:';
 const memoryOffsets = new Map<string, number>();
+
+// Logout keeps the page (agent mode) so the in-memory map would otherwise
+// hand the next profile this profile's offsets; persisted keys are cleared
+// in auth.logout().
+clearOnLogout(memoryOffsets);
 
 function readOffset(key: string, persist = true): number {
   const cached = memoryOffsets.get(key);
@@ -17,6 +23,7 @@ function readOffset(key: string, persist = true): number {
 }
 
 function writeOffset(key: string, offset: number, persist = true): void {
+  if (isAfterLogout()) return;
   const clamped = Math.max(0, Math.round(offset));
   if (clamped <= 0) {
     memoryOffsets.delete(key);
@@ -118,7 +125,7 @@ export function useRememberedScroll(
 
     let saveTimer: number | undefined;
     const onScroll = () => {
-      if (restoring) return;
+      if (restoring || isAfterLogout()) return;
       lastKnownScrollRef.current = el.scrollTop;
       const clamped = Math.max(0, Math.round(el.scrollTop));
       if (clamped <= 0) memoryOffsets.delete(key);
