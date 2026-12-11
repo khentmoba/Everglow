@@ -560,20 +560,28 @@ async function exec_browse_web(ctx, args) {
       if (cached) return JSON.stringify(cached);
       let queueRes;
       try {
+        // TTFB budget only (cleared on resolve): the body read below owns
+        // its idle budget, so a slow-dripping queue response still parses
+        // instead of reading as a timeout after the server accepted the run.
+        const queueTtfb = ttfbSignal(10000);
         const queueSignal = ctx.signal
-          ? AbortSignal.any([ctx.signal, AbortSignal.timeout(10000)])
-          : AbortSignal.timeout(10000);
-        queueRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/automation/run-async`, {
-          method: 'POST',
-          headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            url,
-            goal,
-            browser_profile: args.stealth === true ? 'stealth' : 'lite',
-            capture_config: { screenshots: false },
-          }),
-          signal: queueSignal,
-        });
+          ? AbortSignal.any([ctx.signal, queueTtfb.signal])
+          : queueTtfb.signal;
+        try {
+          queueRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/automation/run-async`, {
+            method: 'POST',
+            headers: { 'X-API-Key': apiKey, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              url,
+              goal,
+              browser_profile: args.stealth === true ? 'stealth' : 'lite',
+              capture_config: { screenshots: false },
+            }),
+            signal: queueSignal,
+          });
+        } finally {
+          queueTtfb.clear();
+        }
       } catch (_) {
         return JSON.stringify({ error: 'Browsing timed out while starting — try again in a moment.' });
       }
@@ -612,13 +620,20 @@ async function exec_browse_web(ctx, args) {
       }
       let runRes;
       try {
+        // TTFB budget only (cleared on resolve), same split as the queue
+        // fetch: a slow poll body must not read as "still running" forever.
+        const pollTtfb = ttfbSignal(8000);
         const pollSignal = ctx.signal
-          ? AbortSignal.any([ctx.signal, AbortSignal.timeout(8000)])
-          : AbortSignal.timeout(8000);
-        runRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/runs/${encodeURIComponent(runId)}`, {
-          headers: { 'X-API-Key': apiKey },
-          signal: pollSignal,
-        });
+          ? AbortSignal.any([ctx.signal, pollTtfb.signal])
+          : pollTtfb.signal;
+        try {
+          runRes = await fetch(`${TINYFISH_AGENT_BASE}/v1/runs/${encodeURIComponent(runId)}`, {
+            headers: { 'X-API-Key': apiKey },
+            signal: pollSignal,
+          });
+        } finally {
+          pollTtfb.clear();
+        }
       } catch (_) {
         return JSON.stringify({ status: 'RUNNING', run_id: runId, url, hint: resumeHint(runId) });
       }

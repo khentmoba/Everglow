@@ -183,7 +183,15 @@ async function checkHallucinations(replyText, rand = Math.random) {
       let exists = _getExternalCache(cacheKey, _EXTERNAL_CACHE_TTLS.tmdb);
       if (exists === null) {
         try {
-          const res = await fetch(`https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(title)}&api_key=${apiKey}`, { signal: AbortSignal.timeout(8000) });
+          // TTFB budget only (cleared on resolve): a slow body must not
+          // read as null and skip the existence check below.
+          const ttfb = ttfbSignal(8000);
+          let res;
+          try {
+            res = await fetch(`https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(title)}&api_key=${apiKey}`, { signal: ttfb.signal });
+          } finally {
+            ttfb.clear();
+          }
           if (!res.ok) {
             await res.body?.cancel?.().catch(() => {});
             continue;
