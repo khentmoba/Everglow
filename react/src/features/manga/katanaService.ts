@@ -3355,24 +3355,29 @@ export async function setKatanaBookmark(manga: KatanaManga, userName: string, bo
   }
   const { db, fs: mod } = await loadFirestore();
   const latestNum = extractChapterNumber(manga.latestChapter?.title || manga.latestChapter?.num || manga.latestChapter?.id);
-  await mod.setDoc(
-    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
-    bookmarked
-      ? {
-          slug: manga.slug,
-          title: manga.title,
-          coverUrl: manga.coverUrl,
-          status: manga.status,
-          userName,
-          bookmarked: true,
-          notifyOnUpdate: true,
-          ...(manga.latestChapter?.title ? { latestChapterTitle: manga.latestChapter.title } : {}),
-          ...(latestNum > 0 ? { latestChapterNum: latestNum } : {}),
-          ...(manga.latestChapter?.id ? { latestChapterId: manga.latestChapter.id } : {}),
-          addedAt: mod.Timestamp.now(),
-        }
-      : { bookmarked: false, userName },
-    { merge: true },
+  await withGetTimeout(
+    mod.setDoc(
+      mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+      bookmarked
+        ? {
+            slug: manga.slug,
+            title: manga.title,
+            coverUrl: manga.coverUrl,
+            status: manga.status,
+            userName,
+            bookmarked: true,
+            notifyOnUpdate: true,
+            ...(manga.latestChapter?.title ? { latestChapterTitle: manga.latestChapter.title } : {}),
+            ...(latestNum > 0 ? { latestChapterNum: latestNum } : {}),
+            ...(manga.latestChapter?.id ? { latestChapterId: manga.latestChapter.id } : {}),
+            addedAt: mod.Timestamp.now(),
+          }
+        : { bookmarked: false, userName },
+      { merge: true },
+    ),
+    'katana bookmark write',
+    15_000,
+    true,
   );
 }
 
@@ -3442,23 +3447,35 @@ export async function saveKatanaReadingProgress(p: {
   const readChapterIds = markRead
     ? Array.from(new Set([...prevReadIds, p.chapterId]))
     : prevReadIds;
-  await mod.setDoc(
-    mod.doc(db, 'katana_bookmarks', `${p.userName}|${p.slug}`),
-    {
-      slug: p.slug,
-      userName: p.userName,
-      ...(existing == null ? { bookmarked: false, notifyOnUpdate: true, addedAt: mod.Timestamp.now() } : {}),
-      lastReadAt: mod.Timestamp.now(),
-      lastReadChapterId: p.chapterId,
-      lastReadPage: p.page,
-      lastReadChapterTitle: p.chapterTitle,
-      ...(markRead ? { readChapterIds } : {}),
-      ...(p.finished && !existing?.finishedAt ? { finishedAt: mod.Timestamp.now(), status: 'completed' } : {}),
-      ...(p.title ? { title: p.title } : {}),
-      ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
-    },
-    { merge: true },
-  );
+  // Bounded + logged: the reader fires this unawaited, so an offline hang or
+  // rejection must not surface as a silent stall / unhandled rejection.
+  try {
+    await withGetTimeout(
+      mod.setDoc(
+        mod.doc(db, 'katana_bookmarks', `${p.userName}|${p.slug}`),
+        {
+          slug: p.slug,
+          userName: p.userName,
+          ...(existing == null ? { bookmarked: false, notifyOnUpdate: true, addedAt: mod.Timestamp.now() } : {}),
+          lastReadAt: mod.Timestamp.now(),
+          lastReadChapterId: p.chapterId,
+          lastReadPage: p.page,
+          lastReadChapterTitle: p.chapterTitle,
+          ...(markRead ? { readChapterIds } : {}),
+          ...(p.finished && !existing?.finishedAt ? { finishedAt: mod.Timestamp.now(), status: 'completed' } : {}),
+          ...(p.title ? { title: p.title } : {}),
+          ...(p.coverUrl ? { coverUrl: p.coverUrl } : {}),
+        },
+        { merge: true },
+      ),
+      'katana reading progress write',
+      15_000,
+      true,
+    );
+  } catch (e) {
+    Logger.e('KatanaService: saveKatanaReadingProgress write failed', e);
+    return;
+  }
   if (
     markRead &&
     (existing?.anilistId || existing?.malId || existing?.kitsuId || existing?.mangaUpdatesId || existing?.shikimoriId || existing?.bangumiId || existing?.comickId) &&
@@ -3525,25 +3542,30 @@ export async function setKatanaLibraryStatus(
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
   const { db, fs: mod } = await loadFirestore();
-  await mod.setDoc(
-    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
-    {
-      slug: manga.slug,
-      title: manga.title || existing?.title || manga.slug,
-      coverUrl: manga.coverUrl || existing?.coverUrl || '',
-      status: existing?.status || manga.status || 'ongoing',
-      userName,
-      bookmarked: true,
-      libraryStatus,
-      notifyOnUpdate: typeof existing?.notifyOnUpdate === 'boolean' ? existing.notifyOnUpdate : defaultNotify,
-      ...(libraryStatus === 'completed'
-        ? existing?.finishedAt
-          ? {}
-          : { finishedAt: mod.Timestamp.now() }
-        : { finishedAt: mod.deleteField() }),
-      ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}),
-    },
-    { merge: true },
+  await withGetTimeout(
+    mod.setDoc(
+      mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+      {
+        slug: manga.slug,
+        title: manga.title || existing?.title || manga.slug,
+        coverUrl: manga.coverUrl || existing?.coverUrl || '',
+        status: existing?.status || manga.status || 'ongoing',
+        userName,
+        bookmarked: true,
+        libraryStatus,
+        notifyOnUpdate: typeof existing?.notifyOnUpdate === 'boolean' ? existing.notifyOnUpdate : defaultNotify,
+        ...(libraryStatus === 'completed'
+          ? existing?.finishedAt
+            ? {}
+            : { finishedAt: mod.Timestamp.now() }
+          : { finishedAt: mod.deleteField() }),
+        ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}),
+      },
+      { merge: true },
+    ),
+    'katana library status write',
+    15_000,
+    true,
   );
   if ((existing?.anilistId || existing?.malId || existing?.kitsuId) && loadKatanaTrackerTokens(userName).autoPushTrackers !== false) {
     void pushKatanaTrackerProgress(manga, userName, { libraryStatus });
@@ -3609,17 +3631,22 @@ export async function markKatanaChaptersRead(
   const readChapterIds = read
     ? Array.from(new Set([...prev, ...chapterIds]))
     : prev.filter((id) => !targets.has(id));
-  await mod.setDoc(
-    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
-    {
-      slug: manga.slug,
-      userName,
-      ...(existing == null
-        ? { bookmarked: false, title: manga.title, coverUrl: manga.coverUrl, status: manga.status, addedAt: mod.Timestamp.now() }
-        : {}),
-      readChapterIds,
-    },
-    { merge: true },
+  await withGetTimeout(
+    mod.setDoc(
+      mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+      {
+        slug: manga.slug,
+        userName,
+        ...(existing == null
+          ? { bookmarked: false, title: manga.title, coverUrl: manga.coverUrl, status: manga.status, addedAt: mod.Timestamp.now() }
+          : {}),
+        readChapterIds,
+      },
+      { merge: true },
+    ),
+    'katana chapters-read write',
+    15_000,
+    true,
   );
   if (
     read &&
@@ -3659,19 +3686,24 @@ export async function clearKatanaReadingProgress(slug: string, userName: string)
   const { db, fs: mod } = await loadFirestore();
   const ref = mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`);
   if (!existing?.bookmarked) {
-    await mod.deleteDoc(ref);
+    await withGetTimeout(mod.deleteDoc(ref), 'katana bookmark delete', 15_000, true);
     return;
   }
-  await mod.setDoc(
-    ref,
-    {
-      lastReadChapterId: '',
-      lastReadPage: 0,
-      lastReadChapterTitle: '',
-      readChapterIds: [],
-      finishedAt: mod.deleteField(),
-    },
-    { merge: true },
+  await withGetTimeout(
+    mod.setDoc(
+      ref,
+      {
+        lastReadChapterId: '',
+        lastReadPage: 0,
+        lastReadChapterTitle: '',
+        readChapterIds: [],
+        finishedAt: mod.deleteField(),
+      },
+      { merge: true },
+    ),
+    'katana clear progress write',
+    15_000,
+    true,
   );
 }
 
@@ -3863,19 +3895,24 @@ export async function setKatanaBookmarkCategories(
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
   const { db, fs: mod } = await loadFirestore();
-  await mod.setDoc(
-    mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
-    {
-      slug: manga.slug,
-      title: manga.title || existing?.title || manga.slug,
-      coverUrl: manga.coverUrl || existing?.coverUrl || '',
-      status: existing?.status || manga.status || 'ongoing',
-      userName,
-      bookmarked: true,
-      categories: clean,
-      ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}),
-    },
-    { merge: true },
+  await withGetTimeout(
+    mod.setDoc(
+      mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`),
+      {
+        slug: manga.slug,
+        title: manga.title || existing?.title || manga.slug,
+        coverUrl: manga.coverUrl || existing?.coverUrl || '',
+        status: existing?.status || manga.status || 'ongoing',
+        userName,
+        bookmarked: true,
+        categories: clean,
+        ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}),
+      },
+      { merge: true },
+    ),
+    'katana categories write',
+    15_000,
+    true,
   );
 }
 
@@ -4282,7 +4319,12 @@ export async function saveKatanaTrackerData(
   if (patch.trackerSyncState !== undefined) payload.trackerSyncState = patch.trackerSyncState === null ? mod.deleteField() : patch.trackerSyncState;
   if (patch.notifyOnUpdate !== undefined) payload.notifyOnUpdate = patch.notifyOnUpdate;
   if (patch.autoDownload !== undefined) payload.autoDownload = patch.autoDownload;
-  await mod.setDoc(mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`), payload, { merge: true });
+  await withGetTimeout(
+    mod.setDoc(mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`), payload, { merge: true }),
+    'katana tracker data write',
+    15_000,
+    true,
+  );
 }
 
 export interface TrackerPushResult {
@@ -6077,10 +6119,15 @@ export async function syncMangaReaderGlobalSettings<T extends object>(userName: 
   if (!userName || AgentMode.demo) return;
   try {
     const { db, fs: mod } = await loadFirestore();
-    await mod.setDoc(
-      mod.doc(db, 'reader_state', `${userName}__manga_reader_v1`),
-      { userName, kind: 'manga_reader_global', settings, updatedAt: mod.serverTimestamp() },
-      { merge: true },
+    await withGetTimeout(
+      mod.setDoc(
+        mod.doc(db, 'reader_state', `${userName}__manga_reader_v1`),
+        { userName, kind: 'manga_reader_global', settings, updatedAt: mod.serverTimestamp() },
+        { merge: true },
+      ),
+      'manga reader global settings sync',
+      15_000,
+      true,
     );
   } catch (err) {
     Logger.e('KatanaService: syncMangaReaderGlobalSettings failed', err);
@@ -6159,18 +6206,23 @@ export async function syncMangaReaderSeriesState(
         )
       : patch.resumeChapters;
     const stampedResume = patch.resume ? { ...patch.resume, updatedAt: mod.serverTimestamp() } : patch.resume;
-    await mod.setDoc(
-      mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`),
-      {
-        userName,
-        kind: 'manga_reader_series',
-        slug,
-        ...patch,
-        resume: stampedResume,
-        resumeChapters: stampedChapters,
-        updatedAt: mod.serverTimestamp(),
-      },
-      { merge: true },
+    await withGetTimeout(
+      mod.setDoc(
+        mod.doc(db, 'reader_state', `${userName}__manga_s_${safeReaderStateSlug(slug)}`),
+        {
+          userName,
+          kind: 'manga_reader_series',
+          slug,
+          ...patch,
+          resume: stampedResume,
+          resumeChapters: stampedChapters,
+          updatedAt: mod.serverTimestamp(),
+        },
+        { merge: true },
+      ),
+      'manga reader series state sync',
+      15_000,
+      true,
     );
   } catch (err) {
     Logger.e('KatanaService: syncMangaReaderSeriesState failed', err);
@@ -6217,9 +6269,14 @@ export async function setKatanaSeriesCover(
   const existing = await getKatanaBookmark(slug, userName);
   const { db, fs: mod } = await loadFirestore();
   const ref = mod.doc(db, 'katana_bookmarks', `${userName}|${slug}`);
-  await mod.setDoc(
-    ref,
-    { slug, title, coverUrl, userName, ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}) },
-    { merge: true },
+  await withGetTimeout(
+    mod.setDoc(
+      ref,
+      { slug, title, coverUrl, userName, ...(existing == null ? { addedAt: mod.Timestamp.now() } : {}) },
+      { merge: true },
+    ),
+    'katana series cover write',
+    15_000,
+    true,
   );
 }

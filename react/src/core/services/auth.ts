@@ -9,6 +9,7 @@ import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
 import { resetLogoutGeneration } from '../utils/boundedCache';
 import { fetchBounded, getIdTokenBounded } from '../utils/abortTimeout';
+import { withGetTimeout } from '../utils/liveSource';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 import { sha256Hex } from '../../shared/utils/text';
@@ -132,13 +133,19 @@ class AuthService {
                 if (user && this.currentUser != null) {
                   if (user.isAnonymous && this.isCoupleUser) {
                     Logger.e(`[AuthService] clearing anonymous session for couple user ${this.currentUser} — real login required`);
-                    void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
-                    void signOut(auth);
+                    void import('./notifications')
+                      .then(({ notificationService }) => notificationService.syncAuthSession(false))
+                      .catch((e) => Logger.e('[AuthService] FCM session clear after anonymous cleanup failed (bg)', e));
+                    void withGetTimeout(signOut(auth), 'auth anonymous-session signOut', 15_000, true).catch((e) =>
+                      Logger.e('[AuthService] anonymous-session signOut failed', e),
+                    );
                   } else {
                     void this.syncUserDoc();
                   }
                 } else if (Prefs.getString('fcm_device_token')) {
-                  void import('./notifications').then(({ notificationService }) => notificationService.syncAuthSession(false));
+                  void import('./notifications')
+                    .then(({ notificationService }) => notificationService.syncAuthSession(false))
+                    .catch((e) => Logger.e('[AuthService] FCM session clear after sign-out failed (bg)', e));
                 }
                 this.notify();
               });
@@ -579,9 +586,11 @@ class AuthService {
     if (!me || !this.currentUser) return;
     const username = this.currentUser;
     const partnerUsername = this.partnerUsername;
-    this.hasSyncedUserDoc = true;
+    // Claim the sync only after it succeeds (set just below): claiming it up
+    // front meant a hung token read/write wedged user-doc sync for the whole
+    // session, and a missing users doc can trip the rules' existence rule.
     try {
-      const identity = await me.getIdTokenResult();
+      const identity = await withGetTimeout(me.getIdTokenResult(), 'auth user-doc token read', 15_000, true);
       if (identity.signInProvider === 'password' && !COUPLE.has(username)) {
         this.currentUser = null;
         this.user = null;
@@ -608,11 +617,13 @@ class AuthService {
         import('firebase/firestore'),
         import('./firebase'),
       ]);
-      await setDoc(
-        doc(db, 'users', me.uid),
-        { username, partnerUsername, updatedAt: serverTimestamp() },
-        { merge: true },
+      await withGetTimeout(
+        setDoc(doc(db, 'users', me.uid), { username, partnerUsername, updatedAt: serverTimestamp() }, { merge: true }),
+        'auth user-doc write',
+        15_000,
+        true,
       );
+      this.hasSyncedUserDoc = true;
       Logger.i(`[AuthService] users doc synced for ${username} (${me.uid})`);
       void Promise.all([
         this.resolvePartnerInfo().catch((e) => Logger.e('AuthService._resolvePartnerInfo failed (bg)', e)),
@@ -661,10 +672,15 @@ class AuthService {
       for (const key of Object.keys(data)) {
         if (!allowed.has(key)) patch[key] = deleteField();
       }
-      await setDoc(ref, patch, { merge: true });
+      await withGetTimeout(setDoc(ref, patch, { merge: true }), 'auth user-doc repair patch', 15_000, true);
     } else {
-      await deleteDoc(ref);
-      await setDoc(ref, { username, partnerUsername, updatedAt: serverTimestamp() }, { merge: true });
+      await withGetTimeout(deleteDoc(ref), 'auth user-doc repair delete', 15_000, true);
+      await withGetTimeout(
+        setDoc(ref, { username, partnerUsername, updatedAt: serverTimestamp() }, { merge: true }),
+        'auth user-doc repair write',
+        15_000,
+        true,
+      );
     }
     Logger.i(`[AuthService] users doc repaired for ${username} (${myUid})`);
     return true;

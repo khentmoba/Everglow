@@ -1497,7 +1497,7 @@ export function MangaPage() {
   const bulkMoveLibraryStatus = async (status: KatanaLibraryStatus) => {
     if (!userName || selectedLibrarySlugs.size === 0) return;
     const targets = savedBookmarks.filter((b) => selectedLibrarySlugs.has(b.slug));
-    await Promise.all(
+    const results = await Promise.allSettled(
       targets.map((bm) =>
         setKatanaLibraryStatus(
           { slug: bm.slug, title: bm.title, coverUrl: bm.coverUrl, status: bm.status || 'ongoing' },
@@ -1506,6 +1506,19 @@ export function MangaPage() {
         ),
       ),
     );
+    const failedIndexes = results.flatMap((r, i) => (r.status === 'rejected' ? [i] : []));
+    for (const i of failedIndexes) Logger.e('Manga: bulk library status move failed for one title', (results[i] as PromiseRejectedResult).reason);
+    if (failedIndexes.length > 0) {
+      // Keep the failed titles selected (in select mode) so the retry the
+      // snack promises is one tap, not a full reselection.
+      setSelectedLibrarySlugs(new Set(failedIndexes.map((i) => targets[i].slug)));
+      showSnackBar(
+        failedIndexes.length === targets.length
+          ? `Couldn't move ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
+          : `Moved ${targets.length - failedIndexes.length} of ${targets.length} to ${STATUS_LABELS[status].label}`,
+      );
+      return;
+    }
     showSnackBar(`Moved ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} to ${STATUS_LABELS[status].label}`);
     setSelectedLibrarySlugs(new Set());
     setLibrarySelectMode(false);
@@ -1514,7 +1527,7 @@ export function MangaPage() {
   const bulkRemoveLibrary = async () => {
     if (!userName || selectedLibrarySlugs.size === 0) return;
     const targets = savedBookmarks.filter((b) => selectedLibrarySlugs.has(b.slug));
-    await Promise.all(
+    const results = await Promise.allSettled(
       targets.map((bm) =>
         setKatanaBookmark(
           {
@@ -1537,6 +1550,19 @@ export function MangaPage() {
         ),
       ),
     );
+    const failedIndexes = results.flatMap((r, i) => (r.status === 'rejected' ? [i] : []));
+    for (const i of failedIndexes) Logger.e('Manga: bulk library remove failed for one title', (results[i] as PromiseRejectedResult).reason);
+    if (failedIndexes.length > 0) {
+      // Keep the failed titles selected (in select mode) so the retry the
+      // snack promises is one tap, not a full reselection.
+      setSelectedLibrarySlugs(new Set(failedIndexes.map((i) => targets[i].slug)));
+      showSnackBar(
+        failedIndexes.length === targets.length
+          ? `Couldn't remove ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
+          : `Removed ${targets.length - failedIndexes.length} of ${targets.length} from Library`,
+      );
+      return;
+    }
     showSnackBar(`Removed ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} from Library`);
     setSelectedLibrarySlugs(new Set());
     setLibrarySelectMode(false);
@@ -2970,8 +2996,12 @@ export function MangaPage() {
                                               className="bare-button"
                                               onClick={() => {
                                                 setStatusMenuOpen(false);
-                                                void setKatanaLibraryStatus(detail, userName, st);
-                                                showSnackBar(`Moved to ${meta.label}`);
+                                                void setKatanaLibraryStatus(detail, userName, st)
+                                                  .then(() => showSnackBar(`Moved to ${meta.label}`))
+                                                  .catch((e) => {
+                                                    Logger.e('Manga: library status move failed', e);
+                                                    showSnackBar('Couldn’t move it — check your connection and try again');
+                                                  });
                                               }}
                                               style={{
                                                 display: 'flex',
@@ -5365,11 +5395,13 @@ export function MangaPage() {
                                     className="bare-button"
                                     onClick={() => {
                                       const nextScore = active ? null : n;
-                                      void saveKatanaTrackerData(detail, userName, { userScore: nextScore }).then(() => {
-                                        if ((detailBm?.anilistId || detailBm?.malId || detailBm?.kitsuId) && trackerTokens.autoPushTrackers !== false) {
-                                          void pushKatanaTrackerProgress(detail, userName, { userScore: nextScore });
-                                        }
-                                      });
+                                      void saveKatanaTrackerData(detail, userName, { userScore: nextScore })
+                                        .then(() => {
+                                          if ((detailBm?.anilistId || detailBm?.malId || detailBm?.kitsuId) && trackerTokens.autoPushTrackers !== false) {
+                                            void pushKatanaTrackerProgress(detail, userName, { userScore: nextScore });
+                                          }
+                                        })
+                                        .catch((e) => Logger.e('Manga: tracker score save failed', e));
                                     }}
                                     style={{
                                       minWidth: 40,

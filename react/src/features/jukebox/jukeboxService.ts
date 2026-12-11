@@ -18,7 +18,7 @@ import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { fetchBounded, fetchJsonBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { just, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { disconnectListenAlong } from './listenAlong';
 import {
@@ -309,7 +309,13 @@ export async function disconnectSpotify(): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   try {
-    await deleteDoc(doc(db, 'spotify_tokens', uid));
+    // Bounded so the teardown in `finally` always runs promptly; an
+    // unbounded delete can pend offline until reconnect. Logged, not
+    // rethrown: the sole caller fire-and-forgets, and a timeout rejection
+    // would otherwise reach the global unhandled-rejection reporter.
+    await withGetTimeout(deleteDoc(doc(db, 'spotify_tokens', uid)), 'spotify unlink token delete', 15_000, true);
+  } catch (e) {
+    Logger.e('Spotify unlink token delete failed; player torn down anyway', e);
   } finally {
     try {
       disconnectListenAlong();
@@ -625,7 +631,15 @@ export async function syncMusicStatusPoll(
     const key = musicStatusTrackKey(status);
     if (lastSyncedTrackKeys[currentUsername] !== key) {
       try {
-        await setDoc(doc(db, 'music_status', currentUsername), musicStatusToMap(status), { merge: true });
+        // Bounded: an unbounded write wedges the caller's poll loop (inFlight
+        // guard + finally-reschedule) until remount. Key updates on success
+        // only, so the next poll retries.
+        await withGetTimeout(
+          setDoc(doc(db, 'music_status', currentUsername), musicStatusToMap(status), { merge: true }),
+          'music_status own write',
+          15_000,
+          true,
+        );
         lastSyncedTrackKeys[currentUsername] = key;
       } catch (e) {
         Logger.w(`Jukebox: failed to sync music_status for ${currentUsername}: ${String(e)}`);
@@ -640,7 +654,12 @@ export async function syncMusicStatusPoll(
     const partnerKey = musicStatusTrackKey(partnerLastfm);
     if (lastSyncedTrackKeys[partnerUsername] !== partnerKey) {
       try {
-        await setDoc(doc(db, 'music_status', partnerUsername), musicStatusToMap(partnerLastfm), { merge: true });
+        await withGetTimeout(
+          setDoc(doc(db, 'music_status', partnerUsername), musicStatusToMap(partnerLastfm), { merge: true }),
+          'music_status partner write',
+          15_000,
+          true,
+        );
         lastSyncedTrackKeys[partnerUsername] = partnerKey;
       } catch (e) {
         Logger.w(`Jukebox: failed to sync music_status for ${partnerUsername}: ${String(e)}`);
