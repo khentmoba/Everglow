@@ -8,7 +8,7 @@ import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography, Fonts } from '../../core/theme/typography';
-import { useSource, useSourceState } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
 import { EverglowPillNav } from '../../shared/widgets/EverglowPillNav';
@@ -301,9 +301,10 @@ export function BooksPage() {
   const [recError, setRecError] = useState(false);
   const [homeRetryKey, setHomeRetryKey] = useState(0);
   const [slowLoad, setSlowLoad] = useState(false);
-  const goal = useSource(
+  const [goalRetryKey, setGoalRetryKey] = useState(0);
+  const { value: goal, error: goalError } = useSourceState(
     () => (isCoupleUser ? watchCoupleGoal() : (l) => { l.data(12); return () => {}; }),
-    [isCoupleUser],
+    [isCoupleUser, goalRetryKey],
     12,
   );
   const setGoal = (next: number) => {
@@ -1344,6 +1345,13 @@ export function BooksPage() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
                 <span style={{ ...AppTypography.outfitWhite, fontSize: 11, color: withAlpha(AppColors.roseQuartz, 0.82), flex: 1 }}>
                   A gentle goal of {goal} books this year — no pressure.
+                  {Boolean(goalError) && (
+                    <>
+                      {' '}
+                      Couldn’t load the saved goal.{' '}
+                      <button type="button" className="bare-button" onClick={() => setGoalRetryKey((k) => k + 1)} style={{ color: AppColors.roseQuartz, fontWeight: 700, textDecoration: 'underline' }}>Try again</button>
+                    </>
+                  )}
                 </span>
                 <button type="button" className="bare-button" aria-label="Lower reading goal" onClick={() => setGoal(goal - 1)} style={{ width: 44, height: 44, borderRadius: 10, border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.25)}`, color: AppColors.petalWhite, fontSize: 18 }}>−</button>
                 <button type="button" className="bare-button" aria-label="Raise reading goal" onClick={() => setGoal(goal + 1)} style={{ width: 44, height: 44, borderRadius: 10, border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.25)}`, color: AppColors.petalWhite, fontSize: 18 }}>+</button>

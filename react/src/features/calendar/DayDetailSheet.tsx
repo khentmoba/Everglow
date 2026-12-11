@@ -5,7 +5,7 @@ import { AppColors, Derived, M3Scheme, withAlpha } from '../../core/theme/colors
 import { AppMotion, CssCurves, orZero } from '../../core/theme/motion';
 import { boxShadow, insetBorder, letterSpacing, lineHeight, linear, mixedLineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { AlertDialog, showDialog, showModalBottomSheet, TextButton } from '../../shared/widgets/Dialogs';
 import { EverglowButton } from '../../shared/widgets/EverglowButton';
 import { EverglowIconButton } from '../../shared/widgets/EverglowScaffold';
@@ -59,15 +59,19 @@ function DayDetailSheet({
   const [extent, setExtent] = useState(0.6);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ y: number; extent: number } | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   // Hooks cannot be conditional, so the stream source is a no-op when the
   // caller passed its loaded month in: no duplicate listener, no empty flash.
-  const all = useSource(
+  const {
+    value: all,
+    error: eventsError,
+  } = useSourceState(
     () =>
       events
         ? () =>
             () => undefined
         : calendarService.getEventsForMonth(day),
-    [day.getFullYear(), day.getMonth(), events != null],
+    [day.getFullYear(), day.getMonth(), events != null, retryKey],
     null,
   );
   // With caller-supplied events the list is a frozen snapshot: a tile deleted
@@ -252,7 +256,14 @@ function DayDetailSheet({
             onScroll={(e) => e.currentTarget.scrollTop > 0 && extent < 0.88 && !dragging && setExtent(0.88)}
             style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}
           >
-            {dayEvents.length === 0 ? (
+            {events == null && eventsError != null && dayEvents.length === 0 ? (
+              <div style={{ padding: '24px 20px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+                <div style={{ ...AppTypography.outfitWhite, fontSize: 13, lineHeight: 1.45, color: withAlpha(AppColors.petalWhite, 0.65), textAlign: 'center' }}>
+                  Couldn’t load this day — check your connection.
+                </div>
+                <EverglowButton label="Retry" icon="refresh" onPressed={() => setRetryKey((k) => k + 1)} />
+              </div>
+            ) : dayEvents.length === 0 ? (
               <EmptyDayView isToday={isToday} onAdd={() => void openAddEvent()} onAddType={(t) => void openAddEvent(t)} />
             ) : (
               <div style={{ padding: '12px 16px 24px' }}>

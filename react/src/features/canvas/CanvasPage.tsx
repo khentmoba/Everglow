@@ -923,10 +923,18 @@ function PartnerDoodleIndicator() {
   const auth = useAuth();
   const partnerUid = auth.partnerUid;
   const [now, setNow] = useState(() => Date.now());
+  const elapsedRef = useRef<HTMLSpanElement | null>(null);
+  const doodlingRef = useRef(false);
+  const lastDoodleAtRef = useRef<Date | null>(null);
   useEffect(() => {
     if (!partnerUid) return;
     let id = 0;
-    const sync = () => setNow(Date.now());
+    const sync = () => {
+      setNow(Date.now());
+      if (elapsedRef.current && doodlingRef.current) {
+        elapsedRef.current.textContent = formatElapsed(lastDoodleAtRef.current ? Date.now() - lastDoodleAtRef.current.getTime() : 0);
+      }
+    };
     const start = () => {
       if (id || document.hidden) return;
       id = window.setInterval(sync, 1000);
@@ -958,6 +966,8 @@ function PartnerDoodleIndicator() {
   if (!partnerUid) return null;
   const s = status ?? emptyPresence(partnerUid);
   const doodling = isActivelyDoodlingAt(s, now);
+  doodlingRef.current = doodling;
+  lastDoodleAtRef.current = s.lastDoodleAt;
   if (!doodling && !isOnlineAt(s, now)) return null;
   const accent = doodling ? AppColors.warmAmber : withAlpha(AppColors.roseQuartz, 0.7);
   const accentBase = doodling ? AppColors.warmAmber : AppColors.roseQuartz;
@@ -987,6 +997,7 @@ function PartnerDoodleIndicator() {
               <span style={{ ...AppTypography.outfitWhite, fontSize: 12, lineHeight: lineHeight(12) }}>✨</span>
               <div style={{ width: 4 }} />
               <span
+                ref={elapsedRef}
                 style={{
                   ...AppTypography.outfitHeading,
                   fontSize: 12,

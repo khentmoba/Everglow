@@ -9,6 +9,7 @@ import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, letterSpacing, lineHeight, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { useSource } from '../../core/utils/liveSource';
+import { Logger } from '../../core/system/logger';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
 import { EverglowButton } from '../../shared/widgets/EverglowButton';
@@ -61,7 +62,23 @@ export function TonightPage() {
   const currentUsername = auth.currentUser ?? 'khentsgdz';
   const partnerName = auth.partnerName;
 
-  const decision = useSource<TonightDecision | null | undefined>(() => tonightService.watchActiveDecision(), [], undefined);
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  const decision = useSource<TonightDecision | null | undefined>(
+    () => tonightService.watchActiveDecision(),
+    [retryKey],
+    undefined,
+    (e) => {
+      Logger.e('TonightPage: decision stream died', e);
+      setStreamFailed(true);
+    },
+  );
+
+  // The error panel is gated on decision === undefined, so this only matters
+  // if the source ever recovers on its own without a remount.
+  if (decision !== undefined && streamFailed) {
+    setStreamFailed(false);
+  }
 
   const [shuffling, setShuffling] = useState(false);
   const [shuffleError, setShuffleError] = useState<string | null>(null);
@@ -135,7 +152,56 @@ export function TonightPage() {
   );
 
   let body: ReactNode;
-  if (decision === undefined) {
+  if (decision === undefined && streamFailed) {
+    body = (
+      <div className="no-scrollbar" style={{ height: '100%', overflowY: 'auto' }}>
+        <div
+          style={{
+            maxWidth: 480,
+            margin: '0 auto',
+            padding: AppSpacing.xl,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+          }}
+        >
+          <div
+            style={{
+              width: 72,
+              height: 72,
+              borderRadius: '50%',
+              background: withAlpha(AppColors.auroraRose, 0.12),
+              boxShadow: `inset 0 0 0 1px ${withAlpha(AppColors.auroraRose, 0.3)}`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Icon name="cloud_off" size={36} color={AppColors.auroraRose} />
+          </div>
+          <div style={{ height: AppSpacing.lg }} />
+          <div style={{ ...AppTypography.cormorantBold, fontSize: 24, color: AppColors.moonlight, textAlign: 'center' }}>
+            Couldn’t load tonight’s picks
+          </div>
+          <div style={{ height: AppSpacing.sm }} />
+          <div style={{ ...AppTypography.bodyMedium, color: withAlpha(AppColors.moonlight, 0.7), textAlign: 'center' }}>
+            Check your connection and try again.
+          </div>
+          <div style={{ height: AppSpacing.xl }} />
+          <EverglowButton
+            label="Retry"
+            icon="refresh"
+            backgroundColor={AppColors.auroraRose}
+            foregroundColor={AppColors.inkDeep}
+            onPressed={() => {
+              setStreamFailed(false);
+              setRetryKey((k) => k + 1);
+            }}
+          />
+        </div>
+      </div>
+    );
+  } else if (decision === undefined) {
     body = (
       <div style={{ height: '100%', display: 'flex', justifyContent: 'center' }}>
         <div

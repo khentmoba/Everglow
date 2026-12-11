@@ -216,7 +216,8 @@ function CreatorLettersTab() {
     try {
       await creatorService.deleteHiddenNote(id);
       showSnackBar('Letter deleted');
-    } catch {
+    } catch (e) {
+      Logger.e('CreatorModal: delete letter failed', e);
       showSnackBar(`Could not delete ${name} — try again.`);
     } finally {
       setDeletingId(null);
@@ -243,7 +244,8 @@ function CreatorLettersTab() {
       setTitle('');
       setContent('');
       showSnackBar('Letter sealed in the Letterbox');
-    } catch {
+    } catch (e) {
+      Logger.e('CreatorModal: save letter failed', e);
       showSnackBar('Could not save letter.');
     } finally {
       setSaving(false);
@@ -355,7 +357,8 @@ function CreatorMemoriesTab() {
     try {
       await creatorService.deleteMilestone(id);
       showSnackBar('Milestone deleted');
-    } catch {
+    } catch (e) {
+      Logger.e('CreatorModal: delete milestone failed', e);
       showSnackBar(`Could not delete ${name} — try again.`);
     } finally {
       setDeletingId(null);
@@ -565,7 +568,8 @@ function CreatorSurprisesTab() {
     setBusy(key);
     try {
       await action();
-    } catch {
+    } catch (e) {
+      Logger.e(`CreatorModal: ${key} failed`, e);
       showSnackBar(fallback);
     } finally {
       setBusy(null);
@@ -915,6 +919,7 @@ function CreatorAccountsTab() {
       const list = await creatorService.listMemberAccounts();
       setAccounts(list);
     } catch (e) {
+      Logger.e('CreatorModal: load member accounts failed', e);
       setError(e instanceof Error ? e.message : 'Could not load accounts');
     } finally {
       setLoading(false);
@@ -938,6 +943,7 @@ function CreatorAccountsTab() {
       showSnackBar(labels[action]);
       await load();
     } catch (e) {
+      Logger.e(`CreatorModal: member account ${action} failed for ${username}`, e);
       showSnackBar(e instanceof Error ? e.message : 'Action failed');
     } finally {
       setBusyUser(null);

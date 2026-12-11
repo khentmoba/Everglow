@@ -1200,7 +1200,9 @@ async function handleProxyHls(request, env, ctx) {
   const isMp4Ct = baseCt === 'video/mp4' || baseCt === 'audio/mp4';
   const maxTsFilterBytes = 8 * 1024 * 1024;
   const sizeAllowsTsFilter = !Number.isFinite(rawCl) || (rawCl >= 376 && rawCl <= maxTsFilterBytes);
+  let tsFilterHandled = false;
   if (audioLang && consumed === null && !isMp4Ct && sizeAllowsTsFilter && (mediaStatus === 200 || mediaStatus === 206)) {
+    tsFilterHandled = true;
     try {
       const loaded = await readBytesOrPassthrough(upstream, maxTsFilterBytes);
       body = loaded.bytes ? filterTsPmtAudio(loaded.bytes, audioLang) : loaded.stream;
@@ -1208,6 +1210,60 @@ async function handleProxyHls(request, env, ctx) {
       console.warn(`[proxyMegavidHls] ts audio filter failed (${parsed.hostname}):`, e.message);
       return jsonResponse({ error: 'Upstream read failed' }, 502, request);
     }
+  }
+  // Idle deadline on the plain passthrough: without it a slow-drip segment
+  // hangs until the platform kills the request. Skipped when consumed text
+  // or the TS-filter path already owns (and bounds) the body.
+  if (!tsFilterHandled && consumed === null && body && typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    let idleTimer = 0;
+    let idleTimedOut = false;
+    const armIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
+        idleTimedOut = true;
+        reader.cancel().catch(() => {});
+      }, 30_000);
+    };
+    body = new ReadableStream({
+      async pull(controller) {
+        armIdle();
+        let next;
+        try {
+          next = await reader.read();
+        } catch (e) {
+          clearTimeout(idleTimer);
+          if (idleTimedOut) {
+            const err = new Error('Upstream read timed out');
+            err.code = 'READ_TIMEOUT';
+            controller.error(err);
+          } else {
+            controller.error(e);
+          }
+          return;
+        }
+        // reader.cancel() on timeout resolves read() with {done:true}, so the
+        // timeout flag must be re-checked before the done branch — otherwise
+        // a slow-drip segment closes cleanly and the truncated body gets
+        // edge-cached below. Same pattern as readBytesOrPassthrough (:954).
+        clearTimeout(idleTimer);
+        if (idleTimedOut) {
+          const err = new Error('Upstream read timed out');
+          err.code = 'READ_TIMEOUT';
+          controller.error(err);
+          return;
+        }
+        if (next.done) {
+          controller.close();
+          return;
+        }
+        if (next.value && next.value.byteLength) controller.enqueue(next.value);
+      },
+      async cancel(reason) {
+        clearTimeout(idleTimer);
+        await reader.cancel(reason).catch(() => {});
+      },
+    });
   }
   const mediaResponse = new Response(body, {
     status: mediaStatus,
