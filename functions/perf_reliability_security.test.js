@@ -183,8 +183,16 @@ test('exec_get_weather returns unavailable instead of throwing when fetch reject
 
 test('exec_get_weather retries a transient fetch failure once, then succeeds', async (t) => {
   let fetchCalls = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
     fetchCalls += 1;
+    // Honor the abort signal like real fetch: an already-aborted signal
+    // rejects immediately. This catches a shared-signal retry bug where the
+    // second attempt reuses the first attempt's fired timeout signal.
+    if (opts?.signal?.aborted) {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'TimeoutError';
+      throw err;
+    }
     if (fetchCalls === 1) throw new Error('fetch failed');
     return { ok: true, status: 200, text: async () => 'Sunny +27C' };
   });
@@ -193,6 +201,31 @@ test('exec_get_weather retries a transient fetch failure once, then succeeds', a
   assert.equal(fetchCalls, 2);
   assert.match(out.weather, /Sunny/);
   assert.equal(out.error, undefined);
+});
+
+test('exec_get_weather uses a fresh timeout signal for the retry attempt', async (t) => {
+  let fetchCalls = 0;
+  const signals = [];
+  t.mock.method(globalThis, 'fetch', async (_url, opts) => {
+    fetchCalls += 1;
+    signals.push(opts?.signal);
+    if (opts?.signal?.aborted) {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'TimeoutError';
+      throw err;
+    }
+    if (fetchCalls === 1) {
+      const err = new Error('The operation was aborted due to timeout');
+      err.name = 'TimeoutError';
+      throw err;
+    }
+    return { ok: true, status: 200, text: async () => 'Sunny +27C' };
+  });
+  const ctx = makeCtx();
+  const out = JSON.parse(await exec_get_weather(ctx, { location: 'Manila' }));
+  assert.equal(fetchCalls, 2);
+  assert.match(out.weather, /Sunny/);
+  assert.ok(signals[0] && signals[1] && signals[0] !== signals[1], 'retry must use a fresh signal');
 });
 
 test('exec_plan_date_night falls back gracefully when weather fetch rejects', async (t) => {
