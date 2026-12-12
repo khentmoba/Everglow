@@ -1,6 +1,6 @@
 'use strict';
 
-const { enforceRateLimit, getAdmin, getVerifiedUsername, httpRoute, ttfbSignal } = require('./common.js');
+const { getAdmin, getVerifiedUsername, httpRoute, ttfbSignal } = require('./common.js');
 const { parseProjectStorageUrl, resolveGalleryDeletePath, safeUrlPath } = require('./media_proxy_core.js');
 const { streamMediaBody } = require('./stream_media_body');
 
@@ -104,10 +104,10 @@ const cleanupGallery = httpRoute(
     varyAuth: true,
     auth: 'admin',
     adminError: 'Only khentsgdz can run cleanup',
+    rateLimit: { endpoint: 'cleanupGallery', limit: 10, windowMs: 60000, byUid: true },
   },
-  async (req, res, { auth: decoded }) => {
+  async (req, res) => {
   const admin = getAdmin();
-  if (enforceRateLimit(req, res, { endpoint: 'cleanupGallery', limit: 10, windowMs: 60000, uid: decoded.uid })) return;
 
   if (req.body?.confirm !== true) {
     res.status(400).json({ error: 'Send { confirm: true } to actually delete' });
@@ -184,15 +184,11 @@ const deleteGalleryPhoto = httpRoute(
     methods: ['POST'],
     cache: 'private, no-store',
     varyAuth: true,
-    auth: 'auth',
+    auth: 'couple',
+    coupleError: 'Couple only',
+    rateLimit: { endpoint: 'deleteGalleryPhoto', limit: 30, windowMs: 60000, byUid: true },
   },
-  async (req, res, { auth: decoded }) => {
-  const username = await getVerifiedUsername(decoded);
-  if (username !== 'khentsgdz' && username !== 'clairjassen') {
-    res.status(403).json({ error: 'Couple only' });
-    return;
-  }
-  if (enforceRateLimit(req, res, { endpoint: 'deleteGalleryPhoto', limit: 30, windowMs: 60000, uid: decoded.uid })) return;
+  async (req, res) => {
 
   let objectPath;
   try {

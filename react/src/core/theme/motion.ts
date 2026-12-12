@@ -29,9 +29,7 @@ export const Curves = {
   easeInOut: cubic(0.42, 0.0, 0.58, 1.0),
   easeInOutCubic: cubic(0.645, 0.045, 0.355, 1.0),
   easeInQuint: cubic(0.755, 0.05, 0.855, 0.06),
-  easeOutCubic: cubic(0.215, 0.61, 0.355, 1.0),
   easeOut: cubic(0.25, 0.1, 0.25, 1.0),
-  easeIn: cubic(0.42, 0.0, 1.0, 1.0),
   easeOutBack: cubic(0.175, 0.885, 0.32, 1.275),
   easeOutExpo: cubic(0.19, 1.0, 0.22, 1.0),
   bounceOut,
@@ -65,14 +63,12 @@ export function interval(begin: number, end: number, curve: Curve = linear): Cur
 export const CssCurves = {
   linear: 'linear',
   easeOutStrong: 'cubic-bezier(0.23, 1, 0.32, 1)',
-  easeInQuint: 'cubic-bezier(0.755, 0.05, 0.855, 0.06)',
 };
 
 export const AppMotion = {
   easeOutStrong: cubic(0.23, 1.0, 0.32, 1.0),
   easeOutExpo: cubic(0.16, 1.0, 0.3, 1.0),
   drawer: cubic(0.32, 0.72, 0.0, 1.0),
-  easeOutQuint: cubic(0.22, 1.0, 0.36, 1.0),
   fast: 160,
   medium: 220,
   page: 320,

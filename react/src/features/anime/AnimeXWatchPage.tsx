@@ -19,8 +19,7 @@ import {
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
-import type { MediaItem } from '../cinema/cinemaTypes';
-import { TmdbImages } from '../cinema/cinemaTypes';
+import { blankMediaItem, type MediaItem, TmdbImages } from '../cinema/cinemaTypes';
 import { PlayerMemoryService } from '../cinema/playerServices';
 import { fetchMediaDetails, getSavedProgress, searchMulti, updateProgress } from '../cinema/tmdbService';
 import { SheetDragHandle } from '../cinema/VideoPlayerWidgets';
@@ -86,23 +85,7 @@ export interface AnimexWatchController {
 }
 
 function animeItem(fields: Partial<MediaItem> & Pick<MediaItem, 'tmdbId' | 'title' | 'mediaType' | 'posterPath'>): MediaItem {
-  return {
-    id: '',
-    backdropPath: '',
-    year: '',
-    status: '',
-    isAnime: true,
-    userName: '',
-    addedAt: new Date(),
-    source: 'jikan',
-    synopsis: '',
-    airingStatus: '',
-    format: '',
-    studio: '',
-    genres: [],
-    remindMe: false,
-    ...fields,
-  };
+  return blankMediaItem({ ...fields, isAnime: true, source: 'jikan' });
 }
 
 const movieOrTv = (format: string) => (format.trim().toLowerCase() === 'movie' ? 'movie' : 'tv');
@@ -1106,6 +1089,123 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
   useEffect(() => {
     if (playingNow) setSlowStart(false);
   }, [playingNow]);
+  const upNextCard = (compact: boolean) => {
+    if (!showUpNext || !next) return null;
+    const btnSize = compact ? 44 : 48;
+    return (
+      <div
+        style={
+          compact
+            ? {
+                margin: '8px 16px 0',
+                padding: 8,
+                borderRadius: T.radiusCard,
+                background: T.surfaceRaised,
+                border: `1px solid ${T.borderStrong}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+              }
+            : {
+                position: 'absolute',
+                left: 14,
+                right: 14,
+                bottom: 112,
+                padding: 8,
+                boxSizing: 'border-box',
+                borderRadius: T.radiusCard,
+                background: 'rgba(8,7,13,0.94)',
+                border: `1px solid ${T.borderStrong}`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+              }
+        }
+      >
+        {nextEpisode?.thumbnail && (
+          <div
+            style={{
+              width: compact ? 84 : 104,
+              aspectRatio: '16 / 9',
+              flexShrink: 0,
+              borderRadius: 8,
+              overflow: 'hidden',
+              ...(compact ? {} : { background: T.surfaceRaised }),
+            }}
+          >
+            <img src={nextEpisode.thumbnail} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+          </div>
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={dmSansStyle({ size: 12, color: T.textPrimary, weight: 700, ...(compact ? {} : { letterSpacing: 0.3 }) })}>
+            Up next · in {secondsLeft}s
+          </div>
+          <div style={{ ...dmSansStyle({ size: 13, color: T.textPrimary, weight: 700 }), ...oneLine }}>
+            {next.isSeason ? 'Next season' : `Episode ${st.selectedEpisode + 1}`}
+            {!compact && !next.isSeason && nextEpisode?.duration ? (
+              <span style={dmSansStyle({ size: 12, color: T.textSecondary, weight: 600 })}>
+                {` · ${nextEpisode.duration} min`}
+              </span>
+            ) : null}
+          </div>
+          {!compact && !next.isSeason && nextEpisode?.title && !stores.hideSpoilers && (
+            <div
+              style={{
+                ...dmSansStyle({ size: 11.5, color: T.textSecondary, weight: 600 }),
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+              }}
+            >
+              {nextEpisode.title}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          className="bare-button"
+          onClick={() => (next.isSeason ? openSeason(nextSeason()!) : stepEpisode(1))}
+          style={{
+            minHeight: btnSize,
+            flexShrink: 0,
+            padding: compact ? '0 14px' : '0 16px',
+            borderRadius: 999,
+            background: T.accent,
+            border: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <Icon name="play_arrow" size={15} color="#FFFFFF" />
+          <span style={dmSansStyle({ size: 12.5, color: '#FFFFFF', weight: 700 })}>Watch now</span>
+        </button>
+        <button
+          type="button"
+          className="bare-button"
+          aria-label="Cancel auto next"
+          onClick={() => {
+            setUpNextDismissed(true);
+            AnimexStores.setAutoNext(false);
+          }}
+          style={{
+            width: btnSize,
+            height: btnSize,
+            flexShrink: 0,
+            borderRadius: 999,
+            border: `1px solid ${T.borderStrong}`,
+            background: white(0.06),
+            display: 'grid',
+            placeItems: 'center',
+          }}
+        >
+          <Icon name="close" size={18} color={T.textPrimary} />
+        </button>
+      </div>
+    );
+  };
+
   // A centered box capped at maxHeight that keeps 16:9 (ConstrainedBox around AspectRatio).
   const playerBox = (
     <div style={{ display: 'flex', justifyContent: 'center' }}>
@@ -1119,114 +1219,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       >
         {player}
         {slowStart && !contentError && <div style={{ position: 'absolute', inset: 0 }}>{errorCard}</div>}
-        {showUpNext && next && !phone && (
-          <div
-            style={{
-              position: 'absolute',
-              left: 14,
-              right: 14,
-              bottom: 112,
-              padding: 8,
-              boxSizing: 'border-box',
-              borderRadius: T.radiusCard,
-              background: 'rgba(8,7,13,0.94)',
-              border: `1px solid ${T.borderStrong}`,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 10,
-              // No backdrop blur: it repaints every video frame under this
-              // strip. The 0.94-alpha background is already near-opaque.
-            }}
-          >
-            {nextEpisode?.thumbnail && (
-              <div
-                style={{
-                  width: phone ? 84 : 104,
-                  aspectRatio: '16 / 9',
-                  flexShrink: 0,
-                  borderRadius: 8,
-                  overflow: 'hidden',
-                  background: T.surfaceRaised,
-                }}
-              >
-                <img src={nextEpisode.thumbnail} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              </div>
-            )}
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={dmSansStyle({ size: 12, color: T.textPrimary, weight: 700, letterSpacing: 0.3 })}>
-                Up next · in {secondsLeft}s
-              </div>
-              <div
-                style={{
-                  ...dmSansStyle({ size: 13, color: T.textPrimary, weight: 700 }),
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {next.isSeason ? 'Next season' : `Episode ${st.selectedEpisode + 1}`}
-                {!next.isSeason && nextEpisode?.duration ? (
-                  <span style={dmSansStyle({ size: 12, color: T.textSecondary, weight: 600 })}>
-                    {` · ${nextEpisode.duration} min`}
-                  </span>
-                ) : null}
-              </div>
-              {!next.isSeason && nextEpisode?.title && !stores.hideSpoilers && (
-                <div
-                  style={{
-                    ...dmSansStyle({ size: 11.5, color: T.textSecondary, weight: 600 }),
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
-                  }}
-                >
-                  {nextEpisode.title}
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => (next.isSeason ? openSeason(nextSeason()!) : stepEpisode(1))}
-              style={{
-                minHeight: 48,
-                flexShrink: 0,
-                padding: '0 16px',
-                borderRadius: 999,
-                background: T.accent,
-                border: 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <Icon name="play_arrow" size={15} color="#FFFFFF" />
-              <span style={dmSansStyle({ size: 12.5, color: '#FFFFFF', weight: 700 })}>Watch now</span>
-            </button>
-            <button
-              type="button"
-              className="bare-button"
-              aria-label="Cancel auto next"
-              onClick={() => {
-                setUpNextDismissed(true);
-                AnimexStores.setAutoNext(false);
-              }}
-              style={{
-                width: 48,
-                height: 48,
-                flexShrink: 0,
-                borderRadius: 999,
-                border: `1px solid ${T.borderStrong}`,
-                background: white(0.06),
-                display: 'grid',
-                placeItems: 'center',
-              }}
-            >
-              <Icon name="close" size={18} color={T.textPrimary} />
-            </button>
-          </div>
-        )}
+        {!phone && upNextCard(false)}
       </div>
     </div>
   );
@@ -1275,72 +1268,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
   const playerColumn = phone ? (
     <div>
       <div style={{ position: 'sticky', top: 0, zIndex: 20, background: T.bg }}>{playerBox}</div>
-      {showUpNext && next && (
-        <div
-          style={{
-            margin: '8px 16px 0',
-            padding: 8,
-            borderRadius: T.radiusCard,
-            background: T.surfaceRaised,
-            border: `1px solid ${T.borderStrong}`,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-          }}
-        >
-          {nextEpisode?.thumbnail && (
-            <div style={{ width: 84, aspectRatio: '16 / 9', flexShrink: 0, borderRadius: 8, overflow: 'hidden' }}>
-              <img src={nextEpisode.thumbnail} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-            </div>
-          )}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={dmSansStyle({ size: 12, color: T.textPrimary, weight: 700 })}>Up next · in {secondsLeft}s</div>
-            <div style={{ ...dmSansStyle({ size: 13, color: T.textPrimary, weight: 700 }), ...oneLine }}>
-              {next.isSeason ? 'Next season' : `Episode ${st.selectedEpisode + 1}`}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="bare-button"
-            onClick={() => (next.isSeason ? openSeason(nextSeason()!) : stepEpisode(1))}
-            style={{
-              minHeight: 44,
-              flexShrink: 0,
-              padding: '0 14px',
-              borderRadius: 999,
-              background: T.accent,
-              border: 'none',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <Icon name="play_arrow" size={15} color="#FFFFFF" />
-            <span style={dmSansStyle({ size: 12.5, color: '#FFFFFF', weight: 700 })}>Watch now</span>
-          </button>
-          <button
-            type="button"
-            className="bare-button"
-            aria-label="Cancel auto next"
-            onClick={() => {
-              setUpNextDismissed(true);
-              AnimexStores.setAutoNext(false);
-            }}
-            style={{
-              width: 44,
-              height: 44,
-              flexShrink: 0,
-              borderRadius: 999,
-              border: `1px solid ${T.borderStrong}`,
-              background: white(0.06),
-              display: 'grid',
-              placeItems: 'center',
-            }}
-          >
-            <Icon name="close" size={18} color={T.textPrimary} />
-          </button>
-        </div>
-      )}
+      {upNextCard(true)}
       <div style={{ padding: '10px 16px 0' }}>
         {st.ready && (
           <>
@@ -1658,45 +1586,6 @@ function SquareButton({ icon, onTap, label }: { icon: string; onTap: () => void;
   );
 }
 
-function PillButton({
-  icon,
-  iconSize,
-  iconColor,
-  label,
-  onTap,
-  background,
-  border,
-}: {
-  icon: string;
-  iconSize: number;
-  iconColor: string;
-  label: string;
-  onTap: () => void;
-  background: string;
-  border: string;
-}) {
-  return (
-    <button
-      type="button"
-      className="bare-button"
-      onClick={onTap}
-      style={{
-        flexShrink: 0,
-        padding: '7px 10px',
-        background,
-        borderRadius: T.radiusSm,
-        border: `1px solid ${border}`,
-        display: 'flex',
-        alignItems: 'center',
-      }}
-    >
-      <Icon name={icon} size={iconSize} color={iconColor} />
-      <div style={{ width: 5 }} />
-      <span style={dmSansStyle({ size: 11.5, color: T.textPrimary, weight: 600 })}>{label}</span>
-    </button>
-  );
-}
-
 function TopBar({
   title,
   subtitle,
@@ -1800,15 +1689,24 @@ function TopBar({
       ) : (
         <>
           {onTrailer && (
-            <PillButton
-              icon="play_circle_outline"
-              iconSize={15}
-              iconColor={T.textPrimary}
-              label="Trailer"
-              onTap={onTrailer}
-              background={white(0.06)}
-              border={T.border}
-            />
+            <button
+              type="button"
+              className="bare-button"
+              onClick={onTrailer}
+              style={{
+                flexShrink: 0,
+                padding: '7px 10px',
+                background: white(0.06),
+                borderRadius: T.radiusSm,
+                border: `1px solid ${T.border}`,
+                display: 'flex',
+                alignItems: 'center',
+              }}
+            >
+              <Icon name="play_circle_outline" size={15} color={T.textPrimary} />
+              <div style={{ width: 5 }} />
+              <span style={dmSansStyle({ size: 11.5, color: T.textPrimary, weight: 600 })}>Trailer</span>
+            </button>
           )}
           <div style={{ width: 8, flexShrink: 0 }} />
           <SquareButton icon="bookmark_add_outlined" label="Save to playlist" onTap={onBookmark} />

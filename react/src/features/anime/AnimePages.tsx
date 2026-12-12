@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { formattedDuration, formattedSize, offlineMedia, useOfflineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
 import { Logger } from '../../core/system/logger';
 import { boxShadow } from '../../core/theme/paint';
 import { withAlpha } from '../../core/theme/colors';
+import { useVisibleInterval } from '../../core/utils/liveSource';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { LinearProgress } from '../../shared/widgets/LinearProgress';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
-import type { MediaItem } from '../cinema/cinemaTypes';
+import { blankMediaItem, type MediaItem } from '../cinema/cinemaTypes';
 import {
-  animexStoreActions,
   currentAnimeSeason,
   fetchAiringSchedule,
   fetchAnimexPage,
   type AnimexMediaPage,
   type AnimexScheduleEntry,
 } from './animeService';
+import { AnimexStores, type AnimexPlaylistItem } from './animexStores';
 import { AnimeXTokens, bebasStyle, dmSansStyle, interBodyStyle } from './animeTokens';
 import {
   AnimeXFooter,
@@ -28,6 +29,50 @@ import {
 import { ContinueWatchingCard, type AnimeNavActions } from './AnimeHomePage';
 
 export type { AnimeNavActions };
+
+/** One AniList page, refetched whenever its inputs change; failures read as `failed` (Browse/Seasonal). */
+function useAnimexPage(opts: {
+  search?: string;
+  sort?: string;
+  status?: string;
+  season?: string;
+  seasonYear?: number;
+  format?: string;
+  genres?: string[];
+  page: number;
+  japaneseTitle: boolean;
+  deps: unknown[];
+  logLabel: string;
+}) {
+  const [data, setData] = useState<AnimexMediaPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setFailed(false);
+    void fetchAnimexPage({ ...opts, perPage: 24 })
+      .then((res) => {
+        if (!alive) return;
+        setData(res);
+        setFailed(res.failed === true);
+        setLoading(false);
+      })
+      .catch((e) => {
+        Logger.e(`AnimeX: ${opts.logLabel} failed`, e);
+        if (!alive) return;
+        setData(null);
+        setFailed(true);
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...opts.deps, retry]);
+  return { data, loading, failed, retry: () => setRetry((r) => r + 1) };
+}
 
 const GENRES = [
   'Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Isekai',
@@ -55,6 +100,39 @@ const PLAYLIST_EMOJIS: [string, string][] = [
   ['star', '★'], ['heart', '♥'], ['fire', '🔥'], ['book', '📖'], ['tv', '📺'],
   ['sparkles', '✨'], ['rocket', '🚀'], ['music', '🎵'], ['movie', '🎬'], ['crown', '👑'],
 ];
+
+const PAGE_SHELL_STYLE: CSSProperties = {
+  padding: '20px 24px 64px',
+  maxWidth: AnimeXTokens.pageMaxWidth,
+  margin: '0 auto',
+  minHeight: '100%',
+  boxSizing: 'border-box',
+  display: 'flex',
+  flexDirection: 'column',
+};
+
+function AnimeModal({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  return (
+    <div
+      onClick={onClose}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 80, display: 'grid', placeItems: 'center', padding: 20 }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: 400,
+          padding: 22,
+          borderRadius: 16,
+          background: AnimeXTokens.surfaceRaised,
+          border: `1px solid ${AnimeXTokens.glassBorder}`,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
 
 // ---------- Browse ----------
 
@@ -122,41 +200,16 @@ export function AnimeXBrowsePage({
   const [moviesOnly, setMoviesOnly] = useState(false);
   const [genreMenuOpen, setGenreMenuOpen] = useState(false);
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<AnimexMediaPage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    setFailed(false);
-    fetchAnimexPage({
-      sort,
-      genres: selectedGenres.length ? selectedGenres : undefined,
-      seasonYear: year,
-      format: moviesOnly ? 'MOVIE' : undefined,
-      page,
-      perPage: 24,
-      japaneseTitle: nav.titleJapanese,
-    })
-      .then((res) => {
-        if (!alive) return;
-        setData(res);
-        setFailed(res.failed === true);
-        setLoading(false);
-      })
-      .catch((e) => {
-        Logger.e('AnimeX: browse failed', e);
-        if (!alive) return;
-        setData(null);
-        setFailed(true);
-        setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [sort, selectedGenres, year, moviesOnly, page, nav.titleJapanese, retry]);
+  const { data, loading, failed, retry } = useAnimexPage({
+    sort,
+    genres: selectedGenres.length ? selectedGenres : undefined,
+    seasonYear: year,
+    format: moviesOnly ? 'MOVIE' : undefined,
+    page,
+    japaneseTitle: nav.titleJapanese,
+    deps: [sort, selectedGenres, year, moviesOnly, page, nav.titleJapanese],
+    logLabel: 'browse',
+  });
 
   const toggleGenre = (g: string) => {
     setPage(1);
@@ -324,7 +377,7 @@ export function AnimeXBrowsePage({
           <div style={{ padding: '48px 0', textAlign: 'center', ...dmSansStyle({ size: 14, color: AnimeXTokens.textSecondary }) }}>
             <div>Could not load anime right now.</div>
             <div style={{ height: 12 }} />
-            <AnimeXSecondaryButton label="Retry" onClick={() => setRetry((r) => r + 1)} />
+            <AnimeXSecondaryButton label="Retry" onClick={retry} />
           </div>
         ) : (data?.items.length ?? 0) === 0 ? (
           <div style={{ padding: '48px 0', textAlign: 'center', ...dmSansStyle({ size: 14, color: AnimeXTokens.textSecondary }) }}>
@@ -389,32 +442,7 @@ export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
   const [entries, setEntries] = useState<AnimexScheduleEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    // The 60s clock only lives while the tab is visible; on return it
-    // re-reads the time, so the schedule day never goes stale.
-    let t: number | null = null;
-    const start = () => {
-      if (t !== null || document.visibilityState !== 'visible') return;
-      setNow(new Date());
-      t = window.setInterval(() => setNow(new Date()), 60_000);
-    };
-    const stop = () => {
-      if (t !== null) {
-        window.clearInterval(t);
-        t = null;
-      }
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') start();
-      else stop();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    start();
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      stop();
-    };
-  }, []);
+  useVisibleInterval(() => setNow(new Date()), 60_000, { immediate: true });
 
   const onlyMyList = filterChoice ?? nav.library.length > 0;
 
@@ -972,7 +1000,7 @@ export function AnimeXHistoryPage({ nav }: { nav: AnimeNavActions }) {
   const [confirmClear, setConfirmClear] = useState(false);
 
   return (
-    <div style={{ padding: '20px 24px 64px', maxWidth: AnimeXTokens.pageMaxWidth, margin: '0 auto', minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+    <div style={PAGE_SHELL_STYLE}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div>
           <h1 style={{ ...bebasStyle({ size: 32 }), margin: 0 }}>History</h1>
@@ -1043,30 +1071,22 @@ export function AnimeXHistoryPage({ nav }: { nav: AnimeNavActions }) {
       )}
 
       {confirmClear && (
-        <div
-          onClick={() => setConfirmClear(false)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 80, display: 'grid', placeItems: 'center', padding: 20 }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ width: '100%', maxWidth: 400, padding: 22, borderRadius: 16, background: AnimeXTokens.surfaceRaised, border: `1px solid ${AnimeXTokens.glassBorder}` }}
-          >
-            <div style={dmSansStyle({ size: 17, weight: 700 })}>Clear watching progress?</div>
-            <div style={{ ...dmSansStyle({ size: 13.5, color: AnimeXTokens.textSecondary }), marginTop: 8 }}>
-              This clears the saved resume points on all your devices. Your titles stay in My List.
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
-              <AnimeXSecondaryButton label="Cancel" onClick={() => setConfirmClear(false)} />
-              <AnimeXPrimaryButton
-                label="Clear"
-                onClick={async () => {
-                  await nav.onClearHistory(nav.history);
-                  setConfirmClear(false);
-                }}
-              />
-            </div>
+        <AnimeModal onClose={() => setConfirmClear(false)}>
+          <div style={dmSansStyle({ size: 17, weight: 700 })}>Clear watching progress?</div>
+          <div style={{ ...dmSansStyle({ size: 13.5, color: AnimeXTokens.textSecondary }), marginTop: 8 }}>
+            This clears the saved resume points on all your devices. Your titles stay in My List.
           </div>
-        </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
+            <AnimeXSecondaryButton label="Cancel" onClick={() => setConfirmClear(false)} />
+            <AnimeXPrimaryButton
+              label="Clear"
+              onClick={async () => {
+                await nav.onClearHistory(nav.history);
+                setConfirmClear(false);
+              }}
+            />
+          </div>
+        </AnimeModal>
       )}
 
       <AnimeXFooter onGoHome={() => nav.onNavigate('home')} onOpenDmca={nav.onOpenDmca} />
@@ -1123,7 +1143,7 @@ export function AnimeXMyListPage({ nav }: { nav: AnimeNavActions }) {
   );
 
   return (
-    <div style={{ padding: '20px 24px 64px', maxWidth: AnimeXTokens.pageMaxWidth, margin: '0 auto', minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+    <div style={PAGE_SHELL_STYLE}>
       <h1 style={{ ...bebasStyle({ size: 32, color: AnimeXTokens.textPrimary }), margin: 0 }}>My List</h1>
       <div style={{ ...dmSansStyle({ size: 13, color: AnimeXTokens.textSecondary }), marginTop: 2 }}>
         {nav.library.length} anime in your collection
@@ -1220,25 +1240,20 @@ export function AnimeXMyListPage({ nav }: { nav: AnimeNavActions }) {
         </div>
       ) : (
         <>
-          {watching.length > 0 && (
-            <>
-              <MyListSectionTitle title="Watching" count={watching.length} />
-              <AnimeXGrid items={watching} width={nav.width} onSelect={(it) => nav.onWatch(it)} cardHoverAction={removeBtn} />
-              <div style={{ height: 28 }} />
-            </>
-          )}
-          {toWatch.length > 0 && (
-            <>
-              <MyListSectionTitle title="Plan to Watch" count={toWatch.length} />
-              <AnimeXGrid items={toWatch} width={nav.width} onSelect={(it) => nav.onWatch(it)} cardHoverAction={removeBtn} />
-              <div style={{ height: 28 }} />
-            </>
-          )}
-          {watched.length > 0 && (
-            <>
-              <MyListSectionTitle title="Completed" count={watched.length} />
-              <AnimeXGrid items={watched} width={nav.width} onSelect={(it) => nav.onWatch(it)} cardHoverAction={removeBtn} />
-            </>
+          {(
+            [
+              ['Watching', watching, true],
+              ['Plan to Watch', toWatch, true],
+              ['Completed', watched, false],
+            ] as const
+          ).map(([title, list, spacer]) =>
+            list.length > 0 ? (
+              <Fragment key={title}>
+                <MyListSectionTitle title={title} count={list.length} />
+                <AnimeXGrid items={list} width={nav.width} onSelect={(it) => nav.onWatch(it)} cardHoverAction={removeBtn} />
+                {spacer && <div style={{ height: 28 }} />}
+              </Fragment>
+            ) : null,
           )}
         </>
       )}
@@ -1251,6 +1266,21 @@ export function AnimeXMyListPage({ nav }: { nav: AnimeNavActions }) {
 
 // ---------- Playlists ----------
 
+function playlistItemToMediaItem(i: AnimexPlaylistItem): MediaItem {
+  return blankMediaItem({
+    tmdbId: i.malId,
+    anilistId: i.anilistId,
+    title: i.title,
+    mediaType: i.format === 'MOVIE' ? 'movie' : 'tv',
+    posterPath: i.coverUrl,
+    backdropPath: i.coverUrl,
+    year: i.year,
+    isAnime: true,
+    source: i.source,
+    format: i.format,
+  });
+}
+
 export function AnimeXPlaylistsPage({ nav }: { nav: AnimeNavActions }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
@@ -1261,7 +1291,7 @@ export function AnimeXPlaylistsPage({ nav }: { nav: AnimeNavActions }) {
 
   if (selected) {
     return (
-      <div style={{ padding: '20px 24px 64px', maxWidth: AnimeXTokens.pageMaxWidth, margin: '0 auto', minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+      <div style={PAGE_SHELL_STYLE}>
         <button
           type="button"
           className="bare-button"
@@ -1278,7 +1308,7 @@ export function AnimeXPlaylistsPage({ nav }: { nav: AnimeNavActions }) {
           <button
             type="button"
             className="bare-button"
-            onClick={() => { animexStoreActions.deletePlaylist(selected.id); setSelectedId(null); }}
+            onClick={() => { AnimexStores.deletePlaylist(selected.id); setSelectedId(null); }}
             style={dmSansStyle({ size: 13, color: '#F87171', weight: 600 })}
           >
             Delete Playlist
@@ -1289,7 +1319,7 @@ export function AnimeXPlaylistsPage({ nav }: { nav: AnimeNavActions }) {
             No anime in this playlist yet — add from any anime page.
           </div>
         ) : (
-          <AnimeXGrid items={selected.items} width={nav.width} onSelect={(it) => nav.onWatch(it)} />
+          <AnimeXGrid items={selected.items.map(playlistItemToMediaItem)} width={nav.width} onSelect={(it) => nav.onWatch(it)} />
         )}
         <AnimeXFooter onGoHome={() => nav.onNavigate('home')} onOpenDmca={nav.onOpenDmca} />
       </div>
@@ -1297,7 +1327,7 @@ export function AnimeXPlaylistsPage({ nav }: { nav: AnimeNavActions }) {
   }
 
   return (
-    <div style={{ padding: '20px 24px 64px', maxWidth: AnimeXTokens.pageMaxWidth, margin: '0 auto', minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+    <div style={PAGE_SHELL_STYLE}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div>
           <h1 style={{ ...bebasStyle({ size: 32 }), margin: 0 }}>Playlists</h1>
@@ -1338,65 +1368,57 @@ export function AnimeXPlaylistsPage({ nav }: { nav: AnimeNavActions }) {
       )}
 
       {createOpen && (
-        <div
-          onClick={() => setCreateOpen(false)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', zIndex: 80, display: 'grid', placeItems: 'center', padding: 20 }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{ width: '100%', maxWidth: 400, padding: 22, borderRadius: 16, background: AnimeXTokens.surfaceRaised, border: `1px solid ${AnimeXTokens.glassBorder}` }}
-          >
-            <div style={dmSansStyle({ size: 17, weight: 700 })}>New Playlist</div>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Playlist name…"
-              style={{
-                width: '100%',
-                marginTop: 12,
-                padding: '10px 12px',
-                borderRadius: 10,
-                background: AnimeXTokens.bg,
-                border: `1px solid ${AnimeXTokens.border}`,
-                color: '#FFF',
-                outline: 'none', // ci:outline-none - standalone input: ring would inset
+        <AnimeModal onClose={() => setCreateOpen(false)}>
+          <div style={dmSansStyle({ size: 17, weight: 700 })}>New Playlist</div>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Playlist name…"
+            style={{
+              width: '100%',
+              marginTop: 12,
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: AnimeXTokens.bg,
+              border: `1px solid ${AnimeXTokens.border}`,
+              color: '#FFF',
+              outline: 'none', // ci:outline-none - standalone input: ring would inset
+            }}
+          />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+            {PLAYLIST_EMOJIS.map(([k, glyph]) => (
+              <button
+                key={k}
+                type="button"
+                className="bare-button"
+                onClick={() => setEmoji(k)}
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 8,
+                  background: emoji === k ? AnimeXTokens.accent : 'rgba(255,255,255,0.06)',
+                  display: 'grid',
+                  placeItems: 'center',
+                  fontSize: 16,
+                }}
+              >
+                {glyph}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
+            <AnimeXSecondaryButton label="Cancel" onClick={() => setCreateOpen(false)} />
+            <AnimeXPrimaryButton
+              label="Create"
+              onClick={() => {
+                if (!name.trim()) return;
+                AnimexStores.createPlaylist(name.trim(), emoji || 'sparkles');
+                setName('');
+                setCreateOpen(false);
               }}
             />
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-              {PLAYLIST_EMOJIS.map(([k, glyph]) => (
-                <button
-                  key={k}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => setEmoji(k)}
-                  style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 8,
-                    background: emoji === k ? AnimeXTokens.accent : 'rgba(255,255,255,0.06)',
-                    display: 'grid',
-                    placeItems: 'center',
-                    fontSize: 16,
-                  }}
-                >
-                  {glyph}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
-              <AnimeXSecondaryButton label="Cancel" onClick={() => setCreateOpen(false)} />
-              <AnimeXPrimaryButton
-                label="Create"
-                onClick={() => {
-                  if (!name.trim()) return;
-                  animexStoreActions.createPlaylist(name, emoji);
-                  setName('');
-                  setCreateOpen(false);
-                }}
-              />
-            </div>
           </div>
-        </div>
+        </AnimeModal>
       )}
 
       <AnimeXFooter onGoHome={() => nav.onNavigate('home')} onOpenDmca={nav.onOpenDmca} />
@@ -1411,43 +1433,18 @@ export function AnimeXSeasonalPage({ nav }: { nav: AnimeNavActions }) {
   const [season, setSeason] = useState(initial.season);
   const [year, setYear] = useState(initial.year);
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<AnimexMediaPage | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-
-  useEffect(() => {
-    let alive = true;
-    setLoading(true);
-    setFailed(false);
-    fetchAnimexPage({
-      season,
-      seasonYear: year,
-      sort: 'POPULARITY_DESC',
-      page,
-      perPage: 24,
-      japaneseTitle: nav.titleJapanese,
-    })
-      .then((res) => {
-        if (!alive) return;
-        setData(res);
-        setFailed(res.failed === true);
-        setLoading(false);
-      })
-      .catch((e) => {
-        Logger.e('AnimeX: seasonal failed', e);
-        if (!alive) return;
-        setData(null);
-        setFailed(true);
-        setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [season, year, page, nav.titleJapanese, retry]);
+  const { data, loading, failed, retry } = useAnimexPage({
+    season,
+    seasonYear: year,
+    sort: 'POPULARITY_DESC',
+    page,
+    japaneseTitle: nav.titleJapanese,
+    deps: [season, year, page, nav.titleJapanese],
+    logLabel: 'seasonal',
+  });
 
   return (
-    <div style={{ padding: '20px 24px 64px', maxWidth: AnimeXTokens.pageMaxWidth, margin: '0 auto', minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
+    <div style={PAGE_SHELL_STYLE}>
       <h1 style={{ ...bebasStyle({ size: 32 }), margin: 0 }}>Seasonal Anime</h1>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '14px 0 24px', alignItems: 'center' }}>
         {SEASONS.map(([code, label]) => {
@@ -1496,7 +1493,7 @@ export function AnimeXSeasonalPage({ nav }: { nav: AnimeNavActions }) {
         <div style={{ padding: '48px 0', textAlign: 'center', ...dmSansStyle({ size: 14, color: AnimeXTokens.textSecondary }) }}>
           <div>Could not load the seasonal chart right now.</div>
           <div style={{ height: 12 }} />
-          <AnimeXSecondaryButton label="Retry" onClick={() => setRetry((r) => r + 1)} />
+          <AnimeXSecondaryButton label="Retry" onClick={retry} />
         </div>
       ) : (
         <AnimeXGrid items={data?.items ?? []} width={nav.width} onSelect={(it) => nav.onWatch(it)} />
@@ -1515,27 +1512,17 @@ export function AnimeXDownloadsPage({ nav }: { nav: AnimeNavActions }) {
 
   const playOffline = (item: OfflineMediaItem) => {
     const numId = Number(item.mediaId) || 0;
-    const media: MediaItem = {
+    const media: MediaItem = blankMediaItem({
       id: item.id,
       tmdbId: numId,
       anilistId: numId > 0 ? numId : undefined,
       title: item.title,
       posterPath: item.coverUrl,
-      backdropPath: '',
-      year: '',
       mediaType: 'tv',
-      status: '',
       isAnime: true,
       userName: nav.userName,
-      addedAt: new Date(),
       source: 'anilist',
-      synopsis: '',
-      airingStatus: '',
-      format: '',
-      studio: '',
-      genres: [],
-      remindMe: false,
-    };
+    });
     nav.onWatch(media, item.episode ?? 1);
   };
 
@@ -1755,5 +1742,3 @@ export function AnimeXDmcaPage({ onBack }: { onBack: () => void }) {
     </div>
   );
 }
-
-// ---------- Watch / Detail Page ----------

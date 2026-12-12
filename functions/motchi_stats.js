@@ -1,22 +1,19 @@
 'use strict';
 
-const { applyCors, getAdmin, getDb, phtDayKey, requireAuth, enforceRateLimit, cappedHttps, getVerifiedUsername } = require('./common.js');
+const { getAdmin, getDb, phtDayKey, httpRoute } = require('./common.js');
 const { journeyMetrics } = require('./motchi_agent.js');
 
-const motchiStats = cappedHttps(5, async (req, res) => {
-  applyCors(req, res, 'GET, OPTIONS');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  if (req.method === 'OPTIONS') { res.status(204).send(''); return; }
-  if (req.method !== 'GET') { res.status(405).json({ error: 'GET only' }); return; }
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
-  if (enforceRateLimit(req, res, { endpoint: 'motchiStats', limit: 60, windowMs: 60000, uid: decoded.uid })) return;
-  const username = await getVerifiedUsername(decoded);
-  if (!['khentsgdz', 'clairjassen'].includes(username || '')) {
-    res.status(403).json({ error: 'Couple-only' });
-    return;
-  }
+const motchiStats = httpRoute(
+  {
+    maxInstances: 5,
+    methods: ['GET'],
+    cache: 'private, no-store',
+    varyAuth: true,
+    auth: 'couple',
+    coupleError: 'Couple-only',
+    rateLimit: { endpoint: 'motchiStats', limit: 60, windowMs: 60000, byUid: true },
+  },
+  async (req, res) => {
   const MOTCHI_STATS_USER_CAP = 200;
   let usersTruncated = false;
   try {

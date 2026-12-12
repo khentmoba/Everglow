@@ -134,20 +134,6 @@ export const creatorService = {
     );
   },
 
-  async updateHiddenNote(opts: { id: string; title: string; content: string; unlockDate: Date }): Promise<void> {
-    if (AgentMode.demo) return;
-    await withGetTimeout(
-      updateDoc(doc(db, 'notes', opts.id), {
-        title: opts.title.trim(),
-        content: opts.content.trim(),
-        unlockDate: Timestamp.fromDate(opts.unlockDate),
-      }),
-      'creator update letter',
-      15_000,
-      true,
-    );
-  },
-
   async deleteHiddenNote(id: string): Promise<void> {
     if (AgentMode.demo) return;
     await withGetTimeout(deleteDoc(doc(db, 'notes', id)), 'creator delete letter', 15_000, true);

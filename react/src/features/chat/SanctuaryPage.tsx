@@ -9,8 +9,9 @@ import { AppSpacing } from '../../core/theme/layout';
 import { Curves, motionReduced, orZero } from '../../core/theme/motion';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { startVisibleRaf } from '../../core/utils/liveSource';
 import { copyTextToClipboard } from '../../shared/utils/clipboard';
-import { displayNameFor } from '../../shared/utils/text';
+import { displayNameFor, jm, MONTHS } from '../../shared/utils/text';
 import { useDraft } from '../../shared/utils/draft';
 import { TextButton } from '../../shared/widgets/Dialogs';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
@@ -37,13 +38,6 @@ const isSameDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** DateFormat('h:mm a'). */
-function formatTime(d: Date): string {
-  const h = d.getHours() % 12 === 0 ? 12 : d.getHours() % 12;
-  return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
-}
 
 function dayLabel(date: Date): string {
   const now = new Date();
@@ -52,7 +46,7 @@ function dayLabel(date: Date): string {
   const diff = Math.round((today.getTime() - d.getTime()) / 86_400_000);
   if (diff === 0) return 'Today';
   if (diff === 1) return 'Yesterday';
-  return `${WEEKDAYS[date.getDay()]}, ${MONTHS[date.getMonth()]} ${date.getDate()}`;
+  return `${WEEKDAYS[date.getDay()]}, ${MONTHS[date.getMonth()].slice(0, 3)} ${date.getDate()}`;
 }
 
 function copyText(text: string) {
@@ -700,33 +694,14 @@ function PulsingHeartLoader() {
       if (heart) heart.style.transform = '';
       return;
     }
-    let raf = 0;
     const start = performance.now();
-    const tick = (now: number) => {
-      if (document.hidden) {
-        raf = 0;
-        return;
-      }
+    const stop = startVisibleRaf((now) => {
       const t = ((now - start) % 1500) / 1500;
       const scale = t < 0.5 ? 1 + 0.5 * Curves.easeOut(t / 0.5) : 1.5 - 0.5 * Curves.easeOut((t - 0.5) / 0.5);
       if (heart) heart.style.transform = `scale(${scale})`;
-      raf = requestAnimationFrame(tick);
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        if (raf) {
-          cancelAnimationFrame(raf);
-          raf = 0;
-        }
-      } else if (!raf) {
-        raf = requestAnimationFrame(tick);
-      }
-    };
-    if (!document.hidden) raf = requestAnimationFrame(tick);
-    document.addEventListener('visibilitychange', onVisibility);
+    });
     return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
       if (heart) heart.style.transform = '';
     };
   }, [reduced]);
@@ -817,7 +792,7 @@ const ChatBubble = memo(function ChatBubble({
   onDismiss: (id: string) => void;
 }) {
   const press = useRef(0);
-  const timeStr = formatTime(message.timestamp);
+  const timeStr = jm(message.timestamp);
   const cancelPress = () => clearTimeout(press.current);
   return (
     <div style={{ display: 'flex', justifyContent: isMe ? 'flex-end' : 'flex-start' }}>

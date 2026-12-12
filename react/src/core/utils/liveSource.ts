@@ -672,3 +672,71 @@ export function parseTimestampOrNull(v: unknown): Date | null {
 export function parseTimestamp(v: unknown): Date {
   return parseTimestampOrNull(v) ?? new Date();
 }
+
+/** Runs `fn` every `ms` while the tab is visible; pauses when hidden and optionally fires on resume. */
+export function useVisibleInterval(
+  fn: () => void,
+  ms: number,
+  opts?: { enabled?: boolean; onResume?: boolean; immediate?: boolean },
+): void {
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const enabled = opts?.enabled ?? true;
+  const onResume = opts?.onResume ?? false;
+  const immediate = opts?.immediate ?? false;
+  useEffect(() => {
+    if (!enabled) return;
+    let id = 0;
+    const start = () => {
+      if (id || document.hidden) return;
+      if (immediate) fnRef.current();
+      id = window.setInterval(() => fnRef.current(), ms);
+    };
+    const stop = () => {
+      if (!id) return;
+      window.clearInterval(id);
+      id = 0;
+    };
+    const onVis = () => {
+      if (document.hidden) stop();
+      else {
+        if (onResume && !immediate) fnRef.current();
+        start();
+      }
+    };
+    start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [enabled, ms, onResume, immediate]);
+}
+
+/** Runs a requestAnimationFrame loop that pauses while the tab is hidden. */
+export function startVisibleRaf(onFrame: (now: number) => void, onResume?: () => void): () => void {
+  let id = 0;
+  const step = (now: number) => {
+    id = 0;
+    if (document.hidden) return;
+    onFrame(now);
+    id = window.requestAnimationFrame(step);
+  };
+  const onVis = () => {
+    if (document.hidden) {
+      if (id) {
+        window.cancelAnimationFrame(id);
+        id = 0;
+      }
+    } else if (!id) {
+      onResume?.();
+      id = window.requestAnimationFrame(step);
+    }
+  };
+  if (!document.hidden) id = window.requestAnimationFrame(step);
+  document.addEventListener('visibilitychange', onVis);
+  return () => {
+    if (id) window.cancelAnimationFrame(id);
+    document.removeEventListener('visibilitychange', onVis);
+  };
+}

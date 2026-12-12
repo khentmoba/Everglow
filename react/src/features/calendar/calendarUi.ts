@@ -1,22 +1,9 @@
 // The intl DateFormat patterns the calendar screens use, plus shared shapes.
 import { AppColors } from '../../core/theme/colors';
 import { linear } from '../../core/theme/paint';
+import { MONTHS } from '../../shared/utils/text';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
 
 /** EEEE */
 export const weekday = (d: Date) => DAYS[d.getDay()];

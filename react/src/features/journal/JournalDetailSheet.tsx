@@ -1,12 +1,12 @@
 // Port of lib/features/journal/presentation/widgets/journal_detail_sheet.dart.
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, Derived, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { CssCurves, orZero } from '../../core/theme/motion';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { AlertDialog, showDialog, showModalBottomSheet, TextButton } from '../../shared/widgets/Dialogs';
+import { AlertDialog, showDialog, showModalBottomSheet, TextButton, useDraggableSheetExtent } from '../../shared/widgets/Dialogs';
 import { ElevatedButton } from '../../shared/widgets/ElevatedButton';
 import { EverglowIconButton } from '../../shared/widgets/EverglowScaffold';
 import { Icon } from '../../shared/widgets/Icon';
@@ -63,9 +63,7 @@ function JournalDetailSheet({
   const { height } = useViewport();
   const [entry, setEntry] = useState(initial);
   const [revealed, setRevealed] = useState(false);
-  const [extent, setExtent] = useState(0.78);
-  const [dragging, setDragging] = useState(false);
-  const drag = useRef<{ y: number; extent: number } | null>(null);
+  const { extent, setExtent, dragging, dragProps } = useDraggableSheetExtent(0.78, 0.3, 0.5, 0.92, height - 48, close);
   useEffect(() => setEntry(initial), [initial]);
 
   const hue = journalCategoryColor(entry.category);
@@ -126,22 +124,6 @@ function JournalDetailSheet({
     }
   };
 
-  // DraggableScrollableSheet(0.78, min 0.5, max 0.92): drag the top to resize, below the minimum to close.
-  const onPointerDown = (e: React.PointerEvent) => {
-    drag.current = { y: e.clientY, extent };
-    setDragging(true);
-    (e.target as Element).setPointerCapture?.(e.pointerId);
-  };
-  const onPointerMove = (e: React.PointerEvent) => {
-    if (!drag.current) return;
-    setExtent(Math.min(0.92, Math.max(0.3, drag.current.extent - (e.clientY - drag.current.y) / (height - 48))));
-  };
-  const onPointerUp = () => {
-    drag.current = null;
-    setDragging(false);
-    if (extent < 0.5) close();
-  };
-
   return (
     <div style={{ maxWidth: 640, margin: '0 auto' }}>
       {/* The app theme sets showDragHandle, so BottomSheet puts its own 48px handle row above the sheet. */}
@@ -166,10 +148,7 @@ function JournalDetailSheet({
           style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '13px 21px 32px' }}
         >
           <div
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
+            {...dragProps}
             style={{ margin: '-13px -21px 0', padding: '13px 21px 16px', touchAction: 'none', cursor: 'grab' }}
           >
             <div

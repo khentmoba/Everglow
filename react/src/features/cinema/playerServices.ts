@@ -338,7 +338,6 @@ export const PlayerMemoryService = {
   cinemaKey: (o: { id: number; mediaType: string; isAnime: boolean }) =>
     `${MEMORY_PREFIX}${o.isAnime ? 'mal' : 'tmdb'}/${o.id}/${o.mediaType}`,
   animexKey: (o: { anilistId?: number; malId: number }) => `${MEMORY_PREFIX}animex/${o.anilistId ?? o.malId}`,
-  watchPartyKey: (roomId: string) => `${MEMORY_PREFIX}party/${roomId}`,
 
   load(key: string): PlayerMemory {
     try {

@@ -1079,14 +1079,12 @@ function ViewerIconButton({
   color,
   label,
   onPressed,
-  variant,
 }: {
   icon: string;
   size?: number;
   color: string;
   label: string;
   onPressed: () => void;
-  variant?: 'round' | 'outlined';
 }) {
   return (
     <Tooltip message={label}>
@@ -1097,7 +1095,7 @@ function ViewerIconButton({
         onClick={onPressed}
         style={{ width: 48, height: 48, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
       >
-        <Icon name={icon} variant={variant} size={size} color={color} />
+        <Icon name={icon} size={size} color={color} />
       </button>
     </Tooltip>
   );
@@ -1735,34 +1733,28 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
                 prefixIcon="label"
               />
               <div style={{ height: 8, flexShrink: 0 }} />
-              <div style={{ width: '100%', display: 'flex' }}>
-                <AddPhotoField
-                  value={lat}
-                  onChange={setLat}
-                  hint="Latitude"
-                  fontSize={12}
-                  hintSize={11}
-                  hintAlpha={0.35}
-                  radius={12}
-                  padding={[12, 10]}
-                  borderColor={null}
-                  numeric
-                  expanded
-                />
-                <div style={{ width: 8, flexShrink: 0 }} />
-                <AddPhotoField
-                  value={lng}
-                  onChange={setLng}
-                  hint="Longitude"
-                  fontSize={12}
-                  hintSize={11}
-                  hintAlpha={0.35}
-                  radius={12}
-                  padding={[12, 10]}
-                  borderColor={null}
-                  numeric
-                  expanded
-                />
+              <div style={{ width: '100%', display: 'flex', gap: 8 }}>
+                {(
+                  [
+                    ['Latitude', lat, setLat],
+                    ['Longitude', lng, setLng],
+                  ] as const
+                ).map(([hint, value, onChange]) => (
+                  <AddPhotoField
+                    key={hint}
+                    value={value}
+                    onChange={onChange}
+                    hint={hint}
+                    fontSize={12}
+                    hintSize={11}
+                    hintAlpha={0.35}
+                    radius={12}
+                    padding={[12, 10]}
+                    borderColor={null}
+                    numeric
+                    expanded
+                  />
+                ))}
               </div>
               <div style={{ height: 6, flexShrink: 0 }} />
               <div

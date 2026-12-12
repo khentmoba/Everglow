@@ -1,5 +1,8 @@
 'use strict';
 
+const common = require('./common.js');
+const { streamMediaBody } = require('./stream_media_body.js');
+
 function normalizeTmdbPath(value) {
   return String(value || '')
     .split('/')
@@ -119,6 +122,129 @@ function safeUrlPath(raw) {
   }
 }
 
+/**
+ * Joins a caller-supplied `?path=` onto an API base URL, rejecting traversal,
+ * absolute/scheme URLs, encoded separators, and overlong paths. Shared by the
+ * manga and catalog proxies; they differ only in the path-length cap and in
+ * the post-join checks each applies to the returned URL.
+ */
+function resolveApiPath(base, pathParam, maxPathLength) {
+  if (typeof pathParam !== 'string' || pathParam.length === 0) {
+    throw new Error('Missing ?path=<api path> query param');
+  }
+  if (/(^|\/)\.\.(\/|$)/.test(pathParam)) throw new Error('Invalid path');
+  const qIndex = pathParam.indexOf('?');
+  const rawPath = qIndex === -1 ? pathParam : pathParam.slice(0, qIndex);
+  const rawQuery = qIndex === -1 ? '' : pathParam.slice(qIndex + 1);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath) || /[\\#]/.test(rawPath) || rawPath.startsWith('//')) {
+    throw new Error('Invalid path');
+  }
+  const safePath = rawPath.replace(/^\/+/, '');
+  if (safePath.length === 0 || safePath.length > maxPathLength || safePath.includes('//')) {
+    throw new Error('Invalid path');
+  }
+  for (const segment of safePath.replace(/\/+$/, '').split('/')) {
+    let decoded;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      throw new Error('Invalid path');
+    }
+    if (!decoded || decoded === '.' || decoded === '..' || /[/?#\\]/.test(decoded)) {
+      throw new Error('Invalid path');
+    }
+  }
+  return { url: new URL(safePath, base), rawQuery };
+}
+
+const SANDBOX_CSP = "default-src 'none'; sandbox";
+
+/** Safe JSON content type for proxied API payloads: keep json/text, else plain text. */
+function jsonContentType(raw, fallback = 'text/plain') {
+  const base = String(raw || 'application/json').split(';')[0].trim().toLowerCase();
+  return base === 'application/json' || base === 'text/plain' ? `${base}; charset=utf-8` : `${fallback}; charset=utf-8`;
+}
+
+function setSandboxHeaders(res, contentType) {
+  res.set('Content-Type', contentType);
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', SANDBOX_CSP);
+}
+
+const RASTER_IMAGE_RE = /^image\/(jpeg|jpg|png|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;|$)/i;
+
+/**
+ * Shared handler shell for the plain raster-image proxies (anime, Last.fm):
+ * parse + allow-list the `?url=` target, fetch through the public-URL guard,
+ * reject non-raster content types, and stream the bytes with sandbox headers.
+ * Per-proxy knobs: the host predicate, the Cache-Control value, the 415 error
+ * text (callers' existing messages differ), and the time-to-headers signal —
+ * each proxy file creates its own ttfbSignal so the budget stays visible
+ * where the proxy is defined (see audit_sweep_ttfb_cache.test.js).
+ */
+function makeImageProxyHandler({
+  endpoint, isAllowed, cacheControl, unsupportedError, normalizeContentType, makeTtfb,
+}) {
+  return async (req, res) => {
+    const targetUrl = req.query.url;
+    if (typeof targetUrl !== 'string' || targetUrl.length === 0) {
+      res.status(400).json({ error: 'Missing ?url=<image url> query param' });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch (_) {
+      res.status(400).json({ error: 'Invalid url' });
+      return;
+    }
+    if (parsed.protocol !== 'https:' || !isAllowed(parsed)) {
+      res.status(400).json({ error: 'Host not allowed' });
+      return;
+    }
+
+    const ttfb = makeTtfb();
+    try {
+      let upstream;
+      try {
+        upstream = await common.fetchPublicUrl(targetUrl, {
+          headers: { 'Accept': 'image/*,*/*;q=0.8' },
+          signal: ttfb.signal,
+          httpsOnly: true,
+          isAllowedUrl: isAllowed,
+        });
+      } finally {
+        ttfb.clear();
+      }
+      if (!upstream.ok) {
+        await upstream.body?.cancel().catch(() => {});
+        res
+          .status(upstream.status)
+          .json({ error: `Upstream returned ${upstream.status}` });
+        return;
+      }
+      const rawCt = (upstream.headers.get('content-type') || '').trim();
+      const contentType = normalizeContentType ? normalizeContentType(rawCt) : rawCt;
+      if (!contentType || !RASTER_IMAGE_RE.test(contentType)) {
+        await upstream.body?.cancel().catch(() => {});
+        res.status(415).json({ error: unsupportedError });
+        return;
+      }
+      setSandboxHeaders(res, contentType);
+      res.set('Cache-Control', cacheControl);
+      await streamMediaBody(upstream.body, res);
+    } catch (e) {
+      console.warn(`${endpoint} failed (${safeUrlPath(targetUrl)}):`, e.message);
+      if (res.headersSent || res.destroyed) {
+        if (!res.destroyed) res.destroy(e);
+        return;
+      }
+      res.status(502).json({ error: 'Upstream fetch failed' });
+    }
+  };
+}
+
 function resolveKatanaServerCookie(hostname, cookieParam) {
   const host = String(hostname || '');
   const hostOk =
@@ -134,9 +260,14 @@ module.exports = {
   buildTmdbUpstream,
   isAllowedLastfmMethod,
   isAllowedTmdbPath,
+  jsonContentType,
+  makeImageProxyHandler,
   normalizeTmdbPath,
   parseProjectStorageUrl,
+  resolveApiPath,
   resolveGalleryDeletePath,
   resolveKatanaServerCookie,
   safeUrlPath,
+  SANDBOX_CSP,
+  setSandboxHeaders,
 };

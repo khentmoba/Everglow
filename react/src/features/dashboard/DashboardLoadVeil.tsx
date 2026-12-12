@@ -32,12 +32,10 @@ export function DashboardLoadVeil({
   visible,
   onSkip,
   onComplete,
-  duration = 2200,
 }: {
   visible: boolean;
   onSkip?: () => void;
   onComplete?: () => void;
-  duration?: number;
 }) {
   const [rendered, setRendered] = useState(visible);
   const pctRef = useRef<HTMLSpanElement>(null);
@@ -77,7 +75,7 @@ export function DashboardLoadVeil({
       }, 250);
       return () => window.clearTimeout(t);
     }
-    const dur = Math.max(1, orZero(duration));
+    const dur = Math.max(1, orZero(2200));
     const start = performance.now();
     let raf = 0;
     let completeTimer = 0;
@@ -99,7 +97,7 @@ export function DashboardLoadVeil({
       cancelAnimationFrame(raf);
       window.clearTimeout(completeTimer);
     };
-  }, [visible, duration, onComplete, onSkip]);
+  }, [visible, onComplete, onSkip]);
 
   if (!rendered) return null;
 

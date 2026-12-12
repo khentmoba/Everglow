@@ -111,7 +111,6 @@ export function EverglowIconButton({
   iconColor = AppColors.roseQuartz,
   backgroundColor = Derived.surfaceGlass,
   borderColor = Derived.border,
-  enabled = true,
 }: {
   icon: string;
   onPressed?: () => void;
@@ -121,7 +120,6 @@ export function EverglowIconButton({
   iconColor?: string;
   backgroundColor?: string;
   borderColor?: string;
-  enabled?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
@@ -131,8 +129,7 @@ export function EverglowIconButton({
       type="button"
       className="bare-button"
       aria-label={semanticLabel}
-      disabled={!enabled}
-      onClick={() => enabled && onPressed?.()}
+      onClick={onPressed}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {
         setHovered(false);
@@ -160,4 +157,13 @@ export function EverglowIconButton({
     </button>
   );
   return tooltip ? <Tooltip message={tooltip}>{button}</Tooltip> : button;
+}
+
+/** Centred column capped at 720px (shared by Subs and Trip Kit lists). */
+export function ConstrainedColumn({ children }: { children: ReactNode }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center' }}>
+      <div style={{ width: '100%', maxWidth: 720, display: 'flex', flexDirection: 'column' }}>{children}</div>
+    </div>
+  );
 }

@@ -1,13 +1,13 @@
 // Port of lib/features/cinema/presentation/widgets/tabs/cinema_search_tab.dart.
 import { useEffect, useRef, useState } from 'react';
-import { AppColors, withAlpha } from '../../core/theme/colors';
+import { AppColors } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
 import { cinemaTopInset } from './CinemaLibraryTab';
 import { NetflixColors, type MediaItem } from './cinemaTypes';
-import { NetflixPosterCard } from './NetflixUi';
+import { CinemaTabTitle, CinemaTextButton, NetflixPill, NetflixPosterCard } from './NetflixUi';
 import { searchMulti } from './tmdbService';
 
 type State = {
@@ -139,28 +139,13 @@ export function CinemaSearchTab({
   if (filters.type !== 'all') filtered = filtered.filter((i) => i.mediaType === filters.type);
   if (filters.years.length) filtered = filtered.filter((i) => filters.years.includes(i.year));
 
+  // `caption` names the title under the art: a poster alone cannot confirm a match.
   const grid = (items: MediaItem[]) => (
     <div style={{ padding: `0 ${h}px`, display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 10 }}>
       {items.map((item) => (
         <div key={`${item.mediaType}:${item.tmdbId}`}>
           <div style={{ aspectRatio: '0.67' }}>
-            <NetflixPosterCard item={item} compact onTap={() => onMediaTap(item)} />
-          </div>
-          {/* A poster alone cannot confirm a match; name it under the art. */}
-          <div
-            style={{
-              paddingTop: 6,
-              ...AppTypography.outfitWhite,
-              fontSize: 11.5,
-              lineHeight: lineHeight(11.5),
-              color: NetflixColors.textSecondary,
-              display: 'flex',
-              overflow: 'hidden',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.title}</span>
-            {item.year ? <span style={{ flexShrink: 0 }}>{`· ${item.year}`}</span> : null}
+            <NetflixPosterCard item={item} compact caption onTap={() => onMediaTap(item)} />
           </div>
         </div>
       ))}
@@ -185,17 +170,9 @@ export function CinemaSearchTab({
     // A Column filling the screen: the spinner and empty state centre in what is left.
     <div style={{ minHeight: height, display: 'flex', flexDirection: 'column' }}>
       <div style={{ padding: `${cinemaTopInset(width)}px ${h}px 4px` }}>
-        <div
-          style={{
-            ...AppTypography.outfitHeading,
-            fontSize: isDesktop ? 22 : 20,
-            lineHeight: lineHeight(isDesktop ? 22 : 20),
-            color: NetflixColors.textPrimary,
-          }}
-        >
-          Search
-        </div>
-        <div style={{ height: 14 }} />
+        <CinemaTabTitle title="Search" isDesktop={isDesktop}>
+          <div style={{ height: 14 }} />
+        </CinemaTabTitle>
         <div
           style={{
             background: NetflixColors.surface,
@@ -265,7 +242,7 @@ export function CinemaSearchTab({
           style={{ margin: `10px ${h}px 4px`, padding: '2px 0', display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', overflowY: 'hidden' }}
         >
           {chips.map((c) => (
-            <SearchPill key={c.label} label={c.label} selected={c.selected} onTap={c.onTap} />
+            <NetflixPill paddingX={13} key={c.label} label={c.label} selected={c.selected} onTap={c.onTap} />
           ))}
           {/* Clear sits at the end of a scrolling row: give it room to show. */}
           <div style={{ flex: `0 0 ${h}px` }} />
@@ -294,7 +271,7 @@ export function CinemaSearchTab({
                 <div style={{ height: 12 }} />
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {trendingGlobal.slice(0, 6).map((item) => (
-                    <SearchPill
+                    <NetflixPill paddingX={13}
                       key={`${item.mediaType}:${item.tmdbId}`}
                       label={item.title}
                       selected={false}
@@ -392,9 +369,9 @@ export function CinemaSearchTab({
                     Couldn’t search titles. Please try again.
                   </div>
                 )}
-                <FilledTextButton disabled={state.loadingMore} onPressed={() => void performSearch(query.trim(), state.page + 1)}>
+                <CinemaTextButton background={NetflixColors.surface} disabled={state.loadingMore} onPressed={() => void performSearch(query.trim(), state.page + 1)}>
                   {state.loadingMore ? 'Loading…' : state.failed ? 'Retry' : 'Load More'}
-                </FilledTextButton>
+                </CinemaTextButton>
               </div>
             )}
             <div style={{ height: 120 }} />
@@ -402,68 +379,5 @@ export function CinemaSearchTab({
         )}
       </div>
     </div>
-  );
-}
-
-/** M3 TextButton, `minimumSize: Size(48, 48)`, white on the surface colour. */
-function FilledTextButton({ children, onPressed, disabled }: { children: string; onPressed: () => void; disabled: boolean }) {
-  const [hovered, setHovered] = useState(false);
-  const fg = NetflixColors.textPrimary;
-  const bg = NetflixColors.surface;
-  return (
-    <button
-      type="button"
-      className="bare-button"
-      disabled={disabled}
-      onClick={onPressed}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        minWidth: 48,
-        height: 48,
-        padding: '0 12px',
-        borderRadius: 24,
-        background: hovered && !disabled ? `linear-gradient(${withAlpha(fg, 0.08)}, ${withAlpha(fg, 0.08)}), ${bg}` : bg,
-        ...AppTypography.labelLarge,
-        lineHeight: lineHeight(14),
-        color: disabled ? withAlpha(AppColors.petalWhite, 0.38) : fg,
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
-function SearchPill({ label, selected, onTap }: { label: string; selected: boolean; onTap: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  // One selected language everywhere: a white chip (same as My List), not a red block.
-  const bg = selected ? NetflixColors.textPrimary : NetflixColors.surface;
-  return (
-    <button
-      type="button"
-      className="bare-button"
-      aria-pressed={selected}
-      onClick={onTap}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        flexShrink: 0,
-        minWidth: 48,
-        height: 48,
-        // 14px padding drawn around the 1px side.
-        padding: '0 13px',
-        boxSizing: 'border-box',
-        borderRadius: 24,
-        border: `1px solid ${selected ? NetflixColors.textPrimary : NetflixColors.hairline}`,
-        background: hovered ? `linear-gradient(${withAlpha('#FFFFFF', 0.08)}, ${withAlpha('#FFFFFF', 0.08)}), ${bg}` : bg,
-        ...AppTypography.outfitHeading,
-        fontSize: 12,
-        lineHeight: lineHeight(12),
-        color: selected ? NetflixColors.background : NetflixColors.textPrimary,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {label}
-    </button>
   );
 }

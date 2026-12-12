@@ -214,8 +214,9 @@ export function GlobalChatPage() {
           boxSizing: 'border-box',
         }}
       >
-        {messagesLoading && messages.length === 0 ? (
+        {messages.length === 0 ? (
           <div
+            role={streamError && !messagesLoading ? 'alert' : undefined}
             style={{
               margin: 'auto',
               padding: 28,
@@ -226,72 +227,39 @@ export function GlobalChatPage() {
               maxWidth: 340,
             }}
           >
-            <Icon name="forum" size={32} color={AppColors.roseQuartz} />
+            <Icon name={streamError && !messagesLoading ? 'cloud_off' : 'forum'} size={32} color={AppColors.roseQuartz} />
             <div style={{ height: 8 }} />
             <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
-              Loading messages…
+              {messagesLoading ? 'Loading messages…' : streamError ? 'Could not load messages' : 'No messages yet'}
             </div>
-          </div>
-        ) : streamError && messages.length === 0 ? (
-          <div
-            role="alert"
-            style={{
-              margin: 'auto',
-              padding: 28,
-              borderRadius: AppRadius.md,
-              background: Derived.surfaceGlass,
-              border: `1px solid ${Derived.border}`,
-              textAlign: 'center',
-              maxWidth: 340,
-            }}
-          >
-            <Icon name="cloud_off" size={32} color={AppColors.roseQuartz} />
-            <div style={{ height: 8 }} />
-            <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
-              Could not load messages
-            </div>
-            <div style={{ height: 4 }} />
-            <div style={{ fontSize: 12.5, color: Derived.textMuted }}>
-              Check your connection or tap retry.
-            </div>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => setRetryKey((k) => k + 1)}
-              style={{
-                marginTop: 12,
-                padding: '8px 16px',
-                borderRadius: 999,
-                background: AppColors.deepRose,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitBold,
-                fontSize: 12.5,
-              }}
-            >
-              Retry
-            </button>
-          </div>
-        ) : messages.length === 0 ? (
-          <div
-            style={{
-              margin: 'auto',
-              padding: 28,
-              borderRadius: AppRadius.md,
-              background: Derived.surfaceGlass,
-              border: `1px solid ${Derived.border}`,
-              textAlign: 'center',
-              maxWidth: 340,
-            }}
-          >
-            <Icon name="forum" size={32} color={AppColors.roseQuartz} />
-            <div style={{ height: 8 }} />
-            <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
-              No messages yet
-            </div>
-            <div style={{ height: 4 }} />
-            <div style={{ fontSize: 12.5, color: Derived.textMuted }}>
-              Say hi, share a movie or anime recommendation, or invite everyone to a Watch Party.
-            </div>
+            {!messagesLoading && (
+              <>
+                <div style={{ height: 4 }} />
+                <div style={{ fontSize: 12.5, color: Derived.textMuted }}>
+                  {streamError
+                    ? 'Check your connection or tap retry.'
+                    : 'Say hi, share a movie or anime recommendation, or invite everyone to a Watch Party.'}
+                </div>
+              </>
+            )}
+            {Boolean(streamError) && !messagesLoading && (
+              <button
+                type="button"
+                className="bare-button"
+                onClick={() => setRetryKey((k) => k + 1)}
+                style={{
+                  marginTop: 12,
+                  padding: '8px 16px',
+                  borderRadius: 999,
+                  background: AppColors.deepRose,
+                  color: AppColors.petalWhite,
+                  ...AppTypography.outfitBold,
+                  fontSize: 12.5,
+                }}
+              >
+                Retry
+              </button>
+            )}
           </div>
         ) : (
           messages.map((msg) => {

@@ -1,5 +1,5 @@
 // Port of lib/features/trip_kit/presentation/screens/trip_list_screen.dart.
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { authService } from '../../core/services/auth';
 import { useBoxSize } from '../../core/system/useBoxSize';
@@ -10,7 +10,7 @@ import { AppTypography } from '../../core/theme/typography';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
-import { EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
+import { ConstrainedColumn, EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
 import { EverglowEmptyState, EverglowSkeleton, EverglowStreamView } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
 import { TripInput, TripProgress } from './TripUi';
@@ -43,13 +43,7 @@ export function showTripEditSheet(trip: Trip) {
   void showModalBottomSheet<void>((close) => <TripEditSheet createdBy={trip.createdBy} trip={trip} close={() => close(null)} />);
 }
 
-function Constrained({ children }: { children: ReactNode }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: 720, display: 'flex', flexDirection: 'column' }}>{children}</div>
-    </div>
-  );
-}
+const Constrained = ConstrainedColumn;
 
 export function TripListPage() {
   const navigate = useNavigate();

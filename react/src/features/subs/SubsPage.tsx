@@ -1,5 +1,5 @@
 // Port of lib/features/subs/presentation/screens/subs_screen.dart.
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { authService } from '../../core/services/auth';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -9,7 +9,7 @@ import { AppTypography } from '../../core/theme/typography';
 import { formatPeso } from '../../shared/utils/text';
 import { showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
-import { EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
+import { ConstrainedColumn, EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
 import { EverglowEmptyState, EverglowSkeleton, EverglowStreamView } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
 import { AddSubSheet } from './AddSubSheet';
@@ -21,13 +21,7 @@ function showAddSheet(existing: Subscription | null) {
   void showModalBottomSheet<void>((close) => <AddSubSheet createdBy={createdBy} existing={existing} close={() => close(null)} />);
 }
 
-function Constrained({ children }: { children: ReactNode }) {
-  return (
-    <div style={{ display: 'flex', justifyContent: 'center' }}>
-      <div style={{ width: '100%', maxWidth: 720, display: 'flex', flexDirection: 'column' }}>{children}</div>
-    </div>
-  );
-}
+const Constrained = ConstrainedColumn;
 
 export function SubsPage() {
   const [retry, setRetry] = useState(0);

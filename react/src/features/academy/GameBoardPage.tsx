@@ -414,7 +414,7 @@ function AnswerButton({ text, isLocked, onTap }: { text: string; isLocked: boole
 const PINK = AppColors.pink500;
 const PINK_400 = AppColors.pink400;
 
-function TriviaLoadingOverlay({ message = 'Downloading new study materials... 📚' }: { message?: string }) {
+function TriviaLoadingOverlay() {
   return (
     <div
       style={{
@@ -458,7 +458,7 @@ function TriviaLoadingOverlay({ message = 'Downloading new study materials... �
         </div>
         <div style={{ height: 24 }} />
         <span style={{ ...AppTypography.outfitWhite, fontSize: 18, fontWeight: 700, color: PINK_400, textAlign: 'center' }}>
-          {message}
+          Downloading new study materials... 📚
         </span>
         <div style={{ height: 16 }} />
         <div

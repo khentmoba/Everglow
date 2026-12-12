@@ -80,6 +80,52 @@ function writeBooksHomeCache(popular: BookSearchResult[], recent: BookSearchResu
 /** What Clair was looking at before she opened a book — remembered across routes. */
 const booksView = { tab: 0 as 0 | 1 | 2, segment: 0 as 0 | 1 | 2 | 3, scroll: 0 };
 
+const EMPTY_ADV = { title: '', author: '', publisher: '', isbn: '', yearFrom: '', yearTo: '', exact: false };
+const EMPTY_SHELF_COPY = [
+  ['bookmark_outline', 'Nothing queued yet', 'Tap the bookmark on any book to add it to your reading queue.'],
+  ['done_all', 'Nothing read yet', 'Books you finish or mark read appear on this shelf.'],
+  ['favorite_border', 'Nothing loved yet', 'Tap the heart on a book to keep your favorites here.'],
+  ['download', 'No downloads yet', 'Downloaded files appear here.'],
+] as const;
+
+function ErrorBanner({ message, onRetry, margin = '14px 20px 0', role }: { message: string; onRetry: () => void; margin?: string; role?: 'alert' }) {
+  return (
+    <div role={role} style={{ margin, padding: 14, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.35)}`, display: 'flex', alignItems: 'center', gap: 12 }}>
+      <Icon name="cloud_off" size={20} color={AppColors.error} />
+      <div style={{ flex: 1, fontSize: 13, color: AppColors.petalWhite }}>{message}</div>
+      <button type="button" className="bare-button" onClick={onRetry} style={{ minHeight: 40, padding: '0 14px', borderRadius: 12, background: withAlpha(AppColors.error, 0.2), color: AppColors.petalWhite, fontWeight: 700, fontSize: 12 }}>Try again</button>
+    </div>
+  );
+}
+
+function EmptyIconBadge({ icon }: { icon: string }) {
+  return (
+    <div style={{ width: 68, height: 68, borderRadius: '50%', background: withAlpha(BookColors.deepRose, 0.1), border: `1px solid ${withAlpha(BookColors.rose, 0.15)}`, display: 'grid', placeItems: 'center' }}>
+      <Icon name={icon} size={30} color={withAlpha(BookColors.rose, 0.85)} />
+    </div>
+  );
+}
+
+const ADV_INPUT_STYLE = {
+  width: '100%',
+  boxSizing: 'border-box' as const,
+  padding: '10px 12px',
+  borderRadius: 12,
+  background: BookColors.black,
+  border: `1px solid ${withAlpha(BookColors.rose, 0.16)}`,
+  color: BookColors.white,
+  fontSize: 16,
+};
+
+const ADV_LABEL_STYLE = {
+  fontSize: 11,
+  fontWeight: 700,
+  letterSpacing: 1.2,
+  color: BookColors.muted,
+  textTransform: 'uppercase' as const,
+  marginBottom: 4,
+};
+
 const LANG_CODES: Record<string, string> = {
   English: 'eng', Spanish: 'spa', French: 'fre', German: 'ger', Chinese: 'chi', Japanese: 'jpn',
 };
@@ -324,22 +370,8 @@ export function BooksPage() {
   const [searchFormat, setSearchFormat] = useState<string>('');
   const [searchLang, setSearchLang] = useState<string>('All');
   const [advOpen, setAdvOpen] = useState(false);
-  const [advTitle, setAdvTitle] = useState('');
-  const [advAuthor, setAdvAuthor] = useState('');
-  const [advPublisher, setAdvPublisher] = useState('');
-  const [advIsbn, setAdvIsbn] = useState('');
-  const [advYearFrom, setAdvYearFrom] = useState('');
-  const [advYearTo, setAdvYearTo] = useState('');
-  const [advExact, setAdvExact] = useState(false);
-  const [appliedAdv, setAppliedAdv] = useState({
-    title: '',
-    author: '',
-    publisher: '',
-    isbn: '',
-    yearFrom: '',
-    yearTo: '',
-    exact: false,
-  });
+  const [adv, setAdv] = useState(EMPTY_ADV);
+  const [appliedAdv, setAppliedAdv] = useState(EMPTY_ADV);
 
   const userName = currentUser ?? '';
   useEffect(() => {
@@ -752,11 +784,7 @@ export function BooksPage() {
             <ContinueReading key={p.workKey} progress={p} onOpen={() => openReader(progressToBookItem(p))} />
           ))}
           {remoteProgressState.error != null && (
-            <div style={{ margin: '14px 20px 0', padding: 14, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.35)}`, display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Icon name="cloud_off" size={20} color={AppColors.error} />
-              <div style={{ flex: 1, fontSize: 13, color: AppColors.petalWhite }}>Your reading progress couldn’t sync just now.</div>
-              <button type="button" className="bare-button" onClick={() => setProgressRetryKey((k) => k + 1)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 12, background: withAlpha(AppColors.error, 0.2), color: AppColors.petalWhite, fontWeight: 700, fontSize: 12 }}>Try again</button>
-            </div>
+            <ErrorBanner message="Your reading progress couldn’t sync just now." onRetry={() => setProgressRetryKey((k) => k + 1)} />
           )}
           {resumeList.length > 1 && (
             <button type="button" className="bare-button" onClick={() => { setLibrarySegment(1); setTab(2); }} style={{ display: 'block', width: 'calc(100% - 40px)', margin: '8px 20px 0', textAlign: 'left', fontSize: 12, fontWeight: 700, color: AppColors.warmAmber }}>
@@ -764,11 +792,7 @@ export function BooksPage() {
             </button>
           )}
           {homeError && (
-            <div style={{ margin: '14px 20px 0', padding: 14, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.35)}`, display: 'flex', alignItems: 'center', gap: 12 }}>
-              <Icon name="cloud_off" size={20} color={AppColors.error} />
-              <div style={{ flex: 1, fontSize: 13, color: AppColors.petalWhite }}>Couldn't reach the catalogue.</div>
-              <button type="button" className="bare-button" onClick={() => setHomeRetryKey((k) => k + 1)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 12, background: withAlpha(AppColors.error, 0.2), color: AppColors.petalWhite, fontWeight: 700, fontSize: 12 }}>Try again</button>
-            </div>
+            <ErrorBanner message="Couldn't reach the catalogue." onRetry={() => setHomeRetryKey((k) => k + 1)} />
           )}
           {!homeError && !loadingHome && popular.length === 0 && recent.length === 0 && (
             <div style={{ margin: '14px 20px 0', padding: 14, borderRadius: 16, background: withAlpha(BookColors.card, 0.6), border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.12)}` }}>
@@ -970,11 +994,7 @@ export function BooksPage() {
               {([
                 ['EPUB', 'menu_book'],
                 ['PDF', 'picture_as_pdf'],
-                ['TXT', 'article'],
-                ['MOBI', 'tablet_mac'],
-                ['FB2', 'description'],
-                ['HTML', 'public'],
-              ] as const).slice(0, 2).map(([fmt, icon]) => {
+              ] as const).map(([fmt, icon]) => {
                 const active = searchFormat === fmt;
                 return (
                   <button
@@ -1038,7 +1058,7 @@ export function BooksPage() {
                     type="button"
                     className="bare-button"
                     onClick={() => {
-                      setAppliedAdv({ title: '', author: '', publisher: '', isbn: '', yearFrom: '', yearTo: '', exact: false });
+                      setAppliedAdv(EMPTY_ADV);
                       setSearchFormat('');
                       setSearchLang('All');
                     }}
@@ -1079,19 +1099,7 @@ export function BooksPage() {
                   )
                 ) : (
                   <div style={{ padding: '140px 16px 40px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-                    <div
-                      style={{
-                        width: 68,
-                        height: 68,
-                        borderRadius: '50%',
-                        background: withAlpha(BookColors.deepRose, 0.1),
-                        border: `1px solid ${withAlpha(BookColors.rose, 0.15)}`,
-                        display: 'grid',
-                        placeItems: 'center',
-                      }}
-                    >
-                      <Icon name="manage_search" size={30} color={withAlpha(BookColors.rose, 0.85)} />
-                    </div>
+                    <EmptyIconBadge icon="manage_search" />
                     <div style={{ fontFamily: Fonts.display, fontSize: 22, fontWeight: 700, color: BookColors.white, marginTop: 16 }}>
                       Type to discover magic
                     </div>
@@ -1195,14 +1203,8 @@ export function BooksPage() {
                       type="button"
                       className="bare-button"
                       onClick={() => {
-                        setAdvTitle('');
-                        setAdvAuthor('');
-                        setAdvPublisher('');
-                        setAdvIsbn('');
-                        setAdvYearFrom('');
-                        setAdvYearTo('');
-                        setAdvExact(false);
-                        setAppliedAdv({ title: '', author: '', publisher: '', isbn: '', yearFrom: '', yearTo: '', exact: false });
+                        setAdv(EMPTY_ADV);
+                        setAppliedAdv(EMPTY_ADV);
                       }}
                       style={{ minHeight: 44, padding: '0 10px', fontSize: 12, fontWeight: 700, color: BookColors.muted }}
                     >
@@ -1213,43 +1215,41 @@ export function BooksPage() {
                     Fill in anything you know — the rest can stay empty.
                   </div>
                   {([
-                    ['Title', advTitle, setAdvTitle, 'e.g. Pride and Prejudice'],
-                    ['Author', advAuthor, setAdvAuthor, 'e.g. Jane Austen'],
-                    ['Publisher', advPublisher, setAdvPublisher, 'e.g. Penguin Classics'],
-                    ['ISBN', advIsbn, setAdvIsbn, 'e.g. 9780141439518'],
-                  ] as const).map(([lbl, val, setter, ph]) => (
+                    ['Title', 'title', 'e.g. Pride and Prejudice'],
+                    ['Author', 'author', 'e.g. Jane Austen'],
+                    ['Publisher', 'publisher', 'e.g. Penguin Classics'],
+                    ['ISBN', 'isbn', 'e.g. 9780141439518'],
+                  ] as const).map(([lbl, key, ph]) => (
                     <div key={lbl} style={{ marginBottom: 10 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.2, color: BookColors.muted, textTransform: 'uppercase', marginBottom: 4 }}>{lbl}</div>
+                      <div style={ADV_LABEL_STYLE}>{lbl}</div>
                       <input
                         aria-label={lbl}
-                        value={val}
-                        onChange={(e) => setter(e.target.value)}
+                        value={adv[key]}
+                        onChange={(e) => setAdv((prev) => ({ ...prev, [key]: e.target.value }))}
                         placeholder={ph}
-                        style={{
-                          width: '100%',
-                          boxSizing: 'border-box',
-                          padding: '10px 12px',
-                          borderRadius: 12,
-                          background: BookColors.black,
-                          border: `1px solid ${withAlpha(BookColors.rose, 0.16)}`,
-                          color: BookColors.white,
-                          fontSize: 16,
-                        }}
+                        style={ADV_INPUT_STYLE}
                       />
                     </div>
                   ))}
                   <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.2, color: BookColors.muted, textTransform: 'uppercase', marginBottom: 4 }}>YEAR FROM</div>
-                      <input aria-label="Year from" value={advYearFrom} onChange={(e) => setAdvYearFrom(e.target.value)} placeholder="e.g. 1900" style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 12, background: BookColors.black, border: `1px solid ${withAlpha(BookColors.rose, 0.16)}`, color: BookColors.white, fontSize: 16 }} />
-                    </div>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.2, color: BookColors.muted, textTransform: 'uppercase', marginBottom: 4 }}>YEAR TO</div>
-                      <input aria-label="Year to" value={advYearTo} onChange={(e) => setAdvYearTo(e.target.value)} placeholder="e.g. 1950" style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 12, background: BookColors.black, border: `1px solid ${withAlpha(BookColors.rose, 0.16)}`, color: BookColors.white, fontSize: 16 }} />
-                    </div>
+                    {([
+                      ['YEAR FROM', 'Year from', 'yearFrom', 'e.g. 1900'],
+                      ['YEAR TO', 'Year to', 'yearTo', 'e.g. 1950'],
+                    ] as const).map(([lbl, aria, key, ph]) => (
+                      <div key={key} style={{ flex: 1 }}>
+                        <div style={ADV_LABEL_STYLE}>{lbl}</div>
+                        <input
+                          aria-label={aria}
+                          value={adv[key]}
+                          onChange={(e) => setAdv((prev) => ({ ...prev, [key]: e.target.value }))}
+                          placeholder={ph}
+                          style={ADV_INPUT_STYLE}
+                        />
+                      </div>
+                    ))}
                   </div>
                   <div style={{ marginBottom: 14 }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.2, color: BookColors.muted, textTransform: 'uppercase', marginBottom: 6 }}>Format</div>
+                    <div style={{ ...ADV_LABEL_STYLE, marginBottom: 6 }}>Format</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {['EPUB', 'PDF', 'TXT', 'MOBI', 'FB2', 'HTML'].map((fmt) => (
                         <button key={fmt} type="button" className="bare-button" onClick={() => setSearchFormat(searchFormat === fmt ? '' : fmt)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 14, background: searchFormat === fmt ? withAlpha(BookColors.deepRose, 0.22) : withAlpha(BookColors.card, 0.8), border: `1px solid ${searchFormat === fmt ? withAlpha(BookColors.deepRose, 0.6) : withAlpha(BookColors.rose, 0.12)}`, color: searchFormat === fmt ? BookColors.white : BookColors.muted, fontSize: 12, fontWeight: 700 }}>{fmt}</button>
@@ -1257,7 +1257,7 @@ export function BooksPage() {
                     </div>
                   </div>
                   <div style={{ marginBottom: 14 }}>
-                    <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: 1.2, color: BookColors.muted, textTransform: 'uppercase', marginBottom: 6 }}>Language</div>
+                    <div style={{ ...ADV_LABEL_STYLE, marginBottom: 6 }}>Language</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {['All', 'English', 'Spanish', 'French', 'German', 'Chinese', 'Japanese'].map((lang) => (
                         <button key={lang} type="button" className="bare-button" onClick={() => setSearchLang(lang)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 14, background: searchLang === lang ? withAlpha(BookColors.amber, 0.16) : withAlpha(BookColors.card, 0.8), border: `1px solid ${searchLang === lang ? withAlpha(BookColors.amber, 0.7) : withAlpha(BookColors.rose, 0.12)}`, color: searchLang === lang ? BookColors.amber : BookColors.muted, fontSize: 12, fontWeight: 700 }}>{lang}</button>
@@ -1267,11 +1267,11 @@ export function BooksPage() {
                   <button
                     type="button"
                     className="bare-button"
-                    onClick={() => setAdvExact((v) => !v)}
+                    onClick={() => setAdv((prev) => ({ ...prev, exact: !prev.exact }))}
                     style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', marginBottom: 16 }}
                   >
-                    <div style={{ width: 22, height: 22, borderRadius: 7, background: advExact ? BookColors.deepRose : 'rgba(255,255,255,0.06)', border: `1px solid ${advExact ? BookColors.deepRose : withAlpha(BookColors.rose, 0.3)}`, display: 'grid', placeItems: 'center' }}>
-                      {advExact && <Icon name="check" size={14} color="#FFF" />}
+                    <div style={{ width: 22, height: 22, borderRadius: 7, background: adv.exact ? BookColors.deepRose : 'rgba(255,255,255,0.06)', border: `1px solid ${adv.exact ? BookColors.deepRose : withAlpha(BookColors.rose, 0.3)}`, display: 'grid', placeItems: 'center' }}>
+                      {adv.exact && <Icon name="check" size={14} color="#FFF" />}
                     </div>
                     <div>
                       <div style={{ fontSize: 13, fontWeight: 700, color: BookColors.white }}>Exact match only</div>
@@ -1282,16 +1282,16 @@ export function BooksPage() {
                     type="button"
                     className="bare-button"
                     onClick={() => {
-                      const primary = [advTitle, advAuthor, advPublisher, advIsbn].map((x) => x.trim()).filter(Boolean)[0];
+                      const primary = [adv.title, adv.author, adv.publisher, adv.isbn].map((x) => x.trim()).filter(Boolean)[0];
                       if (primary) setSearchQuery(primary);
                       setAppliedAdv({
-                        title: advTitle.trim(),
-                        author: advAuthor.trim(),
-                        publisher: advPublisher.trim(),
-                        isbn: advIsbn.trim(),
-                        yearFrom: advYearFrom.trim(),
-                        yearTo: advYearTo.trim(),
-                        exact: advExact,
+                        title: adv.title.trim(),
+                        author: adv.author.trim(),
+                        publisher: adv.publisher.trim(),
+                        isbn: adv.isbn.trim(),
+                        yearFrom: adv.yearFrom.trim(),
+                        yearTo: adv.yearTo.trim(),
+                        exact: adv.exact,
                       });
                       setAdvOpen(false);
                     }}
@@ -1399,43 +1399,17 @@ export function BooksPage() {
             </div>
 
             {libraryError ? (
-              <div role="alert" style={{ margin: '14px 0', padding: 14, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.35)}`, display: 'flex', alignItems: 'center', gap: 12 }}>
-                <Icon name="cloud_off" size={20} color={AppColors.error} />
-                <div style={{ flex: 1, fontSize: 13, color: AppColors.petalWhite }}>{libraryError}</div>
-                <button type="button" className="bare-button" onClick={() => setLibraryRetryKey((k) => k + 1)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 12, background: withAlpha(AppColors.error, 0.2), color: AppColors.petalWhite, fontWeight: 700, fontSize: 12 }}>Try again</button>
-              </div>
+              <ErrorBanner role="alert" margin="14px 0" message={libraryError} onRetry={() => setLibraryRetryKey((k) => k + 1)} />
             ) : libraryLoading ? (
               <div style={{ padding: '160px 20px 40px', textAlign: 'center', fontSize: 13, color: BookColors.muted }}>Loading your shelf…</div>
             ) : fullLibraryList.length === 0 ? (
               <div style={{ padding: '160px 20px 40px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-                <div
-                  style={{
-                    width: 68,
-                    height: 68,
-                    borderRadius: '50%',
-                    background: withAlpha(BookColors.deepRose, 0.1),
-                    border: `1px solid ${withAlpha(BookColors.rose, 0.15)}`,
-                    display: 'grid',
-                    placeItems: 'center',
-                  }}
-                >
-                  <Icon
-                    name={librarySegment === 0 ? 'bookmark_outline' : librarySegment === 1 ? 'done_all' : librarySegment === 2 ? 'favorite_border' : 'download'}
-                    size={30}
-                    color={withAlpha(BookColors.rose, 0.85)}
-                  />
-                </div>
+                <EmptyIconBadge icon={EMPTY_SHELF_COPY[librarySegment][0]} />
                 <div style={{ fontFamily: Fonts.display, fontSize: 22, fontWeight: 700, color: BookColors.white, marginTop: 16 }}>
-                  {librarySegment === 0 ? 'Nothing queued yet' : librarySegment === 1 ? 'Nothing read yet' : librarySegment === 2 ? 'Nothing loved yet' : 'No downloads yet'}
+                  {EMPTY_SHELF_COPY[librarySegment][1]}
                 </div>
                 <div style={{ fontSize: 13, color: BookColors.muted, marginTop: 6 }}>
-                  {librarySegment === 0
-                    ? 'Tap the bookmark on any book to add it to your reading queue.'
-                    : librarySegment === 1
-                      ? 'Books you finish or mark read appear on this shelf.'
-                      : librarySegment === 2
-                        ? 'Tap the heart on a book to keep your favorites here.'
-                        : 'Downloaded files appear here.'}
+                  {EMPTY_SHELF_COPY[librarySegment][2]}
                 </div>
                 <button type="button" className="bare-button" onClick={() => setTab(1)} style={{ marginTop: 18, minHeight: 44, padding: '0 20px', borderRadius: 14, background: BookColors.deepRose, color: '#FFF', fontWeight: 700, fontSize: 13 }}>
                   Browse books

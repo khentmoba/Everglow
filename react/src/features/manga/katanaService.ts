@@ -694,24 +694,42 @@ const HOME_CACHE_KEY = 'everglow_katana_home_cache_v1';
 const RECENT_SEARCH_KEY = 'everglow_katana_recent_searches_v1';
 const PREFERRED_GENRES_KEY = 'everglow_katana_preferred_genres_v1';
 
-export function getPreferredMangaGenres(): string[] {
+function readStringList(key: string, max?: number): string[] {
   try {
-    const raw = localStorage.getItem(PREFERRED_GENRES_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string').slice(0, 6) : [];
+    if (!Array.isArray(parsed)) return [];
+    const list = parsed.filter((s): s is string => typeof s === 'string');
+    return max ? list.slice(0, max) : list;
   } catch {
     return [];
   }
 }
 
-export function setPreferredMangaGenres(slugs: string[], userName?: string): string[] {
-  const next = Array.from(new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean))).slice(0, 6);
+function writeStringValue(key: string, value: unknown): void {
   try {
-    localStorage.setItem(PREFERRED_GENRES_KEY, JSON.stringify(next));
+    localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // ignore storage quota
   }
+}
+
+function cleanStringList(values: string[], max?: number): string[] {
+  const clean = Array.from(new Set(values.map((s) => s.trim()).filter(Boolean)));
+  return max ? clean.slice(0, max) : clean;
+}
+
+const xmlEscape = (s: string): string =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+export function getPreferredMangaGenres(): string[] {
+  return readStringList(PREFERRED_GENRES_KEY, 6);
+}
+
+export function setPreferredMangaGenres(slugs: string[], userName?: string): string[] {
+  const next = Array.from(new Set(slugs.map((s) => s.trim().toLowerCase()).filter(Boolean))).slice(0, 6);
+  writeStringValue(PREFERRED_GENRES_KEY, next);
   if (userName) {
     saveKatanaUserPrefs(userName, { preferredGenres: next });
   }
@@ -719,36 +737,21 @@ export function setPreferredMangaGenres(slugs: string[], userName?: string): str
 }
 
 export function getRecentMangaSearches(): string[] {
-  try {
-    const raw = localStorage.getItem(RECENT_SEARCH_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string').slice(0, 8) : [];
-  } catch {
-    return [];
-  }
+  return readStringList(RECENT_SEARCH_KEY, 8);
 }
 
 export function pushRecentMangaSearch(q: string, userName?: string): string[] {
   const trimmed = q.trim();
   if (!trimmed) return getRecentMangaSearches();
   const next = [trimmed, ...getRecentMangaSearches().filter((s) => s.toLowerCase() !== trimmed.toLowerCase())].slice(0, 8);
-  try {
-    localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage quota
-  }
+  writeStringValue(RECENT_SEARCH_KEY, next);
   if (userName) saveKatanaRecentSearches(userName, next);
   return next;
 }
 
 export function removeRecentMangaSearch(q: string, userName?: string): string[] {
   const next = getRecentMangaSearches().filter((s) => s.toLowerCase() !== q.toLowerCase());
-  try {
-    localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(next));
-  } catch {
-    // ignore
-  }
+  writeStringValue(RECENT_SEARCH_KEY, next);
   if (userName) saveKatanaRecentSearches(userName, next);
   return next;
 }
@@ -764,11 +767,7 @@ export function clearRecentMangaSearches(userName?: string): void {
 
 function saveHomeCache(data: KatanaHomeData): void {
   if (data.latest.length === 0 && data.hot.length === 0) return;
-  try {
-    localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), data }));
-  } catch {
-    // ignore storage quota
-  }
+  writeStringValue(HOME_CACHE_KEY, { savedAt: Date.now(), data });
 }
 
 function reviveKatanaChapter(c: KatanaChapter): KatanaChapter {
@@ -848,9 +847,6 @@ function makeDemoChapters(count: number, prefix: string): KatanaChapter[] {
   });
 }
 
-function xmlEscapeSvg(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
 
 /**
  * Generates bespoke, high-contrast illustrated SVG cover art per demo series
@@ -917,10 +913,10 @@ export function buildDemoMangaCoverDataUrl(
   ];
   const motif = motifs[Math.abs(variantIdx) % motifs.length];
   const words = title.trim().split(/\s+/);
-  const line1 = xmlEscapeSvg(words.slice(0, 2).join(' ').toUpperCase());
-  const line2 = xmlEscapeSvg(words.slice(2, 5).join(' ').toUpperCase());
-  const safeSub = xmlEscapeSvg(subtitle.toUpperCase());
-  const safeTag = xmlEscapeSvg(tag.toUpperCase());
+  const line1 = xmlEscape(words.slice(0, 2).join(' ').toUpperCase());
+  const line2 = xmlEscape(words.slice(2, 5).join(' ').toUpperCase());
+  const safeSub = xmlEscape(subtitle.toUpperCase());
+  const safeTag = xmlEscape(tag.toUpperCase());
   // Shrink type until it fits the cover, so no line runs off the 400px canvas.
   const fitFont = (text: string, base: number, maxWidth: number) =>
     Math.max(18, Math.min(base, Math.floor((maxWidth - text.length * 1.2) / Math.max(1, text.length) / 0.6)));
@@ -1373,6 +1369,122 @@ function writeCatalogCache(key: string, result: KatanaPageResult): void {
   }
 }
 
+function withCatalogCache(
+  cacheKey: string,
+  force: boolean | undefined,
+  workFactory: () => Promise<KatanaPageResult>,
+): Promise<KatanaPageResult> {
+  if (!force) {
+    const cached = readCatalogCache(cacheKey);
+    if (cached) return Promise.resolve(cached);
+    const pending = catalogInFlight.get(cacheKey);
+    if (pending) return pending;
+  }
+  const work = workFactory();
+  catalogInFlight.set(cacheKey, work);
+  return work
+    .then((res) => {
+      if (catalogInFlight.get(cacheKey) === work) writeCatalogCache(cacheKey, res);
+      return res;
+    })
+    .finally(() => {
+      if (catalogInFlight.get(cacheKey) === work) catalogInFlight.delete(cacheKey);
+    });
+}
+
+function emptyCatalogPage(page: number, error: string): KatanaPageResult {
+  return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error };
+}
+
+async function buildAuthJsonHeaders(extra?: Record<string, string>): Promise<Record<string, string>> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...extra };
+  const token = await getIdTokenBounded(auth.currentUser);
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+function collectUniqueHomeCatalog(home: KatanaHomeData): KatanaManga[] {
+  const seen = new Set<string>();
+  const pool: KatanaManga[] = [];
+  for (const m of [...home.latest, ...home.hot, ...home.hotUpdates]) {
+    if (!seen.has(m.slug)) {
+      seen.add(m.slug);
+      pool.push(m);
+    }
+  }
+  return pool;
+}
+
+function applyCatalogFilters(
+  list: KatanaManga[],
+  opts: {
+    status?: string;
+    demographic?: string;
+    include?: string[];
+    exclude?: string[];
+    genreMode?: string;
+    chapters?: string;
+    author?: string;
+    orderBy?: string;
+  },
+  applyExtra: boolean,
+): KatanaManga[] {
+  let out = [...list];
+  if (opts.status && opts.status !== 'all') {
+    out = out.filter((m) => m.status.toLowerCase() === opts.status);
+  }
+  if (opts.demographic && opts.demographic !== 'all') {
+    const target = opts.demographic.toLowerCase();
+    out = out.filter(
+      (m) =>
+        (m.demographic ?? '').toLowerCase() === target ||
+        m.genres.some((g) => g.slug === target || g.name.toLowerCase() === target),
+    );
+  }
+  if (opts.author?.trim()) {
+    const aq = opts.author.trim().toLowerCase();
+    out = out.filter((m) => m.authors.some((a) => a.toLowerCase().includes(aq)));
+  }
+  if (applyExtra) {
+    if (opts.include?.length) {
+      const inc = opts.include.map((s) => s.toLowerCase());
+      out = out.filter((m) => {
+        const slugs = m.genres.map((g) => g.slug.toLowerCase());
+        return opts.genreMode === 'or' ? inc.some((s) => slugs.includes(s)) : inc.every((s) => slugs.includes(s));
+      });
+    }
+    if (opts.exclude?.length) {
+      const exc = new Set(opts.exclude.map((s) => s.toLowerCase()));
+      out = out.filter((m) => !m.genres.some((g) => exc.has(g.slug.toLowerCase())));
+    }
+    if (opts.chapters) {
+      const minCh = Number(opts.chapters) || 0;
+      if (minCh > 1) {
+        out = out.filter((m) => {
+          const chCount =
+            m.chapterCount ?? (m.latestChapter ? Number.parseFloat(m.latestChapter.num) || 0 : m.chapters.length);
+          return chCount >= minCh;
+        });
+      }
+    }
+    if (opts.orderBy === 'az') out.sort((a, b) => a.title.localeCompare(b.title));
+    else if (opts.orderBy === 'numc') out.sort((a, b) => (b.chapterCount ?? b.chapters.length) - (a.chapterCount ?? a.chapters.length));
+    else if (opts.orderBy === 'new') out.sort((a, b) => (a.chapterCount ?? a.chapters.length) - (b.chapterCount ?? b.chapters.length));
+    else if (opts.orderBy === 'rating') out.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+    else if (opts.orderBy === 'popular') out.sort((a, b) => (b.follows ?? 0) - (a.follows ?? 0));
+  } else if (opts.orderBy === 'rating') {
+    out.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+  } else if (opts.orderBy === 'popular') {
+    out.sort((a, b) => (b.follows ?? 0) - (a.follows ?? 0));
+  }
+  return out;
+}
+
+function getCachedSecondaryCatalog(source: string, optsOrQuery: string | MangaDexCatalogOptions): KatanaPageResult | null {
+  const opts: MangaDexCatalogOptions = typeof optsOrQuery === 'string' ? { query: optsOrQuery } : optsOrQuery;
+  return readCatalogCache(buildCatalogCacheKey(source, opts as Record<string, unknown>));
+}
+
 export function getCachedKatanaCatalog(opts: {
   mode?: string;
   page?: number;
@@ -1392,18 +1504,15 @@ export function getCachedKatanaCatalog(opts: {
 }
 
 export function getCachedMangaDexCatalog(optsOrQuery: string | MangaDexCatalogOptions): KatanaPageResult | null {
-  const opts: MangaDexCatalogOptions = typeof optsOrQuery === 'string' ? { query: optsOrQuery } : optsOrQuery;
-  return readCatalogCache(buildCatalogCacheKey('mangadex', opts as Record<string, unknown>));
+  return getCachedSecondaryCatalog('mangadex', optsOrQuery);
 }
 
 export function getCachedComickCatalog(optsOrQuery: string | MangaDexCatalogOptions): KatanaPageResult | null {
-  const opts: MangaDexCatalogOptions = typeof optsOrQuery === 'string' ? { query: optsOrQuery } : optsOrQuery;
-  return readCatalogCache(buildCatalogCacheKey('comick', opts as Record<string, unknown>));
+  return getCachedSecondaryCatalog('comick', optsOrQuery);
 }
 
 export function getCachedBatoCatalog(optsOrQuery: string | MangaDexCatalogOptions): KatanaPageResult | null {
-  const opts: MangaDexCatalogOptions = typeof optsOrQuery === 'string' ? { query: optsOrQuery } : optsOrQuery;
-  return readCatalogCache(buildCatalogCacheKey('bato', opts as Record<string, unknown>));
+  return getCachedSecondaryCatalog('bato', optsOrQuery);
 }
 
 export function getCachedKatanaDetail(slug: string): KatanaManga | null {
@@ -1629,58 +1738,9 @@ export async function fetchKatanaCatalog(opts: {
   force?: boolean;
 }): Promise<KatanaPageResult> {
   const cacheKey = buildCatalogCacheKey('mangakatana', opts);
-  if (!opts.force) {
-    const cached = readCatalogCache(cacheKey);
-    if (cached) return cached;
-    const pending = catalogInFlight.get(cacheKey);
-    if (pending) return pending;
-  }
-  const work = (async (): Promise<KatanaPageResult> => {
-  const applyClientFilters = (list: KatanaManga[]): KatanaManga[] => {
-    let out = [...list];
-    if (opts.status && opts.status !== 'all') {
-      out = out.filter((m) => m.status.toLowerCase() === opts.status);
-    }
-    if (opts.demographic && opts.demographic !== 'all') {
-      const target = opts.demographic.toLowerCase();
-      out = out.filter(
-        (m) =>
-          (m.demographic ?? '').toLowerCase() === target ||
-          m.genres.some((g) => g.slug === target || g.name.toLowerCase() === target),
-      );
-    }
-    if (opts.author && opts.author.trim()) {
-      const aq = opts.author.trim().toLowerCase();
-      out = out.filter((m) => m.authors.some((a) => a.toLowerCase().includes(aq)));
-    }
-    if (opts.mode === 'search') {
-      if (opts.include && opts.include.length > 0) {
-        const inc = opts.include.map((s) => s.toLowerCase());
-        out = out.filter((m) => {
-          const slugs = m.genres.map((g) => g.slug);
-          return opts.genreMode === 'or' ? inc.some((s) => slugs.includes(s)) : inc.every((s) => slugs.includes(s));
-        });
-      }
-      if (opts.exclude && opts.exclude.length > 0) {
-        const exc = new Set(opts.exclude.map((s) => s.toLowerCase()));
-        out = out.filter((m) => !m.genres.some((g) => exc.has(g.slug)));
-      }
-      if (opts.chapters) {
-        const minCh = Number(opts.chapters) || 0;
-        if (minCh > 1) out = out.filter((m) => (m.chapterCount ?? m.chapters.length) >= minCh);
-      }
-      if (opts.orderBy === 'az') out.sort((a, b) => a.title.localeCompare(b.title));
-      else if (opts.orderBy === 'numc') out.sort((a, b) => (b.chapterCount ?? b.chapters.length) - (a.chapterCount ?? a.chapters.length));
-      else if (opts.orderBy === 'new') out.sort((a, b) => (a.chapterCount ?? a.chapters.length) - (b.chapterCount ?? b.chapters.length));
-      else if (opts.orderBy === 'rating') out.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-      else if (opts.orderBy === 'popular') out.sort((a, b) => (b.follows ?? 0) - (a.follows ?? 0));
-    } else if (opts.orderBy === 'rating') {
-      out.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-    } else if (opts.orderBy === 'popular') {
-      out.sort((a, b) => (b.follows ?? 0) - (a.follows ?? 0));
-    }
-    return out;
-  };
+  return withCatalogCache(cacheKey, opts.force, async (): Promise<KatanaPageResult> => {
+  const applyClientFilters = (list: KatanaManga[], full = opts.mode === 'search'): KatanaManga[] =>
+    applyCatalogFilters(list, opts, full);
   const page = opts.page ?? 1;
   const pagePath = page > 1 ? `/page/${page}` : '';
   let url: string;
@@ -1806,57 +1866,19 @@ export async function fetchKatanaCatalog(opts: {
       if (opts.mode === 'search' && opts.query) {
         demo = demo.filter((m) => matchesSearch(m, opts.query!, opts.searchBy));
       }
-      if (opts.include && opts.include.length > 0) {
-        const inc = opts.include.map((s) => s.toLowerCase());
-        demo = demo.filter((m) => {
-          const slugs = m.genres.map((g) => g.slug);
-          return opts.genreMode === 'or' ? inc.some((s) => slugs.includes(s)) : inc.every((s) => slugs.includes(s));
-        });
-      }
-      if (opts.exclude && opts.exclude.length > 0) {
-        const exc = new Set(opts.exclude.map((s) => s.toLowerCase()));
-        demo = demo.filter((m) => !m.genres.some((g) => exc.has(g.slug)));
-      }
-      if (opts.chapters) {
-        const minCh = Number(opts.chapters) || 0;
-        if (minCh > 1) demo = demo.filter((m) => m.chapters.length >= minCh);
-      }
-      if (opts.orderBy === 'az') demo.sort((a, b) => a.title.localeCompare(b.title));
-      else if (opts.orderBy === 'numc') demo.sort((a, b) => (b.chapterCount ?? b.chapters.length) - (a.chapterCount ?? a.chapters.length));
-      else if (opts.orderBy === 'new') demo.sort((a, b) => (a.chapterCount ?? a.chapters.length) - (b.chapterCount ?? b.chapters.length));
-      else if (opts.orderBy === 'rating') demo.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
-      else if (opts.orderBy === 'popular') demo.sort((a, b) => (b.follows ?? 0) - (a.follows ?? 0));
-      const filtered = applyClientFilters(demo);
+      const filtered = applyClientFilters(demo, true);
       return { items: filtered, page, hasNext: false, hasPrev: page > 1, totalPages: 1, totalResults: filtered.length };
     }
     const cached = loadHomeCache();
     if (cached) {
-      const seen = new Set<string>();
-      let pool: KatanaManga[] = [];
-      for (const m of [...cached.latest, ...cached.hot, ...cached.hotUpdates]) {
-        if (!seen.has(m.slug)) {
-          seen.add(m.slug);
-          pool.push(m);
-        }
-      }
+      let pool = collectUniqueHomeCatalog(cached);
       if (opts.mode === 'genre' && opts.key) {
         pool = pool.filter((m) => m.genres.some((g) => g.slug === opts.key));
       }
       if (opts.mode === 'search' && opts.query) {
         pool = pool.filter((m) => matchesSearch(m, opts.query!, opts.searchBy));
       }
-      if (opts.include && opts.include.length > 0) {
-        const inc = opts.include.map((s) => s.toLowerCase());
-        pool = pool.filter((m) => {
-          const slugs = m.genres.map((g) => g.slug.toLowerCase());
-          return opts.genreMode === 'or' ? inc.some((s) => slugs.includes(s)) : inc.every((s) => slugs.includes(s));
-        });
-      }
-      if (opts.exclude && opts.exclude.length > 0) {
-        const exc = new Set(opts.exclude.map((s) => s.toLowerCase()));
-        pool = pool.filter((m) => !m.genres.some((g) => exc.has(g.slug.toLowerCase())));
-      }
-      const filtered = applyClientFilters(pool);
+      const filtered = applyClientFilters(pool, true);
       if (filtered.length > 0) {
         return {
           items: filtered,
@@ -1905,14 +1927,7 @@ export async function fetchKatanaCatalog(opts: {
   if (opts.mode === 'search' && opts.query && parsedItems.length === 0) {
     const cached = loadHomeCache();
     if (cached) {
-      const seen = new Set<string>();
-      const pool: KatanaManga[] = [];
-      for (const m of [...cached.latest, ...cached.hot, ...cached.hotUpdates]) {
-        if (!seen.has(m.slug)) {
-          seen.add(m.slug);
-          pool.push(m);
-        }
-      }
+      const pool = collectUniqueHomeCatalog(cached);
       parsedItems = applyClientFilters(pool.filter((m) => matchesSearch(m, opts.query!, 'alt_theme')));
     }
   }
@@ -1927,15 +1942,7 @@ export async function fetchKatanaCatalog(opts: {
     totalPages: maxListedPage,
     totalResults: !hasNext && page === 1 ? parsedItems.length : undefined,
   };
-  })();
-  catalogInFlight.set(cacheKey, work);
-  try {
-    const res = await work;
-    if (catalogInFlight.get(cacheKey) === work) writeCatalogCache(cacheKey, res);
-    return res;
-  } finally {
-    if (catalogInFlight.get(cacheKey) === work) catalogInFlight.delete(cacheKey);
-  }
+  });
 }
 
 const TYPE_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -3435,12 +3442,9 @@ export async function saveKatanaReadingProgress(p: {
     else next.unshift(entry);
     demoBookmarks.set(p.userName, next);
     demoChanges.emit();
-    if (
-      markRead &&
-      (entry.anilistId || entry.malId || entry.kitsuId || entry.mangaUpdatesId || entry.shikimoriId || entry.bangumiId || entry.comickId) &&
-      loadKatanaTrackerTokens(p.userName).autoPushTrackers !== false
-    ) {
-      void pushKatanaTrackerProgress(
+    if (markRead) {
+      maybeAutoPushTrackers(
+        entry,
         { slug: entry.slug, title: entry.title, coverUrl: entry.coverUrl, status: entry.status },
         p.userName,
       );
@@ -3482,12 +3486,9 @@ export async function saveKatanaReadingProgress(p: {
     Logger.e('KatanaService: saveKatanaReadingProgress write failed', e);
     return;
   }
-  if (
-    markRead &&
-    (existing?.anilistId || existing?.malId || existing?.kitsuId || existing?.mangaUpdatesId || existing?.shikimoriId || existing?.bangumiId || existing?.comickId) &&
-    loadKatanaTrackerTokens(p.userName).autoPushTrackers !== false
-  ) {
-    void pushKatanaTrackerProgress(
+  if (markRead) {
+    maybeAutoPushTrackers(
+      existing,
       {
         slug: p.slug,
         title: p.title || existing?.title || p.slug,
@@ -3499,6 +3500,40 @@ export async function saveKatanaReadingProgress(p: {
   }
 }
 
+function upsertDemoBookmark(
+  userName: string,
+  manga: Pick<KatanaManga, 'slug' | 'title' | 'coverUrl' | 'status'>,
+  patch: (cur: KatanaBookmark | undefined) => Partial<KatanaBookmark>,
+): KatanaBookmark {
+  const list = demoBookmarks.get(userName) ?? [];
+  const idx = list.findIndex((b) => b.slug === manga.slug);
+  const cur = idx >= 0 ? list[idx] : undefined;
+  const entry: KatanaBookmark = {
+    ...cur,
+    slug: manga.slug,
+    title: manga.title || cur?.title || manga.slug,
+    coverUrl: manga.coverUrl || cur?.coverUrl || '',
+    status: cur?.status || manga.status || 'ongoing',
+    addedAt: cur?.addedAt ?? new Date(),
+    lastReadChapterId: cur?.lastReadChapterId ?? '',
+    lastReadPage: cur?.lastReadPage ?? 0,
+    lastReadChapterTitle: cur?.lastReadChapterTitle ?? '',
+    latestChapterTitle: cur?.latestChapterTitle ?? '',
+    recommendedBy: cur?.recommendedBy ?? '',
+    recommendationNote: cur?.recommendationNote ?? '',
+    readChapterIds: cur?.readChapterIds ?? [],
+    bookmarked: cur?.bookmarked ?? true,
+    categories: cur?.categories ?? [],
+    ...patch(cur),
+  };
+  const next = [...list];
+  if (idx >= 0) next[idx] = entry;
+  else next.unshift(entry);
+  demoBookmarks.set(userName, next);
+  demoChanges.emit();
+  return entry;
+}
+
 export async function setKatanaLibraryStatus(
   manga: Pick<KatanaManga, 'slug' | 'title' | 'coverUrl' | 'status'>,
   userName: string,
@@ -3507,43 +3542,13 @@ export async function setKatanaLibraryStatus(
   if (!userName || !manga.slug) return;
   const defaultNotify = libraryStatus === 'reading' || libraryStatus === 'planned';
   if (AgentMode.demo) {
-    const list = demoBookmarks.get(userName) ?? [];
-    const idx = list.findIndex((b) => b.slug === manga.slug);
-    const cur = idx >= 0 ? list[idx] : undefined;
-    const entry: KatanaBookmark = {
-      slug: manga.slug,
-      title: manga.title || cur?.title || manga.slug,
-      coverUrl: manga.coverUrl || cur?.coverUrl || '',
-      status: cur?.status || manga.status || 'ongoing',
-      addedAt: cur?.addedAt ?? new Date(),
-      lastReadAt: cur?.lastReadAt,
-      lastReadChapterId: cur?.lastReadChapterId ?? '',
-      lastReadPage: cur?.lastReadPage ?? 0,
-      lastReadChapterTitle: cur?.lastReadChapterTitle ?? '',
-      latestChapterTitle: cur?.latestChapterTitle ?? '',
-      recommendedBy: cur?.recommendedBy ?? '',
-      recommendationNote: cur?.recommendationNote ?? '',
-      readChapterIds: cur?.readChapterIds ?? [],
+    const entry = upsertDemoBookmark(userName, manga, (cur) => ({
       bookmarked: true,
       libraryStatus,
       notifyOnUpdate: typeof cur?.notifyOnUpdate === 'boolean' ? cur.notifyOnUpdate : defaultNotify,
-      categories: cur?.categories ?? [],
-      userScore: cur?.userScore,
-      rereadCount: cur?.rereadCount,
-      startedAt: cur?.startedAt,
-      anilistId: cur?.anilistId,
-      malId: cur?.malId,
-      trackerNote: cur?.trackerNote,
       finishedAt: libraryStatus === 'completed' ? cur?.finishedAt ?? new Date() : undefined,
-    };
-    const next = [...list];
-    if (idx >= 0) next[idx] = entry;
-    else next.unshift(entry);
-    demoBookmarks.set(userName, next);
-    demoChanges.emit();
-    if ((entry.anilistId || entry.malId || entry.kitsuId) && loadKatanaTrackerTokens(userName).autoPushTrackers !== false) {
-      void pushKatanaTrackerProgress(manga, userName, { libraryStatus });
-    }
+    }));
+    maybeAutoPushTrackers(entry, manga, userName, { libraryStatus }, true);
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
@@ -3573,9 +3578,7 @@ export async function setKatanaLibraryStatus(
     15_000,
     true,
   );
-  if ((existing?.anilistId || existing?.malId || existing?.kitsuId) && loadKatanaTrackerTokens(userName).autoPushTrackers !== false) {
-    void pushKatanaTrackerProgress(manga, userName, { libraryStatus });
-  }
+  maybeAutoPushTrackers(existing, manga, userName, { libraryStatus }, true);
 }
 
 export async function markKatanaChaptersRead(
@@ -3587,48 +3590,15 @@ export async function markKatanaChaptersRead(
   if (!userName || !manga.slug || chapterIds.length === 0) return;
   const targets = new Set(chapterIds);
   if (AgentMode.demo) {
-    const list = demoBookmarks.get(userName) ?? [];
-    const idx = list.findIndex((b) => b.slug === manga.slug);
-    const cur = idx >= 0 ? list[idx] : undefined;
-    const prev = cur?.readChapterIds ?? [];
-    const readChapterIds = read
-      ? Array.from(new Set([...prev, ...chapterIds]))
-      : prev.filter((id) => !targets.has(id));
-    const entry: KatanaBookmark = {
-      slug: manga.slug,
-      title: manga.title || cur?.title || manga.slug,
-      coverUrl: manga.coverUrl || cur?.coverUrl || '',
-      status: manga.status || cur?.status || 'ongoing',
-      addedAt: cur?.addedAt ?? new Date(),
-      lastReadChapterId: cur?.lastReadChapterId ?? '',
-      lastReadPage: cur?.lastReadPage ?? 0,
-      lastReadChapterTitle: cur?.lastReadChapterTitle ?? '',
-      latestChapterTitle: cur?.latestChapterTitle ?? '',
-      recommendedBy: cur?.recommendedBy ?? '',
-      recommendationNote: cur?.recommendationNote ?? '',
-      readChapterIds,
-      bookmarked: cur?.bookmarked ?? false,
-      libraryStatus: cur?.libraryStatus,
-      categories: cur?.categories ?? [],
-      notifyOnUpdate: cur?.notifyOnUpdate,
-      anilistId: cur?.anilistId,
-      malId: cur?.malId,
-      kitsuId: cur?.kitsuId,
-      finishedAt: cur?.finishedAt,
-    };
-    const next = [...list];
-    if (idx >= 0) next[idx] = entry;
-    else next.unshift(entry);
-    demoBookmarks.set(userName, next);
-    demoChanges.emit();
-    if (
-      read &&
-      !isKatanaIncognitoSession() &&
-      (entry.anilistId || entry.malId || entry.kitsuId || entry.mangaUpdatesId || entry.shikimoriId || entry.bangumiId || entry.comickId) &&
-      loadKatanaTrackerTokens(userName).autoPushTrackers !== false
-    ) {
-      void pushKatanaTrackerProgress(manga, userName);
-    }
+    const entry = upsertDemoBookmark(userName, manga, (cur) => {
+      const prev = cur?.readChapterIds ?? [];
+      return {
+        status: manga.status || cur?.status || 'ongoing',
+        readChapterIds: read ? Array.from(new Set([...prev, ...chapterIds])) : prev.filter((id) => !targets.has(id)),
+        bookmarked: cur?.bookmarked ?? false,
+      };
+    });
+    if (read && !isKatanaIncognitoSession()) maybeAutoPushTrackers(entry, manga, userName);
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
@@ -3654,14 +3624,7 @@ export async function markKatanaChaptersRead(
     15_000,
     true,
   );
-  if (
-    read &&
-    !isKatanaIncognitoSession() &&
-    (existing?.anilistId || existing?.malId || existing?.kitsuId || existing?.mangaUpdatesId || existing?.shikimoriId || existing?.bangumiId || existing?.comickId) &&
-    loadKatanaTrackerTokens(userName).autoPushTrackers !== false
-  ) {
-    void pushKatanaTrackerProgress(manga, userName);
-  }
+  if (read && !isKatanaIncognitoSession()) maybeAutoPushTrackers(existing, manga, userName);
 }
 
 export async function clearKatanaReadingProgress(slug: string, userName: string): Promise<void> {
@@ -3728,10 +3691,44 @@ export function loadKatanaCustomCategories(userName: string): string[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return Array.from(new Set(parsed.map((s) => String(s).trim()).filter(Boolean)));
+    return cleanStringList(parsed.map((s: unknown) => String(s)));
   } catch {
     return [];
   }
+}
+
+function categoriesMetaDoc(userName: string) {
+  return loadFirestore().then(({ db, fs: mod }) => ({
+    db,
+    mod,
+    ref: mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`),
+  }));
+}
+
+function watchCategoriesMetaList(
+  userName: string,
+  field: 'categories' | 'recentSearches',
+  fallback: () => string[],
+  cacheKey: (userName: string) => string,
+  label: string,
+): Source<string[]> {
+  return lazySource(async () => {
+    const { mod, ref } = await categoriesMetaDoc(userName);
+    return withFirestoreTimeout(
+      snapshots(
+        (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
+        (snap): string[] => {
+          if (!snap.exists()) return fallback();
+          const raw = snap.data()?.[field];
+          if (!Array.isArray(raw)) return fallback();
+          const clean = cleanStringList(raw.map((s: unknown) => String(s)), field === 'recentSearches' ? 8 : undefined);
+          writeStringValue(cacheKey(userName), clean);
+          return clean;
+        },
+      ),
+      { label: `${label}-${userName}` },
+    );
+  });
 }
 
 export function watchKatanaCustomCategories(userName: string): Source<string[]> {
@@ -3747,53 +3744,37 @@ export function watchKatanaCustomCategories(userName: string): Source<string[]> 
         data: (all) => l.data(all[userName] ?? loadKatanaCustomCategories(userName)),
       });
   }
-  return lazySource(async () => {
-    const { db, fs: mod } = await loadFirestore();
-    const ref = mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`);
-    return withFirestoreTimeout(
-      snapshots(
-        (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
-        (snap): string[] => {
-          if (!snap.exists()) return loadKatanaCustomCategories(userName);
-          const data = snap.data();
-          const cats = Array.isArray(data?.categories)
-            ? Array.from(new Set(data.categories.map((s: unknown) => String(s).trim()).filter(Boolean)))
-            : [];
-          try {
-            localStorage.setItem(`${CUSTOM_CATS_STORAGE_PREFIX}${userName}`, JSON.stringify(cats));
-          } catch {
-            // ignore storage quota errors
-          }
-          return cats;
-        },
-      ),
-      { label: `katana-categories-${userName}` },
-    );
-  });
+  return watchCategoriesMetaList(
+    userName,
+    'categories',
+    () => loadKatanaCustomCategories(userName),
+    (u) => `${CUSTOM_CATS_STORAGE_PREFIX}${u}`,
+    'katana-categories',
+  );
 }
 
-export function saveKatanaRecentSearches(userName: string, searches: string[]): void {
-  const clean = searches.map((s) => s.trim()).filter(Boolean).slice(0, 8);
-  try {
-    localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(clean));
-  } catch {
-    // ignore storage quota
-  }
-  if (!userName || AgentMode.demo) return;
-  void loadFirestore()
-    .then(({ db, fs: mod }) =>
+function saveCategoriesMetaField(userName: string, field: 'categories' | 'recentSearches', clean: string[], failLabel: string): void {
+  void categoriesMetaDoc(userName)
+    .then(({ mod, ref }) =>
       mod.setDoc(
-        mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`),
+        ref,
         {
           kind: 'categories_meta',
           userName,
-          recentSearches: clean,
+          [field]: clean,
           updatedAt: mod.serverTimestamp(),
         },
         { merge: true },
       ),
     )
-    .catch((err) => Logger.e('KatanaService: saveKatanaRecentSearches failed', err));
+    .catch((err) => Logger.e(`KatanaService: ${failLabel} failed`, err));
+}
+
+export function saveKatanaRecentSearches(userName: string, searches: string[]): void {
+  const clean = searches.map((s) => s.trim()).filter(Boolean).slice(0, 8);
+  writeStringValue(RECENT_SEARCH_KEY, clean);
+  if (!userName || AgentMode.demo) return;
+  saveCategoriesMetaField(userName, 'recentSearches', clean, 'saveKatanaRecentSearches');
 }
 
 export function watchKatanaRecentSearches(userName: string): Source<string[]> {
@@ -3803,57 +3784,25 @@ export function watchKatanaRecentSearches(userName: string): Source<string[]> {
       return () => {};
     };
   }
-  return lazySource(async () => {
-    const { db, fs: mod } = await loadFirestore();
-    const ref = mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`);
-    return withFirestoreTimeout(
-      snapshots(
-        (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
-        (snap): string[] => {
-          if (!snap.exists()) return getRecentMangaSearches();
-          const data = snap.data();
-          if (!Array.isArray(data?.recentSearches)) return getRecentMangaSearches();
-          const clean = data.recentSearches.map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 8);
-          try {
-            localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(clean));
-          } catch {
-            // ignore
-          }
-          return clean;
-        },
-      ),
-      { label: `katana-recent-searches-${userName}` },
-    );
-  });
+  return watchCategoriesMetaList(
+    userName,
+    'recentSearches',
+    () => getRecentMangaSearches(),
+    () => RECENT_SEARCH_KEY,
+    'katana-recent-searches',
+  );
 }
 
 export function saveKatanaCustomCategories(userName: string, categories: string[]): void {
-  const clean = Array.from(new Set(categories.map((s) => s.trim()).filter(Boolean)));
-  try {
-    localStorage.setItem(`${CUSTOM_CATS_STORAGE_PREFIX}${userName || 'guest'}`, JSON.stringify(clean));
-  } catch {
-    // ignore storage quota errors
-  }
+  const clean = cleanStringList(categories);
+  writeStringValue(`${CUSTOM_CATS_STORAGE_PREFIX}${userName || 'guest'}`, clean);
   if (!userName) return;
   if (AgentMode.demo) {
     demoCustomCategories.set(userName, clean);
     demoCategoryChanges.emit();
     return;
   }
-  void loadFirestore()
-    .then(({ db, fs: mod }) =>
-      mod.setDoc(
-        mod.doc(db, 'katana_bookmarks', `${userName}${CATEGORIES_META_SUFFIX}`),
-        {
-          kind: 'categories_meta',
-          userName,
-          categories: clean,
-          updatedAt: mod.serverTimestamp(),
-        },
-        { merge: true },
-      ),
-    )
-    .catch((err) => Logger.e('KatanaService: saveKatanaCustomCategories failed', err));
+  saveCategoriesMetaField(userName, 'categories', clean, 'saveKatanaCustomCategories');
 }
 
 export async function setKatanaBookmarkCategories(
@@ -3864,39 +3813,11 @@ export async function setKatanaBookmarkCategories(
   if (!userName || !manga.slug) return;
   const clean = Array.from(new Set(categories.map((s) => s.trim()).filter(Boolean)));
   if (AgentMode.demo) {
-    const list = demoBookmarks.get(userName) ?? [];
-    const idx = list.findIndex((b) => b.slug === manga.slug);
-    const cur = idx >= 0 ? list[idx] : undefined;
-    const entry: KatanaBookmark = {
-      slug: manga.slug,
-      title: manga.title || cur?.title || manga.slug,
-      coverUrl: manga.coverUrl || cur?.coverUrl || '',
-      status: cur?.status || manga.status || 'ongoing',
-      addedAt: cur?.addedAt ?? new Date(),
-      lastReadAt: cur?.lastReadAt,
-      lastReadChapterId: cur?.lastReadChapterId ?? '',
-      lastReadPage: cur?.lastReadPage ?? 0,
-      lastReadChapterTitle: cur?.lastReadChapterTitle ?? '',
-      latestChapterTitle: cur?.latestChapterTitle ?? '',
-      recommendedBy: cur?.recommendedBy ?? '',
-      recommendationNote: cur?.recommendationNote ?? '',
-      readChapterIds: cur?.readChapterIds ?? [],
+    upsertDemoBookmark(userName, manga, (cur) => ({
       bookmarked: true,
       libraryStatus: cur?.libraryStatus ?? 'reading',
       categories: clean,
-      userScore: cur?.userScore,
-      rereadCount: cur?.rereadCount,
-      startedAt: cur?.startedAt,
-      anilistId: cur?.anilistId,
-      malId: cur?.malId,
-      trackerNote: cur?.trackerNote,
-      finishedAt: cur?.finishedAt,
-    };
-    const next = [...list];
-    if (idx >= 0) next[idx] = entry;
-    else next.unshift(entry);
-    demoBookmarks.set(userName, next);
-    demoChanges.emit();
+    }));
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
@@ -3987,17 +3908,9 @@ export function saveKatanaTrackerTokens(
   userName: string,
   patch: Partial<KatanaTrackerTokens>,
 ): KatanaTrackerTokens {
-  const cur = loadKatanaTrackerTokens(userName);
-  const next: KatanaTrackerTokens = {
-    ...cur,
-    ...patch,
-  };
+  const next: KatanaTrackerTokens = { ...loadKatanaTrackerTokens(userName), ...patch };
   if (!userName) return next;
-  try {
-    localStorage.setItem(`${TRACKER_TOKENS_PREFIX}${userName}`, JSON.stringify(next));
-  } catch {
-    // ignore
-  }
+  writeStringValue(`${TRACKER_TOKENS_PREFIX}${userName}`, next);
   return next;
 }
 
@@ -4124,6 +4037,19 @@ export async function lookupKitsuManga(title: string, kitsuId?: string): Promise
   }
 }
 
+function malSnapshotFromRecord(d: Record<string, unknown>, fallbackTitle: string): MalTrackerSnapshot | null {
+  if (!d.mal_id) return null;
+  return {
+    malId: String(d.mal_id),
+    title: String(d.title ?? fallbackTitle),
+    score: typeof d.score === 'number' ? d.score : undefined,
+    rank: typeof d.rank === 'number' ? d.rank : undefined,
+    totalChapters: typeof d.chapters === 'number' ? d.chapters : undefined,
+    status: typeof d.status === 'string' ? d.status : undefined,
+    url: typeof d.url === 'string' ? d.url : `https://myanimelist.net/manga/${d.mal_id}`,
+  };
+}
+
 /** Looks up live MyAnimeList metadata for a manga via Everglow's `proxyCatalog` Jikan proxy. */
 export async function lookupMalManga(title: string, malId?: string): Promise<MalTrackerSnapshot | null> {
   const cleanId = malId?.trim();
@@ -4145,18 +4071,8 @@ export async function lookupMalManga(title: string, malId?: string): Promise<Mal
       const resp = await catalogProxyGet('jikan', `manga/${cleanId}`, { timeoutMs: 12000 });
       if (resp.ok) {
         const json = (await resp.json()) as { data?: Record<string, unknown> };
-        const d = json.data;
-        if (d && d.mal_id) {
-          return {
-            malId: String(d.mal_id),
-            title: String(d.title ?? title),
-            score: typeof d.score === 'number' ? d.score : undefined,
-            rank: typeof d.rank === 'number' ? d.rank : undefined,
-            totalChapters: typeof d.chapters === 'number' ? d.chapters : undefined,
-            status: typeof d.status === 'string' ? d.status : undefined,
-            url: typeof d.url === 'string' ? d.url : `https://myanimelist.net/manga/${d.mal_id}`,
-          };
-        }
+        const snap = json.data ? malSnapshotFromRecord(json.data, title) : null;
+        if (snap) return snap;
       }
     }
     const resp = await catalogProxyGet('jikan', 'manga', {
@@ -4171,16 +4087,7 @@ export async function lookupMalManga(title: string, malId?: string): Promise<Mal
       list.find((m) => String(m.title ?? '').trim().toLowerCase() === norm) ??
       list.find((m) => String(m.title_english ?? '').trim().toLowerCase() === norm) ??
       list[0];
-    if (!match || !match.mal_id) return null;
-    return {
-      malId: String(match.mal_id),
-      title: String(match.title ?? title),
-      score: typeof match.score === 'number' ? match.score : undefined,
-      rank: typeof match.rank === 'number' ? match.rank : undefined,
-      totalChapters: typeof match.chapters === 'number' ? match.chapters : undefined,
-      status: typeof match.status === 'string' ? match.status : undefined,
-      url: typeof match.url === 'string' ? match.url : `https://myanimelist.net/manga/${match.mal_id}`,
-    };
+    return match ? malSnapshotFromRecord(match, title) : null;
   } catch (err) {
     Logger.w(`KatanaService: lookupMalManga failed: ${String(err)}`);
     return null;
@@ -4202,12 +4109,7 @@ export function loadKatanaHiddenCategories(userName: string): string[] {
 }
 
 export function saveKatanaHiddenCategories(userName: string, hidden: string[]): void {
-  const clean = Array.from(new Set(hidden.map((s) => s.trim()).filter(Boolean)));
-  try {
-    localStorage.setItem(`${HIDDEN_CATS_PREFIX}${userName || 'guest'}`, JSON.stringify(clean));
-  } catch {
-    // ignore storage errors
-  }
+  writeStringValue(`${HIDDEN_CATS_PREFIX}${userName || 'guest'}`, cleanStringList(hidden));
 }
 
 export function loadKatanaAutoDownloadCount(): number {
@@ -4227,6 +4129,63 @@ export function saveKatanaAutoDownloadCount(count: number): void {
   }
 }
 
+function storageFlag(key: string, store: Storage | undefined, activeValue: '1'): boolean {
+  try {
+    return store ? store.getItem(key) === activeValue : false;
+  } catch {
+    return false;
+  }
+}
+
+function hasAnyLinkedTracker(bm?: KatanaBookmark | null): boolean {
+  return Boolean(
+    bm &&
+      (bm.anilistId || bm.malId || bm.kitsuId || bm.mangaUpdatesId || bm.shikimoriId || bm.bangumiId || bm.comickId),
+  );
+}
+
+function maybeAutoPushTrackers(
+  bm: KatanaBookmark | null | undefined,
+  manga: Pick<KatanaManga, 'slug' | 'title' | 'coverUrl' | 'status'>,
+  userName: string,
+  overrides?: Parameters<typeof pushKatanaTrackerProgress>[2],
+  coreOnly = false,
+): void {
+  const linked = coreOnly ? Boolean(bm?.anilistId || bm?.malId || bm?.kitsuId) : hasAnyLinkedTracker(bm);
+  if (linked && loadKatanaTrackerTokens(userName).autoPushTrackers !== false) {
+    void pushKatanaTrackerProgress(manga, userName, overrides);
+  }
+}
+
+const TRACKER_TRIM_STRING_FIELDS = [
+  'anilistId',
+  'kitsuId',
+  'malId',
+  'mangaUpdatesId',
+  'shikimoriId',
+  'bangumiId',
+  'comickId',
+  'trackerNote',
+] as const;
+
+const TRACKER_SCALAR_FIELDS = [
+  'userScore',
+  'rereadCount',
+  'anilistScore',
+  'kitsuScore',
+  'malScore',
+  'malRank',
+  'malTotalChapters',
+  'malStatus',
+  'lastPushedChapter',
+  'lastPushedStatus',
+  'lastPushedScore',
+  'trackerSyncState',
+] as const;
+
+const TRACKER_DATE_FIELDS = ['startedAt', 'lastSyncedAt', 'lastPushedAt'] as const;
+const TRACKER_BOOL_FIELDS = ['ignoreUpdates', 'notifyOnUpdate', 'autoDownload'] as const;
+
 export async function saveKatanaTrackerData(
   manga: Pick<KatanaManga, 'slug' | 'title' | 'coverUrl' | 'status'>,
   userName: string,
@@ -4234,59 +4193,24 @@ export async function saveKatanaTrackerData(
 ): Promise<void> {
   if (!userName || !manga.slug) return;
   if (AgentMode.demo) {
-    const list = demoBookmarks.get(userName) ?? [];
-    const idx = list.findIndex((b) => b.slug === manga.slug);
-    const cur = idx >= 0 ? list[idx] : undefined;
-    const entry: KatanaBookmark = {
-      slug: manga.slug,
-      title: manga.title || cur?.title || manga.slug,
-      coverUrl: manga.coverUrl || cur?.coverUrl || '',
-      status: cur?.status || manga.status || 'ongoing',
-      addedAt: cur?.addedAt ?? new Date(),
-      lastReadAt: cur?.lastReadAt,
-      lastReadChapterId: cur?.lastReadChapterId ?? '',
-      lastReadPage: cur?.lastReadPage ?? 0,
-      lastReadChapterTitle: cur?.lastReadChapterTitle ?? '',
-      latestChapterTitle: cur?.latestChapterTitle ?? '',
-      recommendedBy: cur?.recommendedBy ?? '',
-      recommendationNote: cur?.recommendationNote ?? '',
-      readChapterIds: cur?.readChapterIds ?? [],
-      bookmarked: cur?.bookmarked ?? true,
-      libraryStatus: cur?.libraryStatus ?? 'reading',
-      categories: cur?.categories ?? [],
-      userScore: patch.userScore === null ? undefined : patch.userScore !== undefined ? patch.userScore : cur?.userScore,
-      rereadCount: patch.rereadCount === null ? undefined : patch.rereadCount !== undefined ? patch.rereadCount : cur?.rereadCount,
-      startedAt: patch.startedAt === null ? undefined : patch.startedAt !== undefined ? patch.startedAt : cur?.startedAt,
-      anilistId: patch.anilistId === null ? undefined : patch.anilistId !== undefined ? patch.anilistId.trim() || undefined : cur?.anilistId,
-      anilistScore: patch.anilistScore === null ? undefined : patch.anilistScore !== undefined ? patch.anilistScore : cur?.anilistScore,
-      kitsuId: patch.kitsuId === null ? undefined : patch.kitsuId !== undefined ? patch.kitsuId.trim() || undefined : cur?.kitsuId,
-      kitsuScore: patch.kitsuScore === null ? undefined : patch.kitsuScore !== undefined ? patch.kitsuScore : cur?.kitsuScore,
-      malId: patch.malId === null ? undefined : patch.malId !== undefined ? patch.malId.trim() || undefined : cur?.malId,
-      mangaUpdatesId: patch.mangaUpdatesId === null ? undefined : patch.mangaUpdatesId !== undefined ? patch.mangaUpdatesId.trim() || undefined : cur?.mangaUpdatesId,
-      shikimoriId: patch.shikimoriId === null ? undefined : patch.shikimoriId !== undefined ? patch.shikimoriId.trim() || undefined : cur?.shikimoriId,
-      bangumiId: patch.bangumiId === null ? undefined : patch.bangumiId !== undefined ? patch.bangumiId.trim() || undefined : cur?.bangumiId,
-      comickId: patch.comickId === null ? undefined : patch.comickId !== undefined ? patch.comickId.trim() || undefined : cur?.comickId,
-      trackerNote: patch.trackerNote === null ? undefined : patch.trackerNote !== undefined ? patch.trackerNote.trim() || undefined : cur?.trackerNote,
-      ignoreUpdates: patch.ignoreUpdates !== undefined ? patch.ignoreUpdates : cur?.ignoreUpdates,
-      malScore: patch.malScore === null ? undefined : patch.malScore !== undefined ? patch.malScore : cur?.malScore,
-      malRank: patch.malRank === null ? undefined : patch.malRank !== undefined ? patch.malRank : cur?.malRank,
-      malTotalChapters: patch.malTotalChapters === null ? undefined : patch.malTotalChapters !== undefined ? patch.malTotalChapters : cur?.malTotalChapters,
-      malStatus: patch.malStatus === null ? undefined : patch.malStatus !== undefined ? patch.malStatus : cur?.malStatus,
-      lastSyncedAt: patch.lastSyncedAt === null ? undefined : patch.lastSyncedAt !== undefined ? patch.lastSyncedAt : cur?.lastSyncedAt,
-      lastPushedAt: patch.lastPushedAt === null ? undefined : patch.lastPushedAt !== undefined ? patch.lastPushedAt : cur?.lastPushedAt,
-      lastPushedChapter: patch.lastPushedChapter === null ? undefined : patch.lastPushedChapter !== undefined ? patch.lastPushedChapter : cur?.lastPushedChapter,
-      lastPushedStatus: patch.lastPushedStatus === null ? undefined : patch.lastPushedStatus !== undefined ? patch.lastPushedStatus : cur?.lastPushedStatus,
-      lastPushedScore: patch.lastPushedScore === null ? undefined : patch.lastPushedScore !== undefined ? patch.lastPushedScore : cur?.lastPushedScore,
-      trackerSyncState: patch.trackerSyncState === null ? undefined : patch.trackerSyncState !== undefined ? patch.trackerSyncState : cur?.trackerSyncState,
-      notifyOnUpdate: patch.notifyOnUpdate !== undefined ? patch.notifyOnUpdate : cur?.notifyOnUpdate,
-      autoDownload: patch.autoDownload !== undefined ? patch.autoDownload : cur?.autoDownload,
-      finishedAt: cur?.finishedAt,
-    };
-    const next = [...list];
-    if (idx >= 0) next[idx] = entry;
-    else next.unshift(entry);
-    demoBookmarks.set(userName, next);
-    demoChanges.emit();
+    upsertDemoBookmark(userName, manga, (cur) => {
+      const next: Partial<KatanaBookmark> = { libraryStatus: cur?.libraryStatus ?? 'reading' };
+      const dst = next as Record<string, unknown>;
+      const src = patch as Record<string, unknown>;
+      const prev = cur as Record<string, unknown> | undefined;
+      for (const k of TRACKER_TRIM_STRING_FIELDS) {
+        const v = src[k] as string | null | undefined;
+        dst[k] = v === null ? undefined : v !== undefined ? v.trim() || undefined : prev?.[k];
+      }
+      for (const k of [...TRACKER_SCALAR_FIELDS, ...TRACKER_DATE_FIELDS]) {
+        const v = src[k];
+        dst[k] = v === null ? undefined : v !== undefined ? v : prev?.[k];
+      }
+      for (const k of TRACKER_BOOL_FIELDS) {
+        dst[k] = src[k] ?? prev?.[k];
+      }
+      return next;
+    });
     return;
   }
   const existing = await getKatanaBookmark(manga.slug, userName);
@@ -4299,32 +4223,22 @@ export async function saveKatanaTrackerData(
     userName,
     ...(existing == null ? { bookmarked: true, libraryStatus: 'reading', addedAt: mod.Timestamp.now() } : {}),
   };
-  if (patch.userScore !== undefined) payload.userScore = patch.userScore === null ? mod.deleteField() : patch.userScore;
-  if (patch.rereadCount !== undefined) payload.rereadCount = patch.rereadCount === null ? mod.deleteField() : patch.rereadCount;
-  if (patch.startedAt !== undefined) payload.startedAt = patch.startedAt === null ? mod.deleteField() : mod.Timestamp.fromDate(patch.startedAt);
-  if (patch.anilistId !== undefined) payload.anilistId = patch.anilistId ? patch.anilistId.trim() : mod.deleteField();
-  if (patch.anilistScore !== undefined) payload.anilistScore = patch.anilistScore === null ? mod.deleteField() : patch.anilistScore;
-  if (patch.kitsuId !== undefined) payload.kitsuId = patch.kitsuId ? patch.kitsuId.trim() : mod.deleteField();
-  if (patch.kitsuScore !== undefined) payload.kitsuScore = patch.kitsuScore === null ? mod.deleteField() : patch.kitsuScore;
-  if (patch.malId !== undefined) payload.malId = patch.malId ? patch.malId.trim() : mod.deleteField();
-  if (patch.mangaUpdatesId !== undefined) payload.mangaUpdatesId = patch.mangaUpdatesId ? patch.mangaUpdatesId.trim() : mod.deleteField();
-  if (patch.shikimoriId !== undefined) payload.shikimoriId = patch.shikimoriId ? patch.shikimoriId.trim() : mod.deleteField();
-  if (patch.bangumiId !== undefined) payload.bangumiId = patch.bangumiId ? patch.bangumiId.trim() : mod.deleteField();
-  if (patch.comickId !== undefined) payload.comickId = patch.comickId ? patch.comickId.trim() : mod.deleteField();
-  if (patch.trackerNote !== undefined) payload.trackerNote = patch.trackerNote ? patch.trackerNote.trim() : mod.deleteField();
-  if (patch.ignoreUpdates !== undefined) payload.ignoreUpdates = patch.ignoreUpdates;
-  if (patch.malScore !== undefined) payload.malScore = patch.malScore === null ? mod.deleteField() : patch.malScore;
-  if (patch.malRank !== undefined) payload.malRank = patch.malRank === null ? mod.deleteField() : patch.malRank;
-  if (patch.malTotalChapters !== undefined) payload.malTotalChapters = patch.malTotalChapters === null ? mod.deleteField() : patch.malTotalChapters;
-  if (patch.malStatus !== undefined) payload.malStatus = patch.malStatus ? patch.malStatus : mod.deleteField();
-  if (patch.lastSyncedAt !== undefined) payload.lastSyncedAt = patch.lastSyncedAt === null ? mod.deleteField() : mod.Timestamp.fromDate(patch.lastSyncedAt);
-  if (patch.lastPushedAt !== undefined) payload.lastPushedAt = patch.lastPushedAt === null ? mod.deleteField() : mod.Timestamp.fromDate(patch.lastPushedAt);
-  if (patch.lastPushedChapter !== undefined) payload.lastPushedChapter = patch.lastPushedChapter === null ? mod.deleteField() : patch.lastPushedChapter;
-  if (patch.lastPushedStatus !== undefined) payload.lastPushedStatus = patch.lastPushedStatus === null ? mod.deleteField() : patch.lastPushedStatus;
-  if (patch.lastPushedScore !== undefined) payload.lastPushedScore = patch.lastPushedScore === null ? mod.deleteField() : patch.lastPushedScore;
-  if (patch.trackerSyncState !== undefined) payload.trackerSyncState = patch.trackerSyncState === null ? mod.deleteField() : patch.trackerSyncState;
-  if (patch.notifyOnUpdate !== undefined) payload.notifyOnUpdate = patch.notifyOnUpdate;
-  if (patch.autoDownload !== undefined) payload.autoDownload = patch.autoDownload;
+  const src = patch as Record<string, unknown>;
+  for (const k of TRACKER_TRIM_STRING_FIELDS) {
+    const v = src[k] as string | null | undefined;
+    if (v !== undefined) payload[k] = v ? v.trim() : mod.deleteField();
+  }
+  for (const k of TRACKER_SCALAR_FIELDS) {
+    const v = src[k];
+    if (v !== undefined) payload[k] = v === null || (k === 'malStatus' && !v) ? mod.deleteField() : v;
+  }
+  for (const k of TRACKER_DATE_FIELDS) {
+    const v = src[k] as Date | null | undefined;
+    if (v !== undefined) payload[k] = v === null ? mod.deleteField() : mod.Timestamp.fromDate(v);
+  }
+  for (const k of TRACKER_BOOL_FIELDS) {
+    if (src[k] !== undefined) payload[k] = src[k];
+  }
   await withGetTimeout(
     mod.setDoc(mod.doc(db, 'katana_bookmarks', `${userName}|${manga.slug}`), payload, { merge: true }),
     'katana tracker data write',
@@ -4422,43 +4336,21 @@ export async function pushKatanaTrackerProgress(
   const notes = bm?.trackerNote;
   const tokens = loadKatanaTrackerTokens(userName);
 
-  const targets: Array<{
-    provider: 'anilist' | 'mal' | 'kitsu' | 'mangaupdates' | 'shikimori' | 'bangumi' | 'comick';
-    label: string;
-    mediaId: string;
-    token?: string;
-  }> = [];
-  if (anilistId && /^\d+$/.test(anilistId)) {
-    targets.push({ provider: 'anilist', label: 'AniList', mediaId: anilistId, token: tokens.anilistToken });
-  }
-  if (malId && /^\d+$/.test(malId)) {
-    targets.push({ provider: 'mal', label: 'MAL', mediaId: malId, token: tokens.malToken });
-  }
-  if (kitsuId && /^\d+$/.test(kitsuId)) {
-    targets.push({ provider: 'kitsu', label: 'Kitsu', mediaId: kitsuId, token: tokens.kitsuToken });
-  }
-  if (mangaUpdatesId && /^[a-z0-9_-]{1,36}$/i.test(mangaUpdatesId)) {
-    targets.push({ provider: 'mangaupdates', label: 'MangaUpdates', mediaId: mangaUpdatesId, token: tokens.mangaUpdatesToken });
-  }
-  if (shikimoriId && /^[a-z0-9_-]{1,36}$/i.test(shikimoriId)) {
-    targets.push({ provider: 'shikimori', label: 'Shikimori', mediaId: shikimoriId, token: tokens.shikimoriToken });
-  }
-  if (bangumiId && /^[a-z0-9_-]{1,36}$/i.test(bangumiId)) {
-    targets.push({ provider: 'bangumi', label: 'Bangumi', mediaId: bangumiId, token: tokens.bangumiToken });
-  }
-  if (comickId && /^[a-z0-9_-]{1,36}$/i.test(comickId)) {
-    targets.push({ provider: 'comick', label: 'ComicK', mediaId: comickId, token: tokens.comickToken });
-  }
+  const trackerSpecs = [
+    { provider: 'anilist', label: 'AniList', mediaId: anilistId, token: tokens.anilistToken, valid: /^\d+$/ },
+    { provider: 'mal', label: 'MAL', mediaId: malId, token: tokens.malToken, valid: /^\d+$/ },
+    { provider: 'kitsu', label: 'Kitsu', mediaId: kitsuId, token: tokens.kitsuToken, valid: /^\d+$/ },
+    { provider: 'mangaupdates', label: 'MangaUpdates', mediaId: mangaUpdatesId, token: tokens.mangaUpdatesToken, valid: /^[a-z0-9_-]{1,36}$/i },
+    { provider: 'shikimori', label: 'Shikimori', mediaId: shikimoriId, token: tokens.shikimoriToken, valid: /^[a-z0-9_-]{1,36}$/i },
+    { provider: 'bangumi', label: 'Bangumi', mediaId: bangumiId, token: tokens.bangumiToken, valid: /^[a-z0-9_-]{1,36}$/i },
+    { provider: 'comick', label: 'ComicK', mediaId: comickId, token: tokens.comickToken, valid: /^[a-z0-9_-]{1,36}$/i },
+  ] as const;
+  const targets = trackerSpecs.filter((t) => t.mediaId && t.valid.test(t.mediaId));
   if (targets.length === 0) return null;
 
   let anyRemotePushed = false;
   if (!AgentMode.demo) {
-    const idToken = await getIdTokenBounded(auth.currentUser);
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
-    };
+    const headers = await buildAuthJsonHeaders({ 'Content-Type': 'application/json' });
     const results = await Promise.allSettled(
       targets.map(async (t) => {
         const res = await fetchBounded(
@@ -4528,10 +4420,6 @@ export function exportKatanaLibraryJson(bookmarks: KatanaBookmark[], categories:
   );
 }
 
-function xmlEsc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
 export function exportKatanaLibraryMalXml(bookmarks: KatanaBookmark[]): string {
   const statusMap: Record<KatanaLibraryStatus, string> = {
     reading: 'Reading',
@@ -4547,7 +4435,7 @@ export function exportKatanaLibraryMalXml(bookmarks: KatanaBookmark[]): string {
       const chNum = Math.max(b.readChapterIds.length, Number(katanaChapterNumFromId(b.lastReadChapterId)) || 0);
       return [
         '  <manga>',
-        `    <manga_mangadb_id>${xmlEsc(b.malId ?? '0')}</manga_mangadb_id>`,
+        `    <manga_mangadb_id>${xmlEscape(b.malId ?? '0')}</manga_mangadb_id>`,
         `    <manga_title><![CDATA[${b.title}]]></manga_title>`,
         `    <my_read_chapters>${Math.floor(chNum)}</my_read_chapters>`,
         `    <my_score>${b.userScore ?? 0}</my_score>`,
@@ -4790,42 +4678,67 @@ export function loadKatanaAlertPrefs(userName: string): KatanaAlertPrefs {
   return DEFAULT_ALERT_PREFS;
 }
 
+const VALID_THEME_MODES = new Set(['dark', 'oled', 'light', 'sepia']);
+
+function normalizeUserPrefsData(
+  data: Record<string, unknown> | undefined,
+  fallbackAlert: KatanaAlertPrefs,
+  fromFirestore = false,
+): KatanaUserPrefs {
+  const ap = (data?.alertPrefs && typeof data.alertPrefs === 'object' ? data.alertPrefs : {}) as Record<string, unknown>;
+  const strArr = (v: unknown, fb: string[] = []): string[] =>
+    Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string') : fb;
+  const themeRaw = data?.themeMode;
+  return {
+    alertPrefs: {
+      frequency: ap.frequency === 'daily' ? 'daily' : fromFirestore ? 'instant' : fallbackAlert.frequency,
+      quietHours: fromFirestore ? Boolean(ap.quietHours) : (ap.quietHours as boolean | undefined) ?? fallbackAlert.quietHours,
+      quietStartHour: normalizeHour(
+        fromFirestore ? (ap.quietStartHour ?? data?.quietStartHour) : ap.quietStartHour,
+        fallbackAlert.quietStartHour ?? 22,
+      ),
+      quietEndHour: normalizeHour(
+        fromFirestore ? (ap.quietEndHour ?? data?.quietEndHour) : ap.quietEndHour,
+        fallbackAlert.quietEndHour ?? 8,
+      ),
+      skipCompleted:
+        typeof ap.skipCompleted === 'boolean' ? ap.skipCompleted : fallbackAlert.skipCompleted !== false,
+      skipOnHold:
+        typeof ap.skipOnHold === 'boolean' ? ap.skipOnHold : Boolean(fallbackAlert.skipOnHold),
+      excludeUpdateCategories: strArr(ap.excludeUpdateCategories, fallbackAlert.excludeUpdateCategories ?? []),
+    },
+    wifiOnlyDownloads: Boolean(data?.wifiOnlyDownloads),
+    autoDownloadNext: typeof data?.autoDownloadNext === 'number' && data.autoDownloadNext >= 0 ? data.autoDownloadNext : 0,
+    autoDownloadCategories: strArr(data?.autoDownloadCategories),
+    preferredGenres: Array.isArray(data?.preferredGenres)
+      ? strArr(data.preferredGenres).slice(0, 6)
+      : getPreferredMangaGenres(),
+    themeMode: typeof themeRaw === 'string' && VALID_THEME_MODES.has(themeRaw) ? (themeRaw as KatanaUserPrefs['themeMode']) : undefined,
+    sourceHealth:
+      data?.sourceHealth && typeof data.sourceHealth === 'object'
+        ? (data.sourceHealth as KatanaSourceHealth)
+        : undefined,
+  };
+}
+
+function cacheUserPrefsLocally(userName: string, prefs: KatanaUserPrefs): void {
+  try {
+    localStorage.setItem(`${USER_PREFS_PREFIX}${userName}`, JSON.stringify(prefs));
+    localStorage.setItem(`${ALERT_PREFS_PREFIX}${userName}`, JSON.stringify(prefs.alertPrefs));
+    if (Array.isArray(prefs.preferredGenres)) {
+      localStorage.setItem(PREFERRED_GENRES_KEY, JSON.stringify(prefs.preferredGenres.slice(0, 6)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function loadKatanaUserPrefs(userName: string): KatanaUserPrefs {
   if (!userName) return DEFAULT_USER_PREFS;
   try {
     const raw = localStorage.getItem(`${USER_PREFS_PREFIX}${userName}`);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<KatanaUserPrefs>;
-      const fallbackAlert = loadKatanaAlertPrefs(userName);
-      return {
-        alertPrefs: {
-          frequency: parsed.alertPrefs?.frequency === 'daily' ? 'daily' : fallbackAlert.frequency,
-          quietHours: parsed.alertPrefs?.quietHours ?? fallbackAlert.quietHours,
-          quietStartHour: normalizeHour(parsed.alertPrefs?.quietStartHour, fallbackAlert.quietStartHour ?? 22),
-          quietEndHour: normalizeHour(parsed.alertPrefs?.quietEndHour, fallbackAlert.quietEndHour ?? 8),
-          skipCompleted: parsed.alertPrefs?.skipCompleted ?? fallbackAlert.skipCompleted ?? true,
-          skipOnHold: parsed.alertPrefs?.skipOnHold ?? fallbackAlert.skipOnHold ?? false,
-          excludeUpdateCategories: Array.isArray(parsed.alertPrefs?.excludeUpdateCategories)
-            ? parsed.alertPrefs.excludeUpdateCategories.filter((c): c is string => typeof c === 'string')
-            : fallbackAlert.excludeUpdateCategories ?? [],
-        },
-        wifiOnlyDownloads: Boolean(parsed.wifiOnlyDownloads),
-        autoDownloadNext: typeof parsed.autoDownloadNext === 'number' && parsed.autoDownloadNext >= 0 ? parsed.autoDownloadNext : 0,
-        autoDownloadCategories: Array.isArray(parsed.autoDownloadCategories)
-          ? parsed.autoDownloadCategories.filter((c): c is string => typeof c === 'string')
-          : [],
-        preferredGenres: Array.isArray(parsed.preferredGenres)
-          ? parsed.preferredGenres.filter((g): g is string => typeof g === 'string').slice(0, 6)
-          : getPreferredMangaGenres(),
-        themeMode:
-          parsed.themeMode === 'dark' ||
-          parsed.themeMode === 'oled' ||
-          parsed.themeMode === 'light' ||
-          parsed.themeMode === 'sepia'
-            ? parsed.themeMode
-            : undefined,
-        sourceHealth: parsed.sourceHealth && typeof parsed.sourceHealth === 'object' ? parsed.sourceHealth : undefined,
-      };
+      return normalizeUserPrefsData(JSON.parse(raw) as Record<string, unknown>, loadKatanaAlertPrefs(userName));
     }
   } catch {
     // ignore storage errors
@@ -4845,15 +4758,7 @@ export function saveKatanaUserPrefs(userName: string, partial: Partial<KatanaUse
     alertPrefs: partial.alertPrefs ? { ...current.alertPrefs, ...partial.alertPrefs } : current.alertPrefs,
   };
   if (!userName) return next;
-  try {
-    localStorage.setItem(`${USER_PREFS_PREFIX}${userName}`, JSON.stringify(next));
-    localStorage.setItem(`${ALERT_PREFS_PREFIX}${userName}`, JSON.stringify(next.alertPrefs));
-    if (Array.isArray(next.preferredGenres)) {
-      localStorage.setItem(PREFERRED_GENRES_KEY, JSON.stringify(next.preferredGenres.slice(0, 6)));
-    }
-  } catch {
-    // ignore storage errors
-  }
+  cacheUserPrefsLocally(userName, next);
   if (!AgentMode.demo) {
     void loadFirestore()
       .then(({ db, fs: mod }) =>
@@ -4916,61 +4821,12 @@ export function watchKatanaUserPrefs(userName: string): Source<KatanaUserPrefs> 
         (next: (s: DocumentSnapshot<DocumentData>) => void, error) => mod.onSnapshot(ref, next, error),
         (snap): KatanaUserPrefs => {
           if (!snap.exists()) return loadKatanaUserPrefs(userName);
-          const data = snap.data();
-          const fallbackAlert = loadKatanaAlertPrefs(userName);
-          const merged: KatanaUserPrefs = {
-            alertPrefs: {
-              frequency: data?.alertPrefs?.frequency === 'daily' ? 'daily' : 'instant',
-              quietHours: Boolean(data?.alertPrefs?.quietHours),
-              quietStartHour: normalizeHour(
-                data?.alertPrefs?.quietStartHour ?? data?.quietStartHour,
-                fallbackAlert.quietStartHour ?? 22,
-              ),
-              quietEndHour: normalizeHour(
-                data?.alertPrefs?.quietEndHour ?? data?.quietEndHour,
-                fallbackAlert.quietEndHour ?? 8,
-              ),
-              skipCompleted:
-                typeof data?.alertPrefs?.skipCompleted === 'boolean'
-                  ? data.alertPrefs.skipCompleted
-                  : fallbackAlert.skipCompleted !== false,
-              skipOnHold:
-                typeof data?.alertPrefs?.skipOnHold === 'boolean'
-                  ? data.alertPrefs.skipOnHold
-                  : Boolean(fallbackAlert.skipOnHold),
-              excludeUpdateCategories: Array.isArray(data?.alertPrefs?.excludeUpdateCategories)
-                ? data.alertPrefs.excludeUpdateCategories.filter((c: unknown): c is string => typeof c === 'string')
-                : fallbackAlert.excludeUpdateCategories ?? [],
-            },
-            wifiOnlyDownloads: Boolean(data?.wifiOnlyDownloads),
-            autoDownloadNext: typeof data?.autoDownloadNext === 'number' && data.autoDownloadNext >= 0 ? data.autoDownloadNext : 0,
-            autoDownloadCategories: Array.isArray(data?.autoDownloadCategories)
-              ? data.autoDownloadCategories.filter((c: unknown): c is string => typeof c === 'string')
-              : [],
-            preferredGenres: Array.isArray(data?.preferredGenres)
-              ? data.preferredGenres.filter((g: unknown): g is string => typeof g === 'string').slice(0, 6)
-              : getPreferredMangaGenres(),
-            themeMode:
-              data?.themeMode === 'dark' ||
-              data?.themeMode === 'oled' ||
-              data?.themeMode === 'light' ||
-              data?.themeMode === 'sepia'
-                ? data.themeMode
-                : undefined,
-            sourceHealth:
-              data?.sourceHealth && typeof data.sourceHealth === 'object'
-                ? (data.sourceHealth as KatanaSourceHealth)
-                : undefined,
-          };
-          try {
-            localStorage.setItem(`${USER_PREFS_PREFIX}${userName}`, JSON.stringify(merged));
-            localStorage.setItem(`${ALERT_PREFS_PREFIX}${userName}`, JSON.stringify(merged.alertPrefs));
-            if (Array.isArray(merged.preferredGenres)) {
-              localStorage.setItem(PREFERRED_GENRES_KEY, JSON.stringify(merged.preferredGenres));
-            }
-          } catch {
-            // ignore
-          }
+          const merged = normalizeUserPrefsData(
+            snap.data() as Record<string, unknown> | undefined,
+            loadKatanaAlertPrefs(userName),
+            true,
+          );
+          cacheUserPrefsLocally(userName, merged);
           return merged;
         },
       ),
@@ -5096,11 +4952,7 @@ const incognitoListeners = new Set<(active: boolean) => void>();
  * While active, chapter opens, page turns, read-chapter marking, and tracker pushes are suppressed.
  */
 export function isKatanaIncognitoSession(): boolean {
-  try {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(INCOGNITO_SESSION_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return storageFlag(INCOGNITO_SESSION_KEY, typeof sessionStorage !== 'undefined' ? sessionStorage : undefined, '1');
 }
 
 export function setKatanaIncognitoSession(active: boolean): void {
@@ -5123,12 +4975,7 @@ export function subscribeKatanaIncognitoSession(listener: (active: boolean) => v
 }
 
 export function isKatanaHistoryPaused(userName: string): boolean {
-  if (!userName) return false;
-  try {
-    return localStorage.getItem(`${HISTORY_PAUSED_PREFIX}${userName}`) === '1';
-  } catch {
-    return false;
-  }
+  return userName ? storageFlag(`${HISTORY_PAUSED_PREFIX}${userName}`, typeof localStorage !== 'undefined' ? localStorage : undefined, '1') : false;
 }
 
 export function setKatanaHistoryPaused(userName: string, paused: boolean): void {
@@ -5140,13 +4987,7 @@ export function setKatanaHistoryPaused(userName: string, paused: boolean): void 
   }
 }
 
-export function recordKatanaHistory(userName: string, entry: KatanaHistoryEntry): KatanaHistoryEntry[] {
-  if (!userName || !entry.slug || !entry.chapterId) return [];
-  if (isKatanaHistoryPaused(userName) || isKatanaIncognitoSession()) return loadKatanaHistory(userName);
-  const existing = loadKatanaHistory(userName).filter(
-    (item) => !(item.slug === entry.slug && item.chapterId === entry.chapterId),
-  );
-  const next = [entry, ...existing].slice(0, 100);
+function commitKatanaHistory(userName: string, next: KatanaHistoryEntry[]): KatanaHistoryEntry[] {
   try {
     localStorage.setItem(`${HISTORY_KEY_PREFIX}${userName}`, JSON.stringify(next));
   } catch {
@@ -5159,6 +5000,15 @@ export function recordKatanaHistory(userName: string, entry: KatanaHistoryEntry)
     persistKatanaHistoryToFirestore(userName, next);
   }
   return next;
+}
+
+export function recordKatanaHistory(userName: string, entry: KatanaHistoryEntry): KatanaHistoryEntry[] {
+  if (!userName || !entry.slug || !entry.chapterId) return [];
+  if (isKatanaHistoryPaused(userName) || isKatanaIncognitoSession()) return loadKatanaHistory(userName);
+  const existing = loadKatanaHistory(userName).filter(
+    (item) => !(item.slug === entry.slug && item.chapterId === entry.chapterId),
+  );
+  return commitKatanaHistory(userName, [entry, ...existing].slice(0, 100));
 }
 
 export function removeKatanaHistoryEntry(userName: string, slug: string, chapterId: string): KatanaHistoryEntry[] {
@@ -5166,33 +5016,12 @@ export function removeKatanaHistoryEntry(userName: string, slug: string, chapter
   const next = loadKatanaHistory(userName).filter(
     (item) => !(item.slug === slug && item.chapterId === chapterId),
   );
-  try {
-    localStorage.setItem(`${HISTORY_KEY_PREFIX}${userName}`, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
-  if (AgentMode.demo) {
-    demoHistoryStore.set(userName, next);
-    emitDemoHistoryChange();
-  } else {
-    persistKatanaHistoryToFirestore(userName, next);
-  }
-  return next;
+  return commitKatanaHistory(userName, next);
 }
 
 export function clearKatanaHistory(userName: string): void {
   if (!userName) return;
-  try {
-    localStorage.setItem(`${HISTORY_KEY_PREFIX}${userName}`, JSON.stringify([]));
-  } catch {
-    // ignore storage errors
-  }
-  if (AgentMode.demo) {
-    demoHistoryStore.set(userName, []);
-    emitDemoHistoryChange();
-  } else {
-    persistKatanaHistoryToFirestore(userName, []);
-  }
+  commitKatanaHistory(userName, []);
 }
 
 export interface KatanaAlertHit {
@@ -5363,6 +5192,49 @@ export interface MangaDexCatalogOptions {
   force?: boolean;
 }
 
+function buildDemoSecondaryCatalogPage(
+  opts: MangaDexCatalogOptions,
+  cfg: {
+    prefix: string;
+    titleSuffix: string;
+    coverSubtitle: string;
+    coverBadge: string;
+    coverSeedOffset: number;
+    summaryTag: string;
+    fallbackSummary: string;
+    source: 'mangadex' | 'comick' | 'bato';
+    applyFilters?: boolean;
+  },
+): KatanaPageResult {
+  const q = (opts.query ?? '').trim().toLowerCase();
+  const page = Math.max(1, opts.page ?? 1);
+  const catalog = buildDemoCatalog();
+  const base = q
+    ? catalog.filter(
+        (m) => m.title.toLowerCase().includes(q) || m.genres.some((g) => g.name.toLowerCase().includes(q)),
+      )
+    : catalog;
+  const filtered = (cfg.applyFilters ? applyCatalogFilters(base, opts, true) : base).map((m, idx) => ({
+    ...m,
+    slug: m.slug.startsWith(cfg.prefix) ? m.slug : `${cfg.prefix}${m.slug}`,
+    title: `${m.title} (${cfg.titleSuffix})`,
+    coverUrl: buildDemoMangaCoverDataUrl(m.title, cfg.coverSubtitle, cfg.coverBadge, idx + cfg.coverSeedOffset),
+    summary: m.summary ? `[${cfg.summaryTag}] ${m.summary}` : cfg.fallbackSummary,
+    source: cfg.source,
+  }));
+  const demoPageSize = 8;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / demoPageSize));
+  const start = (page - 1) * demoPageSize;
+  return {
+    items: filtered.slice(start, start + demoPageSize),
+    page,
+    hasPrev: page > 1,
+    hasNext: page < totalPages,
+    totalPages,
+    totalResults: filtered.length,
+  };
+}
+
 /**
  * Secondary catalog source backed by our Cloud Function MangaDex proxy
  * so readers can browse/search MangaDex with pagination and filters.
@@ -5372,95 +5244,27 @@ export async function searchMangaDexCatalog(
 ): Promise<KatanaPageResult> {
   const opts: MangaDexCatalogOptions = typeof optsOrQuery === 'string' ? { query: optsOrQuery } : optsOrQuery;
   const cacheKey = buildCatalogCacheKey('mangadex', opts as Record<string, unknown>);
-  if (!opts.force) {
-    const cached = readCatalogCache(cacheKey);
-    if (cached) return cached;
-    const pending = catalogInFlight.get(cacheKey);
-    if (pending) return pending;
-  }
-  const work = (async (): Promise<KatanaPageResult> => {
+  return withCatalogCache(cacheKey, opts.force, async (): Promise<KatanaPageResult> => {
   const q = (opts.query ?? '').trim();
   const page = Math.max(1, opts.page ?? 1);
   const pageSize = 24;
 
-  const applySharedFilters = (list: KatanaManga[]): KatanaManga[] => {
-    let out = [...list];
-    if (opts.status && opts.status !== 'all') {
-      out = out.filter((m) => m.status.toLowerCase() === opts.status);
-    }
-    if (opts.demographic && opts.demographic !== 'all') {
-      const target = opts.demographic.toLowerCase();
-      out = out.filter(
-        (m) =>
-          (m.demographic ?? '').toLowerCase() === target ||
-          m.genres.some((g) => g.slug === target || g.name.toLowerCase() === target),
-      );
-    }
-    if (opts.include && opts.include.length > 0) {
-      const inc = opts.include.map((s) => s.toLowerCase());
-      out = out.filter((m) => {
-        const slugs = m.genres.map((g) => g.slug);
-        return opts.genreMode === 'or' ? inc.some((s) => slugs.includes(s)) : inc.every((s) => slugs.includes(s));
-      });
-    }
-    if (opts.exclude && opts.exclude.length > 0) {
-      const exc = new Set(opts.exclude.map((s) => s.toLowerCase()));
-      out = out.filter((m) => !m.genres.some((g) => exc.has(g.slug)));
-    }
-    if (opts.chapters) {
-      const minCh = Number(opts.chapters) || 0;
-      if (minCh > 1) {
-        out = out.filter((m) => {
-          const chCount = m.chapterCount ?? (m.latestChapter ? Number.parseFloat(m.latestChapter.num) || 0 : m.chapters.length);
-          return chCount >= minCh;
-        });
-      }
-    }
-    if (opts.author && opts.author.trim()) {
-      const aq = opts.author.trim().toLowerCase();
-      out = out.filter((m) => m.authors.some((a) => a.toLowerCase().includes(aq)));
-    }
-    if (opts.orderBy === 'az') out.sort((a, b) => a.title.localeCompare(b.title));
-    return out;
-  };
-
   if (AgentMode.demo) {
-    const catalog = buildDemoCatalog();
-    const filtered = applySharedFilters(
-      q
-        ? catalog.filter(
-            (m) =>
-              m.title.toLowerCase().includes(q.toLowerCase()) ||
-              m.genres.some((g) => g.name.toLowerCase().includes(q.toLowerCase())),
-          )
-        : catalog,
-    ).map((m, idx) => ({
-      ...m,
-      slug: m.slug.startsWith('md-') ? m.slug : `md-${m.slug}`,
-      title: `${m.title} (MangaDex Edition)`,
-      coverUrl: buildDemoMangaCoverDataUrl(m.title, 'MangaDex Scanlation', 'MANGADEX · EN', idx + 3),
-      summary: m.summary ? `[MangaDex] ${m.summary}` : 'Available via MangaDex catalog source.',
-      source: 'mangadex' as const,
-    }));
-    const demoPageSize = 8;
-    const totalPages = Math.max(1, Math.ceil(filtered.length / demoPageSize));
-    const start = (page - 1) * demoPageSize;
-    return {
-      items: filtered.slice(start, start + demoPageSize),
-      page,
-      hasPrev: page > 1,
-      hasNext: page < totalPages,
-      totalPages,
-      totalResults: filtered.length,
-    };
+    return buildDemoSecondaryCatalogPage(opts, {
+      prefix: 'md-',
+      titleSuffix: 'MangaDex Edition',
+      coverSubtitle: 'MangaDex Scanlation',
+      coverBadge: 'MANGADEX · EN',
+      coverSeedOffset: 3,
+      summaryTag: 'MangaDex',
+      fallbackSummary: 'Available via MangaDex catalog source.',
+      source: 'mangadex',
+      applyFilters: true,
+    });
   }
-  if (!ConnectivityService.isOnline) {
-    return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'You are offline.' };
-  }
+  if (!ConnectivityService.isOnline) return emptyCatalogPage(page, 'You are offline.');
   try {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    const token = await getIdTokenBounded(auth.currentUser);
-    if (token) headers.Authorization = `Bearer ${token}`;
+    const headers = await buildAuthJsonHeaders();
     const params: string[] = [
       `limit=${pageSize}`,
       `offset=${(page - 1) * pageSize}`,
@@ -5477,7 +5281,7 @@ export async function searchMangaDexCatalog(
       params.push(`availableTranslatedLanguage[]=${encodeURIComponent(opts.language)}`);
     }
     if (opts.demographic && opts.demographic !== 'all') {
-      const mdDemo = opts.demographic.toLowerCase() === 'shoujo' ? 'shoujo' : opts.demographic.toLowerCase();
+      const mdDemo = opts.demographic.toLowerCase();
       if (['shounen', 'seinen', 'shoujo', 'josei'].includes(mdDemo)) {
         params.push(`publicationDemographic[]=${mdDemo}`);
       }
@@ -5494,9 +5298,7 @@ export async function searchMangaDexCatalog(
 
     const mdPath = `/manga?${params.join('&')}`;
     const resp = await fetchBounded(`${PROXY_MANGADEX_URL}?path=${encodeURIComponent(mdPath)}`, { headers }, 10000);
-    if (!resp.ok) {
-      return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'MangaDex catalog is temporarily unavailable.' };
-    }
+    if (!resp.ok) return emptyCatalogPage(page, 'MangaDex catalog is temporarily unavailable.');
     const json = (await resp.json()) as {
       total?: number;
       data?: Array<{
@@ -5572,7 +5374,7 @@ export async function searchMangaDexCatalog(
         },
       } satisfies KatanaManga;
     });
-    const filtered = applySharedFilters(mapped);
+    const filtered = applyCatalogFilters(mapped, opts, true);
     const total = typeof json.total === 'number' ? Math.min(json.total, 9600) : filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     return {
@@ -5585,17 +5387,9 @@ export async function searchMangaDexCatalog(
     };
   } catch (err) {
     Logger.e('KatanaService: searchMangaDexCatalog failed', err);
-    return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'Could not reach MangaDex right now.' };
+    return emptyCatalogPage(page, 'Could not reach MangaDex right now.');
   }
-  })();
-  catalogInFlight.set(cacheKey, work);
-  try {
-    const res = await work;
-    if (catalogInFlight.get(cacheKey) === work) writeCatalogCache(cacheKey, res);
-    return res;
-  } finally {
-    if (catalogInFlight.get(cacheKey) === work) catalogInFlight.delete(cacheKey);
-  }
+  });
 }
 
 /**
@@ -5607,53 +5401,25 @@ export async function searchComickCatalog(
 ): Promise<KatanaPageResult> {
   const opts: MangaDexCatalogOptions = typeof optsOrQuery === 'string' ? { query: optsOrQuery } : optsOrQuery;
   const cacheKey = buildCatalogCacheKey('comick', opts as Record<string, unknown>);
-  if (!opts.force) {
-    const cached = readCatalogCache(cacheKey);
-    if (cached) return cached;
-    const pending = catalogInFlight.get(cacheKey);
-    if (pending) return pending;
-  }
-  const work = (async (): Promise<KatanaPageResult> => {
+  return withCatalogCache(cacheKey, opts.force, async (): Promise<KatanaPageResult> => {
   const q = (opts.query ?? '').trim();
   const page = Math.max(1, opts.page ?? 1);
   const pageSize = 20;
   if (AgentMode.demo) {
-    const catalog = buildDemoCatalog();
-    const filtered = (
-      q
-        ? catalog.filter(
-            (m) =>
-              m.title.toLowerCase().includes(q.toLowerCase()) ||
-              m.genres.some((g) => g.name.toLowerCase().includes(q.toLowerCase())),
-          )
-        : catalog
-    ).map((m, idx) => ({
-      ...m,
-      slug: m.slug.startsWith('ck-') ? m.slug : `ck-${m.slug}`,
-      title: `${m.title} (ComicK Official)`,
-      coverUrl: buildDemoMangaCoverDataUrl(m.title, 'ComicK Community', 'COMICK · HD', idx + 5),
-      summary: m.summary ? `[ComicK] ${m.summary}` : 'Available via ComicK community catalog source.',
-      source: 'comick' as const,
-    }));
-    const demoPageSize = 8;
-    const totalPages = Math.max(1, Math.ceil(filtered.length / demoPageSize));
-    const start = (page - 1) * demoPageSize;
-    return {
-      items: filtered.slice(start, start + demoPageSize),
-      page,
-      hasPrev: page > 1,
-      hasNext: page < totalPages,
-      totalPages,
-      totalResults: filtered.length,
-    };
+    return buildDemoSecondaryCatalogPage(opts, {
+      prefix: 'ck-',
+      titleSuffix: 'ComicK Official',
+      coverSubtitle: 'ComicK Community',
+      coverBadge: 'COMICK · HD',
+      coverSeedOffset: 5,
+      summaryTag: 'ComicK',
+      fallbackSummary: 'Available via ComicK community catalog source.',
+      source: 'comick',
+    });
   }
-  if (!ConnectivityService.isOnline) {
-    return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'You are offline.' };
-  }
+  if (!ConnectivityService.isOnline) return emptyCatalogPage(page, 'You are offline.');
   try {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    const token = await getIdTokenBounded(auth.currentUser);
-    if (token) headers.Authorization = `Bearer ${token}`;
+    const headers = await buildAuthJsonHeaders();
     const sortMap: Record<string, string> = {
       latest: 'uploaded',
       new: 'created_at',
@@ -5674,9 +5440,7 @@ export async function searchComickCatalog(
     }
     const ckPath = `v1.0/search?${ckParams.join('&')}`;
     const resp = await fetchBounded(`${PROXY_COMICK_URL}?path=${encodeURIComponent(ckPath)}`, { headers }, 10000);
-    if (!resp.ok) {
-      return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'ComicK catalog is temporarily unavailable.' };
-    }
+    if (!resp.ok) return emptyCatalogPage(page, 'ComicK catalog is temporarily unavailable.');
     const json = (await resp.json()) as unknown;
     const rawList: Array<Record<string, unknown>> = Array.isArray(json)
       ? (json as Array<Record<string, unknown>>)
@@ -5734,17 +5498,9 @@ export async function searchComickCatalog(
     };
   } catch (err) {
     Logger.e('KatanaService: searchComickCatalog failed', err);
-    return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'Could not reach ComicK right now.' };
+    return emptyCatalogPage(page, 'Could not reach ComicK right now.');
   }
-  })();
-  catalogInFlight.set(cacheKey, work);
-  try {
-    const res = await work;
-    if (catalogInFlight.get(cacheKey) === work) writeCatalogCache(cacheKey, res);
-    return res;
-  } finally {
-    if (catalogInFlight.get(cacheKey) === work) catalogInFlight.delete(cacheKey);
-  }
+  });
 }
 
 /**
@@ -5756,48 +5512,22 @@ export async function searchBatoCatalog(
 ): Promise<KatanaPageResult> {
   const opts: MangaDexCatalogOptions = typeof optsOrQuery === 'string' ? { query: optsOrQuery } : optsOrQuery;
   const cacheKey = buildCatalogCacheKey('bato', opts as Record<string, unknown>);
-  if (!opts.force) {
-    const cached = readCatalogCache(cacheKey);
-    if (cached) return cached;
-    const pending = catalogInFlight.get(cacheKey);
-    if (pending) return pending;
-  }
-  const work = (async (): Promise<KatanaPageResult> => {
+  return withCatalogCache(cacheKey, opts.force, async (): Promise<KatanaPageResult> => {
   const q = (opts.query ?? '').trim();
   const page = Math.max(1, opts.page ?? 1);
   if (AgentMode.demo) {
-    const catalog = buildDemoCatalog();
-    const filtered = (
-      q
-        ? catalog.filter(
-            (m) =>
-              m.title.toLowerCase().includes(q.toLowerCase()) ||
-              m.genres.some((g) => g.name.toLowerCase().includes(q.toLowerCase())),
-          )
-        : catalog
-    ).map((m, idx) => ({
-      ...m,
-      slug: m.slug.startsWith('bt-') ? m.slug : `bt-${m.slug}`,
-      title: `${m.title} (Bato Official)`,
-      coverUrl: buildDemoMangaCoverDataUrl(m.title, 'Bato Mirror', 'BATO · EN', idx + 2),
-      summary: m.summary ? `[Bato.to] ${m.summary}` : 'Available via Bato.to community mirror catalog.',
-      source: 'bato' as const,
-    }));
-    const demoPageSize = 8;
-    const totalPages = Math.max(1, Math.ceil(filtered.length / demoPageSize));
-    const start = (page - 1) * demoPageSize;
-    return {
-      items: filtered.slice(start, start + demoPageSize),
-      page,
-      hasPrev: page > 1,
-      hasNext: page < totalPages,
-      totalPages,
-      totalResults: filtered.length,
-    };
+    return buildDemoSecondaryCatalogPage(opts, {
+      prefix: 'bt-',
+      titleSuffix: 'Bato Official',
+      coverSubtitle: 'Bato Mirror',
+      coverBadge: 'BATO · EN',
+      coverSeedOffset: 2,
+      summaryTag: 'Bato.to',
+      fallbackSummary: 'Available via Bato.to community mirror catalog.',
+      source: 'bato',
+    });
   }
-  if (!ConnectivityService.isOnline) {
-    return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'You are offline.' };
-  }
+  if (!ConnectivityService.isOnline) return emptyCatalogPage(page, 'You are offline.');
   try {
     const sortParam =
       opts.orderBy === 'latest'
@@ -5811,9 +5541,7 @@ export async function searchBatoCatalog(
       ? `https://bato.to/search?word=${encodeURIComponent(q)}&page=${page}`
       : `https://bato.to/browse?sort=${sortParam}&page=${page}`;
     const html = await fetchHtml(targetUrl);
-    if (!html) {
-      return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'Bato.to catalog is temporarily unavailable.' };
-    }
+    if (!html) return emptyCatalogPage(page, 'Bato.to catalog is temporarily unavailable.');
     const items: KatanaManga[] = [];
     const seenIds = new Set<string>();
     const cardRe = /<div[^>]*class="[^"]*item-cover[^"]*"[\s\S]*?(?=<div[^>]*class="[^"]*item-cover|$)/gi;
@@ -5874,17 +5602,9 @@ export async function searchBatoCatalog(
     };
   } catch (err) {
     Logger.e('KatanaService: searchBatoCatalog failed', err);
-    return { items: [], page, hasPrev: page > 1, hasNext: false, totalPages: 1, totalResults: 0, error: 'Could not reach Bato.to right now.' };
+    return emptyCatalogPage(page, 'Could not reach Bato.to right now.');
   }
-  })();
-  catalogInFlight.set(cacheKey, work);
-  try {
-    const res = await work;
-    if (catalogInFlight.get(cacheKey) === work) writeCatalogCache(cacheKey, res);
-    return res;
-  } finally {
-    if (catalogInFlight.get(cacheKey) === work) catalogInFlight.delete(cacheKey);
-  }
+  });
 }
 
 export interface MangaSourceAdapter {

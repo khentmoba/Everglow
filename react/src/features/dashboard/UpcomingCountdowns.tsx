@@ -1,6 +1,7 @@
 // Upcoming countdowns card for the Alive Today zone.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useVisibleInterval } from '../../core/utils/liveSource';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, letterSpacing, linear } from '../../core/theme/paint';
@@ -177,33 +178,7 @@ function CountdownEventCard({ event }: { event: CalendarEvent }) {
   const hue = calendarEventHue(event.type);
   const emoji = CALENDAR_TYPE_EMOJI[event.type] ?? '📌';
 
-  useEffect(() => {
-    let id = 0;
-    const sync = () => setNow(new Date());
-    const start = () => {
-      if (id || document.hidden) return;
-      id = window.setInterval(sync, 60_000);
-    };
-    const stop = () => {
-      if (!id) return;
-      clearInterval(id);
-      id = 0;
-    };
-    const onVis = () => {
-      if (document.hidden) {
-        stop();
-      } else {
-        sync();
-        start();
-      }
-    };
-    start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, []);
+  useVisibleInterval(() => setNow(new Date()), 60_000, { onResume: true });
 
   const diffMs = Math.max(0, event.date.getTime() - now.getTime());
   const days = Math.floor(diffMs / 86_400_000);

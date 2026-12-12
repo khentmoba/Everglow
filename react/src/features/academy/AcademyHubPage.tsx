@@ -89,15 +89,19 @@ export function AcademyHubPage() {
     }
     return () => {
       mounted.current = false;
-      if (timeout.current != null) clearTimeout(timeout.current);
-      matchSub.current?.();
-      matchSub.current = null;
-      const pending = pendingMatchId.current;
-      pendingMatchId.current = null;
-      if (pending != null) void academyService.cancelWaitingMatch(pending);
+      void clearPendingMatch(true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const clearPendingMatch = (cancelOnServer: boolean): Promise<void> => {
+    if (timeout.current != null) clearTimeout(timeout.current);
+    matchSub.current?.();
+    matchSub.current = null;
+    const pending = pendingMatchId.current;
+    pendingMatchId.current = null;
+    return cancelOnServer && pending != null ? academyService.cancelWaitingMatch(pending) : Promise.resolve();
+  };
 
   const showCategoryPicker = (allowTopic: boolean, onPick: (category: string, topic: string) => void) => {
     void showModalBottomSheet<void>((close) => (
@@ -139,11 +143,7 @@ export function AcademyHubPage() {
     if (timeout.current != null) clearTimeout(timeout.current);
     timeout.current = window.setTimeout(async () => {
       if (!mounted.current || !searching.current) return;
-      const pending = pendingMatchId.current;
-      pendingMatchId.current = null;
-      matchSub.current?.();
-      matchSub.current = null;
-      if (pending != null) await academyService.cancelWaitingMatch(pending);
+      await clearPendingMatch(true);
       if (!mounted.current) return;
       setSearching(false);
       setStatusMessage('No partner found. Try Solo Study?');
@@ -184,10 +184,7 @@ export function AcademyHubPage() {
         data: (updated) => {
           if (!mounted.current || updated == null) return;
           if (updated.status === 'active') {
-            if (timeout.current != null) clearTimeout(timeout.current);
-            matchSub.current?.();
-            matchSub.current = null;
-            pendingMatchId.current = null;
+            void clearPendingMatch(false);
             void goToGame(updated);
           }
         },
@@ -200,12 +197,7 @@ export function AcademyHubPage() {
   };
 
   const cancelSearch = async () => {
-    if (timeout.current != null) clearTimeout(timeout.current);
-    matchSub.current?.();
-    matchSub.current = null;
-    const pending = pendingMatchId.current;
-    pendingMatchId.current = null;
-    if (pending != null) await academyService.cancelWaitingMatch(pending);
+    await clearPendingMatch(true);
     if (!mounted.current) return;
     setSearching(false);
     setStatusMessage(null);

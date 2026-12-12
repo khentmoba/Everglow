@@ -770,18 +770,6 @@ class GalleryService {
       throw e;
     }
   }
-
-  async updatePhotoCaption(id: string, caption: string): Promise<void> {
-    if (AgentMode.demo) {
-      this.demoPhotos = this.ensureDemo().map((p) => (p.id === id ? { ...p, caption } : p));
-      this.demoChanges.emit();
-      return;
-    }
-    const { db, fs } = await loadFirestore();
-    await withGetTimeout(fs.updateDoc(fs.doc(db, COLLECTION, id), { caption, captionLower: caption.toLowerCase() }), 'gallery caption', 15_000, true);
-    // Caption changes change search results; drop the cached fallback index.
-    this.dropSearchIndex();
-  }
 }
 
 export const galleryService = new GalleryService();

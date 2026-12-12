@@ -48,13 +48,6 @@ export const AppTypography = {
     color: AppColors.petalWhite,
     letterSpacing: 0.6,
   } as CSSProperties,
-  labelMedium: {
-    fontFamily: Fonts.body,
-    fontSize: 12,
-    fontWeight: 700,
-    color: AppColors.roseQuartz,
-    letterSpacing: 0.6,
-  } as CSSProperties,
   labelSmall: {
     fontFamily: Fonts.body,
     fontSize: 11,

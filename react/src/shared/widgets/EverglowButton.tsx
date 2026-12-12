@@ -6,7 +6,6 @@ import { CssCurves, orZero } from '../../core/theme/motion';
 import { boxShadow } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from './Icon';
-import { Tooltip } from './Tooltip';
 
 type Variant = 'filled' | 'glass' | 'ghost' | 'pill';
 
@@ -16,7 +15,6 @@ export function EverglowButton({
   onPressed,
   variant = 'filled',
   enabled = true,
-  tooltip,
   backgroundColor,
   foregroundColor,
   fullWidth = false,
@@ -27,7 +25,6 @@ export function EverglowButton({
   onPressed?: () => void;
   variant?: Variant;
   enabled?: boolean;
-  tooltip?: string;
   backgroundColor?: string;
   foregroundColor?: string;
   fullWidth?: boolean;
@@ -77,7 +74,7 @@ export function EverglowButton({
       type="button"
       className="bare-button"
       disabled={!enabled}
-      aria-label={tooltip ?? label}
+      aria-label={label}
       onMouseEnter={() => enabled && setHovered(true)}
       onMouseLeave={() => {
         setHovered(false);
@@ -122,5 +119,5 @@ export function EverglowButton({
     </button>
   );
 
-  return tooltip ? <Tooltip message={tooltip}>{btn}</Tooltip> : btn;
+  return btn;
 }

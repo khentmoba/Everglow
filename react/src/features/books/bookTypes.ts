@@ -8,9 +8,7 @@ export const BookColors = {
   amber: AppColors.warmAmber,
   white: AppColors.petalWhite,
   muted: withAlpha(AppColors.roseQuartz, 0.82),
-  pink: '#FF6B9D',
   cyan: '#22D3EE',
-  gold: '#F59E0B',
 } as const;
 
 export interface BookItem {

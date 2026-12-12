@@ -13,7 +13,6 @@ export function TripInput({
   numeric,
   rows = 1,
   onSubmit,
-  style,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -21,7 +20,6 @@ export function TripInput({
   numeric?: boolean;
   rows?: number;
   onSubmit?: () => void;
-  style?: CSSProperties;
 }) {
   const common = {
     ...AppTypography.outfitWhite,
@@ -40,7 +38,6 @@ export function TripInput({
     caretColor: AppColors.deepRose,
     '--hint-color': withAlpha(AppColors.petalWhite, 0.35),
     '--hint-size': '14px',
-    ...style,
   } as CSSProperties;
   if (rows > 1)
     return (

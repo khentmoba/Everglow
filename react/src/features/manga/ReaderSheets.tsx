@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { fetchBounded } from '../../core/utils/abortTimeout';
 import { copyTextToClipboard } from '../../shared/utils/clipboard';
 import { Icon } from '../../shared/widgets/Icon';
@@ -166,6 +166,19 @@ function ToggleRow({
   );
 }
 
+function optionChipStyle(active: boolean, extra?: CSSProperties): CSSProperties {
+  return {
+    borderRadius: 10,
+    background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
+    border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
+    color: active ? KatanaColors.accentSoft : KatanaColors.text,
+    fontSize: 12.5,
+    fontWeight: 600,
+    textAlign: 'center',
+    ...extra,
+  };
+}
+
 function SectionLabel({ children }: { children: ReactNode }) {
   return (
     <div
@@ -181,6 +194,89 @@ function SectionLabel({ children }: { children: ReactNode }) {
     >
       {children}
     </div>
+  );
+}
+
+function SheetShell({
+  ariaLabel,
+  zIndex,
+  onClose,
+  centered = false,
+  panelStyle,
+  children,
+}: {
+  ariaLabel: string;
+  zIndex: number;
+  onClose: () => void;
+  centered?: boolean;
+  panelStyle: CSSProperties;
+  children: ReactNode;
+}) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useDialogFocusTrap(sheetRef, onClose);
+  return (
+    <div
+      className="drawer-barrier"
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+      onClick={onClose}
+      style={
+        centered
+          ? { position: 'fixed', inset: 0, zIndex, display: 'grid', placeItems: 'center', padding: 16 }
+          : { position: 'fixed', inset: 0, zIndex, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }
+      }
+    >
+      <div ref={sheetRef} className="drawer-slide" onClick={(e) => e.stopPropagation()} style={panelStyle}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function bottomSheetPanelStyle(extra: CSSProperties): CSSProperties {
+  return {
+    width: '100%',
+    background: KatanaColors.surface,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    ...extra,
+    borderBottom: 'none',
+  };
+}
+
+function RangeRow({
+  label,
+  ariaLabel,
+  min,
+  max,
+  step,
+  value,
+  onChange,
+}: {
+  label?: string;
+  ariaLabel: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <>
+      {label != null && <SectionLabel>{label}</SectionLabel>}
+      <input
+        type="range"
+        className="manga-range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(Number(e.target.value))}
+        style={{ width: '100%' }}
+      />
+    </>
   );
 }
 
@@ -220,9 +316,7 @@ export function ChapterDrawerSheet({
   const [ascending, setAscending] = useState(false);
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
-  const sheetRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLButtonElement>(null);
-  useDialogFocusTrap(sheetRef, onClose);
 
   const filtered = useMemo(() => {
     const base = ascending ? [...chapters].reverse() : chapters;
@@ -243,40 +337,20 @@ export function ChapterDrawerSheet({
   );
 
   return (
-    <div
-      className="drawer-barrier"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Chapters and bookmarks"
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 120,
+    <SheetShell
+      ariaLabel="Chapters and bookmarks"
+      zIndex={120}
+      onClose={onClose}
+      panelStyle={bottomSheetPanelStyle({
+        maxWidth: 560,
+        maxHeight: '82dvh',
+        border: `1px solid ${KatanaColors.border}`,
         display: 'flex',
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-      }}
+        flexDirection: 'column',
+        paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
+        boxShadow: '0 -16px 48px rgba(0,0,0,0.65)',
+      })}
     >
-      <div
-        ref={sheetRef}
-        className="drawer-slide"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 560,
-          maxHeight: '82dvh',
-          background: KatanaColors.surface,
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          border: `1px solid ${KatanaColors.border}`,
-          borderBottom: 'none',
-          display: 'flex',
-          flexDirection: 'column',
-          paddingBottom: 'max(12px, env(safe-area-inset-bottom))',
-          boxShadow: '0 -16px 48px rgba(0,0,0,0.65)',
-        }}
-      >
         <SheetHeader
           title="Chapters & Bookmarks"
           subtitle={`${mangaTitle} • ${readCount}/${chapters.length} finished`}
@@ -695,8 +769,7 @@ export function ChapterDrawerSheet({
             )}
           </div>
         )}
-      </div>
-    </div>
+    </SheetShell>
   );
 }
 
@@ -730,8 +803,6 @@ export function ReaderSettingsSheet({
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<'reading' | 'display' | 'controls'>('reading');
-  const sheetRef = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(sheetRef, onClose);
 
   const fitOptions: Array<{ id: FitMode; label: string }> = [
     { id: 'smart-fit', label: 'Smart Fit' },
@@ -793,40 +864,20 @@ export function ReaderSettingsSheet({
   const isWebtoon = settings.readingMode === 'webtoon';
 
   return (
-    <div
-      className="drawer-barrier"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Reader settings"
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 120,
+    <SheetShell
+      ariaLabel="Reader settings"
+      zIndex={120}
+      onClose={onClose}
+      panelStyle={bottomSheetPanelStyle({
+        maxWidth: 560,
+        maxHeight: '84dvh',
+        border: `1px solid ${KatanaColors.border}`,
         display: 'flex',
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-      }}
+        flexDirection: 'column',
+        paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+        boxShadow: '0 -16px 48px rgba(0,0,0,0.65)',
+      })}
     >
-      <div
-        ref={sheetRef}
-        className="drawer-slide"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 560,
-          maxHeight: '84dvh',
-          background: KatanaColors.surface,
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          border: `1px solid ${KatanaColors.border}`,
-          borderBottom: 'none',
-          display: 'flex',
-          flexDirection: 'column',
-          paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
-          boxShadow: '0 -16px 48px rgba(0,0,0,0.65)',
-        }}
-      >
         <SheetHeader title="Reader Settings" onClose={onClose} />
 
         <div
@@ -947,17 +998,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onUpdateSettings({ fitMode: opt.id })}
-                      style={{
-                        minHeight: 44,
-                        padding: '8px 10px',
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 44, padding: '8px 10px' })}
                     >
                       {opt.label}
                     </button>
@@ -966,20 +1007,15 @@ export function ReaderSettingsSheet({
               </div>
 
               {isDoubleCapable && (
-                <>
-                  <SectionLabel>Gap between pages ({settings.spreadGutter}px)</SectionLabel>
-                  <input
-                    type="range"
-                    className="manga-range"
-                    min={0}
-                    max={32}
-                    step={2}
-                    value={settings.spreadGutter}
-                    aria-label="Spread center gutter"
-                    onChange={(e) => onUpdateSettings({ spreadGutter: Number(e.target.value) })}
-                    style={{ width: '100%' }}
-                  />
-                </>
+                <RangeRow
+                  label={`Gap between pages (${settings.spreadGutter}px)`}
+                  ariaLabel="Spread center gutter"
+                  min={0}
+                  max={32}
+                  step={2}
+                  value={settings.spreadGutter}
+                  onChange={(v) => onUpdateSettings({ spreadGutter: v })}
+                />
               )}
 
               {isWebtoon && (
@@ -994,16 +1030,7 @@ export function ReaderSettingsSheet({
                           type="button"
                           className="bare-button player-focusable"
                           onClick={() => onUpdateSettings({ autoScrollSpeed: sp })}
-                          style={{
-                            minHeight: 40,
-                            borderRadius: 10,
-                            background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                            border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                            color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                            fontSize: 12.5,
-                            fontWeight: 600,
-                            textAlign: 'center',
-                          }}
+                          style={optionChipStyle(active, { minHeight: 40 })}
                         >
                           {sp}×
                         </button>
@@ -1152,16 +1179,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onChangeServer(srv.value)}
-                      style={{
-                        minHeight: 44,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 44, fontSize: 13 })}
                     >
                       {srv.label}
                     </button>
@@ -1214,43 +1232,32 @@ export function ReaderSettingsSheet({
                 })}
               </div>
 
-              <SectionLabel>Brightness Dimmer ({Math.round(settings.brightness * 100)}%)</SectionLabel>
-              <input
-                type="range"
-                className="manga-range"
+              <RangeRow
+                label={`Brightness Dimmer (${Math.round(settings.brightness * 100)}%)`}
+                ariaLabel="Reader brightness"
                 min={15}
                 max={100}
                 step={5}
                 value={Math.round(settings.brightness * 100)}
-                aria-label="Reader brightness"
-                onChange={(e) => onUpdateSettings({ brightness: Number(e.target.value) / 100 })}
-                style={{ width: '100%' }}
+                onChange={(v) => onUpdateSettings({ brightness: v / 100 })}
               />
-
-              <SectionLabel>Warm Night Tint ({Math.round((settings.warmTint / 0.4) * 100)}%)</SectionLabel>
-              <input
-                type="range"
-                className="manga-range"
+              <RangeRow
+                label={`Warm Night Tint (${Math.round((settings.warmTint / 0.4) * 100)}%)`}
+                ariaLabel="Warm night tint"
                 min={0}
                 max={40}
                 step={5}
                 value={Math.round(settings.warmTint * 100)}
-                aria-label="Warm night tint"
-                onChange={(e) => onUpdateSettings({ warmTint: Number(e.target.value) / 100 })}
-                style={{ width: '100%' }}
+                onChange={(v) => onUpdateSettings({ warmTint: v / 100 })}
               />
-
-              <SectionLabel>Contrast ({Math.round(settings.contrast * 100)}%)</SectionLabel>
-              <input
-                type="range"
-                className="manga-range"
+              <RangeRow
+                label={`Contrast (${Math.round(settings.contrast * 100)}%)`}
+                ariaLabel="Page contrast"
                 min={75}
                 max={135}
                 step={5}
                 value={Math.round(settings.contrast * 100)}
-                aria-label="Page contrast"
-                onChange={(e) => onUpdateSettings({ contrast: Number(e.target.value) / 100 })}
-                style={{ width: '100%' }}
+                onChange={(v) => onUpdateSettings({ contrast: v / 100 })}
               />
 
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 14, marginBottom: 8 }}>
@@ -1279,58 +1286,41 @@ export function ReaderSettingsSheet({
                 </div>
               </div>
               {settings.widthUnit === 'pct' ? (
-                <input
-                  type="range"
-                  className="manga-range"
+                <RangeRow
+                  ariaLabel="Max reading width percentage"
                   min={50}
                   max={100}
                   step={5}
                   value={settings.maxWidthPct}
-                  aria-label="Max reading width percentage"
-                  onChange={(e) => onUpdateSettings({ maxWidthPct: Number(e.target.value) })}
-                  style={{ width: '100%' }}
+                  onChange={(v) => onUpdateSettings({ maxWidthPct: v })}
                 />
               ) : (
-                <input
-                  type="range"
-                  className="manga-range"
+                <RangeRow
+                  ariaLabel="Max reading width pixels"
                   min={480}
                   max={1400}
                   step={40}
                   value={settings.maxWidth === 0 ? 1400 : settings.maxWidth}
-                  aria-label="Max reading width pixels"
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    onUpdateSettings({ maxWidth: v >= 1400 ? 0 : v });
-                  }}
-                  style={{ width: '100%' }}
+                  onChange={(v) => onUpdateSettings({ maxWidth: v >= 1400 ? 0 : v })}
                 />
               )}
-
-              <SectionLabel>Page Gap ({settings.pageGap}px)</SectionLabel>
-              <input
-                type="range"
-                className="manga-range"
+              <RangeRow
+                label={`Page Gap (${settings.pageGap}px)`}
+                ariaLabel="Page gap"
                 min={0}
                 max={24}
                 step={4}
                 value={settings.pageGap}
-                aria-label="Page gap"
-                onChange={(e) => onUpdateSettings({ pageGap: Number(e.target.value) })}
-                style={{ width: '100%' }}
+                onChange={(v) => onUpdateSettings({ pageGap: v })}
               />
-
-              <SectionLabel>Webtoon Side Padding ({settings.webtoonSidePadding}%)</SectionLabel>
-              <input
-                type="range"
-                className="manga-range"
+              <RangeRow
+                label={`Webtoon Side Padding (${settings.webtoonSidePadding}%)`}
+                ariaLabel="Webtoon side padding"
                 min={0}
                 max={25}
                 step={5}
                 value={settings.webtoonSidePadding}
-                aria-label="Webtoon side padding"
-                onChange={(e) => onUpdateSettings({ webtoonSidePadding: Number(e.target.value) })}
-                style={{ width: '100%' }}
+                onChange={(v) => onUpdateSettings({ webtoonSidePadding: v })}
               />
 
               <SectionLabel>Orientation Lock</SectionLabel>
@@ -1343,16 +1333,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onUpdateSettings({ orientationLock: opt.id })}
-                      style={{
-                        minHeight: 42,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 42 })}
                     >
                       {opt.label}
                     </button>
@@ -1435,16 +1416,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onUpdateSettings({ doubleTapZoom: z })}
-                      style={{
-                        minHeight: 42,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 42, fontSize: 13 })}
                     >
                       {z.toFixed(1)}×
                     </button>
@@ -1482,16 +1454,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onUpdateSettings({ zoomStartPosition: pos })}
-                      style={{
-                        minHeight: 40,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 40 })}
                     >
                       {label}
                     </button>
@@ -1509,16 +1472,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onUpdateSettings({ pageTransition: opt.id })}
-                      style={{
-                        minHeight: 42,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 42, fontSize: 13 })}
                     >
                       {opt.label}
                     </button>
@@ -1536,16 +1490,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onUpdateSettings({ scrollHideSensitivity: opt.id })}
-                      style={{
-                        minHeight: 42,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 13,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 42, fontSize: 13 })}
                     >
                       {opt.label}
                     </button>
@@ -1569,16 +1514,7 @@ export function ReaderSettingsSheet({
                       type="button"
                       className="bare-button player-focusable"
                       onClick={() => onUpdateSettings({ verticalSeekbar: side })}
-                      style={{
-                        minHeight: 42,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 42 })}
                     >
                       {label}
                     </button>
@@ -1605,16 +1541,7 @@ export function ReaderSettingsSheet({
                       onClick={() =>
                         onUpdateSettings(ms === 0 ? { autoHideChrome: false, autoHideDelayMs: 0 } : { autoHideChrome: true, autoHideDelayMs: ms })
                       }
-                      style={{
-                        minHeight: 40,
-                        borderRadius: 10,
-                        background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                        border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                        color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        textAlign: 'center',
-                      }}
+                      style={optionChipStyle(active, { minHeight: 40 })}
                     >
                       {label}
                     </button>
@@ -1734,16 +1661,7 @@ export function ReaderSettingsSheet({
                           type="button"
                           className="bare-button player-focusable"
                           onClick={() => onSetSleepTimer(mins)}
-                          style={{
-                            minHeight: 42,
-                            borderRadius: 10,
-                            background: active ? KatanaColors.surfaceGlow : KatanaColors.surfaceAlt,
-                            border: `1.5px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                            color: active ? KatanaColors.accentSoft : KatanaColors.text,
-                            fontSize: 12.5,
-                            fontWeight: 600,
-                            textAlign: 'center',
-                          }}
+                          style={optionChipStyle(active, { minHeight: 42 })}
                         >
                           {mins === 0 ? 'Off' : mins === -1 ? 'End of Ch.' : `${mins}m`}
                         </button>
@@ -1789,8 +1707,7 @@ export function ReaderSettingsSheet({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SheetShell>
   );
 }
 
@@ -1818,8 +1735,6 @@ export function PageActionSheet({
   onClose: () => void;
 }) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const sheetRef = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(sheetRef, onClose);
 
   const isLocalOrInline = imageUrl.startsWith('data:') || imageUrl.startsWith('blob:');
   const isShareableUrl = !isLocalOrInline && Boolean(imageUrl);
@@ -1966,36 +1881,16 @@ export function PageActionSheet({
   ];
 
   return (
-    <div
-      className="drawer-barrier"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Page ${pageNumber} actions`}
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 130,
-        display: 'flex',
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-      }}
+    <SheetShell
+      ariaLabel={`Page ${pageNumber} actions`}
+      zIndex={130}
+      onClose={onClose}
+      panelStyle={bottomSheetPanelStyle({
+        maxWidth: 440,
+        border: `1px solid ${KatanaColors.border}`,
+        paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+      })}
     >
-      <div
-        ref={sheetRef}
-        className="drawer-slide"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 440,
-          background: KatanaColors.surface,
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          border: `1px solid ${KatanaColors.border}`,
-          borderBottom: 'none',
-          paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
-        }}
-      >
         <SheetHeader
           title={`Page ${pageNumber}`}
           subtitle={statusMsg ?? `${chapterLabel} • Page actions`}
@@ -2027,8 +1922,7 @@ export function PageActionSheet({
             </button>
           ))}
         </div>
-      </div>
-    </div>
+    </SheetShell>
   );
 }
 
@@ -2043,8 +1937,6 @@ export function QuickDisplayPopover({
   onOpenFullSettings: () => void;
   onClose: () => void;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(ref, onClose);
 
   const bgChoices: Array<{ id: ReaderBackground; label: string; swatch: string }> = [
     { id: 'auto', label: 'Smart', swatch: 'linear-gradient(135deg, #000000 50%, #F7F7F7 50%)' },
@@ -2056,37 +1948,17 @@ export function QuickDisplayPopover({
   ];
 
   return (
-    <div
-      className="drawer-barrier"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Quick display controls"
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 125,
-        display: 'flex',
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-      }}
+    <SheetShell
+      ariaLabel="Quick display controls"
+      zIndex={125}
+      onClose={onClose}
+      panelStyle={bottomSheetPanelStyle({
+        maxWidth: 460,
+        border: `1px solid ${KatanaColors.borderStrong}`,
+        padding: '14px 16px max(16px, env(safe-area-inset-bottom))',
+        boxShadow: '0 -12px 36px rgba(0,0,0,0.65)',
+      })}
     >
-      <div
-        ref={ref}
-        className="drawer-slide"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 460,
-          background: KatanaColors.surface,
-          borderTopLeftRadius: 20,
-          borderTopRightRadius: 20,
-          border: `1px solid ${KatanaColors.borderStrong}`,
-          borderBottom: 'none',
-          padding: '14px 16px max(16px, env(safe-area-inset-bottom))',
-          boxShadow: '0 -12px 36px rgba(0,0,0,0.65)',
-        }}
-      >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
           <div style={{ ...KatanaType.title, fontSize: 15 }}>Quick Display</div>
           <button
@@ -2110,30 +1982,23 @@ export function QuickDisplayPopover({
           </button>
         </div>
 
-        <SectionLabel>Brightness ({Math.round(settings.brightness * 100)}%)</SectionLabel>
-        <input
-          type="range"
-          className="manga-range"
+        <RangeRow
+          label={`Brightness (${Math.round(settings.brightness * 100)}%)`}
+          ariaLabel="Quick brightness"
           min={15}
           max={100}
           step={5}
           value={Math.round(settings.brightness * 100)}
-          aria-label="Quick brightness"
-          onChange={(e) => onUpdateSettings({ brightness: Number(e.target.value) / 100 })}
-          style={{ width: '100%' }}
+          onChange={(v) => onUpdateSettings({ brightness: v / 100 })}
         />
-
-        <SectionLabel>Warm Night Tint ({Math.round((settings.warmTint / 0.4) * 100)}%)</SectionLabel>
-        <input
-          type="range"
-          className="manga-range"
+        <RangeRow
+          label={`Warm Night Tint (${Math.round((settings.warmTint / 0.4) * 100)}%)`}
+          ariaLabel="Quick warm tint"
           min={0}
           max={40}
           step={5}
           value={Math.round(settings.warmTint * 100)}
-          aria-label="Quick warm tint"
-          onChange={(e) => onUpdateSettings({ warmTint: Number(e.target.value) / 100 })}
-          style={{ width: '100%' }}
+          onChange={(v) => onUpdateSettings({ warmTint: v / 100 })}
         />
 
         <SectionLabel>Background</SectionLabel>
@@ -2175,8 +2040,7 @@ export function QuickDisplayPopover({
             );
           })}
         </div>
-      </div>
-    </div>
+    </SheetShell>
   );
 }
 
@@ -2192,8 +2056,6 @@ export function PageJumpDialog({
   onClose: () => void;
 }) {
   const [value, setValue] = useState(String(currentPage));
-  const dialogRef = useRef<HTMLDivElement>(null);
-  useDialogFocusTrap(dialogRef, onClose);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -2205,35 +2067,21 @@ export function PageJumpDialog({
   };
 
   return (
-    <div
-      className="drawer-barrier"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Jump to page"
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 130,
-        display: 'grid',
-        placeItems: 'center',
-        padding: 16,
+    <SheetShell
+      ariaLabel="Jump to page"
+      zIndex={130}
+      onClose={onClose}
+      centered
+      panelStyle={{
+        width: '100%',
+        maxWidth: 320,
+        background: KatanaColors.surface,
+        borderRadius: 18,
+        border: `1px solid ${KatanaColors.borderStrong}`,
+        padding: 18,
+        boxShadow: '0 16px 48px rgba(0,0,0,0.65)',
       }}
     >
-      <div
-        ref={dialogRef}
-        className="drawer-slide"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 320,
-          background: KatanaColors.surface,
-          borderRadius: 18,
-          border: `1px solid ${KatanaColors.borderStrong}`,
-          padding: 18,
-          boxShadow: '0 16px 48px rgba(0,0,0,0.65)',
-        }}
-      >
         <div style={{ ...KatanaType.title, fontSize: 16 }}>Jump to Page</div>
         <div style={{ ...KatanaType.small, marginTop: 4 }}>Enter a page number between 1 and {totalPages}</div>
         <form onSubmit={submit} style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -2296,7 +2144,6 @@ export function PageJumpDialog({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </SheetShell>
   );
 }

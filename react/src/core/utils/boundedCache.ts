@@ -57,11 +57,6 @@ export function resetLogoutGeneration(): void {
   logoutGeneration = 0;
 }
 
-/** Current logout generation, for write paths that span awaits (see `isAfterLogout`). */
-export function logoutGenerationNow(): number {
-  return logoutGeneration;
-}
-
 // Monotonic logout epoch: incremented on every `everglow:logout`, NEVER
 // reset (unlike `logoutGeneration`, which a relogin resets to 0). Serialised
 // write chains must capture this at enqueue time: a task queued behind

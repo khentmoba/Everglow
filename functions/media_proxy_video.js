@@ -2,8 +2,16 @@
 
 const { randomBytes } = require('node:crypto');
 const { streamMediaBody } = require('./stream_media_body');
-const { applyCors, cappedHttps, enforceRateLimit, requireAuth, fetchPublicUrl, getDb } = require('./common.js');
+const common = require('./common.js');
+const { httpRoute, enforceRateLimit, fetchPublicUrl, getDb, readLimitedText } = common;
 const { STREAM_LIFETIME_MS, mediaUrl, signedStreamUrl, validStreamSignature, rewritePlaylist } = require('./watch_stream_access');
+const { setSandboxHeaders } = require('./media_proxy_core.js');
+
+const DISALLOWED_MEDIA_TYPES = new Set([
+  'text/html', 'application/xhtml+xml', 'image/svg+xml', 'text/xml', 'application/xml',
+  'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript',
+]);
+const PLAYLIST_MAX_BYTES = 1024 * 1024;
 
 const _STREAM_SECRET_TTL_MS = 10 * 60 * 1000;
 const _STREAM_SECRET_MAX = 200;
@@ -50,23 +58,27 @@ async function streamSecret(uid, create = false) {
   return secret;
 }
 
-const proxyWatchStream = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'GET, POST, OPTIONS');
-  res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range');
-  res.set('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
-  res.set('Cache-Control', 'private, no-store');
+const proxyWatchStream = httpRoute(
+  {
+    maxInstances: 10,
+    methods: ['GET', 'POST'],
+    corsHeaders: 'Content-Type, Authorization, Range',
+    headers: {
+      'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
+      'Referrer-Policy': 'no-referrer',
+    },
+    cache: 'private, no-store',
+    varyAuth: true,
+    rateLimit: { endpoint: 'watchStreamIp', limit: 480, windowMs: 60000 },
+  },
+  async (req, res) => {
   res.set('Vary', 'Origin, Authorization');
-  res.set('Referrer-Policy', 'no-referrer');
-  if (req.method === 'OPTIONS') { res.status(204).send(''); return; }
-  if (!['GET', 'POST'].includes(req.method)) { res.status(405).json({ error: 'GET or POST only' }); return; }
-
-  if (enforceRateLimit(req, res, { endpoint: 'watchStreamIp', limit: 480, windowMs: 60000 })) return;
   try {
     const issue = req.method === 'POST';
     const input = issue ? req.body || {} : req.query;
     let access;
     if (issue || !input.signature) {
-      const decoded = await requireAuth(req, res);
+      const decoded = await common.requireAuth(req, res);
       if (!decoded) return;
       access = { uid: decoded.uid, expires: Date.now() + STREAM_LIFETIME_MS };
     } else {
@@ -121,46 +133,19 @@ const proxyWatchStream = cappedHttps(10, async (req, res) => {
           res.status(502).json({ error: 'Stream unavailable — please reload the player' });
           return;
         }
-        const reader = upstream.body.getReader();
-        const bodyTimer = setTimeout(() => controller.abort(new Error('Playlist body timeout')), 15000);
-        const chunks = [];
-        let size = 0;
-        try {
-          while (true) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            size += value.length;
-            if (size > 1024 * 1024) throw new Error('Playlist exceeds 1 MB');
-            chunks.push(Buffer.from(value));
-          }
-        } finally {
-          clearTimeout(bodyTimer);
-          await reader.cancel().catch(() => {});
-        }
-        res.set('Content-Type', 'application/vnd.apple.mpegurl');
-        res.set('X-Content-Type-Options', 'nosniff');
-        res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-        res.status(200).send(rewritePlaylist(Buffer.concat(chunks).toString('utf8'), finalUrl, access));
+        // Bounded body read: same 1 MB cap and 15s idle deadline the inline
+        // reader enforced, now via the shared helper.
+        const text = await readLimitedText(upstream.body, PLAYLIST_MAX_BYTES, 15000);
+        setSandboxHeaders(res, 'application/vnd.apple.mpegurl');
+        res.status(200).send(rewritePlaylist(text, finalUrl, access));
         return;
       }
-      if (
-        baseCt === 'text/html' ||
-        baseCt === 'application/xhtml+xml' ||
-        baseCt === 'image/svg+xml' ||
-        baseCt === 'text/xml' ||
-        baseCt === 'application/xml' ||
-        baseCt === 'text/javascript' ||
-        baseCt === 'application/javascript' ||
-        baseCt === 'text/ecmascript' ||
-        baseCt === 'application/ecmascript'
-      ) {
+      if (DISALLOWED_MEDIA_TYPES.has(baseCt)) {
         await upstream.body?.cancel().catch(() => {});
         res.status(415).json({ error: 'Unsupported media content type' });
         return;
       }
-      res.set('Content-Type', baseCt || 'application/octet-stream');
-      res.set('X-Content-Type-Options', 'nosniff');
-      res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+      setSandboxHeaders(res, baseCt || 'application/octet-stream');
       for (const name of ['Content-Range', 'Accept-Ranges', 'Content-Length']) {
         const value = upstream.headers.get(name);
         if (value) res.set(name, value);

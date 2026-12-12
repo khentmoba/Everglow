@@ -12,6 +12,15 @@ import { agentTmdbResponse } from './tmdbAgentCatalogue';
 
 const TMDB_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyTmdb';
 
+type FirestoreModule = Awaited<ReturnType<typeof loadFirestore>>['fs'];
+
+/** One duplicate watchlist doc, best-effort (a failed cleanup must not fail the write). */
+async function deleteDuplicateWatchlistDoc(fs: FirestoreModule, ref: { path: string }) {
+  await withGetTimeout(fs.deleteDoc(ref as Parameters<typeof fs.deleteDoc>[0]), 'watchlist duplicate cleanup', 15_000, true).catch(
+    (e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`),
+  );
+}
+
 let authReadyWait: Promise<void> | null = null;
 // The cached wait is per sign-in: drop it on logout so the next sign-in
 // waits again instead of racing a stale resolved promise to a null user.
@@ -672,7 +681,7 @@ async function setListMembershipUnlocked(
       await withGetTimeout(fs.updateDoc(existing.ref, { status: 'to-watch', title: item.title, posterPath: item.posterPath, ...(opts?.animeFields ?? {}) }), 'watchlist membership update', 15_000, true);
       if (guard()) return;
       for (const dup of matches.slice(1)) {
-        await withGetTimeout(fs.deleteDoc(dup.ref), 'watchlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+        await deleteDuplicateWatchlistDoc(fs, dup.ref);
         if (guard()) return;
       }
     } else {
@@ -816,7 +825,7 @@ async function saveWatchProgressUnlocked(
     await withGetTimeout(fs.updateDoc(existing.ref, payload), 'watch progress save', 15_000, true);
     if (guard()) return;
     for (const dup of matches.slice(1)) {
-      await withGetTimeout(fs.deleteDoc(dup.ref), 'watchlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      await deleteDuplicateWatchlistDoc(fs, dup.ref);
       if (guard()) return;
     }
   } else {
@@ -1060,7 +1069,7 @@ async function saveToWatchListUnlocked(
     }), 'watchlist status save', 15_000, true);
     if (guard()) return;
     for (const dup of matches.slice(1)) {
-      await withGetTimeout(fs.deleteDoc(dup.ref), 'watchlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate watchlist cleanup failed: ${String(e)}`));
+      await deleteDuplicateWatchlistDoc(fs, dup.ref);
       if (guard()) return;
     }
   } else {

@@ -3,7 +3,6 @@ import { Icon } from '../../shared/widgets/Icon';
 import type { KatanaGenre } from './katanaService';
 import { KatanaColors, KatanaFonts as Fonts, KatanaType } from './katanaTokens';
 
-export { loadSavedFilterPresets, saveFilterPresets, type SavedFilterPreset } from './mangaPageHelpers';
 import type { SavedFilterPreset } from './mangaPageHelpers';
 
 export const ORDER_OPTIONS = [
@@ -201,204 +200,46 @@ export function MangaCatalogFilterPanel({
         </div>
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
-        <div>
-          <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Sort by</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {ORDER_OPTIONS.map((opt) => {
-              const active = orderBy === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => onUpdateUrl({ order: opt.id === 'latest' ? null : opt.id, page: '1' }, { replace: true })}
-                  style={{
-                    minHeight: 44,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: active ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                    border: `1px solid ${active ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                    fontFamily: Fonts.body,
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 500,
-                    color: active ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+        {([
+          { label: 'Sort by', options: ORDER_OPTIONS, current: orderBy, onSelect: (id: string) => onUpdateUrl({ order: id === 'latest' ? null : id, page: '1' }, { replace: true }), wrap: true },
+          { label: 'Status', options: STATUS_FILTER_OPTIONS, current: statusFilter, onSelect: (id: string) => onUpdateUrl({ status: id === 'all' ? null : id, page: '1' }, { replace: true }), wrap: true },
+          { label: 'Demographic', options: DEMOGRAPHIC_OPTIONS, current: demographicFilter, onSelect: (id: string) => onUpdateUrl({ demo: id === 'all' ? null : id, page: '1' }, { replace: true }), wrap: true },
+          { label: 'Min chapters', options: MIN_CHAPTER_OPTIONS, current: minChapters, onSelect: (id: string) => onUpdateUrl({ minCh: id === '1' ? null : id, page: '1' }, { replace: true }), wrap: true },
+          { label: 'Genre match', options: [{ id: 'and', label: 'Match All' }, { id: 'or', label: 'Match Any' }], current: genreMode, onSelect: (id: string) => onUpdateUrl({ gm: id === 'and' ? null : id, page: '1' }, { replace: true }), wrap: false },
+          { label: 'Language', options: [{ id: 'all', label: 'All' }, { id: 'en', label: 'EN' }, { id: 'ja', label: 'JA' }, { id: 'ko', label: 'KO' }, { id: 'zh', label: 'ZH' }], current: languageFilter, onSelect: (id: string) => onUpdateUrl({ lang: id === 'all' ? null : id, page: '1' }, { replace: true }), wrap: true },
+        ] as const).map((group) => (
+          <div key={group.label}>
+            <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>{group.label}</div>
+            <div style={{ display: 'flex', ...(group.wrap ? { flexWrap: 'wrap' as const } : {}), gap: 6 }}>
+              {group.options.map((opt) => {
+                const active = group.current === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className="bare-button"
+                    onClick={() => group.onSelect(opt.id)}
+                    style={{
+                      minHeight: 44,
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      background: active ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
+                      border: `1px solid ${active ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
+                      fontFamily: Fonts.body,
+                      fontSize: 12.5,
+                      fontWeight: active ? 700 : 500,
+                      color: active ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
-
-        <div>
-          <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Status</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {STATUS_FILTER_OPTIONS.map((opt) => {
-              const active = statusFilter === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => onUpdateUrl({ status: opt.id === 'all' ? null : opt.id, page: '1' }, { replace: true })}
-                  style={{
-                    minHeight: 44,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: active ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                    border: `1px solid ${active ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                    fontFamily: Fonts.body,
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 500,
-                    color: active ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div>
-          <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Demographic</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {DEMOGRAPHIC_OPTIONS.map((opt) => {
-              const active = demographicFilter === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => onUpdateUrl({ demo: opt.id === 'all' ? null : opt.id, page: '1' }, { replace: true })}
-                  style={{
-                    minHeight: 44,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: active ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                    border: `1px solid ${active ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                    fontFamily: Fonts.body,
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 500,
-                    color: active ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div>
-          <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Min chapters</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {MIN_CHAPTER_OPTIONS.map((opt) => {
-              const active = minChapters === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => onUpdateUrl({ minCh: opt.id === '1' ? null : opt.id, page: '1' }, { replace: true })}
-                  style={{
-                    minHeight: 44,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: active ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                    border: `1px solid ${active ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                    fontFamily: Fonts.body,
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 500,
-                    color: active ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div>
-          <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Genre match</div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {(['and', 'or'] as const).map((gm) => {
-              const active = genreMode === gm;
-              return (
-                <button
-                  key={gm}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => onUpdateUrl({ gm: gm === 'and' ? null : gm, page: '1' }, { replace: true })}
-                  style={{
-                    minHeight: 44,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: active ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                    border: `1px solid ${active ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                    fontFamily: Fonts.body,
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 500,
-                    color: active ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  }}
-                >
-                  {gm === 'and' ? 'Match All' : 'Match Any'}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div>
-          <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Language</div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'en', label: 'EN' },
-                { id: 'ja', label: 'JA' },
-                { id: 'ko', label: 'KO' },
-                { id: 'zh', label: 'ZH' },
-              ] as const
-            ).map((opt) => {
-              const active = languageFilter === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => onUpdateUrl({ lang: opt.id === 'all' ? null : opt.id, page: '1' }, { replace: true })}
-                  style={{
-                    minHeight: 44,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    background: active ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                    border: `1px solid ${active ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                    fontFamily: Fonts.body,
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 500,
-                    color: active ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        ))}
       </div>
 
       <div>

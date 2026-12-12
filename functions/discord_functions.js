@@ -3,7 +3,7 @@
 const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
-const { applyCors, getDb, requireAuth, enforceRateLimit, cappedHttps, getVerifiedUsername } = require('./common.js');
+const { getDb, enforceRateLimit, httpRoute } = require('./common.js');
 
 function epLabel(mediaType, season, episode) {
   if (mediaType !== 'tv' || season == null || episode == null) return null;
@@ -107,18 +107,17 @@ function isAllowedDiscordUser({ userId, env }) {
   return allowed.includes(userId);
 }
 
-const notifyDiscordWatch = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  if (req.method === 'OPTIONS') { res.status(204).send(''); return; }
-  if (req.method !== 'POST') { res.status(405).json({ error: 'POST only' }); return; }
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
-  let username = '';
-  try { username = await getVerifiedUsername(decoded); } catch (e) { console.warn('[notifyDiscordWatch] user lookup failed:', e.message); }
-  if (username !== 'khentsgdz' && username !== 'clairjassen') { res.status(403).json({ error: 'Couple only' }); return; }
-  if (enforceRateLimit(req, res, { endpoint: 'notifyDiscordWatch', limit: 30, windowMs: 60000, uid: decoded.uid })) return;
+const notifyDiscordWatch = httpRoute(
+  {
+    maxInstances: 10,
+    methods: ['POST'],
+    cache: 'private, no-store',
+    varyAuth: true,
+    auth: 'couple',
+    coupleError: 'Couple only',
+    rateLimit: { endpoint: 'notifyDiscordWatch', limit: 30, windowMs: 60000, byUid: true },
+  },
+  async (req, res, { username }) => {
   const { title: rawTitle, posterPath: rawPosterPath, mediaType, season, episode } = req.body || {};
   const title = typeof rawTitle === 'string' ? rawTitle.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
   const posterPath = safeHttpsPosterUrl(rawPosterPath);

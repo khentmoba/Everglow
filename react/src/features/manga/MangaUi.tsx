@@ -84,7 +84,6 @@ export function KatanaSectionHeader({
   title: string;
   badge?: string;
   trailing?: ReactNode;
-  underline?: string;
 }) {
   const { width } = useViewport();
   return (
@@ -1544,6 +1543,13 @@ export function KatanaSkeletonGrid({ count = 6, columns = 3 }: { count?: number;
 }
 
 export function KatanaSkeletonList({ count = 4 }: { count?: number }) {
+  const bar = (height: number, width: number | string, bg: string, extra?: CSSProperties): CSSProperties => ({
+    height,
+    width,
+    borderRadius: 4,
+    background: bg,
+    ...extra,
+  });
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} aria-busy="true" aria-label="Loading list">
       {Array.from({ length: count }).map((_, i) => (
@@ -1560,13 +1566,13 @@ export function KatanaSkeletonList({ count = 4 }: { count?: number }) {
         >
           <div style={{ width: 88, height: 126, borderRadius: 8, background: KatanaColors.surfaceAlt, flexShrink: 0 }} />
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
-            <div style={{ height: 15, width: '70%', borderRadius: 4, background: KatanaColors.surfaceGlow }} />
-            <div style={{ height: 11, width: '42%', borderRadius: 4, background: KatanaColors.surfaceAlt }} />
+            <div style={bar(15, '70%', KatanaColors.surfaceGlow)} />
+            <div style={bar(11, '42%', KatanaColors.surfaceAlt)} />
             <div style={{ display: 'flex', gap: 6 }}>
-              <div style={{ height: 20, width: 54, borderRadius: 6, background: KatanaColors.surfaceAlt }} />
-              <div style={{ height: 20, width: 64, borderRadius: 6, background: KatanaColors.surfaceAlt }} />
+              <div style={bar(20, 54, KatanaColors.surfaceAlt, { borderRadius: 6 })} />
+              <div style={bar(20, 64, KatanaColors.surfaceAlt, { borderRadius: 6 })} />
             </div>
-            <div style={{ height: 28, width: '100%', borderRadius: 7, background: KatanaColors.surfaceAlt, marginTop: 4 }} />
+            <div style={bar(28, '100%', KatanaColors.surfaceAlt, { borderRadius: 7, marginTop: 4 })} />
           </div>
         </div>
       ))}

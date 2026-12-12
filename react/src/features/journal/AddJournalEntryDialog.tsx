@@ -9,6 +9,7 @@ import { AppSpacing } from '../../core/theme/layout';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { forgetDraft, useDraft } from '../../shared/utils/draft';
+import { isoDay, MONTHS } from '../../shared/utils/text';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { showDialog, TextButton } from '../../shared/widgets/Dialogs';
 import { EverglowIconButton } from '../../shared/widgets/EverglowScaffold';
@@ -40,25 +41,9 @@ export function showAddJournalEntryDialog(author: string, existing?: JournalEntr
 const PENDING_ID_KEY = 'journal:new:pendingId';
 const SYNC_WAIT_MS = 4000;
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const months = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
 
 /** MaterialLocalizations.formatFullDate: "Tuesday, November 17, 2026". */
-const fullDate = (d: Date) => `${weekdays[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
-const isoDay = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const fullDate = (d: Date) => `${weekdays[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
 
 function pendingEntryId(): string {
   try {

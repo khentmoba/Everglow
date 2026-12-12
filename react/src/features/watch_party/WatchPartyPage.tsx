@@ -9,7 +9,7 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSourceState } from '../../core/utils/liveSource';
+import { useSourceState, useVisibleInterval } from '../../core/utils/liveSource';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { Icon } from '../../shared/widgets/Icon';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
@@ -59,6 +59,302 @@ function resolvePoster(path: string): string {
   if (path.startsWith('http') || path.startsWith('/')) return path;
   if (path.startsWith('assets/')) return `/${path.slice('assets/'.length)}`;
   return `${TmdbImages.poster}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
+const MODAL_INPUT_STYLE: React.CSSProperties = {
+  padding: '10px 14px',
+  borderRadius: 12,
+  background: AppColors.shimmerBase,
+  border: `1px solid ${Derived.border}`,
+  color: AppColors.petalWhite,
+  ...AppTypography.outfitMedium,
+};
+
+function StatusCard({
+  icon,
+  iconVariant,
+  title,
+  titleColor,
+  subtitle,
+  subtitleMedium = true,
+  role,
+  maxWidth,
+  children,
+}: {
+  icon: string;
+  iconVariant?: 'outlined';
+  title: string;
+  titleColor?: string;
+  subtitle?: string;
+  subtitleMedium?: boolean;
+  role?: 'alert';
+  maxWidth?: number;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div
+      role={role}
+      style={{
+        padding: 28,
+        borderRadius: AppRadius.md,
+        background: Derived.surfaceGlass,
+        border: `1px solid ${Derived.border}`,
+        textAlign: 'center',
+        ...(maxWidth != null ? { maxWidth } : {}),
+      }}
+    >
+      <Icon name={icon} variant={iconVariant} size={32} color={AppColors.roseQuartz} />
+      <div style={{ height: 8 }} />
+      <div style={{ ...AppTypography.outfitHeading, fontSize: 15, ...(titleColor ? { color: titleColor } : {}) }}>
+        {title}
+      </div>
+      {subtitle && (
+        <>
+          <div style={{ height: 4 }} />
+          <div style={{ ...(subtitleMedium ? AppTypography.outfitMedium : {}), fontSize: 12.5, color: Derived.textMuted }}>
+            {subtitle}
+          </div>
+        </>
+      )}
+      {children}
+    </div>
+  );
+}
+
+function WatchPartyModal({
+  onClose,
+  backdropAlpha = 0.76,
+  maxWidth = 380,
+  children,
+}: {
+  onClose: () => void;
+  backdropAlpha?: number;
+  maxWidth?: number;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: withAlpha(AppColors.inkDeep, backdropAlpha),
+        zIndex: 1100,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 20,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth,
+          padding: 20,
+          borderRadius: 20,
+          background: AppColors.inkDeep,
+          border: `1px solid ${Derived.border}`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ModalActions({
+  cancelLabel = 'Cancel',
+  onCancel,
+  confirmLabel,
+  onConfirm,
+  disabled,
+  marginTop,
+}: {
+  cancelLabel?: string;
+  onCancel: () => void;
+  confirmLabel: string;
+  onConfirm: () => void;
+  disabled?: boolean;
+  marginTop?: number;
+}) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, ...(marginTop != null ? { marginTop } : {}) }}>
+      <button
+        type="button"
+        className="bare-button"
+        onClick={onCancel}
+        style={{ padding: '8px 14px', color: Derived.textMuted }}
+      >
+        {cancelLabel}
+      </button>
+      <button
+        type="button"
+        className="bare-button"
+        disabled={disabled}
+        onClick={onConfirm}
+        style={{
+          padding: '8px 18px',
+          borderRadius: 999,
+          background: AppColors.deepRose,
+          color: AppColors.petalWhite,
+          ...AppTypography.outfitBold,
+          ...(disabled != null ? { opacity: disabled ? 0.6 : 1 } : {}),
+        }}
+      >
+        {confirmLabel}
+      </button>
+    </div>
+  );
+}
+
+function WatchPartyRoomRow({
+  live,
+  title,
+  poster,
+  posterAlt,
+  subtitle,
+  hostLine,
+  trailingIcon,
+  badgeExtra,
+  titleRowWrap,
+  hostGap = 6,
+  onOpen,
+  deleteLabel,
+  deleteSize = 44,
+  onDelete,
+}: {
+  live: boolean;
+  title: string;
+  poster: string;
+  posterAlt: string;
+  subtitle: string;
+  hostLine: string;
+  trailingIcon: string;
+  badgeExtra?: React.ReactNode;
+  titleRowWrap?: boolean;
+  hostGap?: number;
+  onOpen: () => void;
+  deleteLabel?: string;
+  deleteSize?: number;
+  onDelete?: () => void;
+}) {
+  const accent = live ? AppColors.success : AppColors.mutedPurple;
+  return (
+    <div
+      style={{
+        padding: 10,
+        background: Derived.surfaceGlass,
+        borderRadius: AppRadius.md,
+        border: `1px solid ${live ? withAlpha(AppColors.deepRose, 0.55) : Derived.border}`,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+      }}
+    >
+      <button
+        type="button"
+        className="bare-button"
+        onClick={onOpen}
+        style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}
+      >
+        <div
+          style={{
+            width: 52,
+            height: 72,
+            borderRadius: AppRadius.sm,
+            overflow: 'hidden',
+            background: AppColors.shimmerBase,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          {poster ? (
+            <img
+              src={poster}
+              alt={posterAlt}
+              style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+            />
+          ) : (
+            <Icon name="movie_filter" size={24} color={AppColors.mutedPurple} />
+          )}
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: titleRowWrap ? 6 : 8, ...(titleRowWrap ? { flexWrap: 'wrap' as const } : {}) }}>
+            <span
+              style={{
+                ...AppTypography.outfitHeading,
+                color: AppColors.petalWhite,
+                fontSize: 15,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {title}
+            </span>
+            <span
+              style={{
+                padding: '2px 6px',
+                borderRadius: 6,
+                background: withAlpha(accent, 0.16),
+                ...AppTypography.outfitWhite,
+                color: accent,
+                fontSize: 8.5,
+                fontWeight: 800,
+                letterSpacing: '1px',
+                ...(titleRowWrap ? {} : { flexShrink: 0 }),
+              }}
+            >
+              {live ? 'LIVE' : 'IDLE'}
+            </span>
+            {badgeExtra}
+          </div>
+          <div style={{ height: 4 }} />
+          <div
+            style={{
+              ...AppTypography.outfitWhite,
+              color: Derived.textMedium,
+              fontSize: 12,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {subtitle}
+          </div>
+          <div style={{ height: hostGap }} />
+          <div style={{ ...AppTypography.outfitWhite, color: Derived.textMuted, fontSize: 11 }}>{hostLine}</div>
+        </div>
+        <Icon name={trailingIcon} size={22} color={live ? AppColors.roseQuartz : Derived.textMuted} />
+      </button>
+      {onDelete && (
+        <button
+          type="button"
+          className="bare-button"
+          aria-label={deleteLabel}
+          onClick={onDelete}
+          style={{
+            width: deleteSize,
+            height: deleteSize,
+            borderRadius: '50%',
+            background: withAlpha(AppColors.petalWhite, 0.06),
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
+        >
+          <Icon name="delete_outline" size={16} color={Derived.textMuted} />
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function WatchPartyPage() {
@@ -354,226 +650,77 @@ export function CommunityWatchPartyHub() {
         <div style={{ height: AppSpacing.md }} />
 
         {roomsLoading && rooms.length === 0 ? (
-          <div
-            style={{
-              padding: 28,
-              borderRadius: AppRadius.md,
-              background: Derived.surfaceGlass,
-              border: `1px solid ${Derived.border}`,
-              textAlign: 'center',
-            }}
-          >
-            <Icon name="live_tv" size={32} color={AppColors.roseQuartz} />
-            <div style={{ height: 8 }} />
-            <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Loading watch parties…</div>
-          </div>
+          <StatusCard icon="live_tv" title="Loading watch parties…" />
         ) : rooms.length === 0 && roomsError ? (
-          <div
+          <StatusCard
             role="alert"
-            style={{
-              padding: 28,
-              borderRadius: AppRadius.md,
-              background: Derived.surfaceGlass,
-              border: `1px solid ${Derived.border}`,
-              textAlign: 'center',
-            }}
+            icon="cloud_off"
+            title="Could not load watch parties"
+            subtitle="Check your connection or tap retry."
           >
-            <Icon name="cloud_off" size={32} color={AppColors.roseQuartz} />
-            <div style={{ height: 8 }} />
-            <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Could not load watch parties</div>
-            <div style={{ height: 4 }} />
-            <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
-              Check your connection or tap retry.
-            </div>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => setRoomsRetryKey((k) => k + 1)}
-              style={{
-                marginTop: 12,
-                minHeight: 44,
-                padding: '8px 16px',
-                borderRadius: 999,
-                background: AppColors.deepRose,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitBold,
-                fontSize: 12.5,
-              }}
-            >
-              Retry
-            </button>
-          </div>
+            <RetryPillButton onClick={() => setRoomsRetryKey((k) => k + 1)} marginTop={12} />
+          </StatusCard>
         ) : rooms.length === 0 ? (
-          <div
-            style={{
-              padding: 28,
-              borderRadius: AppRadius.md,
-              background: Derived.surfaceGlass,
-              border: `1px solid ${Derived.border}`,
-              textAlign: 'center',
-            }}
-          >
-            <Icon name="meeting_room" variant="outlined" size={32} color={AppColors.roseQuartz} />
-            <div style={{ height: 8 }} />
-            <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>No watch parties yet</div>
-            <div style={{ height: 4 }} />
-            <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
-              Host a room for Cinema movies, series, or Anime. Leave the password blank for an open room.
-            </div>
-          </div>
+          <StatusCard
+            icon="meeting_room"
+            iconVariant="outlined"
+            title="No watch parties yet"
+            subtitle="Host a room for Cinema movies, series, or Anime. Leave the password blank for an open room."
+          />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 12 }}>
             {rooms.map((room) => {
               const live = isRoomLive(room);
               const hosting = room.hostUid === myUid;
               const canDelete = hosting || auth.isCoupleUser;
-              const accent = live ? AppColors.success : AppColors.mutedPurple;
               const subtitle =
                 !room.tmdbId && !room.title
                   ? 'Picking a Cinema or Anime title…'
                   : room.mediaType === 'tv' || room.isAnime
                     ? `${room.title} · ${room.isAnime ? `Ep ${room.episode ?? 1}` : `S${room.season ?? 1} E${room.episode ?? 1}`}`
                     : room.title;
-              const poster = resolvePoster(room.posterPath);
 
               return (
-                <div
+                <WatchPartyRoomRow
                   key={room.id}
-                  style={{
-                    padding: 10,
-                    background: Derived.surfaceGlass,
-                    borderRadius: AppRadius.md,
-                    border: `1px solid ${live ? withAlpha(AppColors.deepRose, 0.55) : Derived.border}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="bare-button"
-                    onClick={() => void handleJoinClick(room)}
-                    style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}
-                  >
-                    <div
+                  live={live}
+                  title={room.name}
+                  poster={resolvePoster(room.posterPath)}
+                  posterAlt={room.title}
+                  subtitle={subtitle}
+                  hostLine={`${hosting ? 'Hosted by you' : `Hosted by ${displayNameFor(room.hostName)}`} · Everglow Server`}
+                  trailingIcon={room.hasPassword && !hosting ? 'lock' : 'play_arrow'}
+                  titleRowWrap
+                  hostGap={5}
+                  badgeExtra={
+                    <span
                       style={{
-                        width: 52,
-                        height: 72,
-                        borderRadius: AppRadius.sm,
-                        overflow: 'hidden',
-                        background: AppColors.shimmerBase,
-                        display: 'flex',
+                        padding: '2px 6px',
+                        borderRadius: 6,
+                        background: room.hasPassword
+                          ? withAlpha(AppColors.blushGold, 0.16)
+                          : withAlpha(AppColors.petalWhite, 0.08),
+                        color: room.hasPassword ? AppColors.blushGold : Derived.textMedium,
+                        fontSize: 9.5,
+                        fontWeight: 700,
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
+                        gap: 3,
                       }}
                     >
-                      {poster ? (
-                        <img
-                          src={poster}
-                          alt={room.title}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                        />
-                      ) : (
-                        <Icon name="movie_filter" size={24} color={AppColors.mutedPurple} />
-                      )}
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <span
-                          style={{
-                            ...AppTypography.outfitHeading,
-                            color: AppColors.petalWhite,
-                            fontSize: 15,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {room.name}
-                        </span>
-                        <span
-                          style={{
-                            padding: '2px 6px',
-                            borderRadius: 6,
-                            background: withAlpha(accent, 0.16),
-                            ...AppTypography.outfitWhite,
-                            color: accent,
-                            fontSize: 8.5,
-                            fontWeight: 800,
-                            letterSpacing: '1px',
-                          }}
-                        >
-                          {live ? 'LIVE' : 'IDLE'}
-                        </span>
-                        <span
-                          style={{
-                            padding: '2px 6px',
-                            borderRadius: 6,
-                            background: room.hasPassword
-                              ? withAlpha(AppColors.blushGold, 0.16)
-                              : withAlpha(AppColors.petalWhite, 0.08),
-                            color: room.hasPassword ? AppColors.blushGold : Derived.textMedium,
-                            fontSize: 9.5,
-                            fontWeight: 700,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 3,
-                          }}
-                        >
-                          <Icon
-                            name={room.hasPassword ? 'lock' : 'lock_open'}
-                            size={11}
-                            color={room.hasPassword ? AppColors.blushGold : Derived.textMedium}
-                          />
-                          <span>{room.hasPassword ? 'Password' : 'Open'}</span>
-                        </span>
-                      </div>
-                      <div style={{ height: 4 }} />
-                      <div
-                        style={{
-                          ...AppTypography.outfitWhite,
-                          color: Derived.textMedium,
-                          fontSize: 12,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
-                      >
-                        {subtitle}
-                      </div>
-                      <div style={{ height: 5 }} />
-                      <div style={{ ...AppTypography.outfitWhite, color: Derived.textMuted, fontSize: 11 }}>
-                        {hosting ? 'Hosted by you' : `Hosted by ${displayNameFor(room.hostName)}`} · Everglow Server
-                      </div>
-                    </div>
-                    <Icon
-                      name={room.hasPassword && !hosting ? 'lock' : 'play_arrow'}
-                      size={22}
-                      color={live ? AppColors.roseQuartz : Derived.textMuted}
-                    />
-                  </button>
-                  {canDelete && (
-                    <button
-                      type="button"
-                      className="bare-button"
-                      aria-label={`Delete ${room.name}`}
-                      onClick={() => void deleteCommunityWatchPartyRoom(room.id)}
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: '50%',
-                        background: withAlpha(AppColors.petalWhite, 0.06),
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Icon name="delete_outline" size={16} color={Derived.textMuted} />
-                    </button>
-                  )}
-                </div>
+                      <Icon
+                        name={room.hasPassword ? 'lock' : 'lock_open'}
+                        size={11}
+                        color={room.hasPassword ? AppColors.blushGold : Derived.textMedium}
+                      />
+                      <span>{room.hasPassword ? 'Password' : 'Open'}</span>
+                    </span>
+                  }
+                  onOpen={() => void handleJoinClick(room)}
+                  deleteLabel={`Delete ${room.name}`}
+                  deleteSize={32}
+                  onDelete={canDelete ? () => void deleteCommunityWatchPartyRoom(room.id) : undefined}
+                />
               );
             })}
           </div>
@@ -581,192 +728,82 @@ export function CommunityWatchPartyHub() {
       </div>
 
       {createOpen && (
-        <div
-          onClick={() => setCreateOpen(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: withAlpha(AppColors.inkDeep, 0.76),
-            zIndex: 1100,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 390,
-              padding: 20,
-              borderRadius: 20,
-              background: AppColors.inkDeep,
-              border: `1px solid ${Derived.border}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-          >
-            <div style={{ ...AppTypography.cormorantBoldWhite, fontSize: 22 }}>Host Watch Party</div>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ ...AppTypography.outfitBold, fontSize: 12, color: Derived.textMedium }}>Room Name</span>
-              <input
-                autoFocus
-                value={roomName}
-                onChange={(e) => setRoomName(e.target.value)}
-                placeholder="e.g. Friday Anime Night"
-                maxLength={80}
-                style={{
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  background: AppColors.shimmerBase,
-                  border: `1px solid ${Derived.border}`,
-                  color: AppColors.petalWhite,
-                  ...AppTypography.outfitMedium,
-                }}
-              />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ ...AppTypography.outfitBold, fontSize: 12, color: Derived.textMedium }}>
-                Room Password (optional)
-              </span>
-              <input
-                type="password"
-                value={roomPassword}
-                onChange={(e) => setRoomPassword(e.target.value)}
-                placeholder="Leave blank for anyone to join"
-                maxLength={64}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleCreate();
-                }}
-                style={{
-                  padding: '10px 14px',
-                  borderRadius: 12,
-                  background: AppColors.shimmerBase,
-                  border: `1px solid ${Derived.border}`,
-                  color: AppColors.petalWhite,
-                  ...AppTypography.outfitMedium,
-                }}
-              />
-            </label>
-            <div style={{ fontSize: 11.5, color: Derived.textMuted }}>
-              You can pick any Cinema movie/series or Anime inside the room. Sync is locked to Everglow Server.
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => setCreateOpen(false)}
-                style={{ padding: '8px 14px', color: Derived.textMuted }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="bare-button"
-                disabled={creating}
-                onClick={() => void handleCreate()}
-                style={{
-                  padding: '8px 18px',
-                  borderRadius: 999,
-                  background: AppColors.deepRose,
-                  color: AppColors.petalWhite,
-                  ...AppTypography.outfitBold,
-                  opacity: creating ? 0.6 : 1,
-                }}
-              >
-                {creating ? 'Creating…' : 'Host Room'}
-              </button>
-            </div>
+        <WatchPartyModal onClose={() => setCreateOpen(false)} maxWidth={390}>
+          <div style={{ ...AppTypography.cormorantBoldWhite, fontSize: 22 }}>Host Watch Party</div>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <span style={{ ...AppTypography.outfitBold, fontSize: 12, color: Derived.textMedium }}>Room Name</span>
+            <input
+              autoFocus
+              value={roomName}
+              onChange={(e) => setRoomName(e.target.value)}
+              placeholder="e.g. Friday Anime Night"
+              maxLength={80}
+              style={MODAL_INPUT_STYLE}
+            />
+          </label>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <span style={{ ...AppTypography.outfitBold, fontSize: 12, color: Derived.textMedium }}>
+              Room Password (optional)
+            </span>
+            <input
+              type="password"
+              value={roomPassword}
+              onChange={(e) => setRoomPassword(e.target.value)}
+              placeholder="Leave blank for anyone to join"
+              maxLength={64}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleCreate();
+              }}
+              style={MODAL_INPUT_STYLE}
+            />
+          </label>
+          <div style={{ fontSize: 11.5, color: Derived.textMuted }}>
+            You can pick any Cinema movie/series or Anime inside the room. Sync is locked to Everglow Server.
           </div>
-        </div>
+          <ModalActions
+            onCancel={() => setCreateOpen(false)}
+            confirmLabel={creating ? 'Creating…' : 'Host Room'}
+            onConfirm={() => void handleCreate()}
+            disabled={creating}
+            marginTop={4}
+          />
+        </WatchPartyModal>
       )}
 
       {joiningRoom && (
-        <div
-          onClick={() => setJoiningRoom(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: withAlpha(AppColors.inkDeep, 0.76),
-            zIndex: 1100,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 380,
-              padding: 20,
-              borderRadius: 20,
-              background: AppColors.inkDeep,
-              border: `1px solid ${Derived.border}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-          >
-            <div style={{ ...AppTypography.cormorantBoldWhite, fontSize: 21 }}>Enter Room Password</div>
-            <div style={{ fontSize: 12.5, color: Derived.textMuted }}>
-              <strong>{joiningRoom.name}</strong> requires a password to join.
-            </div>
-            <input
-              autoFocus
-              type="password"
-              value={joinPassword}
-              onChange={(e) => {
-                setJoinPassword(e.target.value);
-                if (joinError) setJoinError(null);
-              }}
-              placeholder="Room password"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleVerifyPassword();
-              }}
-              style={{
-                padding: '10px 14px',
-                borderRadius: 12,
-                background: AppColors.shimmerBase,
-                border: `1px solid ${joinError ? AppColors.error : Derived.border}`,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitMedium,
-              }}
-            />
-            {joinError && (
-              <div role="alert" style={{ fontSize: 12, color: AppColors.error }}>
-                {joinError}
-              </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => setJoiningRoom(null)}
-                style={{ padding: '8px 14px', color: Derived.textMuted }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => void handleVerifyPassword()}
-                style={{
-                  padding: '8px 18px',
-                  borderRadius: 999,
-                  background: AppColors.deepRose,
-                  color: AppColors.petalWhite,
-                  ...AppTypography.outfitBold,
-                }}
-              >
-                Join Room
-              </button>
-            </div>
+        <WatchPartyModal onClose={() => setJoiningRoom(null)}>
+          <div style={{ ...AppTypography.cormorantBoldWhite, fontSize: 21 }}>Enter Room Password</div>
+          <div style={{ fontSize: 12.5, color: Derived.textMuted }}>
+            <strong>{joiningRoom.name}</strong> requires a password to join.
           </div>
-        </div>
+          <input
+            autoFocus
+            type="password"
+            value={joinPassword}
+            onChange={(e) => {
+              setJoinPassword(e.target.value);
+              if (joinError) setJoinError(null);
+            }}
+            placeholder="Room password"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void handleVerifyPassword();
+            }}
+            style={{
+              ...MODAL_INPUT_STYLE,
+              border: `1px solid ${joinError ? AppColors.error : Derived.border}`,
+            }}
+          />
+          {joinError && (
+            <div role="alert" style={{ fontSize: 12, color: AppColors.error }}>
+              {joinError}
+            </div>
+          )}
+          <ModalActions
+            onCancel={() => setJoiningRoom(null)}
+            confirmLabel="Join Room"
+            onConfirm={() => void handleVerifyPassword()}
+          />
+        </WatchPartyModal>
       )}
     </>
   );
@@ -869,232 +906,76 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
           <div style={{ height: AppSpacing.md }} />
 
           {roomsLoading && rooms.length === 0 ? (
-            <div
-              style={{
-                padding: 28,
-                borderRadius: AppRadius.md,
-                background: Derived.surfaceGlass,
-                border: `1px solid ${Derived.border}`,
-                textAlign: 'center',
-              }}
-            >
-              <Icon name="live_tv" size={32} color={AppColors.roseQuartz} />
-              <div style={{ height: 8 }} />
-              <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Loading rooms…</div>
-            </div>
+            <StatusCard icon="live_tv" title="Loading rooms…" />
           ) : rooms.length === 0 && roomsError ? (
-            <div
+            <StatusCard
               role="alert"
-              style={{
-                padding: 28,
-                borderRadius: AppRadius.md,
-                background: Derived.surfaceGlass,
-                border: `1px solid ${Derived.border}`,
-                textAlign: 'center',
-              }}
+              icon="cloud_off"
+              title="Could not load rooms"
+              subtitle="Check your connection or tap retry."
             >
-              <Icon name="cloud_off" size={32} color={AppColors.roseQuartz} />
-              <div style={{ height: 8 }} />
-              <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>Could not load rooms</div>
-              <div style={{ height: 4 }} />
-              <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
-                Check your connection or tap retry.
-              </div>
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => setRoomsRetryKey((k) => k + 1)}
-                style={{
-                  marginTop: 12,
-                  minHeight: 44,
-                  padding: '8px 16px',
-                  borderRadius: 999,
-                  background: AppColors.deepRose,
-                  color: AppColors.petalWhite,
-                  ...AppTypography.outfitBold,
-                  fontSize: 12.5,
-                }}
-              >
-                Retry
-              </button>
-            </div>
+              <RetryPillButton onClick={() => setRoomsRetryKey((k) => k + 1)} marginTop={12} />
+            </StatusCard>
           ) : rooms.length === 0 ? (
-            <div
-              style={{
-                padding: 28,
-                borderRadius: AppRadius.md,
-                background: Derived.surfaceGlass,
-                border: `1px solid ${Derived.border}`,
-                textAlign: 'center',
-              }}
-            >
-              <Icon name="meeting_room" variant="outlined" size={32} color={AppColors.roseQuartz} />
-              <div style={{ height: 8 }} />
-              <div style={{ ...AppTypography.outfitHeading, fontSize: 15 }}>No rooms yet</div>
-              <div style={{ height: 4 }} />
-              <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
-                Create one room for movie nights, one for anime, or one for each mood. No codes, no passwords.
-              </div>
-            </div>
+            <StatusCard
+              icon="meeting_room"
+              iconVariant="outlined"
+              title="No rooms yet"
+              subtitle="Create one room for movie nights, one for anime, or one for each mood. No codes, no passwords."
+            />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingBottom: 10 }}>
               {rooms.map((room) => {
                 const live = isRoomLive(room);
                 const hosting = room.hostUid === myUid;
-                const accent = live ? AppColors.success : AppColors.mutedPurple;
                 const subtitle =
                   !room.tmdbId && !room.title
                     ? 'Nothing chosen yet'
                     : room.mediaType === 'tv'
                       ? `${room.title} · S${room.season ?? 1} E${room.episode ?? 1}`
                       : room.title;
-                const poster = resolvePoster(room.posterPath);
+                const displayName = room.name || 'Our room';
 
                 return (
-                  <div
+                  <WatchPartyRoomRow
                     key={room.id}
-                    style={{
-                      padding: 10,
-                      background: Derived.surfaceGlass,
-                      borderRadius: AppRadius.md,
-                      border: `1px solid ${live ? withAlpha(AppColors.deepRose, 0.55) : Derived.border}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
+                    live={live}
+                    title={displayName}
+                    poster={resolvePoster(room.posterPath)}
+                    posterAlt={room.title}
+                    subtitle={subtitle}
+                    hostLine={hosting ? 'You are hosting' : `${room.hostName} is hosting`}
+                    trailingIcon="chevron_right"
+                    onOpen={() => void handleOpenRoom(room)}
+                    deleteLabel={`Delete ${displayName}`}
+                    onDelete={() => {
+                      void showDialog<void>((close) => (
+                        <AlertDialog
+                          title={<div style={{ ...AppTypography.outfitHeading, fontSize: 17 }}>{`Delete ${displayName}?`}</div>}
+                          content={
+                            <div style={{ ...AppTypography.outfitWhite, fontSize: 14, color: Derived.textMuted }}>
+                              Everyone in the room leaves, and the chat log with it.
+                            </div>
+                          }
+                          actions={[
+                            <TextButton key="cancel" onPressed={() => close(null)}>
+                              Keep room
+                            </TextButton>,
+                            <TextButton
+                              key="delete"
+                              color={AppColors.roseQuartz}
+                              onPressed={() => {
+                                close(null);
+                                void deleteWatchPartyRoom(room.id);
+                              }}
+                            >
+                              Delete
+                            </TextButton>,
+                          ]}
+                        />
+                      ));
                     }}
-                  >
-                    <button
-                      type="button"
-                      className="bare-button"
-                      onClick={() => void handleOpenRoom(room)}
-                      style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}
-                    >
-                      <div
-                        style={{
-                          width: 52,
-                          height: 72,
-                          borderRadius: AppRadius.sm,
-                          overflow: 'hidden',
-                          background: AppColors.shimmerBase,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {poster ? (
-                          <img
-                            src={poster}
-                            alt={room.title}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                          />
-                        ) : (
-                          <Icon name="movie_filter" size={24} color={AppColors.mutedPurple} />
-                        )}
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span
-                            style={{
-                              ...AppTypography.outfitHeading,
-                              color: AppColors.petalWhite,
-                              fontSize: 15,
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                            }}
-                          >
-                            {room.name || 'Our room'}
-                          </span>
-                          <span
-                            style={{
-                              padding: '2px 6px',
-                              borderRadius: 6,
-                              background: withAlpha(accent, 0.16),
-                              ...AppTypography.outfitWhite,
-                              color: accent,
-                              fontSize: 8.5,
-                              fontWeight: 800,
-                              letterSpacing: '1px',
-                              flexShrink: 0,
-                            }}
-                          >
-                            {live ? 'LIVE' : 'IDLE'}
-                          </span>
-                        </div>
-                        <div style={{ height: 4 }} />
-                        <div
-                          style={{
-                            ...AppTypography.outfitWhite,
-                            color: Derived.textMedium,
-                            fontSize: 12,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {subtitle}
-                        </div>
-                        <div style={{ height: 6 }} />
-                        <div style={{ ...AppTypography.outfitWhite, color: Derived.textMuted, fontSize: 11 }}>
-                          {hosting ? 'You are hosting' : `${room.hostName} is hosting`}
-                        </div>
-                      </div>
-                      {/* One row, one affordance: the LIVE badge carries the state,
-                          the arrow always means 'open this room'. */}
-                      <Icon
-                        name="chevron_right"
-                        size={22}
-                        color={live ? AppColors.roseQuartz : Derived.textMuted}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      className="bare-button"
-                      aria-label={`Delete ${room.name || 'Our room'}`}
-                      onClick={() => {
-                        // The app's own dialog, not a browser prompt: this is a
-                        // surface Clair uses, and 32px was below the touch floor.
-                        void showDialog<void>((close) => (
-                          <AlertDialog
-                            title={<div style={{ ...AppTypography.outfitHeading, fontSize: 17 }}>{`Delete ${room.name || 'Our room'}?`}</div>}
-                            content={
-                              <div style={{ ...AppTypography.outfitWhite, fontSize: 14, color: Derived.textMuted }}>
-                                Everyone in the room leaves, and the chat log with it.
-                              </div>
-                            }
-                            actions={[
-                              <TextButton key="cancel" onPressed={() => close(null)}>
-                                Keep room
-                              </TextButton>,
-                              <TextButton
-                                key="delete"
-                                color={AppColors.roseQuartz}
-                                onPressed={() => {
-                                  close(null);
-                                  void deleteWatchPartyRoom(room.id);
-                                }}
-                              >
-                                Delete
-                              </TextButton>,
-                            ]}
-                          />
-                        ));
-                      }}
-                      style={{
-                        width: 44,
-                        height: 44,
-                        borderRadius: '50%',
-                        background: withAlpha(AppColors.petalWhite, 0.06),
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <Icon name="delete_outline" size={16} color={Derived.textMuted} />
-                    </button>
-                  </div>
+                  />
                 );
               })}
             </div>
@@ -1103,77 +984,24 @@ export function WatchPartyLobby({ embedded = false, accent }: { embedded?: boole
       )}
 
       {createOpen && (
-        <div
-          onClick={() => setCreateOpen(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: withAlpha(AppColors.inkDeep, 0.72),
-            zIndex: 1100,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 20,
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 380,
-              padding: 20,
-              borderRadius: 20,
-              background: AppColors.inkDeep,
-              border: `1px solid ${Derived.border}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
+        <WatchPartyModal onClose={() => setCreateOpen(false)} backdropAlpha={0.72}>
+          <div style={{ ...AppTypography.cormorantBoldWhite, fontSize: 22 }}>New Watch Party Room</div>
+          <input
+            autoFocus
+            value={newRoomName}
+            onChange={(e) => setNewRoomName(e.target.value)}
+            placeholder="e.g. Movie Night"
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void handleCreate();
             }}
-          >
-            <div style={{ ...AppTypography.cormorantBoldWhite, fontSize: 22 }}>New Watch Party Room</div>
-            <input
-              autoFocus
-              value={newRoomName}
-              onChange={(e) => setNewRoomName(e.target.value)}
-              placeholder="e.g. Movie Night"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleCreate();
-              }}
-              style={{
-                padding: '10px 14px',
-                borderRadius: 12,
-                background: AppColors.shimmerBase,
-                border: `1px solid ${Derived.border}`,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitMedium,
-              }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => setCreateOpen(false)}
-                style={{ padding: '8px 14px', color: Derived.textMuted }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => void handleCreate()}
-                style={{
-                  padding: '8px 18px',
-                  borderRadius: 999,
-                  background: AppColors.deepRose,
-                  color: AppColors.petalWhite,
-                  ...AppTypography.outfitBold,
-                }}
-              >
-                Create
-              </button>
-            </div>
-          </div>
-        </div>
+            style={MODAL_INPUT_STYLE}
+          />
+          <ModalActions
+            onCancel={() => setCreateOpen(false)}
+            confirmLabel="Create"
+            onConfirm={() => void handleCreate()}
+          />
+        </WatchPartyModal>
       )}
     </>
   );
@@ -1446,46 +1274,21 @@ function WatchPartyRoomView({
       }
       if (Date.now() < suppressEmbedEventsUntil.current) return;
       if (!(!isHub || isCoupleUser || currentRoom.hostUid === myUid)) return;
+      const syncPatch = (patch: Record<string, unknown>) => {
+        void (isHub ? updateCommunityWatchPartyRoom(roomId, patch) : updateWatchPartyRoom(roomId, patch)).catch((err) => {
+          Logger.e('WatchParty room patch failed', err);
+          showSnackBar('Could not sync with your partner — check connection');
+        });
+      };
       if (ev.name === 'play' && currentRoom.state !== 'playing') {
-        void (isHub ? updateCommunityWatchPartyRoom(roomId, {
-          state: 'playing',
-          currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
-          updatedBy: myUid,
-        }) : updateWatchPartyRoom(roomId, {
-          state: 'playing',
-          currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
-          updatedBy: myUid,
-        })).catch((e) => {
-          Logger.e('WatchParty room patch failed', e);
-          showSnackBar('Could not sync with your partner — check connection');
-        });
+        syncPatch({ state: 'playing', currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom), updatedBy: myUid });
       } else if (ev.name === 'pause' && currentRoom.state === 'playing') {
-        void (isHub ? updateCommunityWatchPartyRoom(roomId, {
-          state: 'paused',
-          currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
-          updatedBy: myUid,
-        }) : updateWatchPartyRoom(roomId, {
-          state: 'paused',
-          currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom),
-          updatedBy: myUid,
-        })).catch((e) => {
-          Logger.e('WatchParty room patch failed', e);
-          showSnackBar('Could not sync with your partner — check connection');
-        });
+        syncPatch({ state: 'paused', currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom), updatedBy: myUid });
       } else if ((ev.name === 'seeked' || ev.name === 'timeupdate') && ev.currentTime != null) {
         lastEmbedTimeRef.current = ev.currentTime;
         if (clock.isAnchorStale(currentRoom)) return;
         if (isUserSeek(clock.expectedPosition(currentRoom), ev.currentTime, 2.5)) {
-          void (isHub ? updateCommunityWatchPartyRoom(roomId, {
-            currentTime: ev.currentTime,
-            updatedBy: myUid,
-          }) : updateWatchPartyRoom(roomId, {
-            currentTime: ev.currentTime,
-            updatedBy: myUid,
-          })).catch((e) => {
-            Logger.e('WatchParty room patch failed', e);
-            showSnackBar('Could not sync with your partner — check connection');
-          });
+          syncPatch({ currentTime: ev.currentTime, updatedBy: myUid });
         }
       }
     };
@@ -1522,112 +1325,42 @@ function WatchPartyRoomView({
 
   if (!room && roomError) {
     return (
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background: '#000000',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 20,
-        }}
-      >
-        <div
+      <div style={{ position: 'fixed', inset: 0, background: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <StatusCard
           role="alert"
-          style={{
-            padding: 28,
-            borderRadius: AppRadius.md,
-            background: Derived.surfaceGlass,
-            border: `1px solid ${Derived.border}`,
-            textAlign: 'center',
-            maxWidth: 340,
-          }}
+          icon="cloud_off"
+          title="Could not load this room"
+          titleColor={AppColors.petalWhite}
+          subtitle="Check your connection or tap retry."
+          subtitleMedium={false}
+          maxWidth={340}
         >
-          <Icon name="cloud_off" size={32} color={AppColors.roseQuartz} />
-          <div style={{ height: 8 }} />
-          <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
-            Could not load this room
-          </div>
-          <div style={{ height: 4 }} />
-          <div style={{ fontSize: 12.5, color: Derived.textMuted }}>
-            Check your connection or tap retry.
-          </div>
-          <button
-            type="button"
-            className="bare-button"
-            onClick={() => setRoomRetryKey((k) => k + 1)}
-            style={{
-              marginTop: 12,
-              minHeight: 44,
-              padding: '8px 16px',
-              borderRadius: 999,
-              background: AppColors.deepRose,
-              color: AppColors.petalWhite,
-              ...AppTypography.outfitBold,
-              fontSize: 12.5,
-            }}
-          >
-            Retry
-          </button>
-        </div>
+          <RetryPillButton onClick={() => setRoomRetryKey((k) => k + 1)} marginTop={12} />
+        </StatusCard>
       </div>
     );
   }
 
   if (!room && roomLoading) {
     return (
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background: '#000000',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
+      <div style={{ position: 'fixed', inset: 0, background: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <span style={{ ...AppTypography.outfitMedium, color: AppColors.petalWhite }}>Connecting to room…</span>
       </div>
     );
   }
 
   if (!room) {
-    // The stream emitted a real null: this room was deleted, or the link
-    // points at a room that no longer exists (or in the other collection).
-    // Before, this fell through to the connecting screen forever.
     return (
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          background: '#000000',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 20,
-        }}
-      >
-        <div
+      <div style={{ position: 'fixed', inset: 0, background: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <StatusCard
           role="alert"
-          style={{
-            padding: 28,
-            borderRadius: AppRadius.md,
-            background: Derived.surfaceGlass,
-            border: `1px solid ${Derived.border}`,
-            textAlign: 'center',
-            maxWidth: 340,
-          }}
+          icon="meeting_room"
+          iconVariant="outlined"
+          title="This room has ended"
+          titleColor={AppColors.petalWhite}
+          subtitle="It may have been deleted, or this link is out of date."
+          maxWidth={340}
         >
-          <Icon name="meeting_room" variant="outlined" size={32} color={AppColors.roseQuartz} />
-          <div style={{ height: 8 }} />
-          <div style={{ ...AppTypography.outfitHeading, fontSize: 15, color: AppColors.petalWhite }}>
-            This room has ended
-          </div>
-          <div style={{ height: 4 }} />
-          <div style={{ ...AppTypography.outfitMedium, fontSize: 12.5, color: Derived.textMuted }}>
-            It may have been deleted, or this link is out of date.
-          </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 14 }}>
             <button
               type="button"
@@ -1645,24 +1378,9 @@ function WatchPartyRoomView({
             >
               Back to rooms
             </button>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => setRoomRetryKey((k) => k + 1)}
-              style={{
-                minHeight: 44,
-                padding: '8px 16px',
-                borderRadius: 999,
-                background: AppColors.deepRose,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitBold,
-                fontSize: 12.5,
-              }}
-            >
-              Retry
-            </button>
+            <RetryPillButton onClick={() => setRoomRetryKey((k) => k + 1)} />
           </div>
-        </div>
+        </StatusCard>
       </div>
     );
   }
@@ -1731,12 +1449,8 @@ function WatchPartyRoomView({
               if (e.key === 'Enter') void submitGate();
             }}
             style={{
-              padding: '10px 14px',
-              borderRadius: 12,
-              background: AppColors.shimmerBase,
+              ...MODAL_INPUT_STYLE,
               border: `1px solid ${gateError ? AppColors.error : Derived.border}`,
-              color: AppColors.petalWhite,
-              ...AppTypography.outfitMedium,
             }}
           />
           {gateError && (
@@ -1744,25 +1458,7 @@ function WatchPartyRoomView({
               {gateError}
             </div>
           )}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-            <button type="button" className="bare-button" onClick={onExit} style={{ padding: '8px 14px', color: Derived.textMuted }}>
-              Back
-            </button>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => void submitGate()}
-              style={{
-                padding: '8px 18px',
-                borderRadius: 999,
-                background: AppColors.deepRose,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitBold,
-              }}
-            >
-              Enter Room
-            </button>
-          </div>
+          <ModalActions cancelLabel="Back" onCancel={onExit} confirmLabel="Enter Room" onConfirm={() => void submitGate()} />
         </div>
       </div>
     );
@@ -2091,52 +1787,28 @@ function WatchPartyRoomView({
                   </div>
                   <PartyPositionLine room={room} clock={clock} myUid={myUid} isHub={isHub} />
                 </div>
-                {canControlRoom && (
-                <button
-                  type="button"
-                  className="bare-button"
-                  onClick={() => {
-                    const target = Math.max(0, clock.expectedPosition(room) - 15);
-                    if (!isHlsMode) postEmbedCommand('seek', [target]);
-                    void patchRoomQuiet({
-                      currentTime: target,
-                      updatedBy: myUid,
-                    });
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: 8,
-                    background: AppColors.shimmerBase,
-                    color: AppColors.petalWhite,
-                    fontSize: 11.5,
-                  }}
-                >
-                  -15s
-                </button>
-                )}
-                {canControlRoom && (
-                <button
-                  type="button"
-                  className="bare-button"
-                  onClick={() => {
-                    const target = Math.max(0, clock.expectedPosition(room) + 15);
-                    if (!isHlsMode) postEmbedCommand('seek', [target]);
-                    void patchRoomQuiet({
-                      currentTime: target,
-                      updatedBy: myUid,
-                    });
-                  }}
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: 8,
-                    background: AppColors.shimmerBase,
-                    color: AppColors.petalWhite,
-                    fontSize: 11.5,
-                  }}
-                >
-                  +15s
-                </button>
-                )}
+                {canControlRoom &&
+                  ([-15, 15] as const).map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      className="bare-button"
+                      onClick={() => {
+                        const target = Math.max(0, clock.expectedPosition(room) + delta);
+                        if (!isHlsMode) postEmbedCommand('seek', [target]);
+                        void patchRoomQuiet({ currentTime: target, updatedBy: myUid });
+                      }}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: 8,
+                        background: AppColors.shimmerBase,
+                        color: AppColors.petalWhite,
+                        fontSize: 11.5,
+                      }}
+                    >
+                      {delta > 0 ? `+${delta}s` : `${delta}s`}
+                    </button>
+                  ))}
               </div>
             </div>
           )}
@@ -2182,23 +1854,7 @@ function WatchPartyRoomView({
                   <div style={{ fontSize: 12, color: Derived.textMuted }}>
                     Check your connection or tap retry.
                   </div>
-                  <button
-                    type="button"
-                    className="bare-button"
-                    onClick={() => setChatRetryKey((k) => k + 1)}
-                    style={{
-                      marginTop: 10,
-                      minHeight: 44,
-                      padding: '8px 16px',
-                      borderRadius: 999,
-                      background: AppColors.deepRose,
-                      color: AppColors.petalWhite,
-                      ...AppTypography.outfitBold,
-                      fontSize: 12.5,
-                    }}
-                  >
-                    Retry
-                  </button>
+                  <RetryPillButton onClick={() => setChatRetryKey((k) => k + 1)} marginTop={10} />
                 </div>
               ) : null}
               {messages.map((m) => (
@@ -2313,38 +1969,38 @@ function PartyPositionLine({
   const [seconds, setSeconds] = useState(() => clock.expectedPosition(room));
   useEffect(() => {
     setSeconds(clock.expectedPosition(room));
-    if (room.state !== 'playing') return;
-    // The interval only lives while the tab is visible: a 1s wake-up every
-    // second while backgrounded is pure battery drain, and the clock is
-    // recomputed from the anchor on return, so nothing drifts.
-    let id: number | null = null;
-    const start = () => {
-      if (id !== null || document.visibilityState !== 'visible') return;
-      setSeconds(clock.expectedPosition(room));
-      id = window.setInterval(() => setSeconds(clock.expectedPosition(room)), 1000);
-    };
-    const stop = () => {
-      if (id !== null) {
-        window.clearInterval(id);
-        id = null;
-      }
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') start();
-      else stop();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    start();
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      stop();
-    };
   }, [room, clock]);
+  useVisibleInterval(() => setSeconds(clock.expectedPosition(room)), 1000, {
+    enabled: room.state === 'playing',
+    immediate: true,
+  });
   const updatedBy = room.updatedBy === myUid ? 'you' : isHub ? 'room member' : 'partner';
   const stale = clock.isAnchorStale(room);
   return (
     <div style={{ ...AppTypography.outfitWhite, fontSize: 11, color: Derived.textMuted }}>
       {`${formatPartyTime(seconds)} • Everglow Server • Updated by ${updatedBy}${stale ? ' • sync lost — host may have left' : ''}`}
     </div>
+  );
+}
+
+function RetryPillButton({ onClick, marginTop }: { onClick: () => void; marginTop?: number }) {
+  return (
+    <button
+      type="button"
+      className="bare-button"
+      onClick={onClick}
+      style={{
+        ...(marginTop != null ? { marginTop } : {}),
+        minHeight: 44,
+        padding: '8px 16px',
+        borderRadius: 999,
+        background: AppColors.deepRose,
+        color: AppColors.petalWhite,
+        ...AppTypography.outfitBold,
+        fontSize: 12.5,
+      }}
+    >
+      Retry
+    </button>
   );
 }

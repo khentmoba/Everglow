@@ -55,12 +55,10 @@ export function WebOverlayButton({
   icon,
   onTap,
   tooltip,
-  size = 40,
 }: {
   icon: keyof typeof ICON_CHARS;
   onTap: () => void;
   tooltip?: string;
-  size?: number;
 }) {
   return (
     <button
@@ -74,13 +72,13 @@ export function WebOverlayButton({
       onContextMenu={(e) => e.preventDefault()}
       onDragStart={(e) => e.preventDefault()}
       style={{
-        width: size,
-        height: size,
+        width: 40,
+        height: 40,
         borderRadius: '50%',
         background: 'rgba(0, 0, 0, 0.45)',
         border: '1px solid rgba(255, 245, 245, 0.25)',
         color: '#FFF5F5',
-        fontSize: Math.trunc(Math.min(28, Math.max(14, size * 0.55))),
+        fontSize: 22,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

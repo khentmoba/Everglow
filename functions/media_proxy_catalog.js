@@ -5,7 +5,7 @@ const {
   httpRoute,
 } = common;
 const { fetchCatalogEntry, sendCatalogResponse } = require('./catalog.js');
-const { safeUrlPath } = require('./media_proxy_core.js');
+const { jsonContentType, resolveApiPath, safeUrlPath } = require('./media_proxy_core.js');
 
 const CATALOG_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -26,33 +26,8 @@ const _catalogNoStoreBases = new Set(['opentdb']);
 function resolveCatalogUpstream(baseKey, pathParam) {
   const upstreamBase = _catalogBases[String(baseKey || '').toLowerCase()];
   if (!upstreamBase) throw new Error('base must be openlibrary, jikan, itunes, aniskip, opentdb, gutendex, archive, anizip, or torrentio');
-  if (typeof pathParam !== 'string' || pathParam.length === 0) {
-    throw new Error('Missing ?path=<api path> query param');
-  }
-  if (/(^|\/)\.\.(\/|$)/.test(pathParam)) throw new Error('Invalid path');
-  const qIndex = pathParam.indexOf('?');
-  const rawPath = qIndex === -1 ? pathParam : pathParam.slice(0, qIndex);
-  const rawQuery = qIndex === -1 ? '' : pathParam.slice(qIndex + 1);
-  if (/^[a-z][a-z0-9+.-]*:/i.test(rawPath) || /[\\#]/.test(rawPath) || rawPath.startsWith('//')) {
-    throw new Error('Invalid path');
-  }
-  const safePath = rawPath.replace(/^\/+/, '');
-  if (safePath.length === 0 || safePath.length > 200 || safePath.includes('//')) {
-    throw new Error('Invalid path');
-  }
-  for (const segment of safePath.replace(/\/+$/, '').split('/')) {
-    let decoded;
-    try {
-      decoded = decodeURIComponent(segment);
-    } catch {
-      throw new Error('Invalid path');
-    }
-    if (!decoded || decoded === '.' || decoded === '..' || /[/?#\\]/.test(decoded)) {
-      throw new Error('Invalid path');
-    }
-  }
   const baseUrl = new URL(upstreamBase);
-  const targetUrl = new URL(safePath, baseUrl);
+  const { url: targetUrl, rawQuery } = resolveApiPath(baseUrl, pathParam, 200);
   if (targetUrl.origin !== baseUrl.origin || !targetUrl.pathname.startsWith(baseUrl.pathname)) {
     throw new Error('Invalid path');
   }
@@ -88,66 +63,37 @@ const proxyCatalog = httpRoute(
 
   const noStore = _catalogNoStoreBases.has(String(req.query.base || '').toLowerCase());
   const cacheKey = `catalog:proxy:${targetUrl.toString()}`;
+  const fetchUpstream = async () => {
+    const ttfb = common.ttfbSignal(20000);
+    let upstream;
+    try {
+      upstream = await common.fetchPublicUrl(targetUrl.toString(), {
+        headers: {
+          'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
+          'Accept': 'application/json',
+        },
+        signal: ttfb.signal,
+        httpsOnly: true,
+        isAllowedUrl: (u) =>
+          u.protocol === 'https:' &&
+          (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
+      });
+    } finally {
+      ttfb.clear();
+    }
+    const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
+    const contentType = jsonContentType(upstream.headers.get('content-type'));
+    return { status: upstream.status, contentType, body };
+  };
   try {
     if (noStore) {
-      const ttfb = common.ttfbSignal(20000);
-      let upstream;
-      try {
-        upstream = await common.fetchPublicUrl(targetUrl.toString(), {
-          headers: {
-            'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
-            'Accept': 'application/json',
-          },
-          signal: ttfb.signal,
-          httpsOnly: true,
-          isAllowedUrl: (u) =>
-            u.protocol === 'https:' &&
-            (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
-        });
-      } finally {
-        ttfb.clear();
-      }
-      const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
-      const rawCt = (upstream.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
-      const contentType =
-        rawCt === 'application/json' || rawCt === 'text/plain'
-          ? `${rawCt}; charset=utf-8`
-          : 'text/plain; charset=utf-8';
-      res.status(upstream.status);
-      res.set('Content-Type', contentType);
-      res.set('X-Content-Type-Options', 'nosniff');
-      res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-      res.set('Cache-Control', 'private, no-store');
+      const entry = await fetchUpstream();
       res.set('X-Cache', 'MISS');
-      res.send(body);
+      res.set('Cache-Control', 'private, no-store');
+      sendCatalogResponse(res, entry, null);
       return;
     }
-    const { entry, cacheHit } = await fetchCatalogEntry(cacheKey, async () => {
-      const ttfb = common.ttfbSignal(20000);
-      let upstream;
-      try {
-        upstream = await common.fetchPublicUrl(targetUrl.toString(), {
-          headers: {
-            'User-Agent': 'Everglow/1.0 (https://github.com/everglow)',
-            'Accept': 'application/json',
-          },
-          signal: ttfb.signal,
-          httpsOnly: true,
-          isAllowedUrl: (u) =>
-            u.protocol === 'https:' &&
-            (u.hostname === targetUrl.hostname || u.hostname.endsWith(`.${targetUrl.hostname}`)),
-        });
-      } finally {
-        ttfb.clear();
-      }
-      const body = await common.readLimitedText(upstream.body, CATALOG_MAX_BYTES);
-      const rawCt = (upstream.headers.get('content-type') || 'application/json').split(';')[0].trim().toLowerCase();
-      const contentType =
-        rawCt === 'application/json' || rawCt === 'text/plain'
-          ? `${rawCt}; charset=utf-8`
-          : 'text/plain; charset=utf-8';
-      return { status: upstream.status, contentType, body };
-    }, (entry) => entry.status === 200);
+    const { entry, cacheHit } = await fetchCatalogEntry(cacheKey, fetchUpstream, (e) => e.status === 200);
     res.set('X-Cache', cacheHit ? 'HIT' : 'MISS');
     sendCatalogResponse(res, entry);
   } catch (e) {

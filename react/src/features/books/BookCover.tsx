@@ -176,7 +176,6 @@ export function BookCoverCard({
   result,
   item,
   width,
-  height,
   statusBadge,
   badgeColor,
   progress,
@@ -185,7 +184,6 @@ export function BookCoverCard({
   result?: BookSearchResult;
   item?: BookItem;
   width: number;
-  height?: number;
   statusBadge?: string;
   badgeColor?: string;
   progress?: number;
@@ -200,7 +198,7 @@ export function BookCoverCard({
       className="bare-button"
       aria-label={author ? `${title}, by ${author}` : title}
       onClick={onClick}
-      style={{ width, height, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}
+      style={{ width, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-start' }}
     >
       <BookCover imageUrl={coverUrl} title={title} author={author} width={width} />
       {progress != null && (

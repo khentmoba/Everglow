@@ -62,7 +62,6 @@
 :root {
   color-scheme: dark;
   --font-body: 'Outfit', 'Everglow Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Everglow Symbols', 'Noto Sans Symbols 2', sans-serif;
-  --font-display: 'Cormorant Garamond', 'Everglow Emoji', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', 'Everglow Symbols', 'Noto Sans Symbols 2', serif;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);

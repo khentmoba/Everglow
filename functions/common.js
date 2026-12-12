@@ -28,6 +28,17 @@ function getDb() {
   return getAdmin().firestore();
 }
 
+function pruneTtlMap(map, max, now) {
+  if (map.size < max) return;
+  for (const [k, v] of map) {
+    if (now >= v.expiresAt) map.delete(k);
+  }
+  if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
+
 async function verifyProfileToken(idToken, res) {
   try {
     const now = Date.now();
@@ -48,15 +59,7 @@ async function verifyProfileToken(idToken, res) {
     }
     if (typeof decoded.exp === 'number' && decoded.exp * 1000 > now) {
       const expiresAt = Math.min(now + VERIFIED_TOKEN_CACHE_TTL_MS, decoded.exp * 1000);
-      if (_verifiedTokenCache.size >= VERIFIED_TOKEN_CACHE_MAX) {
-        for (const [k, v] of _verifiedTokenCache) {
-          if (now >= v.expiresAt) _verifiedTokenCache.delete(k);
-        }
-        if (_verifiedTokenCache.size >= VERIFIED_TOKEN_CACHE_MAX) {
-          const oldest = _verifiedTokenCache.keys().next().value;
-          if (oldest !== undefined) _verifiedTokenCache.delete(oldest);
-        }
-      }
+      pruneTtlMap(_verifiedTokenCache, VERIFIED_TOKEN_CACHE_MAX, now);
       _verifiedTokenCache.set(idToken, { decoded, expiresAt });
     }
     return decoded;
@@ -138,28 +141,10 @@ async function lookupPublicDnsRecords(hostname) {
     return null;
   }
   if (useCache) {
-    if (_dnsCache.size >= DNS_CACHE_MAX) {
-      for (const [k, v] of _dnsCache) {
-        if (now >= v.expiresAt) _dnsCache.delete(k);
-      }
-      if (_dnsCache.size >= DNS_CACHE_MAX) {
-        const oldest = _dnsCache.keys().next().value;
-        if (oldest !== undefined) _dnsCache.delete(oldest);
-      }
-    }
+    pruneTtlMap(_dnsCache, DNS_CACHE_MAX, now);
     _dnsCache.set(key, { records, expiresAt: now + DNS_CACHE_TTL_MS });
   }
   return records;
-}
-
-async function isPublicDnsHost(hostname) {
-  try {
-    const records = await lookupPublicDnsRecords(hostname);
-    return Array.isArray(records) && records.length > 0;
-  } catch (e) {
-    console.warn('DNS lookup failed for', hostname, e.message);
-    return false;
-  }
 }
 
 async function fetchPublicUrl(target, { method = 'GET', headers, signal, httpsOnly = false, isAllowedUrl } = {}) {
@@ -595,12 +580,7 @@ async function readBoundedJson(resp, maxBytes = 2 * 1024 * 1024) {
   // resp.json(), matching readJsonOrAbort. Real fetch responses always
   // carry a web ReadableStream body and take the bounded path.
   if (!resp.body || typeof resp.body.getReader !== 'function') {
-    try {
-      return await resp.json();
-    } catch (error) {
-      if (isAbortError(error)) return null;
-      throw error;
-    }
+    return readJsonOrAbort(resp);
   }
   try {
     return JSON.parse(await readLimitedText(resp.body, maxBytes));
@@ -657,15 +637,19 @@ async function readTextOrAbort(resp) {
   }
 }
 
+const COUPLE_USERS = new Set(['khentsgdz', 'clairjassen']);
+
 function createRouteHandler(spec, handler) {
   const {
     methods = ['GET'],
     corsHeaders = 'Content-Type, Authorization',
+    headers = null,
     rateLimit = null,
     auth = 'none',
     cache = null,
     varyAuth = false,
     adminError = 'Admin access required',
+    coupleError = 'Couple-only',
   } = spec || {};
   const allowed = Array.isArray(methods) ? methods : [methods];
   const corsMethods = [...new Set([...allowed, 'OPTIONS'])].join(', ');
@@ -674,6 +658,9 @@ function createRouteHandler(spec, handler) {
     applyCors(req, res, corsMethods, corsHeaders);
     if (cache) res.set('Cache-Control', cache);
     if (varyAuth) res.set('Vary', 'Origin, Authorization');
+    if (headers) {
+      for (const [k, v] of Object.entries(headers)) res.set(k, v);
+    }
 
     if (req.method === 'OPTIONS') {
       res.status(204).send('');
@@ -685,23 +672,40 @@ function createRouteHandler(spec, handler) {
       return;
     }
 
-    if (rateLimit && enforceRateLimit(req, res, rateLimit)) return;
+    if (rateLimit && !rateLimit.byUid && module.exports.enforceRateLimit(req, res, rateLimit)) return;
 
     let authContext = null;
+    let username = null;
     if (auth === 'media') {
-      authContext = await authorizeMediaRequest(req, res);
+      authContext = await module.exports.authorizeMediaRequest(req, res);
       if (!authContext) return;
-    } else if (auth === 'auth' || auth === 'admin') {
-      authContext = await requireAuth(req, res);
+    } else if (auth === 'auth' || auth === 'admin' || auth === 'couple') {
+      authContext = await module.exports.requireAuth(req, res);
       if (!authContext) return;
-      if (auth === 'admin' && (await getVerifiedUsername(authContext)) !== 'khentsgdz') {
-        res.status(403).json({ error: adminError });
-        return;
+      if (auth === 'admin' || auth === 'couple') {
+        try {
+          username = await module.exports.getVerifiedUsername(authContext);
+        } catch (e) {
+          console.warn(`[httpRoute:${rateLimit?.endpoint || 'handler'}] user lookup failed:`, e?.message || e);
+          username = '';
+        }
+        if (auth === 'admin' && username !== 'khentsgdz') {
+          res.status(403).json({ error: adminError });
+          return;
+        }
+        if (auth === 'couple' && !COUPLE_USERS.has(username)) {
+          res.status(403).json({ error: coupleError });
+          return;
+        }
       }
     }
 
+    if (rateLimit && rateLimit.byUid) {
+      if (module.exports.enforceRateLimit(req, res, { ...rateLimit, uid: authContext.uid })) return;
+    }
+
     try {
-      await handler(req, res, { auth: authContext });
+      await handler(req, res, { auth: authContext, username });
     } catch (e) {
       if (res.headersSent || res.destroyed) {
         if (!res.destroyed && typeof res.destroy === 'function') res.destroy(e);
@@ -743,7 +747,6 @@ module.exports = {
   getVerifiedUsername,
   isPrivateIpv4,
   isPrivateIp,
-  isPublicDnsHost,
   fetchPublicUrl,
   ttfbSignal,
   readLimitedText,

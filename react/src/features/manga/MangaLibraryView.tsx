@@ -16,7 +16,6 @@ import {
 } from './MangaUi';
 import { loadResumeAnchor } from './readerSettings';
 
-export { STATUS_LABELS } from './mangaPageHelpers';
 import { STATUS_LABELS } from './mangaPageHelpers';
 
 export interface MangaLibraryCollectionViewProps {

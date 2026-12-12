@@ -1,10 +1,9 @@
-import { AgentMode } from '../../core/agent/agentMode';
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Changes, type Source } from '../../core/utils/liveSource';
-import { catalogKeyOf, type MediaItem } from '../cinema/cinemaTypes';
+import { type Source } from '../../core/utils/liveSource';
+import type { MediaItem } from '../cinema/cinemaTypes';
 import { clearWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
@@ -111,14 +110,6 @@ export interface AniListDetail {
   nextAiringAt?: number;
 }
 
-export interface AnimexPlaylist {
-  id: string;
-  name: string;
-  emoji: string;
-  items: MediaItem[];
-  createdAt: Date;
-}
-
 export interface AnimexHistoryEntry {
   key: string;
   tmdbId: number;
@@ -147,6 +138,25 @@ function unescapeHtml(input: string): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+
+const MEDIA_FIELDS = `
+      id
+      idMal
+      title { romaji english native }
+      coverImage { extraLarge large medium }
+      bannerImage
+      description(asHtml: false)
+      episodes
+      duration
+      status
+      format
+      season
+      seasonYear
+      averageScore
+      genres
+      studios(isMain: true) { nodes { id name } }
+      nextAiringEpisode { airingAt episode }
+      trailer { id site }`;
 
 const ANIMEX_PAGE_QUERY = `
 query (
@@ -181,24 +191,7 @@ query (
       genre_in: $genre_in
       tag: $tag
       tag_in: $tag_in
-    ) {
-      id
-      idMal
-      title { romaji english native }
-      coverImage { extraLarge large medium }
-      bannerImage
-      description(asHtml: false)
-      episodes
-      duration
-      status
-      format
-      season
-      seasonYear
-      averageScore
-      genres
-      studios(isMain: true) { nodes { id name } }
-      nextAiringEpisode { airingAt episode }
-      trailer { id site }
+    ) {${MEDIA_FIELDS}
     }
   }
 }
@@ -272,23 +265,7 @@ query ($airingAtGreater: Int, $airingAtLesser: Int, $page: Int, $perPage: Int) {
       id
       airingAt
       episode
-      media {
-        id
-        idMal
-        title { romaji english native }
-        coverImage { extraLarge large medium }
-        bannerImage
-        description(asHtml: false)
-        episodes
-        duration
-        status
-        format
-        season
-        seasonYear
-        averageScore
-        genres
-        studios(isMain: true) { nodes { id name } }
-        trailer { id site }
+      media {${MEDIA_FIELDS}
       }
     }
   }
@@ -702,131 +679,6 @@ export async function fetchAiringSchedule(weekday: number): Promise<AnimexSchedu
   setBoundedCache(scheduleCache, weekday, { at: Date.now(), data: entries }, SCHEDULE_CACHE_MAX);
   return entries;
 }
-
-// ---------- Local Preferences & Playlists Store (mirrors AnimexStores) ----------
-
-interface AnimexStoreState {
-  titleJapanese: boolean;
-  hideSpoilers: boolean;
-  autoNext: boolean;
-  skipIntro: boolean;
-  playlists: AnimexPlaylist[];
-}
-
-const storeState: AnimexStoreState = {
-  titleJapanese: false,
-  hideSpoilers: true,
-  autoNext: true,
-  skipIntro: true,
-  playlists: [],
-};
-
-let storeUser = '';
-const storeChanges = new Changes<AnimexStoreState>(() => ({ ...storeState, playlists: [...storeState.playlists] }));
-
-function persistPrefs(user: string) {
-  if (!user || AgentMode.demo) return;
-  try {
-    localStorage.setItem(
-      `animex_prefs_v1_${user}`,
-      JSON.stringify({
-        titleJapanese: storeState.titleJapanese,
-        hideSpoilers: storeState.hideSpoilers,
-        autoNext: storeState.autoNext,
-        skipIntro: storeState.skipIntro,
-      }),
-    );
-    localStorage.setItem(`animex_playlists_v1_${user}`, JSON.stringify(storeState.playlists));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function loadAnimexStoreForUser(user: string): void {
-  if (storeUser === user) return;
-  storeUser = user;
-  storeState.playlists = [];
-  if (!user || AgentMode.demo) {
-    storeChanges.emit();
-    return;
-  }
-  try {
-    const pRaw = localStorage.getItem(`animex_prefs_v1_${user}`);
-    if (pRaw) {
-      const p = JSON.parse(pRaw) as Partial<AnimexStoreState>;
-      storeState.titleJapanese = p.titleJapanese ?? false;
-      storeState.hideSpoilers = p.hideSpoilers ?? true;
-      storeState.autoNext = p.autoNext ?? true;
-      storeState.skipIntro = p.skipIntro ?? true;
-    }
-    const plRaw = localStorage.getItem(`animex_playlists_v1_${user}`);
-    if (plRaw) {
-      const parsed = JSON.parse(plRaw) as AnimexPlaylist[];
-      storeState.playlists = parsed.map((pl) => ({ ...pl, createdAt: new Date(pl.createdAt) }));
-    }
-  } catch {
-    // ignore corrupt JSON
-  }
-  storeChanges.emit();
-}
-
-export const animexStoreSource: Source<AnimexStoreState> = (l) => storeChanges.source(l);
-
-export const animexStoreActions = {
-  setTitleJapanese(v: boolean) {
-    storeState.titleJapanese = v;
-    persistPrefs(storeUser);
-    storeChanges.emit();
-  },
-  setHideSpoilers(v: boolean) {
-    storeState.hideSpoilers = v;
-    persistPrefs(storeUser);
-    storeChanges.emit();
-  },
-  setAutoNext(v: boolean) {
-    storeState.autoNext = v;
-    persistPrefs(storeUser);
-    storeChanges.emit();
-  },
-  setSkipIntro(v: boolean) {
-    storeState.skipIntro = v;
-    persistPrefs(storeUser);
-    storeChanges.emit();
-  },
-  createPlaylist(name: string, emoji: string) {
-    const id = `pl_${Date.now()}`;
-    storeState.playlists = [
-      { id, name: name.trim(), emoji: emoji || 'sparkles', items: [], createdAt: new Date() },
-      ...storeState.playlists,
-    ];
-    persistPrefs(storeUser);
-    storeChanges.emit();
-    return id;
-  },
-  deletePlaylist(id: string) {
-    storeState.playlists = storeState.playlists.filter((p) => p.id !== id);
-    persistPrefs(storeUser);
-    storeChanges.emit();
-  },
-  addToPlaylist(playlistId: string, item: MediaItem) {
-    const key = catalogKeyOf(item);
-    storeState.playlists = storeState.playlists.map((p) =>
-      p.id === playlistId && !p.items.some((x) => catalogKeyOf(x) === key)
-        ? { ...p, items: [item, ...p.items] }
-        : p,
-    );
-    persistPrefs(storeUser);
-    storeChanges.emit();
-  },
-  removeFromPlaylist(playlistId: string, item: MediaItem) {
-    const key = catalogKeyOf(item);
-    storeState.playlists = storeState.playlists.map((p) =>
-      p.id === playlistId ? { ...p, items: p.items.filter((x) => catalogKeyOf(x) !== key) } : p,
-    );
-    persistPrefs(storeUser);
-    storeChanges.emit();
-  },
-};
 
 export function watchAnimeWatchlist(userName: string): Source<MediaItem[]> {
   const base = watchCinemaWatchlist(userName);

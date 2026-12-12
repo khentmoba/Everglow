@@ -50,6 +50,27 @@ export interface MediaItem {
   originalLanguage?: string;
 }
 
+/** A blank MediaItem with the given fields filled in (progress saves, fallbacks). */
+export function blankMediaItem(fields: Partial<MediaItem> & Pick<MediaItem, 'tmdbId' | 'title' | 'mediaType' | 'posterPath'>): MediaItem {
+  return {
+    id: '',
+    backdropPath: '',
+    year: '',
+    status: '',
+    isAnime: false,
+    userName: '',
+    addedAt: new Date(),
+    source: 'tmdb',
+    synopsis: '',
+    airingStatus: '',
+    format: '',
+    studio: '',
+    genres: [],
+    remindMe: false,
+    ...fields,
+  };
+}
+
 export function catalogKeyOf(item: Pick<MediaItem, 'tmdbId' | 'anilistId' | 'mediaType' | 'source'>): string {
   const cid = item.tmdbId > 0 ? item.tmdbId : (item.anilistId ?? 0);
   const mt = item.mediaType.trim().toLowerCase() === 'tv' ? 'tv' : 'movie';
@@ -66,9 +87,7 @@ export function resumeSecondsOf(item: MediaItem): number | null {
 
 export const TmdbImages = {
   poster: 'https://image.tmdb.org/t/p/w500',
-  posterCard: 'https://image.tmdb.org/t/p/w342',
   backdrop: 'https://image.tmdb.org/t/p/w780',
-  backdropHero: 'https://image.tmdb.org/t/p/w1280',
   profile: 'https://image.tmdb.org/t/p/w185',
   cardFor(raw: string): string {
     const t = raw.trim();

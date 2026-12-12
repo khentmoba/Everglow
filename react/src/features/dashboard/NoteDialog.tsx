@@ -10,22 +10,8 @@ import { useViewport } from '../../core/system/viewport';
 import { showDialog } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { Tooltip } from '../../shared/widgets/Tooltip';
+import { MONTHS } from '../../shared/utils/text';
 import type { HiddenNote } from './letterboxService';
-
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
 
 /** `showGeneralDialog` with a 400ms easeOutBack scale and fade over a black 50% barrier. */
 export function showNoteDialog(note: HiddenNote): Promise<void> {

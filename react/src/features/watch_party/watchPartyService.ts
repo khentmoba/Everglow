@@ -77,6 +77,32 @@ export interface WatchPartyChatMessage {
   timestamp: Date;
 }
 
+/** The Everglow HLS server every new/swapped room starts on, paused at 0. */
+export const EVERGLOW_SERVER = {
+  serverType: 'hls',
+  serverName: 'Everglow Server',
+  serverHost: 'everglow',
+  captionsOn: true,
+  proxyEnabled: false,
+  state: 'paused' as const,
+  currentTime: 0,
+};
+
+/** The media fields a room doc carries, taken from `MediaRef` (or empty for a bare room). */
+export function roomMediaFields(m?: MediaRef) {
+  return {
+    mediaType: m?.mediaType === 'tv' ? ('tv' as const) : ('movie' as const),
+    tmdbId: m?.tmdbId ?? 0,
+    malId: m?.malId,
+    isAnime: m?.isAnime ?? false,
+    season: m?.season,
+    episode: m?.episode,
+    episodeCount: m?.episodeCount,
+    title: m?.title ?? '',
+    posterPath: m?.posterPath ?? '',
+  };
+}
+
 export function isRoomLive(room: WatchPartyRoom, staleMinutes = 15): boolean {
   return room.active && Date.now() - room.updatedAt.getTime() < staleMinutes * 60_000;
 }
@@ -164,7 +190,7 @@ function seedDemoRooms(myUid: string, partnerUid: string) {
   for (const r of list) demoRooms.set(r.id, r);
 }
 
-function fromFirestoreRoom(data: Record<string, unknown>, id: string): WatchPartyRoom {
+export function parseFirestoreRoom(data: Record<string, unknown>, id: string): WatchPartyRoom {
   const toDate = (v: unknown, fallback = new Date()): Date => {
     if (v && typeof (v as Timestamp).toDate === 'function') return (v as Timestamp).toDate();
     if (typeof v === 'string') {
@@ -242,7 +268,7 @@ export function roomsStream(uid: string): Source<WatchPartyRoom[]> {
       hostQ,
       (s) => {
         hostMap.clear();
-        for (const d of s.docs) hostMap.set(d.id, fromFirestoreRoom(d.data(), d.id));
+        for (const d of s.docs) hostMap.set(d.id, parseFirestoreRoom(d.data(), d.id));
         emit();
       },
       (e) => l.error?.(e),
@@ -251,7 +277,7 @@ export function roomsStream(uid: string): Source<WatchPartyRoom[]> {
       partQ,
       (s) => {
         partMap.clear();
-        for (const d of s.docs) partMap.set(d.id, fromFirestoreRoom(d.data(), d.id));
+        for (const d of s.docs) partMap.set(d.id, parseFirestoreRoom(d.data(), d.id));
         emit();
       },
       (e) => l.error?.(e),
@@ -282,7 +308,7 @@ export async function getWatchPartyRooms(uid: string): Promise<WatchPartyRoom[]>
     ),
   );
   for (const s of snaps) {
-    for (const d of s.docs) map.set(d.id, fromFirestoreRoom(d.data(), d.id));
+    for (const d of s.docs) map.set(d.id, parseFirestoreRoom(d.data(), d.id));
   }
   return [...map.values()].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
 }
@@ -304,7 +330,7 @@ export function roomStream(roomId: string): Source<WatchPartyRoom | null> {
   return withFirestoreTimeout(
     snapshots<DocumentData, WatchPartyRoom | null>(
       (next, error) => onSnapshot(ref, (snap) => next(snap), error),
-      (snap) => (snap.exists() ? fromFirestoreRoom(snap.data(), snap.id) : null),
+      (snap) => (snap.exists() ? parseFirestoreRoom(snap.data(), snap.id) : null),
     ),
     // A paused room is quiet for hours; 240s avoids 90s re-attach churn.
     { label: `watch-party-room-${roomId}`, idleMs: 240_000 },
@@ -320,7 +346,6 @@ export async function createWatchPartyRoom(opts: {
   media?: MediaRef;
 }): Promise<WatchPartyRoom> {
   const now = new Date();
-  const m = opts.media;
   const room: WatchPartyRoom = {
     id: `demo_${now.getTime()}`,
     name: opts.name.trim() || 'Our room',
@@ -328,22 +353,8 @@ export async function createWatchPartyRoom(opts: {
     hostName: opts.hostName,
     partnerUid: opts.partnerUid,
     partnerName: opts.partnerName,
-    mediaType: m?.mediaType === 'tv' ? 'tv' : 'movie',
-    tmdbId: m?.tmdbId ?? 0,
-    malId: m?.malId,
-    isAnime: m?.isAnime ?? false,
-    season: m?.season,
-    episode: m?.episode,
-    episodeCount: m?.episodeCount,
-    title: m?.title ?? '',
-    posterPath: m?.posterPath ?? '',
-    serverType: 'hls',
-    serverName: 'Everglow Server',
-    serverHost: 'everglow',
-    captionsOn: true,
-    proxyEnabled: false,
-    state: 'paused',
-    currentTime: 0,
+    ...roomMediaFields(opts.media),
+    ...EVERGLOW_SERVER,
     positionAt: now,
     updatedAt: now,
     updatedBy: opts.hostUid,
@@ -449,22 +460,9 @@ export async function updateRoomMedia(roomId: string, media: MediaRef, updatedBy
     const now = new Date();
     demoRooms.set(roomId, {
       ...cur,
-      mediaType: media.mediaType === 'tv' ? 'tv' : 'movie',
-      tmdbId: media.tmdbId,
-      malId: media.malId,
-      isAnime: media.isAnime,
-      season: media.season,
-      episode: media.episode,
-      episodeCount: media.episodeCount,
-      title: media.title,
-      posterPath: media.posterPath,
-      serverType: 'hls',
-      serverName: 'Everglow Server',
-      serverHost: 'everglow',
+      ...roomMediaFields(media),
+      ...EVERGLOW_SERVER,
       subtitleUrl: undefined,
-      captionsOn: true,
-      state: 'paused',
-      currentTime: 0,
       positionAt: now,
       updatedAt: now,
       updatedBy,
@@ -475,24 +473,14 @@ export async function updateRoomMedia(roomId: string, media: MediaRef, updatedBy
   }
   try {
     await withGetTimeout(updateDoc(doc(db, 'watch_party_rooms', roomId), {
-      mediaType: media.mediaType,
-      tmdbId: media.tmdbId,
+      ...roomMediaFields(media),
       malId: media.malId ?? deleteField(),
       season: media.season ?? deleteField(),
       episode: media.episode ?? deleteField(),
       episodeCount: media.episodeCount ?? deleteField(),
-      isAnime: media.isAnime,
-      title: media.title,
-      posterPath: media.posterPath,
-      serverType: 'hls',
-      serverName: 'Everglow Server',
-      serverHost: 'everglow',
+      ...EVERGLOW_SERVER,
       streamUrl: deleteField(),
       subtitleUrl: deleteField(),
-      captionsOn: true,
-      proxyEnabled: false,
-      state: 'paused',
-      currentTime: 0,
       positionAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       updatedBy,
@@ -532,7 +520,13 @@ export async function clearRoomChat(roomId: string): Promise<void> {
   }
 }
 
-export function roomChatStream(roomId: string): Source<WatchPartyChatMessage[]> {
+export function createRoomChatStream(
+  collectionName: string,
+  roomId: string,
+  demoChanges: Changes<Record<string, WatchPartyChatMessage[]>>,
+  defaultSender: string,
+  labelPrefix: string,
+): Source<WatchPartyChatMessage[]> {
   if (!roomId) {
     return (l) => {
       queueMicrotask(() => l.data([]));
@@ -541,11 +535,11 @@ export function roomChatStream(roomId: string): Source<WatchPartyChatMessage[]> 
   }
   if (AgentMode.demo) {
     return (l) =>
-      demoChatChanges.source({
+      demoChanges.source({
         data: (all) => l.data(all[roomId] ?? []),
       });
   }
-  const q = query(collection(db, 'watch_party_chats', roomId, 'messages'), orderBy('timestamp', 'desc'), limit(200));
+  const q = query(collection(db, collectionName, roomId, 'messages'), orderBy('timestamp', 'desc'), limit(200));
   return withFirestoreTimeout(
     snapshots<QuerySnapshot<DocumentData>, WatchPartyChatMessage[]>(
       (next, error) => onSnapshot(q, next, error),
@@ -557,16 +551,57 @@ export function roomChatStream(roomId: string): Source<WatchPartyChatMessage[]> 
             return {
               id: d.id,
               senderUid: String(data.senderUid ?? ''),
-              senderName: String(data.senderName ?? 'User'),
+              senderName: String(data.senderName ?? defaultSender),
               text: String(data.text ?? ''),
               timestamp: ts?.toDate ? ts.toDate() : new Date(),
             };
           })
           .reverse(),
     ),
-    // A quiet chat window re-bills its whole limit(200) on every 90s re-attach.
-    { label: `watch-party-chat-${roomId}`, idleMs: 240_000 },
+    { label: `${labelPrefix}-${roomId}`, idleMs: 240_000 },
   );
+}
+
+export async function sendFirestoreRoomChat(
+  collectionName: string,
+  roomId: string,
+  senderUid: string,
+  senderName: string,
+  text: string,
+  clientId: string | undefined,
+  demoMap: Map<string, WatchPartyChatMessage[]>,
+  demoChanges: Changes<Record<string, WatchPartyChatMessage[]>>,
+  idPrefix: string,
+  labelPrefix: string,
+): Promise<void> {
+  const trimmed = text.trim();
+  if (!trimmed || !roomId) return;
+  if (AgentMode.demo) {
+    const prev = demoMap.get(roomId) ?? [];
+    demoMap.set(roomId, [
+      ...prev,
+      { id: clientId ?? `${idPrefix}_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() },
+    ]);
+    demoChanges.emit();
+    return;
+  }
+  const payload = {
+    senderUid,
+    senderName,
+    text: trimmed,
+    timestamp: serverTimestamp(),
+  };
+  if (clientId) {
+    const ref = doc(db, collectionName, roomId, 'messages', clientId);
+    const existing = await withGetTimeout(getDoc(ref), `${labelPrefix} dup-check`);
+    if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), labelPrefix);
+  } else {
+    await withGetTimeout(addDoc(collection(db, collectionName, roomId, 'messages'), payload), labelPrefix);
+  }
+}
+
+export function roomChatStream(roomId: string): Source<WatchPartyChatMessage[]> {
+  return createRoomChatStream('watch_party_chats', roomId, demoChatChanges, 'User', 'watch-party-chat');
 }
 
 export async function sendRoomChatMessage(
@@ -576,31 +611,18 @@ export async function sendRoomChatMessage(
   text: string,
   clientId?: string,
 ): Promise<void> {
-  const trimmed = text.trim();
-  if (!trimmed || !roomId) return;
+  if (!text.trim() || !roomId) return;
   if (!senderUid) throw new Error('Sign-in required before sending.');
-  if (AgentMode.demo) {
-    const prev = demoChat.get(roomId) ?? [];
-    demoChat.set(roomId, [...prev, { id: clientId ?? `msg_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() }]);
-    demoChatChanges.emit();
-    return;
-  }
-  const payload = {
+  await sendFirestoreRoomChat(
+    'watch_party_chats',
+    roomId,
     senderUid,
     senderName,
-    text: trimmed,
-    timestamp: serverTimestamp(),
-  };
-  // Deterministic doc id + deadline (global-chat pattern): a retry after an
-  // ambiguous landing must not duplicate. Payload fields are unchanged.
-  if (clientId) {
-    const ref = doc(db, 'watch_party_chats', roomId, 'messages', clientId);
-    const existing = await withGetTimeout(getDoc(ref), 'watch-party chat send dup-check');
-    if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'watch-party chat send');
-  } else {
-    await withGetTimeout(
-      addDoc(collection(db, 'watch_party_chats', roomId, 'messages'), payload),
-      'watch-party chat send',
-    );
-  }
+    text,
+    clientId,
+    demoChat,
+    demoChatChanges,
+    'msg',
+    'watch-party chat send',
+  );
 }

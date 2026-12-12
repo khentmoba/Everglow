@@ -5,6 +5,17 @@ import { showDialog } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { NetflixColors, resumeSecondsOf, TmdbImages, type MediaItem } from './cinemaTypes';
 
+const CIRCLE_BUTTON_STYLE: React.CSSProperties = {
+  width: 40,
+  height: 40,
+  borderRadius: '50%',
+  background: withAlpha(AppColors.petalWhite, 0.1),
+  border: `1px solid ${Derived.border}`,
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+};
+
 export function showNetflixTouchPreview(opts: {
   item: MediaItem;
   inList: boolean;
@@ -155,16 +166,7 @@ function TouchPreviewDialog({
                 onClose();
                 onRestart();
               }}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: '50%',
-                background: withAlpha(AppColors.petalWhite, 0.1),
-                border: `1px solid ${Derived.border}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
+              style={CIRCLE_BUTTON_STYLE}
             >
               <Icon name="replay" size={18} color="#FFFFFF" />
             </button>
@@ -190,16 +192,7 @@ function TouchPreviewDialog({
                     togglePendingRef.current = false;
                   });
               }}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: '50%',
-                background: withAlpha(AppColors.petalWhite, 0.1),
-                border: `1px solid ${Derived.border}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
+              style={CIRCLE_BUTTON_STYLE}
             >
               <Icon name={inList ? 'check' : 'add'} size={20} color="#FFFFFF" />
             </button>
@@ -213,16 +206,7 @@ function TouchPreviewDialog({
                 onClose();
                 onTap();
               }}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: '50%',
-                background: withAlpha(AppColors.petalWhite, 0.1),
-                border: `1px solid ${Derived.border}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
+              style={CIRCLE_BUTTON_STYLE}
             >
               <Icon name="info_outline" size={20} color="#FFFFFF" />
             </button>

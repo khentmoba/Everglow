@@ -52,10 +52,6 @@ class AppUpdateService {
     return this.dismissedBuild != null && this.dismissedBuild === this.latestBuild;
   }
 
-  get currentLatestBuild(): string | null {
-    return this.latestBuild;
-  }
-
   subscribe = (l: () => void) => {
     this.listeners.add(l);
     return () => this.listeners.delete(l);

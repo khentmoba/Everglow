@@ -1,6 +1,6 @@
 // The Dashboard's media shelves: Watching Now, Cinema Vault, Anime Realm, Our Books, and Mangacelestia.
 // Watching Now splits into per-owner rows with elapsed-time subtitles; the other shelves show one shared row with owner initials.
-import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ComponentType, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -264,24 +264,30 @@ function mergedWatchLists(data: WatchListsValue, keep: (m: WatchMediaItem) => bo
   );
 }
 
-const episodeLine = (m: WatchMediaItem) =>
-  m.currentEpisode != null && m.episodeCount != null && m.episodeCount > 1 ? `Ep ${m.currentEpisode} of ${m.episodeCount}` : undefined;
-const episodeProgress = (m: WatchMediaItem) =>
-  m.currentEpisode != null && m.episodeCount != null && m.episodeCount > 1 ? m.currentEpisode / m.episodeCount : undefined;
+/** Single place deciding whether a title shows episode progress. */
+const episodeInfo = (m: WatchMediaItem) =>
+  m.currentEpisode != null && m.episodeCount != null && m.episodeCount > 1
+    ? { label: `Ep ${m.currentEpisode} of ${m.episodeCount}`, progress: m.currentEpisode / m.episodeCount }
+    : undefined;
+const episodeLine = (m: WatchMediaItem) => episodeInfo(m)?.label;
+const episodeProgress = (m: WatchMediaItem) => episodeInfo(m)?.progress;
 
 function watchCards(list: Shared<WatchMediaItem>[], accent: ShelfAccentKey, onTap: () => void, withProgress = false) {
-  return list.map((s) => (
-    <ShelfCard
-      key={s.key}
-      accent={accent}
-      imageUrl={s.item.posterUrl}
-      title={s.item.title}
-      subtitle={withProgress && s.owners.length === 1 ? episodeLine(s.item) : undefined}
-      progress={withProgress && s.owners.length === 1 ? episodeProgress(s.item) : undefined}
-      owners={owners(s)}
-      onTap={onTap}
-    />
-  ));
+  return list.map((s) => {
+    const info = withProgress && s.owners.length === 1 ? episodeInfo(s.item) : undefined;
+    return (
+      <ShelfCard
+        key={s.key}
+        accent={accent}
+        imageUrl={s.item.posterUrl}
+        title={s.item.title}
+        subtitle={info?.label}
+        progress={info?.progress}
+        owners={owners(s)}
+        onTap={onTap}
+      />
+    );
+  });
 }
 
 export function watchingSubtitle(item: WatchMediaItem, now: Date = new Date()): string {
@@ -307,19 +313,24 @@ function ownerWatchingCards(items: WatchMediaItem[], onTap: () => void) {
 const byRecentWatchActivity = (a: WatchMediaItem, b: WatchMediaItem) =>
   watchActivityDate(b).getTime() - watchActivityDate(a).getTime();
 
-export function CurrentlyWatchingPreview() {
-  const shared = useContext(WatchListsContext);
-  return shared ? (
-    <CurrentlyWatchingPreviewInner data={shared} />
-  ) : (
-    <CurrentlyWatchingOwn />
-  );
+/**
+ * Renders a shelf inner component with provider data when present, or with
+ * its own subscriptions otherwise. Hooks cannot be conditional, so the
+ * own-subscription render lives in a separate leaf (see useOwnWatchLists).
+ */
+function withWatchLists(Inner: ComponentType<{ data: WatchListsValue }>) {
+  return function ShelfWithWatchLists() {
+    const shared = useContext(WatchListsContext);
+    return shared ? <Inner data={shared} /> : <OwnWatchLists Inner={Inner} />;
+  };
 }
 
-function CurrentlyWatchingOwn() {
+function OwnWatchLists({ Inner }: { Inner: ComponentType<{ data: WatchListsValue }> }) {
   const data = useOwnWatchLists();
-  return <CurrentlyWatchingPreviewInner data={data} />;
+  return <Inner data={data} />;
 }
+
+export const CurrentlyWatchingPreview = withWatchLists(CurrentlyWatchingPreviewInner);
 
 function CurrentlyWatchingPreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
@@ -355,15 +366,7 @@ function CurrentlyWatchingPreviewInner({ data }: { data: WatchListsValue }) {
   );
 }
 
-export function CinemaPreview() {
-  const shared = useContext(WatchListsContext);
-  return shared ? <CinemaPreviewInner data={shared} /> : <CinemaPreviewOwn />;
-}
-
-function CinemaPreviewOwn() {
-  const data = useOwnWatchLists();
-  return <CinemaPreviewInner data={data} />;
-}
+export const CinemaPreview = withWatchLists(CinemaPreviewInner);
 
 function CinemaPreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
@@ -384,15 +387,7 @@ function CinemaPreviewInner({ data }: { data: WatchListsValue }) {
   );
 }
 
-export function AnimePreview() {
-  const shared = useContext(WatchListsContext);
-  return shared ? <AnimePreviewInner data={shared} /> : <AnimePreviewOwn />;
-}
-
-function AnimePreviewOwn() {
-  const data = useOwnWatchLists();
-  return <AnimePreviewInner data={data} />;
-}
+export const AnimePreview = withWatchLists(AnimePreviewInner);
 
 function AnimePreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();

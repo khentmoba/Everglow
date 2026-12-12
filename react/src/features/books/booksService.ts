@@ -47,6 +47,46 @@ async function catalogGet(source: 'openlibrary' | 'gutendex' | 'archive', path: 
   }
 }
 
+const BASE_SEARCH_RESULT: BookSearchResult = {
+  title: '',
+  author: '',
+  coverUrl: '',
+  year: '',
+  language: '',
+  publisher: '',
+  pageCount: 0,
+  filetype: '',
+  description: '',
+  subjects: [],
+  isbn: '',
+  isbn13: '',
+  categories: [],
+  sourceLabel: '',
+  workKey: '',
+  iaId: '',
+  gutenbergId: 0,
+  downloadUrls: {},
+  readCandidates: [],
+};
+
+function bookDocFields(item: BookItem) {
+  return {
+    workKey: item.workKey,
+    editionKey: item.editionKey,
+    iaId: item.iaId,
+    title: item.title,
+    author: item.author,
+    coverUrl: item.coverUrl,
+    year: item.year,
+    publisher: item.publisher,
+    isbn: item.isbn,
+    pageCount: item.pageCount,
+    subjects: item.subjects,
+    readSourceUrl: item.readSourceUrl,
+    readSourceLabel: item.readSourceLabel,
+  };
+}
+
 const GUTENDEX_LANG: Record<string, string> = { eng: 'en', spa: 'es', fre: 'fr', ger: 'de', chi: 'zh', jpn: 'ja' };
 
 function mapOlDoc(d: Record<string, unknown>): BookSearchResult {
@@ -347,25 +387,15 @@ export async function resolveBookByWorkKey(workKey: string): Promise<BookSearchR
     const subjects = Array.isArray(data.subjects) ? data.subjects.map(String).slice(0, 8) : [];
     const yr = Number(data.first_publish_year ?? 0);
     return {
+      ...BASE_SEARCH_RESULT,
       title: String(data.title ?? ''),
-      author: '',
       coverUrl: coverId > 0 ? `https://covers.openlibrary.org/b/id/${coverId}-M.jpg` : '',
       year: yr >= 1400 && yr <= new Date().getFullYear() + 1 ? String(yr) : '',
-      language: '',
-      publisher: '',
-      pageCount: 0,
-      filetype: '',
       description: typeof desc === 'string' ? desc : String((desc as Record<string, unknown> | undefined)?.value ?? ''),
       subjects,
-      isbn: '',
-      isbn13: '',
       categories: subjects.slice(0, 3),
       sourceLabel: 'Open Library',
       workKey,
-      iaId: '',
-      gutenbergId: 0,
-      downloadUrls: {},
-      readCandidates: [],
     };
   }
   if (workKey.startsWith('ia:')) {
@@ -374,24 +404,15 @@ export async function resolveBookByWorkKey(workKey: string): Promise<BookSearchR
     if (!data) return null;
     const meta = (data.metadata as Record<string, unknown> | undefined) ?? {};
     return {
+      ...BASE_SEARCH_RESULT,
       title: String(meta.title ?? id),
       author: String(meta.creator ?? ''),
-      coverUrl: '',
       year: String(meta.year ?? ''),
-      language: '',
       publisher: String(meta.publisher ?? ''),
-      pageCount: 0,
-      filetype: '',
       description: String(meta.description ?? ''),
-      subjects: [],
-      isbn: '',
-      isbn13: '',
-      categories: [],
       sourceLabel: 'Internet Archive',
       workKey,
       iaId: id,
-      gutenbergId: 0,
-      downloadUrls: {},
       readCandidates: buildReadCandidates({ readSourceUrl: '', iaId: id, workKey }),
     };
   }
@@ -863,24 +884,7 @@ async function saveToReadListUnlocked(item: BookItem, status: string, userName: 
       if (guard()) return;
     }
   } else {
-    await withGetTimeout(fs.addDoc(col, {
-      workKey: item.workKey,
-      editionKey: item.editionKey,
-      iaId: item.iaId,
-      title: item.title,
-      author: item.author,
-      coverUrl: item.coverUrl,
-      year: item.year,
-      publisher: item.publisher,
-      isbn: item.isbn,
-      pageCount: item.pageCount,
-      subjects: item.subjects,
-      status,
-      userName,
-      readSourceUrl: item.readSourceUrl,
-      readSourceLabel: item.readSourceLabel,
-      addedAt: fs.serverTimestamp(),
-    }), 'readlist save', 15_000, true);
+    await withGetTimeout(fs.addDoc(col, { ...bookDocFields(item), status, userName, addedAt: fs.serverTimestamp() }), 'readlist save', 15_000, true);
   }
 }
 
@@ -998,25 +1002,7 @@ async function recordBookDownloadUnlocked(item: BookItem, format: string, userNa
       }
       return;
     }
-    await withGetTimeout(fs.addDoc(col, {
-      workKey: item.workKey,
-      editionKey: item.editionKey,
-      iaId: item.iaId,
-      title: item.title,
-      author: item.author,
-      coverUrl: item.coverUrl,
-      year: item.year,
-      publisher: item.publisher,
-      isbn: item.isbn,
-      pageCount: item.pageCount,
-      subjects: item.subjects,
-      format,
-      status: 'downloaded',
-      userName,
-      readSourceUrl: item.readSourceUrl,
-      readSourceLabel: item.readSourceLabel,
-      addedAt: fs.serverTimestamp(),
-    }), 'book download record', 15_000, true);
+    await withGetTimeout(fs.addDoc(col, { ...bookDocFields(item), format, status: 'downloaded', userName, addedAt: fs.serverTimestamp() }), 'book download record', 15_000, true);
   } catch (e) {
     Logger.w(`recordBookDownload failed: ${String(e)}`);
     throw e;

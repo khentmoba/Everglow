@@ -85,9 +85,7 @@ export function OfflineVideoHud({
   const [hudVisible, setHudVisible] = useState(true);
   const [locked, setLocked] = useState(false);
   const [showRemaining, setShowRemaining] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [ccOpen, setCcOpen] = useState(false);
-  const [keysOpen, setKeysOpen] = useState(false);
+  const [openPanel, setOpenPanel] = useState<'settings' | 'cc' | 'keys' | null>(null);
   const [statsOn, setStatsOn] = useState(false);
   const [ccQuery, setCcQuery] = useState('');
   const [selectedTrack, setSelectedTrack] = useState(-1);
@@ -120,7 +118,7 @@ export function OfflineVideoHud({
   const lockedRef = useRef(locked);
   lockedRef.current = locked;
   const openMenuRef = useRef(false);
-  openMenuRef.current = settingsOpen || ccOpen || keysOpen;
+  openMenuRef.current = openPanel != null;
 
   const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
   const position = Number.isFinite(video.currentTime) && video.currentTime >= 0 ? video.currentTime : 0;
@@ -473,12 +471,24 @@ export function OfflineVideoHud({
     revealHud();
   }, [video, revealHud]);
 
+  const closePanel = useCallback(() => {
+    setOpenPanel(null);
+    scheduleHide();
+  }, [scheduleHide]);
+
+  const togglePanel = useCallback(
+    (panel: 'settings' | 'cc' | 'keys') => {
+      const next = openPanel === panel ? null : panel;
+      setOpenPanel(next);
+      if (next) clearTimer(hideTimer);
+      else scheduleHide();
+    },
+    [openPanel, scheduleHide],
+  );
+
   const toggleHud = useCallback(() => {
-    if (settingsOpen || ccOpen || keysOpen) {
-      setSettingsOpen(false);
-      setCcOpen(false);
-      setKeysOpen(false);
-      scheduleHide();
+    if (openPanel != null) {
+      closePanel();
       return;
     }
     setHudVisible((v) => {
@@ -486,7 +496,7 @@ export function OfflineVideoHud({
       if (next) scheduleHide();
       return next;
     });
-  }, [settingsOpen, ccOpen, keysOpen, scheduleHide]);
+  }, [openPanel, closePanel, scheduleHide]);
 
   // Document-level keyboard shortcuts mirroring the online player shell.
   useEffect(() => {
@@ -617,17 +627,12 @@ export function OfflineVideoHud({
           return;
         case '?':
           clearTimer(hideTimer);
-          setKeysOpen((v) => !v);
-          setSettingsOpen(false);
-          setCcOpen(false);
+          setOpenPanel((p) => (p === 'keys' ? null : 'keys'));
           event.preventDefault();
           return;
         case 'Escape':
-          if (keysOpen || settingsOpen || ccOpen) {
-            setKeysOpen(false);
-            setSettingsOpen(false);
-            setCcOpen(false);
-            scheduleHide();
+          if (openPanel != null) {
+            closePanel();
             event.preventDefault();
           }
           return;
@@ -647,9 +652,8 @@ export function OfflineVideoHud({
     video,
     seekStep,
     hasTracks,
-    keysOpen,
-    settingsOpen,
-    ccOpen,
+    openPanel,
+    closePanel,
     onNextEpisode,
     revealHud,
     togglePlay,
@@ -732,48 +736,30 @@ export function OfflineVideoHud({
     >
       {/* Left/Right gesture zones */}
       <div style={{ position: 'absolute', inset: 0, display: 'flex' }}>
-        <GestureZone
-          isRight={false}
-          locked={locked}
-          duration={duration}
-          position={position}
-          video={video}
-          brightness={brightness}
-          seekStep={seekStep}
-          lastPointerType={lastPointerType}
-          onReveal={revealHud}
-          onToggleHud={toggleHud}
-          onTogglePlay={togglePlay}
-          onToggleFullscreen={toggleFullscreen}
-          onSeekBy={seekBy}
-          onSeekTo={(sec) => {
-            video.currentTime = sec;
-          }}
-          onSetBrightness={setBrightnessValue}
-          onFlash={flashMessage}
-          onClearFlash={() => setSeekFlash(null)}
-        />
-        <GestureZone
-          isRight={true}
-          locked={locked}
-          duration={duration}
-          position={position}
-          video={video}
-          brightness={brightness}
-          seekStep={seekStep}
-          lastPointerType={lastPointerType}
-          onReveal={revealHud}
-          onToggleHud={toggleHud}
-          onTogglePlay={togglePlay}
-          onToggleFullscreen={toggleFullscreen}
-          onSeekBy={seekBy}
-          onSeekTo={(sec) => {
-            video.currentTime = sec;
-          }}
-          onSetBrightness={setBrightnessValue}
-          onFlash={flashMessage}
-          onClearFlash={() => setSeekFlash(null)}
-        />
+        {[false, true].map((isRight) => (
+          <GestureZone
+            key={String(isRight)}
+            isRight={isRight}
+            locked={locked}
+            duration={duration}
+            position={position}
+            video={video}
+            brightness={brightness}
+            seekStep={seekStep}
+            lastPointerType={lastPointerType}
+            onReveal={revealHud}
+            onToggleHud={toggleHud}
+            onTogglePlay={togglePlay}
+            onToggleFullscreen={toggleFullscreen}
+            onSeekBy={seekBy}
+            onSeekTo={(sec) => {
+              video.currentTime = sec;
+            }}
+            onSetBrightness={setBrightnessValue}
+            onFlash={flashMessage}
+            onClearFlash={() => setSeekFlash(null)}
+          />
+        ))}
       </div>
 
       {/* Transient seek / speed / volume / brightness feedback badge */}
@@ -862,9 +848,7 @@ export function OfflineVideoHud({
                 clearTimer(hideTimer);
                 lockedRef.current = true;
                 setLocked(true);
-                setSettingsOpen(false);
-                setCcOpen(false);
-                setKeysOpen(false);
+                setOpenPanel(null);
                 setHudVisible(true);
               }}
             />
@@ -1051,16 +1035,9 @@ export function OfflineVideoHud({
                 <HudIconButton
                   icon={ccEnabled ? 'closed_caption' : 'closed_caption_off'}
                   tooltip="Subtitles"
-                  active={ccOpen || ccEnabled}
+                  active={openPanel === 'cc' || ccEnabled}
                   accent={accentColor}
-                  onTap={() => {
-                    const next = !ccOpen;
-                    setCcOpen(next);
-                    setSettingsOpen(false);
-                    setKeysOpen(false);
-                    if (next) clearTimer(hideTimer);
-                    else scheduleHide();
-                  }}
+                  onTap={() => togglePanel('cc')}
                 />
               )}
               <HudChipButton label={speedLabel} onTap={cycleSpeed} />
@@ -1068,16 +1045,9 @@ export function OfflineVideoHud({
               <HudIconButton
                 icon="settings"
                 tooltip="Settings"
-                active={settingsOpen}
+                active={openPanel === 'settings'}
                 accent={accentColor}
-                onTap={() => {
-                  const next = !settingsOpen;
-                  setSettingsOpen(next);
-                  setCcOpen(false);
-                  setKeysOpen(false);
-                  if (next) clearTimer(hideTimer);
-                  else scheduleHide();
-                }}
+                onTap={() => togglePanel('settings')}
               />
               {typeof document !== 'undefined' && document.pictureInPictureEnabled && (
                 <HudIconButton icon="picture_in_picture_alt" tooltip="Picture-in-Picture" onTap={togglePip} />
@@ -1107,15 +1077,12 @@ export function OfflineVideoHud({
       )}
 
       {/* Player Settings Popover */}
-      {settingsOpen && !locked && (
+      {openPanel === 'settings' && !locked && (
         <SheetShell
           title="Player settings"
           isCompact={isCompact}
           accent={accentColor}
-          onClose={() => {
-            setSettingsOpen(false);
-            scheduleHide();
-          }}
+          onClose={closePanel}
           leftColumn={
             <>
               <SettingsGroup title="SPEED">
@@ -1202,8 +1169,7 @@ export function OfflineVideoHud({
                   active={false}
                   accent={accentColor}
                   onTap={() => {
-                    setSettingsOpen(false);
-                    setKeysOpen(true);
+                    setOpenPanel('keys');
                     clearTimer(hideTimer);
                   }}
                 />
@@ -1215,15 +1181,12 @@ export function OfflineVideoHud({
       )}
 
       {/* Subtitles Popover */}
-      {ccOpen && !locked && (
+      {openPanel === 'cc' && !locked && (
         <SheetShell
           title="Subtitles"
           isCompact={isCompact}
           accent={accentColor}
-          onClose={() => {
-            setCcOpen(false);
-            scheduleHide();
-          }}
+          onClose={closePanel}
           leftColumn={
             <>
               <SettingsGroup title="CAPTIONS">
@@ -1284,81 +1247,38 @@ export function OfflineVideoHud({
                 />
                 <SettingsChip label="+" active={false} accent={accentColor} onTap={() => adjustSubDelay(0.1)} />
               </SettingsGroup>
-              <SettingsGroup title="TEXT SIZE">
-                {SUB_SIZE_LABELS.map((lbl, i) => (
-                  <SettingsChip
-                    key={lbl}
-                    label={lbl}
-                    active={subSize === i}
-                    accent={accentColor}
-                    onTap={() => {
-                      setSubSize(i);
-                      syncCueStyle(i, subStyle, subColor, subPos);
-                      revealHud();
-                    }}
-                  />
-                ))}
-              </SettingsGroup>
-              <SettingsGroup title="CAPTION STYLE">
-                {SUB_STYLE_LABELS.map((lbl, i) => (
-                  <SettingsChip
-                    key={lbl}
-                    label={lbl}
-                    active={subStyle === i}
-                    accent={accentColor}
-                    onTap={() => {
-                      setSubStyle(i);
-                      syncCueStyle(subSize, i, subColor, subPos);
-                      revealHud();
-                    }}
-                  />
-                ))}
-              </SettingsGroup>
-              <SettingsGroup title="CAPTION COLOR">
-                {SUB_COLOR_LABELS.map((lbl, i) => (
-                  <SettingsChip
-                    key={lbl}
-                    label={lbl}
-                    active={subColor === i}
-                    accent={accentColor}
-                    onTap={() => {
-                      setSubColor(i);
-                      syncCueStyle(subSize, subStyle, i, subPos);
-                      revealHud();
-                    }}
-                  />
-                ))}
-              </SettingsGroup>
-              <SettingsGroup title="POSITION">
-                {SUB_POS_LABELS.map((lbl, i) => (
-                  <SettingsChip
-                    key={lbl}
-                    label={lbl}
-                    active={subPos === i}
-                    accent={accentColor}
-                    onTap={() => {
-                      setSubPos(i);
-                      syncCueStyle(subSize, subStyle, subColor, i);
-                      revealHud();
-                    }}
-                  />
-                ))}
-              </SettingsGroup>
+              {(
+                [
+                  ['TEXT SIZE', SUB_SIZE_LABELS, subSize, (i: number) => { setSubSize(i); syncCueStyle(i, subStyle, subColor, subPos); }],
+                  ['CAPTION STYLE', SUB_STYLE_LABELS, subStyle, (i: number) => { setSubStyle(i); syncCueStyle(subSize, i, subColor, subPos); }],
+                  ['CAPTION COLOR', SUB_COLOR_LABELS, subColor, (i: number) => { setSubColor(i); syncCueStyle(subSize, subStyle, i, subPos); }],
+                  ['POSITION', SUB_POS_LABELS, subPos, (i: number) => { setSubPos(i); syncCueStyle(subSize, subStyle, subColor, i); }],
+                ] as const
+              ).map(([groupTitle, labels, activeIdx, onPick]) => (
+                <SettingsGroup key={groupTitle} title={groupTitle}>
+                  {labels.map((lbl, i) => (
+                    <SettingsChip
+                      key={lbl}
+                      label={lbl}
+                      active={activeIdx === i}
+                      accent={accentColor}
+                      onTap={() => {
+                        onPick(i);
+                        revealHud();
+                      }}
+                    />
+                  ))}
+                </SettingsGroup>
+              ))}
             </>
           }
         />
       )}
 
       {/* Keyboard Shortcuts Dialog */}
-      {keysOpen && !locked && (
+      {openPanel === 'keys' && !locked && (
         <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10 }}>
-          <div
-            onClick={() => {
-              setKeysOpen(false);
-              scheduleHide();
-            }}
-            style={{ position: 'absolute', inset: 0, background: black(0.45) }}
-          />
+          <div onClick={closePanel} style={{ position: 'absolute', inset: 0, background: black(0.45) }} />
           <div
             role="dialog"
             aria-modal="true"
@@ -1384,10 +1304,7 @@ export function OfflineVideoHud({
                 type="button"
                 className="bare-button player-focusable"
                 aria-label="Close shortcuts"
-                onClick={() => {
-                  setKeysOpen(false);
-                  scheduleHide();
-                }}
+                onClick={closePanel}
                 style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6 }}
               >
                 <Icon name="close" size={18} color={AppColors.petalWhite} />

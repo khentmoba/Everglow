@@ -52,6 +52,73 @@ const cardStyle: CSSProperties = {
   gap: 10,
 };
 
+const primaryBtnStyle: CSSProperties = {
+  padding: '10px 16px',
+  borderRadius: AppRadius.sm,
+  background: AppColors.deepRose,
+  color: AppColors.petalWhite,
+  ...AppTypography.outfitBold,
+  fontSize: 13,
+};
+
+const inlineActionBtnStyle: CSSProperties = {
+  padding: '0 14px',
+  borderRadius: AppRadius.sm,
+  background: AppColors.deepRose,
+  color: AppColors.petalWhite,
+  fontWeight: 700,
+  fontSize: 12.5,
+};
+
+const sectionTitleStyle: CSSProperties = {
+  ...AppTypography.outfitBold,
+  fontSize: 13.5,
+  color: AppColors.blushGold,
+};
+
+function AccountPillButton({
+  label,
+  disabled,
+  onClick,
+  bg,
+  border,
+  color = AppColors.petalWhite,
+  padding,
+  fontSize,
+  dimWhenBusy = true,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  bg: string;
+  border: string;
+  color?: string;
+  padding: string;
+  fontSize: number;
+  dimWhenBusy?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="bare-button"
+      disabled={disabled}
+      onClick={onClick}
+      style={{
+        padding,
+        borderRadius: 999,
+        background: bg,
+        border: `1px solid ${border}`,
+        color,
+        ...AppTypography.outfitBold,
+        fontSize,
+        opacity: dimWhenBusy && disabled ? 0.5 : 1,
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
 function toDateInputValue(d: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -255,9 +322,7 @@ function CreatorLettersTab() {
   return (
     <>
       <div style={cardStyle}>
-        <div style={{ ...AppTypography.outfitBold, fontSize: 13.5, color: AppColors.blushGold }}>
-          Seal a New Letter
-        </div>
+        <div style={sectionTitleStyle}>Seal a New Letter</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {LETTER_TEMPLATES.map((tpl) => (
             <button
@@ -293,20 +358,7 @@ function CreatorLettersTab() {
           <label style={{ fontSize: 12, color: Derived.textMedium, flexShrink: 0 }}>Unlock date</label>
           <input type="date" value={unlockDate} onChange={(e) => setUnlockDate(e.target.value)} style={{ ...inputStyle, flex: 1 }} />
         </div>
-        <button
-          type="button"
-          className="bare-button"
-          disabled={saving}
-          onClick={() => void handleSave()}
-          style={{
-            padding: '10px 16px',
-            borderRadius: AppRadius.sm,
-            background: AppColors.deepRose,
-            color: AppColors.petalWhite,
-            ...AppTypography.outfitBold,
-            fontSize: 13,
-          }}
-        >
+        <button type="button" className="bare-button" disabled={saving} onClick={() => void handleSave()} style={primaryBtnStyle}>
           {saving ? 'Sealing…' : 'Schedule Letter'}
         </button>
       </div>
@@ -486,20 +538,7 @@ function CreatorMemoriesTab() {
             />
           </label>
         </div>
-        <button
-          type="button"
-          className="bare-button"
-          disabled={saving}
-          onClick={() => void handleSave()}
-          style={{
-            padding: '10px 16px',
-            borderRadius: AppRadius.sm,
-            background: AppColors.deepRose,
-            color: AppColors.petalWhite,
-            ...AppTypography.outfitBold,
-            fontSize: 13,
-          }}
-        >
+        <button type="button" className="bare-button" disabled={saving} onClick={() => void handleSave()} style={primaryBtnStyle}>
           {saving ? 'Saving…' : editingId ? 'Update Milestone' : 'Save Milestone'}
         </button>
       </div>
@@ -621,7 +660,7 @@ function CreatorSurprisesTab() {
                 'Could not send whisper — try again.',
               );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'whisper' ? 0.6 : 1 }}
+            style={{ ...inlineActionBtnStyle, opacity: busy === 'whisper' ? 0.6 : 1 }}
           >
             {busy === 'whisper' ? 'Sending…' : 'Send'}
           </button>
@@ -664,7 +703,7 @@ function CreatorSurprisesTab() {
                 'Could not drop the star — try again.',
               );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'burst' ? 0.6 : 1 }}
+            style={{ ...inlineActionBtnStyle, opacity: busy === 'burst' ? 0.6 : 1 }}
           >
             {busy === 'burst' ? 'Dropping…' : 'Drop'}
           </button>
@@ -703,7 +742,7 @@ function CreatorSurprisesTab() {
                 'Could not save countdown.',
               );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'teaser' ? 0.6 : 1 }}
+            style={{ ...inlineActionBtnStyle, opacity: busy === 'teaser' ? 0.6 : 1 }}
           >
             {busy === 'teaser' ? 'Adding…' : 'Add'}
           </button>
@@ -776,7 +815,7 @@ function CreatorSurprisesTab() {
                 'Could not update spotlight — try again.',
               );
             }}
-            style={{ padding: '0 14px', borderRadius: AppRadius.sm, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700, fontSize: 12.5, opacity: busy === 'spotlight-set' ? 0.6 : 1 }}
+            style={{ ...inlineActionBtnStyle, opacity: busy === 'spotlight-set' ? 0.6 : 1 }}
           >
             {busy === 'spotlight-set' ? 'Setting…' : 'Set'}
           </button>
@@ -1043,42 +1082,24 @@ function CreatorAccountsTab() {
                     )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="bare-button"
+                    <AccountPillButton
+                      label="Approve"
                       disabled={isBusy}
                       onClick={() => void act(acc.username, 'approve')}
-                      style={{
-                        padding: '7px 12px',
-                        borderRadius: 999,
-                        background: withAlpha(AppColors.success, 0.22),
-                        border: `1px solid ${withAlpha(AppColors.success, 0.6)}`,
-                        color: AppColors.petalWhite,
-                        ...AppTypography.outfitBold,
-                        fontSize: 12,
-                        opacity: isBusy ? 0.5 : 1,
-                      }}
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      className="bare-button"
+                      bg={withAlpha(AppColors.success, 0.22)}
+                      border={withAlpha(AppColors.success, 0.6)}
+                      padding="7px 12px"
+                      fontSize={12}
+                    />
+                    <AccountPillButton
+                      label="Reject"
                       disabled={isBusy}
                       onClick={() => void act(acc.username, 'reject')}
-                      style={{
-                        padding: '7px 12px',
-                        borderRadius: 999,
-                        background: withAlpha(AppColors.error, 0.16),
-                        border: `1px solid ${withAlpha(AppColors.error, 0.45)}`,
-                        color: AppColors.petalWhite,
-                        ...AppTypography.outfitBold,
-                        fontSize: 12,
-                        opacity: isBusy ? 0.5 : 1,
-                      }}
-                    >
-                      Reject
-                    </button>
+                      bg={withAlpha(AppColors.error, 0.16)}
+                      border={withAlpha(AppColors.error, 0.45)}
+                      padding="7px 12px"
+                      fontSize={12}
+                    />
                   </div>
                 </div>
               );
@@ -1123,42 +1144,25 @@ function CreatorAccountsTab() {
                     )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="bare-button"
+                    <AccountPillButton
+                      label="Revoke"
                       disabled={isBusy}
                       onClick={() => void act(acc.username, 'revoke')}
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: 999,
-                        background: withAlpha(AppColors.petalWhite, 0.08),
-                        border: `1px solid ${Derived.border}`,
-                        color: Derived.textMedium,
-                        ...AppTypography.outfitBold,
-                        fontSize: 11.5,
-                        opacity: isBusy ? 0.5 : 1,
-                      }}
-                    >
-                      Revoke
-                    </button>
-                    <button
-                      type="button"
-                      className="bare-button"
+                      bg={withAlpha(AppColors.petalWhite, 0.08)}
+                      border={Derived.border}
+                      color={Derived.textMedium}
+                      padding="6px 10px"
+                      fontSize={11.5}
+                    />
+                    <AccountPillButton
+                      label="Remove"
                       disabled={isBusy}
                       onClick={() => void act(acc.username, 'delete')}
-                      style={{
-                        padding: '6px 10px',
-                        borderRadius: 999,
-                        background: withAlpha(AppColors.error, 0.14),
-                        border: `1px solid ${withAlpha(AppColors.error, 0.4)}`,
-                        color: AppColors.petalWhite,
-                        ...AppTypography.outfitBold,
-                        fontSize: 11.5,
-                        opacity: isBusy ? 0.5 : 1,
-                      }}
-                    >
-                      Remove
-                    </button>
+                      bg={withAlpha(AppColors.error, 0.14)}
+                      border={withAlpha(AppColors.error, 0.4)}
+                      padding="6px 10px"
+                      fontSize={11.5}
+                    />
                   </div>
                 </div>
               );
@@ -1220,40 +1224,26 @@ function CreatorAccountsTab() {
                     @{acc.username}
                   </span>
                   <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="bare-button"
+                    <AccountPillButton
+                      label="Approve"
                       disabled={isBusy}
                       onClick={() => void act(acc.username, 'approve')}
-                      style={{
-                        padding: '5px 10px',
-                        borderRadius: 999,
-                        background: withAlpha(AppColors.success, 0.18),
-                        border: `1px solid ${withAlpha(AppColors.success, 0.45)}`,
-                        color: AppColors.petalWhite,
-                        ...AppTypography.outfitBold,
-                        fontSize: 11.5,
-                      }}
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      className="bare-button"
+                      bg={withAlpha(AppColors.success, 0.18)}
+                      border={withAlpha(AppColors.success, 0.45)}
+                      padding="5px 10px"
+                      fontSize={11.5}
+                      dimWhenBusy={false}
+                    />
+                    <AccountPillButton
+                      label="Delete"
                       disabled={isBusy}
                       onClick={() => void act(acc.username, 'delete')}
-                      style={{
-                        padding: '5px 10px',
-                        borderRadius: 999,
-                        background: withAlpha(AppColors.error, 0.14),
-                        border: `1px solid ${withAlpha(AppColors.error, 0.38)}`,
-                        color: AppColors.petalWhite,
-                        ...AppTypography.outfitBold,
-                        fontSize: 11.5,
-                      }}
-                    >
-                      Delete
-                    </button>
+                      bg={withAlpha(AppColors.error, 0.14)}
+                      border={withAlpha(AppColors.error, 0.38)}
+                      padding="5px 10px"
+                      fontSize={11.5}
+                      dimWhenBusy={false}
+                    />
                   </div>
                 </div>
               );

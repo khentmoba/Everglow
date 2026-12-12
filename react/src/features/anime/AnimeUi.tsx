@@ -130,19 +130,16 @@ export function AnimeXPrimaryButton({
   label,
   icon,
   onClick,
-  fullWidth,
 }: {
   label: string;
   icon?: string;
   onClick?: () => void;
-  fullWidth?: boolean;
 }) {
   return (
     <HoverTap
       onClick={onClick}
       style={(hover) => ({
         padding: '10px 24px',
-        width: fullWidth ? '100%' : undefined,
         justifyContent: 'center',
         transform: hover ? 'translateY(-1px)' : undefined,
         background: hover ? AnimeXTokens.accentHover : AnimeXTokens.accent,
@@ -266,22 +263,19 @@ export function AnimeXIconButton({
   iconNode,
   tooltip,
   onClick,
-  size = 34,
 }: {
   icon?: string;
   iconNode?: ReactNode;
   tooltip: string;
   onClick?: () => void;
-  size?: number;
 }) {
   return (
     <HoverTap onClick={onClick} label={tooltip}>
       {(hover) => (
         <div
           style={{
-            // The 44px ConstrainedBox stretches the smaller box.
-            width: Math.max(size, 44),
-            height: Math.max(size, 44),
+            width: 44,
+            height: 44,
             borderRadius: AnimeXTokens.radiusSm,
             background: hover ? withAlpha('#FFFFFF', 0.08) : 'transparent',
             display: 'flex',
@@ -680,6 +674,10 @@ export function AnimeXMobileBottomNav({
 const STILL_HOLD = 20000;
 const TRAILER_HOLD = 30000;
 const cacheKeyOf = (item: MediaItem) => `${item.anilistId ?? item.tmdbId}`;
+const isAiringStatus = (status: string) => {
+  const upper = status.toUpperCase();
+  return upper.includes('RELEASING') || upper.includes('AIRING');
+};
 
 export function AnimeXSpotlight({
   items,
@@ -906,8 +904,7 @@ export function AnimeXSpotlight({
 
   const trailerKey = resolveKey(active, trailerCache);
   const hasTrailer = !!trailerKey;
-  const isAiring =
-    active.airingStatus.toUpperCase().includes('RELEASING') || active.airingStatus.toUpperCase().includes('AIRING');
+  const isAiring = isAiringStatus(active.airingStatus);
   const meta = (label: string) => <div style={dmSansStyle({ size: 13, color: AnimeXTokens.white85 })}>{label}</div>;
   // "Resume Ep 5 · 7:05" when she already started this show, "Watch Now" when
   // she has not. The hero should never invite her to start episode 1 again.
@@ -1079,16 +1076,14 @@ export function AnimeXSpotlight({
                 }}
               />
             )}
-            {(
-              <AnimeXSecondaryButton
-                label="More Info"
-                icon="info_outline"
-                onClick={() => {
-                  pauseTrailer();
-                  onMoreInfo(active);
-                }}
-              />
-            )}
+            <AnimeXSecondaryButton
+              label="More Info"
+              icon="info_outline"
+              onClick={() => {
+                pauseTrailer();
+                onMoreInfo(active);
+              }}
+            />
             <AnimeXGhostButton
               label={hasTrailer && !muted ? 'Full Trailer' : 'Trailer'}
               icon={hasTrailer ? (muted ? 'volume_off' : 'volume_up') : 'play_circle_outline'}
@@ -1526,7 +1521,7 @@ function AnimeXCardPopover({
   const placeLeft = anchor.right + width + 24 > vw && anchor.left - width - 16 >= 8;
   const left = placeLeft ? Math.max(8, anchor.left - width - 12) : Math.min(vw - width - 8, anchor.right + 12);
   const top = Math.max(12, Math.min(vh - 280, anchor.top));
-  const airing = item.airingStatus.toUpperCase().includes('RELEASING') || item.airingStatus.toUpperCase().includes('AIRING');
+  const airing = isAiringStatus(item.airingStatus);
   const metaParts = [
     item.year,
     item.format,
@@ -1621,15 +1616,11 @@ export function AnimeXPosterCard({
   item,
   width = AnimeXTokens.rowPosterWidthDesktop,
   onClick,
-  progress,
-  episodeLabel,
   hoverAction,
 }: {
   item: MediaItem;
   width?: number;
   onClick: () => void;
-  progress?: number;
-  episodeLabel?: string;
   hoverAction?: ReactNode;
 }) {
   const [hover, setHover] = useState(false);
@@ -1649,7 +1640,7 @@ export function AnimeXPosterCard({
   const hoverDetails = viewport.width >= 768 && !motionReduced();
   const activeItem = resolvedItem ?? item;
   const lit = interactive && hover;
-  const airing = activeItem.airingStatus.toUpperCase().includes('RELEASING') || activeItem.airingStatus.toUpperCase().includes('AIRING');
+  const airing = isAiringStatus(activeItem.airingStatus);
   const epCount = activeItem.episodeCount;
   const metaParts = [activeItem.year, activeItem.format].filter(Boolean);
   const metaLine = metaParts.length ? metaParts.join(' · ') : 'Anime';
@@ -1774,9 +1765,7 @@ export function AnimeXPosterCard({
         }}
       />
       <div style={{ position: 'absolute', top: 8, left: 8, display: 'flex', alignItems: 'center' }}>
-        {epCount != null && epCount > 0 && (
-          <AnimeXBadge label={episodeLabel ?? (epCount >= 100 ? `${epCount} EPS` : `${epCount} EPS`)} kind="episodes" />
-        )}
+        {epCount != null && epCount > 0 && <AnimeXBadge label={`${epCount} EPS`} kind="episodes" />}
       </div>
       {activeItem.score != null && activeItem.score > 0 && !hoverAction && (
         <div style={{ position: 'absolute', top: 8, right: 8 }}>
@@ -1800,23 +1789,8 @@ export function AnimeXPosterCard({
         }}
       >
         {airing && (
-          <div style={{ paddingBottom: progress != null ? 8 : 0 }}>
+          <div style={{ paddingBottom: 0 }}>
             <AnimeXBadge label="Airing" kind="airing" dot />
-          </div>
-        )}
-        {progress != null && (
-          <div
-            style={{
-              alignSelf: 'stretch',
-              height: 4,
-              borderRadius: 4,
-              background: withAlpha('#FFFFFF', 0.18),
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{ width: `${Math.min(100, Math.max(0, progress * 100))}%`, height: '100%', background: AnimeXTokens.accent }}
-            />
           </div>
         )}
       </div>
@@ -1914,14 +1888,10 @@ export function AnimeXPosterRow({
   items,
   cardWidth,
   onSelect,
-  progressByIndex,
-  episodeLabels,
 }: {
   items: MediaItem[];
   cardWidth: number;
   onSelect: (item: MediaItem) => void;
-  progressByIndex?: Record<number, number>;
-  episodeLabels?: Record<number, string>;
 }) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number>(0);
@@ -2034,8 +2004,6 @@ export function AnimeXPosterRow({
               item={item}
               width={cardWidth}
               onClick={() => onSelect(item)}
-              progress={progressByIndex?.[i]}
-              episodeLabel={episodeLabels?.[i]}
             />
           </Fragment>
         ))}
@@ -2093,15 +2061,21 @@ export function AnimeXGrid({
   );
 }
 
-export function AnimeXRowSkeleton({ count = 8, cardWidth }: { count?: number; cardWidth: number }) {
+function PosterSkeletonCard({ titleWidth, subWidth, style }: { titleWidth: string; subWidth: string; style: CSSProperties }) {
+  return (
+    <div style={style}>
+      <div className="anx-shimmer" style={{ aspectRatio: '2 / 3', borderRadius: AnimeXTokens.radiusCard, background: AnimeXTokens.surfaceRaised }} />
+      <div style={{ height: 12, width: titleWidth, borderRadius: 4, background: AnimeXTokens.surfaceRaised, marginTop: 10 }} />
+      <div style={{ height: 10, width: subWidth, borderRadius: 4, background: AnimeXTokens.surfaceRaised, marginTop: 6 }} />
+    </div>
+  );
+}
+
+export function AnimeXRowSkeleton({ cardWidth }: { cardWidth: number }) {
   return (
     <div style={{ display: 'flex', gap: 16, overflow: 'hidden', padding: '0 24px' }}>
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} style={{ width: cardWidth, flexShrink: 0 }}>
-          <div className="anx-shimmer" style={{ aspectRatio: '2 / 3', borderRadius: AnimeXTokens.radiusCard, background: AnimeXTokens.surfaceRaised }} />
-          <div style={{ height: 12, width: '80%', borderRadius: 4, background: AnimeXTokens.surfaceRaised, marginTop: 10 }} />
-          <div style={{ height: 10, width: '50%', borderRadius: 4, background: AnimeXTokens.surfaceRaised, marginTop: 6 }} />
-        </div>
+      {Array.from({ length: 8 }).map((_, i) => (
+        <PosterSkeletonCard key={i} titleWidth="80%" subWidth="50%" style={{ width: cardWidth, flexShrink: 0 }} />
       ))}
     </div>
   );
@@ -2113,11 +2087,7 @@ export function AnimeXGridSkeleton({ width, count = 12 }: { width: number; count
   return (
     <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, columnGap: 14, rowGap: 28 }}>
       {Array.from({ length: count }).map((_, i) => (
-        <div key={i} style={{ minWidth: 0 }}>
-          <div className="anx-shimmer" style={{ aspectRatio: '2 / 3', borderRadius: AnimeXTokens.radiusCard, background: AnimeXTokens.surfaceRaised }} />
-          <div style={{ height: 12, width: '78%', borderRadius: 4, background: AnimeXTokens.surfaceRaised, marginTop: 10 }} />
-          <div style={{ height: 10, width: '46%', borderRadius: 4, background: AnimeXTokens.surfaceRaised, marginTop: 6 }} />
-        </div>
+        <PosterSkeletonCard key={i} titleWidth="78%" subWidth="46%" style={{ minWidth: 0 }} />
       ))}
     </div>
   );

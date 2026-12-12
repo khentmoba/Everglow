@@ -513,12 +513,6 @@ class TonightService {
     }
     return event;
   }
-
-  async resetSession(): Promise<void> {
-    if (AgentMode.demo) return;
-    const { db, fs: mod } = await loadFirestore();
-    await mod.deleteDoc(mod.doc(db, 'tonight_decisions', activeTonightDocId()));
-  }
 }
 
 export const tonightService = new TonightService();

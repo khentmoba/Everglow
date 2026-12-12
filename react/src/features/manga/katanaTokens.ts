@@ -20,7 +20,6 @@ export const KATANA_BASE_PALETTES = {
 
 export const KATANA_BREAKPOINTS = {
   tablet: 720,
-  tabletWide: 800,
   desktop: 960,
 } as const;
 
@@ -178,7 +177,6 @@ export const KatanaColors = {
   textMuted: 'var(--katana-text-muted, #A8B3C7)',
   textLight: 'var(--katana-text-light, #9AA6BE)',
   accent: 'var(--katana-accent, #F59E0B)',
-  accentDark: 'var(--katana-accent-dark, #D97706)',
   accentSoft: 'var(--katana-accent-soft, #FCD34D)',
   accentInk: 'var(--katana-accent-ink, #111318)',
   chipSelectedBg: 'var(--katana-chip-selected-bg, #253047)',

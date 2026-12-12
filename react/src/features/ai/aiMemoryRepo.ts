@@ -21,11 +21,6 @@ import { withGetTimeout } from '../../core/utils/liveSource';
 import { memoryFactFromJson, monthDayOf, parseFactStructure, type MemoryFact } from './memory';
 
 const factsRef = () => collection(doc(db, 'ai_memories', 'shared'), 'facts');
-const normalize = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^\w\s]/g, '')
-    .trim();
 
 export class AIMemoryRepository {
   private memories: string[] = [];
@@ -207,14 +202,6 @@ export class AIMemoryRepository {
       Logger.e(`Failed to save structured memory: ${e}`, e);
       throw e;
     }
-  }
-
-  isDuplicate(fact: string): boolean {
-    const n = normalize(fact);
-    return this.memories.some((existing) => {
-      const e = normalize(existing);
-      return n === e || e.includes(n) || n.includes(e);
-    });
   }
 
   reset(): void {

@@ -9,10 +9,9 @@ import {
   terminate,
   type Firestore,
 } from 'firebase/firestore';
-import type { FirebaseStorage } from 'firebase/storage';
-import { app, auth } from './firebaseApp';
+import { app, auth, loadStorage } from './firebaseApp';
 
-export { app, auth };
+export { app, auth, loadStorage };
 
 function initDb(): Firestore {
   try {
@@ -37,17 +36,4 @@ export async function clearFirestoreCache(): Promise<void> {
   } catch {
     // Another tab may still hold the lock or persistence may be disabled.
   }
-}
-
-let storagePromise: Promise<{ storage: FirebaseStorage; mod: typeof import('firebase/storage') }> | null = null;
-export function loadStorage() {
-  if (!storagePromise) {
-    storagePromise = import('firebase/storage')
-      .then((mod) => ({ storage: mod.getStorage(app), mod }))
-      .catch((e: unknown) => {
-        storagePromise = null;
-        throw e;
-      });
-  }
-  return storagePromise;
 }

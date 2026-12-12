@@ -16,19 +16,11 @@ import {
 } from './MangaUi';
 
 import {
-  isOnMeteredCellular,
   loadUnknownNetworkWifiPolicy,
   saveUnknownNetworkWifiPolicy,
   supportsNetworkConnectionApi,
   type UnknownNetworkWifiPolicy,
 } from './mangaPageHelpers';
-export {
-  isOnMeteredCellular,
-  loadUnknownNetworkWifiPolicy,
-  saveUnknownNetworkWifiPolicy,
-  supportsNetworkConnectionApi,
-  type UnknownNetworkWifiPolicy,
-};
 
 export function KatanaDownloadsView({
   items,

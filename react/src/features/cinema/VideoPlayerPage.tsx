@@ -33,7 +33,7 @@ import { OfflineVideoHud } from '../../shared/widgets/OfflineVideoHud';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { cinemaPreferences } from './cinemaPreferences';
-import { NetflixColors, resumeSecondsOf, type MediaItem } from './cinemaTypes';
+import { blankMediaItem, NetflixColors, resumeSecondsOf, type MediaItem } from './cinemaTypes';
 import { checkMovieStreamDuration, formatMinutesShort } from './movieDurationGuard';
 import {
   buildVideoSourceUrl,
@@ -867,26 +867,16 @@ class PlayerController {
     if (!userName) return;
     const status = this.watchingStatus();
     const tv = this.p.mediaType === 'tv';
-    const item: MediaItem = {
-      id: '',
+    const item: MediaItem = blankMediaItem({
       tmdbId: this.p.tmdbId,
       title: playerDisplayTitle(this.p.title),
       mediaType: this.p.mediaType,
       posterPath: this.p.posterPath,
-      backdropPath: '',
-      year: '',
       status,
       isAnime: this.p.isAnime,
       userName,
-      addedAt: new Date(),
       source: this.p.isAnime ? 'jikan' : 'tmdb',
-      synopsis: '',
-      airingStatus: '',
-      format: '',
-      studio: '',
-      genres: [],
-      remindMe: false,
-    };
+    });
     const opts = {
       season: tv ? this.currentSeason : undefined,
       episode: tv ? this.currentEpisode : undefined,
@@ -1377,22 +1367,17 @@ class PlayerController {
       userSelect: 'none',
       whiteSpace: 'nowrap',
     };
-    if (!this.isOfflinePlayback) {
-      const sv = document.createElement('button');
-      sv.type = 'button';
-      sv.textContent = 'Switch server';
-      sv.setAttribute('aria-label', 'Switch server');
-      Object.assign(sv.style, pillStyle);
-      sv.addEventListener('click', () => this.onShowProviderSheet?.());
-      bar.appendChild(sv);
-    }
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = 'Exit theater';
-    b.setAttribute('aria-label', 'Exit theater');
-    Object.assign(b.style, pillStyle);
-    b.addEventListener('click', () => this.toggleFullScreen());
-    bar.appendChild(b);
+    const addPill = (label: string, onClick: () => void) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = label;
+      btn.setAttribute('aria-label', label);
+      Object.assign(btn.style, pillStyle);
+      btn.addEventListener('click', onClick);
+      bar.appendChild(btn);
+    };
+    if (!this.isOfflinePlayback) addPill('Switch server', () => this.onShowProviderSheet?.());
+    addPill('Exit theater', () => this.toggleFullScreen());
     document.body.appendChild(bar);
     this.exitButton = bar;
 
@@ -1491,13 +1476,26 @@ function VideoPlayerScreen(props: PlayerProps) {
     )).then(() => c.mounted && c.setIframePointerEvents(true));
   };
 
-  const showEpisodesSheet = () => {
-    if (!c.mounted || !isTv || props.isAnime) return;
+  const openPlayerSheet = <T,>(
+    render: (close: (value?: T | null) => void) => React.ReactNode,
+    onDone?: (value: T | null) => void,
+  ) => {
+    if (!c.mounted) return;
     if (document.fullscreenElement != null) void document.exitFullscreen().catch(() => undefined);
     const wasFullscreen = c.isFullscreen;
     c.setIframePointerEvents(false);
     if (wasFullscreen) c.setHostHidden(true);
-    void showModalBottomSheet<void>((close) => (
+    void showModalBottomSheet<T>((close) => render((v) => close(v ?? null))).then((val) => {
+      if (!c.mounted) return;
+      c.setIframePointerEvents(true);
+      if (wasFullscreen) c.setHostHidden(false);
+      onDone?.(val);
+    });
+  };
+
+  const showEpisodesSheet = () => {
+    if (!isTv || props.isAnime) return;
+    openPlayerSheet<void>((close) => (
       <div style={{ maxWidth: 640, margin: '0 auto' }}>
         <div
           style={{
@@ -1526,37 +1524,28 @@ function VideoPlayerScreen(props: PlayerProps) {
           />
         </div>
       </div>
-    )).then(() => {
-      if (!c.mounted) return;
-      c.setIframePointerEvents(true);
-      if (wasFullscreen) c.setHostHidden(false);
-    });
+    ));
   };
   c.onShowEpisodesSheet = showEpisodesSheet;
 
   const showProviderSheet = () => {
-    if (!c.mounted) return;
-    if (document.fullscreenElement != null) void document.exitFullscreen().catch(() => undefined);
-    const wasFullscreen = c.isFullscreen;
-    c.setIframePointerEvents(false);
-    if (wasFullscreen) c.setHostHidden(true);
-    void showModalBottomSheet<VideoSourceConfig>((close) => (
-      <ProviderSheet
-        providers={c.selectableProviders}
-        selectedId={c.selectedProvider.id}
-        accent={accent}
-        secondary={secondary}
-        surface={surface}
-        surfaceElevated={surfaceElevated}
-        hairline={hairline}
-        onPick={(p) => close(p)}
-      />
-    )).then((provider) => {
-      if (!c.mounted) return;
-      c.setIframePointerEvents(true);
-      if (wasFullscreen) c.setHostHidden(false);
-      if (provider) c.selectProvider(provider);
-    });
+    openPlayerSheet<VideoSourceConfig>(
+      (close) => (
+        <ProviderSheet
+          providers={c.selectableProviders}
+          selectedId={c.selectedProvider.id}
+          accent={accent}
+          secondary={secondary}
+          surface={surface}
+          surfaceElevated={surfaceElevated}
+          hairline={hairline}
+          onPick={(p) => close(p)}
+        />
+      ),
+      (provider) => {
+        if (provider) c.selectProvider(provider);
+      },
+    );
   };
   c.onShowProviderSheet = showProviderSheet;
 
