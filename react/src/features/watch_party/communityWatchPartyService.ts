@@ -1,5 +1,4 @@
 import {
-  addDoc,
   collection,
   deleteDoc,
   deleteField,
@@ -10,18 +9,26 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   type DocumentData,
   type QuerySnapshot,
-  type Timestamp,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
-import { stripPatchMediaTokens, type MediaRef, type WatchPartyChatMessage, type WatchPartyRoom } from './watchPartyService';
+import {
+  createRoomChatStream,
+  EVERGLOW_SERVER,
+  parseFirestoreRoom,
+  roomMediaFields,
+  sendFirestoreRoomChat,
+  stripPatchMediaTokens,
+  type MediaRef,
+  type WatchPartyChatMessage,
+  type WatchPartyRoom,
+} from './watchPartyService';
 
 export interface CommunityWatchPartyRoom extends WatchPartyRoom {
   isCommunity: true;
@@ -143,44 +150,19 @@ function seedDemoCommunityRooms() {
 }
 
 function fromFirestoreCommunityRoom(data: Record<string, unknown>, id: string): CommunityWatchPartyRoom {
-  const toDate = (v: unknown, fallback = new Date()): Date => {
-    if (v && typeof (v as Timestamp).toDate === 'function') return (v as Timestamp).toDate();
-    if (typeof v === 'string') {
-      const d = new Date(v);
-      if (!Number.isNaN(d.getTime())) return d;
-    }
-    return fallback;
-  };
+  const base = parseFirestoreRoom(data, id);
   return {
-    id,
+    ...base,
     name: String(data.name ?? 'Watch Party'),
-    hostUid: String(data.hostUid ?? ''),
     hostName: String(data.hostName ?? 'Host'),
     partnerUid: '',
     partnerName: '',
-    mediaType: String(data.mediaType ?? 'movie') === 'tv' ? 'tv' : 'movie',
-    tmdbId: Number(data.tmdbId ?? 0) || 0,
-    malId: typeof data.malId === 'number' ? data.malId : undefined,
-    isAnime: data.isAnime === true,
-    season: typeof data.season === 'number' ? data.season : undefined,
-    episode: typeof data.episode === 'number' ? data.episode : undefined,
-    episodeCount: typeof data.episodeCount === 'number' ? data.episodeCount : undefined,
-    title: String(data.title ?? ''),
-    posterPath: String(data.posterPath ?? ''),
     serverType: data.serverType === 'embed' ? 'embed' : 'hls',
     serverName: 'Everglow Server',
     serverHost: 'everglow',
     streamUrl: undefined,
     subtitleUrl: undefined,
-    captionsOn: data.captionsOn !== false,
     proxyEnabled: false,
-    state: data.state === 'playing' ? 'playing' : data.state === 'buffering' ? 'buffering' : 'paused',
-    currentTime: Number(data.currentTime ?? 0) || 0,
-    positionAt: data.positionAt ? toDate(data.positionAt) : undefined,
-    updatedAt: toDate(data.updatedAt),
-    updatedBy: String(data.updatedBy ?? ''),
-    createdAt: toDate(data.createdAt),
-    active: data.active === true,
     isCommunity: true,
     hasPassword: data.hasPassword === true,
   };
@@ -314,22 +296,8 @@ export async function createCommunityWatchPartyRoom(opts: {
     hostName: opts.hostName,
     partnerUid: '',
     partnerName: '',
-    mediaType: m?.mediaType === 'tv' ? 'tv' : 'movie',
-    tmdbId: m?.tmdbId ?? 0,
-    malId: m?.malId,
-    isAnime: m?.isAnime ?? false,
-    season: m?.season,
-    episode: m?.episode,
-    episodeCount: m?.episodeCount,
-    title: m?.title ?? '',
-    posterPath: m?.posterPath ?? '',
-    serverType: 'hls',
-    serverName: 'Everglow Server',
-    serverHost: 'everglow',
-    captionsOn: true,
-    proxyEnabled: false,
-    state: 'paused',
-    currentTime: 0,
+    ...roomMediaFields(m),
+    ...EVERGLOW_SERVER,
     positionAt: now,
     updatedAt: now,
     updatedBy: opts.hostUid,
@@ -443,20 +411,12 @@ export async function updateCommunityRoomMedia(
     const now = new Date();
     demoCommunityRooms.set(roomId, {
       ...cur,
-      mediaType: media.mediaType === 'tv' ? 'tv' : 'movie',
-      tmdbId: media.tmdbId,
-      malId: media.malId,
-      isAnime: media.isAnime,
-      season: media.season,
-      episode: media.episode,
-      episodeCount: media.episodeCount,
-      title: media.title,
-      posterPath: media.posterPath,
-      serverType: 'hls',
-      serverName: 'Everglow Server',
-      serverHost: 'everglow',
-      state: 'paused',
-      currentTime: 0,
+      ...roomMediaFields(media),
+      serverType: EVERGLOW_SERVER.serverType,
+      serverName: EVERGLOW_SERVER.serverName,
+      serverHost: EVERGLOW_SERVER.serverHost,
+      state: EVERGLOW_SERVER.state,
+      currentTime: EVERGLOW_SERVER.currentTime,
       positionAt: now,
       updatedAt: now,
       updatedBy,
@@ -467,20 +427,16 @@ export async function updateCommunityRoomMedia(
   }
   try {
     await withGetTimeout(updateDoc(doc(db, 'community_watch_rooms', roomId), {
-      mediaType: media.mediaType === 'tv' ? 'tv' : 'movie',
-      tmdbId: media.tmdbId,
+      ...roomMediaFields(media),
       malId: media.malId ?? deleteField(),
       season: media.season ?? deleteField(),
       episode: media.episode ?? deleteField(),
       episodeCount: media.episodeCount ?? deleteField(),
-      isAnime: media.isAnime,
-      title: media.title,
-      posterPath: media.posterPath,
-      serverType: 'hls',
-      serverName: 'Everglow Server',
-      serverHost: 'everglow',
-      state: 'paused',
-      currentTime: 0,
+      serverType: EVERGLOW_SERVER.serverType,
+      serverName: EVERGLOW_SERVER.serverName,
+      serverHost: EVERGLOW_SERVER.serverHost,
+      state: EVERGLOW_SERVER.state,
+      currentTime: EVERGLOW_SERVER.currentTime,
       positionAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       updatedBy,
@@ -501,40 +457,7 @@ export async function deleteCommunityWatchPartyRoom(roomId: string): Promise<voi
 }
 
 export function communityRoomChatStream(roomId: string): Source<WatchPartyChatMessage[]> {
-  if (!roomId) {
-    return (l) => {
-      queueMicrotask(() => l.data([]));
-      return () => {};
-    };
-  }
-  if (AgentMode.demo) {
-    return (l) =>
-      demoCommunityChatChanges.source({
-        data: (all) => l.data(all[roomId] ?? []),
-      });
-  }
-  const q = query(collection(db, 'community_watch_rooms', roomId, 'messages'), orderBy('timestamp', 'desc'), limit(200));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, WatchPartyChatMessage[]>(
-      (next, error) => onSnapshot(q, next, error),
-      (snap) =>
-        snap.docs
-          .map((d) => {
-            const data = d.data();
-            const ts = data.timestamp as Timestamp | undefined;
-            return {
-              id: d.id,
-              senderUid: String(data.senderUid ?? ''),
-              senderName: String(data.senderName ?? 'member'),
-              text: String(data.text ?? ''),
-              timestamp: ts?.toDate ? ts.toDate() : new Date(),
-            };
-          })
-          .reverse(),
-    ),
-    // A quiet chat window re-bills its whole limit(200) on every 90s re-attach.
-    { label: `community-watch-chat-${roomId}`, idleMs: 240_000 },
-  );
+  return createRoomChatStream('community_watch_rooms', roomId, demoCommunityChatChanges, 'member', 'community-watch-chat');
 }
 
 export async function sendCommunityRoomChatMessage(
@@ -544,34 +467,18 @@ export async function sendCommunityRoomChatMessage(
   text: string,
   clientId?: string,
 ): Promise<void> {
-  const trimmed = text.trim();
-  if (!trimmed || !roomId) return;
+  if (!text.trim() || !roomId) return;
   if (!senderUid || !senderName) throw new Error('Sign-in required before sending.');
-  if (AgentMode.demo) {
-    const prev = demoCommunityChat.get(roomId) ?? [];
-    demoCommunityChat.set(roomId, [
-      ...prev,
-      { id: clientId ?? `cmsg_${Date.now()}`, senderUid, senderName, text: trimmed, timestamp: new Date() },
-    ]);
-    demoCommunityChatChanges.emit();
-    return;
-  }
-  const payload = {
+  await sendFirestoreRoomChat(
+    'community_watch_rooms',
+    roomId,
     senderUid,
     senderName,
-    text: trimmed,
-    timestamp: serverTimestamp(),
-  };
-  // Deterministic doc id + deadline (global-chat pattern). Payload fields
-  // are unchanged, so the create-only hasOnly([...]) rule still passes.
-  if (clientId) {
-    const ref = doc(db, 'community_watch_rooms', roomId, 'messages', clientId);
-    const existing = await withGetTimeout(getDoc(ref), 'community watch chat send dup-check');
-    if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), 'community watch chat send');
-  } else {
-    await withGetTimeout(
-      addDoc(collection(db, 'community_watch_rooms', roomId, 'messages'), payload),
-      'community watch chat send',
-    );
-  }
+    text,
+    clientId,
+    demoCommunityChat,
+    demoCommunityChatChanges,
+    'cmsg',
+    'community watch chat send',
+  );
 }

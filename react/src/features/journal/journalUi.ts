@@ -1,21 +1,7 @@
 // Port of lib/features/journal/presentation/widgets/journal_ui.dart.
 import { AppColors } from '../../core/theme/colors';
+import { MONTHS as months } from '../../shared/utils/text';
 import type { JournalCategory } from './journalService';
-
-const months = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
 
 export function journalCategoryColor(c: JournalCategory): string {
   switch (c) {

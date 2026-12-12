@@ -98,22 +98,27 @@ function demoRoom(id: string): TTRoom | null {
   return demoRooms.get(id) ?? null;
 }
 
+function emptyRoom(id: string, overrides?: Partial<TTRoom>): TTRoom {
+  return {
+    id,
+    hostUid: '',
+    guestUid: null,
+    hostSide: 'near',
+    status: 'waiting',
+    hostPaddleY: 0.5,
+    guestPaddleY: 0.5,
+    ball: zeroBall(),
+    hostScore: 0,
+    guestScore: 0,
+    lastTick: 0,
+    updatedAt: Timestamp.now(),
+    ...overrides,
+  };
+}
+
 export const ttService = {
   async createRoom(hostUid: string): Promise<TTRoom> {
-    const room: TTRoom = {
-      id: generateId(),
-      hostUid,
-      guestUid: null,
-      hostSide: Date.now() % 2 === 0 ? 'near' : 'far',
-      status: 'waiting',
-      hostPaddleY: 0.5,
-      guestPaddleY: 0.5,
-      ball: zeroBall(),
-      hostScore: 0,
-      guestScore: 0,
-      lastTick: 0,
-      updatedAt: Timestamp.now(),
-    };
+    const room = emptyRoom(generateId(), { hostUid, hostSide: Date.now() % 2 === 0 ? 'near' : 'far' });
     if (AgentMode.demo) {
       demoRooms.set(room.id, room);
       emitDemoRoom(room.id);
@@ -197,22 +202,7 @@ export const ttService = {
         }
         set.add(push);
         queueMicrotask(() => {
-          push(
-            demoRoom(roomId) ?? {
-              id: roomId,
-              hostUid: '',
-              guestUid: null,
-              hostSide: 'near',
-              status: 'waiting',
-              hostPaddleY: 0.5,
-              guestPaddleY: 0.5,
-              ball: zeroBall(),
-              hostScore: 0,
-              guestScore: 0,
-              lastTick: 0,
-              updatedAt: Timestamp.now(),
-            },
-          );
+          push(demoRoom(roomId) ?? emptyRoom(roomId));
         });
         return () => {
           live = false;
@@ -294,20 +284,7 @@ export const ttService = {
       demoRooms.delete(roomId);
       const listeners = demoRoomListeners.get(roomId);
       if (listeners) {
-        const shell: TTRoom = {
-          id: roomId,
-          hostUid: '',
-          guestUid: null,
-          hostSide: 'near',
-          status: 'waiting',
-          hostPaddleY: 0.5,
-          guestPaddleY: 0.5,
-          ball: zeroBall(),
-          hostScore: 0,
-          guestScore: 0,
-          lastTick: 0,
-          updatedAt: Timestamp.now(),
-        };
+        const shell = emptyRoom(roomId);
         for (const l of listeners) l(shell);
       }
       return Promise.resolve();

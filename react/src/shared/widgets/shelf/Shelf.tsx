@@ -17,14 +17,8 @@ export const shelfDefaultGlows: RadialGlow[] = [
   { color: AppColors.softLavender, alignment: [0.85, 0.95], size: 0.75, opacity: 0.1 },
 ];
 
-export function ShelfAtmosphericBackdrop({
-  baseColor = AppColors.twilight,
-  glows = shelfDefaultGlows,
-}: {
-  baseColor?: string;
-  glows?: RadialGlow[];
-}) {
-  return <EverglowBackground baseColor={baseColor} glows={glows} />;
+export function ShelfAtmosphericBackdrop({ glows = shelfDefaultGlows }: { glows?: RadialGlow[] }) {
+  return <EverglowBackground baseColor={AppColors.twilight} glows={glows} />;
 }
 
 // shelf_icon_button.dart: a 44px glassy circle with a hairline rose ring.
@@ -34,16 +28,12 @@ export function ShelfIconButton({
   label,
   tooltip,
   size = 44,
-  iconColor,
-  background,
 }: {
   icon: string;
   onClick?: () => void;
   label: string;
   tooltip?: string;
   size?: number;
-  iconColor?: string;
-  background?: string;
 }) {
   const [hover, setHover] = useState(false);
   const enabled = onClick != null;
@@ -62,7 +52,7 @@ export function ShelfIconButton({
         height: size,
         flexShrink: 0,
         borderRadius: '50%',
-        background: background ?? withAlpha(AppColors.moonlight, 0.06),
+        background: withAlpha(AppColors.moonlight, 0.06),
         ...insetBorder(withAlpha(AppColors.roseQuartz, hover ? 0.55 : 0.15), 0.8),
         display: 'flex',
         alignItems: 'center',
@@ -71,7 +61,7 @@ export function ShelfIconButton({
         transition: 'box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1)',
       }}
     >
-      <Icon name={icon} size={size * 0.45} color={iconColor ?? withAlpha(AppColors.roseQuartz, enabled ? 1 : 0.5)} />
+      <Icon name={icon} size={size * 0.45} color={withAlpha(AppColors.roseQuartz, enabled ? 1 : 0.5)} />
     </button>
   );
 }
@@ -181,11 +171,9 @@ function SeeAllChip({ accent, onClick, label }: { accent: string; onClick: () =>
 // scroll_edge_fade.dart: a fade on the trailing (right) edge of a scroller.
 export function ScrollEdgeFade({
   children,
-  fadeWidth = 36,
   fadeColor = AppColors.inkDeep,
 }: {
   children: ReactNode;
-  fadeWidth?: number;
   fadeColor?: string;
 }) {
   return (
@@ -197,7 +185,7 @@ export function ScrollEdgeFade({
           top: 0,
           bottom: 0,
           right: 0,
-          width: fadeWidth,
+          width: 36,
           pointerEvents: 'none',
           background: linear([fadeColor, withAlpha(fadeColor, 0)], { begin: Align.centerRight, end: Align.centerLeft }),
         }}

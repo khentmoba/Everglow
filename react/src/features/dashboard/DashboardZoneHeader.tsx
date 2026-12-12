@@ -12,13 +12,11 @@ export function DashboardZoneHeader({
   subtitle,
   icon,
   hue,
-  trailing,
 }: {
   title: string;
   subtitle: string;
   icon: string;
   hue: string;
-  trailing?: ReactNode;
 }) {
   const { width } = useViewport();
   const hPad = AppSpacing.pageH(width);
@@ -64,7 +62,6 @@ export function DashboardZoneHeader({
             {subtitle}
           </span>
         </div>
-        {trailing}
       </div>
       <div
         aria-hidden

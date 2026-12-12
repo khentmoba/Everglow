@@ -11,7 +11,7 @@ import { Tooltip } from './Tooltip';
 export const canPop = () => ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0;
 
 /** `AppBar(title: Text(title))`: 56 tall, titleLarge in petalWhite, a back arrow when the route can pop. */
-export function MaterialAppBar({ title, actions }: { title: string; actions?: ReactNode }) {
+export function MaterialAppBar({ title }: { title: string }) {
   const navigate = useNavigate();
   const back = canPop();
   return (
@@ -42,7 +42,6 @@ export function MaterialAppBar({ title, actions }: { title: string; actions?: Re
       >
         {title}
       </div>
-      {actions}
     </div>
   );
 }

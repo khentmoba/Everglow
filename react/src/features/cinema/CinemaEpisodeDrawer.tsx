@@ -12,6 +12,7 @@ import { useValue } from '../../core/system/store';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { Logger } from '../../core/system/logger';
+import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppSpacing } from '../../core/theme/layout';
 import { Align, boxShadow, insetBorder, lineHeight, linear } from '../../core/theme/paint';
@@ -40,6 +41,7 @@ import {
   type CinemaReview,
 } from './tmdbService';
 import { TrailerPlayer } from './TrailerPlayer';
+import { shouldRevealEpisodeDetails } from './VideoPlayerWidgets';
 
 const WHITE = '#FFFFFF';
 const DISCORD_ENDPOINT = 'https://us-central1-everglow-1c6db.cloudfunctions.net/notifyDiscordWatch';
@@ -94,16 +96,6 @@ function resolveCoupleStatus(m: MediaItem): string {
   return s;
 }
 
-function useWidth() {
-  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
-  useEffect(() => {
-    const on = () => setSize({ w: window.innerWidth, h: window.innerHeight });
-    window.addEventListener('resize', on);
-    return () => window.removeEventListener('resize', on);
-  }, []);
-  return size;
-}
-
 const snack = (msg: string) => showSnackBar(msg, { background: NetflixColors.surfaceElevated });
 
 export function CinemaEpisodeDrawer({
@@ -120,9 +112,9 @@ export function CinemaEpisodeDrawer({
 }) {
   const auth = useAuth();
   const navigate = useNavigate();
-  const { w: screenW, h: screenH } = useWidth();
+  const { width: screenW, height: screenH } = useViewport();
   const isMobile = screenW < 720;
-  const isWide = screenW >= 720;
+  const isWide = !isMobile;
   const isCouple = auth.isCoupleUser;
   const prefs = useValue(cinemaPreferences);
   useEffect(() => cinemaPreferences.setUser(auth.currentUser), [auth.currentUser]);
@@ -1230,6 +1222,47 @@ function Hero({
   );
 }
 
+function HeroActionWrap({
+  tooltip,
+  label,
+  wide,
+  labelMaxWidth = 66,
+  nowrap = false,
+  children,
+}: {
+  tooltip: string;
+  label?: string;
+  wide: boolean;
+  labelMaxWidth?: number;
+  nowrap?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip message={tooltip}>
+      {wide || !label ? (
+        children
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
+          {children}
+          <span
+            style={{
+              ...AppTypography.outfitWhite,
+              fontSize: 11,
+              lineHeight: lineHeight(11),
+              color: withAlpha(WHITE, 0.82),
+              textAlign: 'center',
+              maxWidth: labelMaxWidth,
+              ...(nowrap ? { whiteSpace: 'nowrap' as const } : {}),
+            }}
+          >
+            {label}
+          </span>
+        </div>
+      )}
+    </Tooltip>
+  );
+}
+
 function CircleAction({
   icon,
   tooltip,
@@ -1247,63 +1280,41 @@ function CircleAction({
   wide?: boolean;
 }) {
   const [hovered, setHovered] = useState(false);
-  const button = (
-    <button
-      type="button"
-      className="bare-button"
-      aria-label={tooltip}
-      aria-pressed={activeColor != null}
-      onClick={onTap}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        minWidth: 44,
-        height: 44,
-        padding: wide && label ? '0 16px' : 0,
-        borderRadius: 22,
-        background: hovered ? withAlpha(WHITE, 0.25) : withAlpha('#000000', 0.5),
-        ...insetBorder(activeColor ?? (hovered ? WHITE : withAlpha(WHITE, 0.4)), 1.5),
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-      }}
-    >
-      <Icon name={icon} size={20} color={activeColor ?? WHITE} />
-      {wide && label && (
-        <span style={{ ...AppTypography.outfitHeading, fontSize: 13, lineHeight: lineHeight(13), color: activeColor ?? WHITE }}>
-          {label}
-        </span>
-      )}
-    </button>
-  );
   return (
-    <Tooltip message={tooltip}>
-      {wide || !label ? (
-        button
-      ) : (
-        // Phones get a word under the glyph: a tooltip never opens on touch.
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-          {button}
-          <span
-            style={{
-              ...AppTypography.outfitWhite,
-              fontSize: 11,
-              lineHeight: lineHeight(11),
-              color: withAlpha(WHITE, 0.82),
-              textAlign: 'center',
-              maxWidth: 66,
-            }}
-          >
+    <HeroActionWrap tooltip={tooltip} label={label} wide={wide}>
+      <button
+        type="button"
+        className="bare-button"
+        aria-label={tooltip}
+        aria-pressed={activeColor != null}
+        onClick={onTap}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        style={{
+          minWidth: 44,
+          height: 44,
+          padding: wide && label ? '0 16px' : 0,
+          borderRadius: 22,
+          background: hovered ? withAlpha(WHITE, 0.25) : withAlpha('#000000', 0.5),
+          ...insetBorder(activeColor ?? (hovered ? WHITE : withAlpha(WHITE, 0.4)), 1.5),
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 8,
+        }}
+      >
+        <Icon name={icon} size={20} color={activeColor ?? WHITE} />
+        {wide && label && (
+          <span style={{ ...AppTypography.outfitHeading, fontSize: 13, lineHeight: lineHeight(13), color: activeColor ?? WHITE }}>
             {label}
           </span>
-        </div>
-      )}
-    </Tooltip>
+        )}
+      </button>
+    </HeroActionWrap>
   );
 }
 
-function MovieDownloadAction({ item, wide = false }: { item: MediaItem; wide?: boolean; caption?: boolean }) {
+function MovieDownloadAction({ item, wide = false }: { item: MediaItem; wide?: boolean }) {
   const offline = useOfflineMedia();
   const id = OfflineIds.cinemaMovieId(item.tmdbId);
   // A 44px target that reads like its neighbours: outlined, and labelled on wide screens.
@@ -1318,14 +1329,13 @@ function MovieDownloadAction({ item, wide = false }: { item: MediaItem; wide?: b
     gap: 8,
   };
   if (offline.isDownloaded(id)) {
-    // A saved row is still a control: tapping it removes the download.
-    const savedButton = (
+    return (
+      <HeroActionWrap tooltip="Removes the download from this device" label="Remove file" wide={wide} labelMaxWidth={74} nowrap>
         <button
           type="button"
           className="bare-button"
           aria-label="Remove download"
           onClick={() => {
-            // Destructive, so it asks first: a tap here frees space but loses the file.
             void showDialog<void>((close) => (
               <AlertDialog
                 background={NetflixColors.surface}
@@ -1362,30 +1372,7 @@ function MovieDownloadAction({ item, wide = false }: { item: MediaItem; wide?: b
             </span>
           )}
         </button>
-    );
-    return (
-      <Tooltip message="Removes the download from this device">
-        {wide ? (
-          savedButton
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-            {savedButton}
-            <span
-              style={{
-                ...AppTypography.outfitWhite,
-                fontSize: 11,
-                lineHeight: lineHeight(11),
-                color: withAlpha(WHITE, 0.82),
-                textAlign: 'center',
-                maxWidth: 74,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              Remove file
-            </span>
-          </div>
-        )}
-      </Tooltip>
+      </HeroActionWrap>
     );
   }
   if (offline.isDownloading(id)) {
@@ -1395,7 +1382,8 @@ function MovieDownloadAction({ item, wide = false }: { item: MediaItem; wide?: b
       </div>
     );
   }
-  const downloadButton = (
+  return (
+    <HeroActionWrap tooltip="Download movie for offline" label="Download" wide={wide}>
       <button
         type="button"
         className="bare-button"
@@ -1419,29 +1407,7 @@ function MovieDownloadAction({ item, wide = false }: { item: MediaItem; wide?: b
           <span style={{ ...AppTypography.outfitHeading, fontSize: 13, lineHeight: lineHeight(13), color: WHITE }}>Download</span>
         )}
       </button>
-  );
-  return (
-    <Tooltip message="Download movie for offline">
-      {wide ? (
-        downloadButton
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5 }}>
-          {downloadButton}
-          <span
-            style={{
-              ...AppTypography.outfitWhite,
-              fontSize: 11,
-              lineHeight: lineHeight(11),
-              color: withAlpha(WHITE, 0.82),
-              textAlign: 'center',
-              maxWidth: 66,
-            }}
-          >
-            Download
-          </span>
-        </div>
-      )}
-    </Tooltip>
+    </HeroActionWrap>
   );
 }
 
@@ -1588,24 +1554,15 @@ function StatusControl({
   return (
     <div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        <StatusChip
-          label="Want to Watch"
-          icon=""
-          selected={intent === 'to-watch'}
-          onTap={() => applyIntent('to-watch')}
-        />
-        <StatusChip
-          label="Watching"
-          icon=""
-          selected={intent === 'watching'}
-          onTap={() => applyIntent('watching')}
-        />
-        <StatusChip
-          label="Watched"
-          icon=""
-          selected={intent === 'watched'}
-          onTap={() => applyIntent('watched')}
-        />
+        {(
+          [
+            ['Want to Watch', 'to-watch'],
+            ['Watching', 'watching'],
+            ['Watched', 'watched'],
+          ] as const
+        ).map(([label, value]) => (
+          <StatusChip key={value} label={label} selected={intent === value} onTap={() => applyIntent(value)} />
+        ))}
       </div>
       {isCouple && (intent === 'watching' || intent === 'watched') && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 10 }}>
@@ -1629,7 +1586,6 @@ function StatusControl({
             <StatusChip
               key={value}
               label={label}
-              icon=""
               selected={who === value}
               onTap={() => onChange(`${intent}-${value}`)}
             />
@@ -1642,14 +1598,10 @@ function StatusControl({
 
 function StatusChip({
   label,
-  icon,
   selected,
   onTap,
 }: {
   label: string;
-  icon: string;
-  /** Kept optional for call sites that still pass a colour; selection is white. */
-  activeColor?: string;
   selected: boolean;
   onTap: () => void;
 }) {
@@ -1661,7 +1613,7 @@ function StatusChip({
       onClick={onTap}
       style={{
         minHeight: 44,
-        padding: icon ? '10px 15px' : '10px 14px',
+        padding: '10px 14px',
         borderRadius: 8,
         boxSizing: 'border-box',
         // One selected language across Cinema: a white chip, like the filters.
@@ -1674,7 +1626,6 @@ function StatusChip({
         gap: 7,
       }}
     >
-      {icon ? <Icon name={icon} size={15} color={selected ? NetflixColors.background : NetflixColors.textSecondary} /> : null}
       <span
         style={{
           ...AppTypography.outfitHeading,
@@ -2153,20 +2104,6 @@ function SimilarCard({ item, onTap }: { item: MediaItem; onTap: () => void }) {
   );
 }
 
-/** episode_list_section.dart `shouldRevealEpisodeDetails`. */
-function shouldReveal(
-  season: number,
-  episode: number,
-  o: { currentSeason?: number; currentEpisode?: number; position: number; duration: number; allWatched: boolean },
-): boolean {
-  if (o.allWatched) return true;
-  if (o.currentSeason == null || o.currentEpisode == null) return false;
-  if (season < o.currentSeason) return true;
-  if (season > o.currentSeason || episode > o.currentEpisode) return false;
-  if (episode < o.currentEpisode) return true;
-  return o.duration > 0 && o.position / o.duration >= 0.95;
-}
-
 function proxyIfBlocked(url: string): string {
   try {
     const host = new URL(url).host;
@@ -2249,9 +2186,7 @@ function EpisodeList({
         )}
       </div>
       {loading ? (
-        <div style={{ padding: 32, display: 'flex', justifyContent: 'center' }}>
-          <CircularProgress size={36} strokeWidth={2} color={NetflixColors.accent} />
-        </div>
+        <Spinner vertical={32} size={36} />
       ) : episodes.length === 0 ? (
         <div
           style={{
@@ -2276,7 +2211,7 @@ function EpisodeList({
               : TmdbImages.stillFor(ep.still)
             : '';
           const reveal =
-            hideSpoilers && shouldReveal(season, num, { currentSeason, currentEpisode, position, duration, allWatched });
+            hideSpoilers && shouldRevealEpisodeDetails(season, num, { currentSeason, currentEpisode, position, duration, allWatched });
           const isCurrent = currentSeason === season && currentEpisode === num;
           const progress =
             isCurrent && duration > 0

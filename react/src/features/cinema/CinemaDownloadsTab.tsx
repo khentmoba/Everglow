@@ -340,6 +340,25 @@ function subtitleWithoutSeason(item: OfflineMediaItem): string {
   return item.subtitle.replace(/^S\d+\s*E\d+\s*[·•-]\s*/i, '').trim();
 }
 
+function DownloadProgress({ item, gap }: { item: OfflineMediaItem; gap: number }) {
+  if (item.status !== 'downloading') return null;
+  return (
+    <>
+      <div style={{ height: gap }} />
+      <LinearProgress value={item.progress} height={3} color={NetflixColors.accent} background={NetflixColors.surfaceElevated} />
+    </>
+  );
+}
+
+function RowActions({ item, onPlay, onDelete, playSize }: { item: OfflineMediaItem; onPlay: RowProps['onPlay']; onDelete: RowProps['onDelete']; playSize: number }) {
+  return (
+    <>
+      <IconButton icon="play_circle_fill" size={playSize} color={NetflixColors.accent} label="Play" onPressed={() => onPlay(item)} />
+      <IconButton icon="delete_outline" size={20} color={NetflixColors.textMuted} label="Delete download" onPressed={() => onDelete(item)} />
+    </>
+  );
+}
+
 function EpisodeRow({ item, onPlay, onDelete }: { item: OfflineMediaItem } & RowProps) {
   return (
     <div
@@ -363,26 +382,9 @@ function EpisodeRow({ item, onPlay, onDelete }: { item: OfflineMediaItem } & Row
         </div>
         <div style={{ height: 2 }} />
         <div style={text(11, NetflixColors.textMuted)}>{sizeLine(item)}</div>
-        {item.status === 'downloading' && (
-          <>
-            <div style={{ height: 4 }} />
-            <LinearProgress
-              value={item.progress}
-              height={3}
-              color={NetflixColors.accent}
-              background={NetflixColors.surfaceElevated}
-            />
-          </>
-        )}
+        <DownloadProgress item={item} gap={4} />
       </div>
-      <IconButton icon="play_circle_fill" size={26} color={NetflixColors.accent} label="Play" onPressed={() => onPlay(item)} />
-      <IconButton
-        icon="delete_outline"
-        size={20}
-        color={NetflixColors.textMuted}
-        label="Delete download"
-        onPressed={() => onDelete(item)}
-      />
+      <RowActions item={item} onPlay={onPlay} onDelete={onDelete} playSize={26} />
     </div>
   );
 }
@@ -396,26 +398,9 @@ function MovieTile({ item, onPlay, onDelete }: { item: OfflineMediaItem } & RowP
         <div style={{ ...ellipsis, ...text(15, NetflixColors.textPrimary, 700) }}>{item.title}</div>
         <div style={{ height: 4 }} />
         <div style={text(12, NetflixColors.textSecondary)}>{sizeLine(item)}</div>
-        {item.status === 'downloading' && (
-          <>
-            <div style={{ height: 6 }} />
-            <LinearProgress
-              value={item.progress}
-              height={3}
-              color={NetflixColors.accent}
-              background={NetflixColors.surfaceElevated}
-            />
-          </>
-        )}
+        <DownloadProgress item={item} gap={6} />
       </div>
-      <IconButton icon="play_circle_fill" size={32} color={NetflixColors.accent} label="Play" onPressed={() => onPlay(item)} />
-      <IconButton
-        icon="delete_outline"
-        size={20}
-        color={NetflixColors.textMuted}
-        label="Delete download"
-        onPressed={() => onDelete(item)}
-      />
+      <RowActions item={item} onPlay={onPlay} onDelete={onDelete} playSize={32} />
     </div>
   );
 }

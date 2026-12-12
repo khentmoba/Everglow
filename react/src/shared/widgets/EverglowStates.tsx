@@ -21,21 +21,18 @@ export function EverglowEmptyState({
   subtitle,
   ctaLabel,
   onCta,
-  compact = false,
 }: {
   icon: string;
   title: string;
   subtitle?: string;
   ctaLabel?: string;
   onCta?: () => void;
-  compact?: boolean;
 }) {
-  const size = compact ? 64 : 84;
   return (
     <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <div
         style={{
-          padding: compact ? AppSpacing.x2 : AppSpacing.x4,
+          padding: AppSpacing.x4,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -43,23 +40,23 @@ export function EverglowEmptyState({
       >
         <div
           style={{
-            width: size,
-            height: size,
+            width: 84,
+            height: 84,
             borderRadius: '50%',
             background: linear([withAlpha(AppColors.velvet, 0.9), AppColors.inkDeep], {
               begin: Align.topLeft,
               end: Align.bottomRight,
-              size: [size, size],
+              size: [84, 84],
             }),
             border: `1px solid ${Derived.border}`,
-            boxShadow: compact ? undefined : boxShadow([{ color: withAlpha(AppColors.deepRose, 0.12), blur: 12 }]),
+            boxShadow: boxShadow([{ color: withAlpha(AppColors.deepRose, 0.12), blur: 12 }]),
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             boxSizing: 'border-box',
           }}
         >
-          <Icon name={icon} size={compact ? 28 : 34} color={AppColors.roseQuartz} />
+          <Icon name={icon} size={34} color={AppColors.roseQuartz} />
         </div>
         <div style={{ height: AppSpacing.xl }} />
         <div style={{ ...headlineSmall, textAlign: 'center' }}>{title}</div>
@@ -108,10 +105,9 @@ function CtaButton({ label, onPressed }: { label: string; onPressed: () => void 
   );
 }
 
-export function EverglowErrorState({ message, onRetry, retryLabel, icon = 'cloud_off' }: {
+export function EverglowErrorState({ message, onRetry, icon = 'cloud_off' }: {
   message: string;
   onRetry?: () => void;
-  retryLabel?: string;
   icon?: string;
 }) {
   return (
@@ -142,7 +138,7 @@ export function EverglowErrorState({ message, onRetry, retryLabel, icon = 'cloud
         {onRetry && (
           <>
             <div style={{ height: AppSpacing.x2 }} />
-            <EverglowButton label={retryLabel ?? 'Retry'} icon="refresh" onPressed={onRetry} />
+            <EverglowButton label="Retry" icon="refresh" onPressed={onRetry} />
           </>
         )}
       </div>
@@ -150,18 +146,10 @@ export function EverglowErrorState({ message, onRetry, retryLabel, icon = 'cloud
   );
 }
 
-export function EverglowLoadingState({ message }: { message?: string }) {
+function EverglowLoadingState() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
       <CircularProgress size={24} strokeWidth={2} color={AppColors.deepRose} />
-      {message != null && (
-        <>
-          <div style={{ height: 16 }} />
-          <div style={{ ...AppTypography.outfitWhite, fontSize: 13, lineHeight: lineHeight(13), color: withAlpha(AppColors.roseQuartz, 0.7) }}>
-            {message}
-          </div>
-        </>
-      )}
     </div>
   );
 }
@@ -185,7 +173,6 @@ export function EverglowStreamView<T>({
   isEmpty,
   emptyView,
   loadingView,
-  loadingMessage,
   errorMessage = 'Could not load',
   errorIcon = 'cloud_off',
   onRetry,
@@ -198,7 +185,6 @@ export function EverglowStreamView<T>({
   isEmpty?: (data: T) => boolean;
   emptyView?: ReactNode;
   loadingView?: ReactNode;
-  loadingMessage?: string;
   errorMessage?: string;
   errorIcon?: string;
   onRetry?: () => void;
@@ -235,7 +221,7 @@ export function EverglowStreamView<T>({
   if (state.error != null && state.data == null) {
     return <EverglowErrorState message={errorMessage} onRetry={onRetry} icon={errorIcon} />;
   }
-  if (state.data == null) return <>{loadingView ?? <EverglowLoadingState message={loadingMessage} />}</>;
+  if (state.data == null) return <>{loadingView ?? <EverglowLoadingState />}</>;
   const content = isEmpty?.(state.data) ? (emptyView ?? null) : builder(state.data);
   return (
     <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>

@@ -21,21 +21,17 @@ export const AppColors = {
 
   deepBlack: '#12091A',
   mutedPurple: '#8A7A92',
-  goldShadow: '#6B4E00',
   rosePressed: '#8E1444',
   roseDark: '#6B0F2A',
   roseDepths: '#7A2442',
   shimmerBase: '#1C1228',
-  shimmerHighlight: '#2A1F3A',
   cinemaRed: '#E50914',
   cinemaMatch: '#7ED69A',
-  cinemaOrange: '#FF6D00',
   cinemaPink: '#E91E8C',
   /** Material pink 500/400; the trivia board's accent (withAlpha at 0.3/0.2). */
   pink500: '#E91E63',
   pink400: '#EC407A',
   cinemaGreen: '#2E7D32',
-  cinemaAmber: '#FF9800',
   cinemaBlue: '#1976D2',
   animeGold: '#E8C97A',
   animeCyan: '#00BCD4',
@@ -114,14 +110,7 @@ export const M3Scheme = {
 };
 
 export const AppArt = {
-  leaf: '#66BB6A',
-  leafLight: '#81C784',
-  stem: '#4CAF50',
-  stemDark: '#388E3C',
-  stemOlive: '#558B2F',
-  leafOlive: '#7CB342',
   bark: '#5D4037',
-  barkLight: '#8D6E63',
   barkDeep: '#795548',
   tulipPotLight: '#B3E5FC',
   tulipPot: '#81D4FA',
@@ -138,8 +127,6 @@ export const AppArt = {
   sunflowerPotLight: '#A1887F',
   sunflowerCenter: '#9E9D24',
   sunflowerPetal: '#FFD54F',
-  weatherLeaf: '#FFB74D',
   vinylEdge: '#1E1E1E',
   vinylCore: '#050505',
-  vinylLabel: '#8E0E3A',
 } as const;

@@ -5,14 +5,14 @@ const { promisify } = require('node:util');
 
 const scryptAsync = promisify(crypto.scrypt);
 
-const { getAdmin, clientIp, cappedHttps, applyCors, requireAuth, enforceRateLimit, isSafeDocId } = require('./common.js');
+const { getAdmin, clientIp, httpRoute, enforceRateLimit, isSafeDocId } = require('./common.js');
 const {
   normalizeUsername,
   isValidUsername,
   isReservedUsername,
   trustedProfileUsername,
 } = require('./auth_core.js');
-const { _pcLockoutAttempt, _sleep } = require('./passcode.js');
+const { _pcLockoutAttempt, _sleep, _sha256Hex, _slidingHit } = require('./passcode.js');
 
 const MIN_PASSWORD_LEN = 6;
 const MAX_PASSWORD_LEN = 128;
@@ -21,26 +21,7 @@ const DUMMY_PASSWORD_SALT = '00000000000000000000000000000000';
 const DUMMY_PASSWORD_HASH = '0'.repeat(SCRYPT_KEYLEN * 2);
 
 const _acctAttempts = new Map();
-function _acctHit(ip, maxPerMinute = 10) {
-  const now = Date.now();
-  const recent = (_acctAttempts.get(ip) || []).filter((t) => now - t < 60_000);
-  recent.push(now);
-  _acctAttempts.delete(ip);
-  _acctAttempts.set(ip, recent);
-  if (_acctAttempts.size > 400) {
-    for (const [k, times] of _acctAttempts) {
-      if (times.length === 0 || now - times[times.length - 1] >= 60_000) {
-        _acctAttempts.delete(k);
-      }
-    }
-    while (_acctAttempts.size > 400) {
-      const oldestKey = _acctAttempts.keys().next().value;
-      if (oldestKey === undefined) break;
-      _acctAttempts.delete(oldestKey);
-    }
-  }
-  return recent.length > maxPerMinute;
-}
+const _acctHit = (ip, maxPerMinute = 10) => _slidingHit(_acctAttempts, ip, maxPerMinute);
 
 const _REGISTER_WINDOW_MS = 60_000;
 const _REGISTER_MAX_ATTEMPTS = 8;
@@ -83,10 +64,6 @@ async function _registerSuccess(db, ip) {
   await _registerAttemptsRef(db, ip).delete().catch((e) => {
     console.error('[registerAccount] lockout reset failed:', e.code || e.message);
   });
-}
-
-function _sha256Hex(value) {
-  return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
 // Durable (Firestore) lockout for watch-room unlocks, keyed by room+user.
@@ -195,18 +172,9 @@ function serializeAccount(id, data) {
   };
 }
 
-const registerAccount = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS', 'Content-Type');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'POST only' });
-    return;
-  }
+const registerAccount = httpRoute(
+  { maxInstances: 10, methods: ['POST'], corsHeaders: 'Content-Type', cache: 'private, no-store', varyAuth: true },
+  async (req, res) => {
   const ip = clientIp(req);
   if (_acctHit(ip, 8)) {
     res.status(429).json({ error: 'Too many attempts — try again in a minute' });
@@ -312,18 +280,9 @@ const registerAccount = cappedHttps(10, async (req, res) => {
   }
 });
 
-const loginAccount = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS', 'Content-Type');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'POST only' });
-    return;
-  }
+const loginAccount = httpRoute(
+  { maxInstances: 10, methods: ['POST'], corsHeaders: 'Content-Type', cache: 'private, no-store', varyAuth: true },
+  async (req, res) => {
   const ip = clientIp(req);
   if (_acctHit(ip, 12)) {
     res.status(429).json({ error: 'Too many attempts — try again in a minute' });
@@ -448,23 +407,17 @@ const loginAccount = cappedHttps(10, async (req, res) => {
   }
 });
 
-const manageAccounts = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'GET, POST, OPTIONS', 'Content-Type, Authorization');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
-  const caller = trustedProfileUsername(decoded);
-  if (caller !== 'khentsgdz') {
-    res.status(403).json({ error: 'Creator access required' });
-    return;
-  }
-  if (enforceRateLimit(req, res, { endpoint: 'manageAccounts', limit: 60, windowMs: 60000, uid: decoded.uid })) return;
-
+const manageAccounts = httpRoute(
+  {
+    maxInstances: 10,
+    methods: ['GET', 'POST'],
+    cache: 'private, no-store',
+    varyAuth: true,
+    auth: 'admin',
+    adminError: 'Creator access required',
+    rateLimit: { endpoint: 'manageAccounts', limit: 60, windowMs: 60000, byUid: true },
+  },
+  async (req, res, { username: caller }) => {
   const db = getAdmin().firestore();
   const col = db.collection('member_accounts');
 
@@ -477,11 +430,6 @@ const manageAccounts = cappedHttps(10, async (req, res) => {
       console.error('[manageAccounts] list failed:', e.code || e.message);
       res.status(500).json({ error: 'Could not load accounts' });
     }
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'GET or POST only' });
     return;
   }
 
@@ -515,51 +463,30 @@ const manageAccounts = cappedHttps(10, async (req, res) => {
       return;
     }
 
-    if (action === 'reject' || action === 'revoke') {
-      const nextStatus = action === 'reject' ? 'rejected' : 'pending';
+    if (action === 'reject' || action === 'revoke' || action === 'delete') {
+      const isDelete = action === 'delete';
+      const nextStatus = isDelete ? 'deleted' : (action === 'reject' ? 'rejected' : 'pending');
       const failures = [];
       if (data.uid) {
         try { await db.collection('users').doc(data.uid).delete(); }
         catch (e) { failures.push('users doc'); console.error('[manageAccounts] users doc delete failed:', e.code || e.message); }
-        try { await getAdmin().auth().revokeRefreshTokens(data.uid); }
-        catch (e) {
+        try {
+          await (isDelete ? getAdmin().auth().deleteUser(data.uid) : getAdmin().auth().revokeRefreshTokens(data.uid));
+        } catch (e) {
           if (e.code !== 'auth/user-not-found') {
-            failures.push('token revocation');
-            console.error('[manageAccounts] revokeRefreshTokens failed:', e.code || e.message);
+            failures.push(isDelete ? 'auth user' : 'token revocation');
+            console.error(`[manageAccounts] ${isDelete ? 'deleteUser' : 'revokeRefreshTokens'} failed:`, e.code || e.message);
           }
         }
       }
       if (failures.length > 0) {
-        res.status(500).json({ error: `Sign-in revocation failed (${failures.join(', ')}); retry to finish`, partial: true });
+        const prefix = isDelete ? 'Account delete incomplete' : 'Sign-in revocation failed';
+        res.status(500).json({ error: `${prefix} (${failures.join(', ')}); retry to finish`, partial: true });
         return;
       }
-      await ref.update({
-        status: nextStatus,
-        updatedAt: now,
-      });
+      if (isDelete) await ref.delete();
+      else await ref.update({ status: nextStatus, updatedAt: now });
       res.json({ ok: true, username: data.username || username, status: nextStatus });
-      return;
-    }
-
-    if (action === 'delete') {
-      const failures = [];
-      if (data.uid) {
-        try { await db.collection('users').doc(data.uid).delete(); }
-        catch (e) { failures.push('users doc'); console.error('[manageAccounts] users doc delete failed:', e.code || e.message); }
-        try { await getAdmin().auth().deleteUser(data.uid); }
-        catch (e) {
-          if (e.code !== 'auth/user-not-found') {
-            failures.push('auth user');
-            console.error('[manageAccounts] deleteUser failed:', e.code || e.message);
-          }
-        }
-      }
-      if (failures.length > 0) {
-        res.status(500).json({ error: `Account delete incomplete (${failures.join(', ')}); retry to finish`, partial: true });
-        return;
-      }
-      await ref.delete();
-      res.json({ ok: true, username: data.username || username, status: 'deleted' });
       return;
     }
   } catch (e) {
@@ -568,20 +495,9 @@ const manageAccounts = cappedHttps(10, async (req, res) => {
   }
 });
 
-const communityWatchPartyAccess = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS', 'Content-Type, Authorization');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'POST only' });
-    return;
-  }
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
+const communityWatchPartyAccess = httpRoute(
+  { maxInstances: 10, methods: ['POST'], cache: 'private, no-store', varyAuth: true, auth: 'auth' },
+  async (req, res, { auth: decoded }) => {
   const caller = trustedProfileUsername(decoded);
   if (!caller) {
     res.status(403).json({ error: 'Account sign-in required' });

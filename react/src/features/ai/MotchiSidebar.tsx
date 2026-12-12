@@ -15,34 +15,7 @@ import { Icon } from '../../shared/widgets/Icon';
 import { MaterialIconButton } from '../../shared/widgets/MaterialFields';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { aiChat, useAIChat } from './aiChat';
-import type { AISession } from './motchiDomain';
-
-function groupByDate(sessions: AISession[]): Map<string, AISession[]> {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const yesterday = today - 86400000;
-  const lastWeek = today - 7 * 86400000;
-  const lastMonth = today - 30 * 86400000;
-  const groups = new Map<string, AISession[]>();
-  for (const s of sessions) {
-    const d = s.createdAt;
-    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const label =
-      day >= today
-        ? 'Today'
-        : day >= yesterday
-          ? 'Yesterday'
-          : day >= lastWeek
-            ? 'Last 7 days'
-            : day >= lastMonth
-              ? 'Last 30 days'
-              : 'Older';
-    const list = groups.get(label) ?? [];
-    list.push(s);
-    groups.set(label, list);
-  }
-  return groups;
-}
+import { groupByDate, type AISession } from './motchiDomain';
 
 export function MotchiSidebar({
   isOpen,
@@ -57,6 +30,8 @@ export function MotchiSidebar({
   navigationBusy?: boolean;
   onSessionOpened?: () => void;
 }) {
+  const navigate = useNavigate();
+  const [searchFocused, setSearchFocused] = useState(false);
   const { width } = useViewport();
   const isDesktop = width >= 1024;
   const ai = useAIChat();
@@ -122,7 +97,7 @@ export function MotchiSidebar({
     return sessions.filter((s) => s.title.toLowerCase().includes(q) || (s.summary ?? '').toLowerCase().includes(q));
   }, [query, sessions]);
 
-  const grouped = useMemo(() => groupByDate(filtered), [filtered]);
+  const grouped = useMemo(() => groupByDate(filtered, (s) => s.createdAt), [filtered]);
   const busy = navigationBusy || switchingId != null || ai.isLoading || ai.isNavigating;
 
   const refresh = async () => {
@@ -236,103 +211,6 @@ export function MotchiSidebar({
   };
 
   const panel = (
-    <SidebarPanel
-      query={query}
-      onQueryChanged={setQuery}
-      sessions={filtered}
-      isLoading={isLoading}
-      historyFailed={historyFailed}
-      switchingId={switchingId}
-      busy={busy}
-      grouped={grouped}
-      activeId={effectiveActiveId}
-      onNewChat={handleNewChat}
-      onClose={onClose}
-      onSwitch={(s) => void switchSession(s)}
-      onDelete={(s) => void deleteSession(s)}
-      onRefresh={() => void refresh()}
-      desktop={isDesktop}
-    />
-  );
-
-  if (isDesktop) return panel;
-
-  const panelWidth = width < 400 ? Math.max(280, width * 0.82) : Math.min(340, width * 0.82);
-  const ms = orZero(250);
-
-  return (
-    <div
-      style={{
-        position: 'absolute',
-        inset: 0,
-        zIndex: 50,
-        pointerEvents: isOpen ? 'auto' : 'none',
-      }}
-    >
-      <div
-        onClick={onClose}
-        style={{
-          position: 'absolute',
-          inset: 0,
-          background: withAlpha(AppColors.inkDeep, 0.65),
-          opacity: isOpen ? 1 : 0,
-          transition: `opacity ${ms}ms ease`,
-        }}
-      />
-      <div
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          left: 0,
-          width: panelWidth,
-          transform: `translateX(${isOpen ? '0%' : '-100%'})`,
-          transition: `transform ${ms}ms cubic-bezier(0.32, 0.72, 0, 1)`,
-        }}
-      >
-        {panel}
-      </div>
-    </div>
-  );
-}
-
-function SidebarPanel({
-  query,
-  onQueryChanged,
-  sessions,
-  isLoading,
-  historyFailed,
-  switchingId,
-  busy,
-  grouped,
-  activeId,
-  onNewChat,
-  onClose,
-  onSwitch,
-  onDelete,
-  onRefresh,
-  desktop,
-}: {
-  query: string;
-  onQueryChanged: (q: string) => void;
-  sessions: AISession[];
-  isLoading: boolean;
-  historyFailed: boolean;
-  switchingId: string | null;
-  busy: boolean;
-  grouped: Map<string, AISession[]>;
-  activeId: string | null;
-  onNewChat: () => void;
-  onClose: () => void;
-  onSwitch: (s: AISession) => void;
-  onDelete: (s: AISession) => void;
-  onRefresh: () => void;
-  desktop: boolean;
-}) {
-  const navigate = useNavigate();
-  const [searchFocused, setSearchFocused] = useState(false);
-
-  return (
     <div
       style={{
         height: '100%',
@@ -340,10 +218,10 @@ function SidebarPanel({
         flexDirection: 'column',
         background: AppColors.inkDeep,
         borderRight: `1px solid ${withAlpha(AppColors.blushGold, 0.12)}`,
-        borderLeft: desktop ? `1px solid ${withAlpha(AppColors.blushGold, 0.06)}` : undefined,
-        boxShadow: desktop ? undefined : '4px 0 24px rgba(0,0,0,0.45)',
-        paddingTop: desktop ? 0 : 'env(safe-area-inset-top)',
-        paddingBottom: desktop ? 0 : 'env(safe-area-inset-bottom)',
+        borderLeft: isDesktop ? `1px solid ${withAlpha(AppColors.blushGold, 0.06)}` : undefined,
+        boxShadow: isDesktop ? undefined : '4px 0 24px rgba(0,0,0,0.45)',
+        paddingTop: isDesktop ? 0 : 'env(safe-area-inset-top)',
+        paddingBottom: isDesktop ? 0 : 'env(safe-area-inset-bottom)',
       }}
     >
       {/* Header */}
@@ -379,7 +257,7 @@ function SidebarPanel({
           type="button"
           className="bare-button"
           disabled={busy}
-          onClick={onNewChat}
+          onClick={handleNewChat}
           style={{
             width: '100%',
             minHeight: 48,
@@ -404,30 +282,21 @@ function SidebarPanel({
 
       {/* Hub tiles */}
       <div style={{ padding: '2px 12px 6px', display: 'flex', gap: 6 }}>
-        <HubTile
-          icon="wb_twilight"
-          label="Today"
-          onTap={() => {
-            if (!desktop) onClose();
-            void navigate('/motchi-today');
-          }}
-        />
-        <HubTile
-          icon="menu_book"
-          label="Memories"
-          onTap={() => {
-            if (!desktop) onClose();
-            void navigate('/motchi-memory');
-          }}
-        />
-        <HubTile
-          icon="psychology"
-          label="Trivia"
-          onTap={() => {
-            if (!desktop) onClose();
-            void navigate('/motchi-trivia');
-          }}
-        />
+        {([
+          ['wb_twilight', 'Today', '/motchi-today'],
+          ['menu_book', 'Memories', '/motchi-memory'],
+          ['psychology', 'Trivia', '/motchi-trivia'],
+        ] as const).map(([icon, label, route]) => (
+          <HubTile
+            key={route}
+            icon={icon}
+            label={label}
+            onTap={() => {
+              if (!isDesktop) onClose();
+              void navigate(route);
+            }}
+          />
+        ))}
       </div>
 
       {/* Search */}
@@ -446,7 +315,7 @@ function SidebarPanel({
           <Icon name="search" size={17} color={query ? AppColors.blushGold : Derived.textMuted} />
           <input
             value={query}
-            onChange={(e) => onQueryChanged(e.target.value)}
+            onChange={(e) => setQuery(e.target.value)}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
             placeholder="Search conversations..."
@@ -466,7 +335,7 @@ function SidebarPanel({
               type="button"
               className="bare-button"
               aria-label="Clear search"
-              onClick={() => onQueryChanged('')}
+              onClick={() => setQuery('')}
               style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             >
               <Icon name="close" size={15} color={Derived.textMuted} />
@@ -501,7 +370,7 @@ function SidebarPanel({
             fontWeight: 700,
           }}
         >
-          {sessions.length}
+          {filtered.length}
         </span>
         {query && (
           <>
@@ -517,7 +386,7 @@ function SidebarPanel({
           size={17}
           tooltip="Refresh conversations"
           color={Derived.textMuted}
-          onPressed={isLoading ? undefined : onRefresh}
+          onPressed={isLoading ? undefined : () => void refresh()}
         />
       </div>
 
@@ -527,7 +396,7 @@ function SidebarPanel({
             History couldn’t load. Your current chat is still here.
           </div>
           <TextButton
-            onPressed={isLoading ? undefined : onRefresh}
+            onPressed={isLoading ? undefined : () => void refresh()}
             icon={<Icon name="refresh" size={18} color={AppColors.deepRose} />}
           >
             Try again
@@ -541,7 +410,7 @@ function SidebarPanel({
           <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <CircularProgress size={24} strokeWidth={2} color={withAlpha(AppColors.blushGold, 0.75)} />
           </div>
-        ) : sessions.length === 0 ? (
+        ) : filtered.length === 0 ? (
           historyFailed ? null : (
             <div
               style={{
@@ -571,7 +440,7 @@ function SidebarPanel({
                 <>
                   <div style={{ height: 8 }} />
                   <TextButton
-                    onPressed={() => onQueryChanged('')}
+                    onPressed={() => setQuery('')}
                     color={AppColors.blushGold}
                     icon={<Icon name="close" size={14} color={AppColors.blushGold} />}
                   >
@@ -603,10 +472,10 @@ function SidebarPanel({
                   <SessionItem
                     key={s.id}
                     session={s}
-                    isActive={s.id === activeId}
+                    isActive={s.id === effectiveActiveId}
                     isLoading={switchingId === s.id}
-                    onTap={busy ? undefined : () => onSwitch(s)}
-                    onDelete={busy ? undefined : () => onDelete(s)}
+                    onTap={busy ? undefined : () => void switchSession(s)}
+                    onDelete={busy ? undefined : () => void deleteSession(s)}
                   />
                 ))}
               </div>
@@ -618,16 +487,42 @@ function SidebarPanel({
       {/* Footer */}
       <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 6 }}>
         <Icon name="lock_outline" size={12} color={Derived.textDisabled} />
-        <span
-          style={{
-            fontFamily: Fonts.reading,
-            fontWeight: 400,
-            fontSize: 11,
-            color: Derived.textDisabled,
-          }}
-        >
+        <span style={{ fontFamily: Fonts.reading, fontWeight: 400, fontSize: 11, color: Derived.textDisabled }}>
           Private to Khent & Clair
         </span>
+      </div>
+    </div>
+  );
+
+  if (isDesktop) return panel;
+
+  const panelWidth = width < 400 ? Math.max(280, width * 0.82) : Math.min(340, width * 0.82);
+  const ms = orZero(250);
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 50, pointerEvents: isOpen ? 'auto' : 'none' }}>
+      <div
+        onClick={onClose}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          background: withAlpha(AppColors.inkDeep, 0.65),
+          opacity: isOpen ? 1 : 0,
+          transition: `opacity ${ms}ms ease`,
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: panelWidth,
+          transform: `translateX(${isOpen ? '0%' : '-100%'})`,
+          transition: `transform ${ms}ms cubic-bezier(0.32, 0.72, 0, 1)`,
+        }}
+      >
+        {panel}
       </div>
     </div>
   );

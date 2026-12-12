@@ -259,21 +259,14 @@ export const academyService = {
   },
 
   async joinOrCreateMatch(userUid: string, username: string, category: string, questionIds?: string[]): Promise<GameMatch> {
-    if (AgentMode.demo) {
-      const waiting = demoMatchMap();
-      if (waiting && waiting.hostId !== userUid && waiting.category === category) {
-        const claimed: GameMatch = { ...waiting, status: 'active', participantId: userUid, participantUsername: username };
-        demoMatches.set(waiting.matchId, claimed);
-        emitDemoMatch(waiting.matchId);
-        return claimed;
-      }
+    const buildWaitingMatch = async (matchId: string): Promise<GameMatch> => {
       const ids =
         questionIds && questionIds.length > 0
           ? questionIds.slice(0, MATCH_LENGTH)
           : (await academyService.getQuestions(category, MATCH_LENGTH)).map((q) => q.id);
       if (ids.length === 0) throw new Error('No questions found for category');
-      const match: GameMatch = {
-        matchId: `demo_match_${Date.now()}`,
+      return {
+        matchId,
         hostId: userUid,
         participantId: null,
         hostUsername: username,
@@ -289,6 +282,16 @@ export const academyService = {
         winnerId: null,
         isReplenishing: false,
       };
+    };
+    if (AgentMode.demo) {
+      const waiting = demoMatchMap();
+      if (waiting && waiting.hostId !== userUid && waiting.category === category) {
+        const claimed: GameMatch = { ...waiting, status: 'active', participantId: userUid, participantUsername: username };
+        demoMatches.set(waiting.matchId, claimed);
+        emitDemoMatch(waiting.matchId);
+        return claimed;
+      }
+      const match = await buildWaitingMatch(`demo_match_${Date.now()}`);
       demoMatches.set(match.matchId, match);
       emitDemoMatch(match.matchId);
       return match;
@@ -339,30 +342,8 @@ export const academyService = {
       }
     }
 
-    const ids =
-      questionIds && questionIds.length > 0
-        ? questionIds.slice(0, MATCH_LENGTH)
-        : (await academyService.getQuestions(category, MATCH_LENGTH)).map((q) => q.id);
-    if (ids.length === 0) throw new Error('No questions found for category');
-
     const ref = doc(matchesRef());
-    const match: GameMatch = {
-      matchId: ref.id,
-      hostId: userUid,
-      participantId: null,
-      hostUsername: username,
-      participantUsername: null,
-      hostScore: 0,
-      guestScore: 0,
-      status: 'waiting',
-      currentQuestionId: ids[0],
-      questionIndex: 0,
-      questionIds: ids,
-      category,
-      createdAt: new Date(),
-      winnerId: null,
-      isReplenishing: false,
-    };
+    const match = await buildWaitingMatch(ref.id);
     await withGetTimeout(setDoc(ref, matchToMap(match)), 'academy create match', 15_000, true);
     return match;
   },

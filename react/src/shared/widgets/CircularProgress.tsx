@@ -2,6 +2,7 @@
 // drawn with the same head/tail/rotation math as the Flutter painter.
 import { useEffect, useRef } from 'react';
 import { cubic } from '../../core/theme/motion';
+import { startVisibleRaf } from '../../core/utils/liveSource';
 
 const fastOutSlowIn = cubic(0.4, 0.0, 0.2, 1.0);
 const interval = (t: number, a: number, b: number) => fastOutSlowIn(Math.min(1, Math.max(0, (t - a) / (b - a))));
@@ -37,13 +38,8 @@ export function CircularProgress({
       ctx.stroke();
       return;
     }
-    let frame = 0;
     const start = performance.now();
-    const draw = (now: number) => {
-      if (document.hidden) {
-        frame = 0;
-        return;
-      }
+    return startVisibleRaf((now) => {
       const ms = now - start;
       const p = (ms % 1333) / 1333;
       const head = interval(p, 0, 0.5);
@@ -59,24 +55,7 @@ export function CircularProgress({
       ctx.beginPath();
       ctx.arc(size / 2, size / 2, size / 2, arcStart, arcStart + sweep);
       ctx.stroke();
-      frame = requestAnimationFrame(draw);
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        if (frame) {
-          cancelAnimationFrame(frame);
-          frame = 0;
-        }
-      } else if (!frame) {
-        frame = requestAnimationFrame(draw);
-      }
-    };
-    if (!document.hidden) frame = requestAnimationFrame(draw);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
+    });
   }, [size, strokeWidth, color, value]);
   return (
     <canvas

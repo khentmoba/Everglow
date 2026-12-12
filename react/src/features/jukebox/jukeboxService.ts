@@ -131,27 +131,50 @@ function asArray<T>(node: unknown): T[] {
   return [];
 }
 
-function parseMusicStatusFromMap(d: Record<string, unknown>, fallbackUser: string): MusicStatus {
-  const username = String(d.username ?? fallbackUser);
-  const trackName = String(d.trackName ?? 'Silent Night');
-  const artistName = String(d.artistName ?? 'Unknown Artist');
-  const rawAlbum = typeof d.albumName === 'string' ? d.albumName : null;
-  const albumName = rawAlbum != null && rawAlbum !== 'No Album' ? rawAlbum : '';
-  const rawTs = d.timestamp;
-  let timestamp: Date | null = null;
-  if (typeof rawTs === 'string') {
-    const parsed = new Date(rawTs);
-    if (!Number.isNaN(parsed.getTime())) timestamp = parsed;
+function parseDate(raw: unknown): Date | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return new Date(raw);
+  if (typeof raw === 'string') {
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
   }
+  return null;
+}
+
+function lastfmText(val: unknown): string {
+  return val && typeof val === 'object' ? String((val as Record<string, unknown>)['#text'] ?? '') : String(val ?? '');
+}
+
+function lastfmArtistName(artist: unknown): string {
+  return artist && typeof artist === 'object' ? String((artist as Record<string, unknown>).name ?? '') : String(artist ?? '');
+}
+
+function spotifySearchUrl(artist: string, track: string): string {
+  return `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${track}`)}`;
+}
+
+async function dedupeInFlight<T>(map: Map<string, Promise<T>>, key: string, run: () => Promise<T>): Promise<T> {
+  const existing = map.get(key);
+  if (existing) return existing;
+  const task = run();
+  map.set(key, task);
+  try {
+    return await task;
+  } finally {
+    if (map.get(key) === task) map.delete(key);
+  }
+}
+
+function parseMusicStatusFromMap(d: Record<string, unknown>, fallbackUser: string): MusicStatus {
+  const rawAlbum = typeof d.albumName === 'string' ? d.albumName : null;
   return {
-    username,
-    trackName,
-    artistName,
-    albumName,
+    username: String(d.username ?? fallbackUser),
+    trackName: String(d.trackName ?? 'Silent Night'),
+    artistName: String(d.artistName ?? 'Unknown Artist'),
+    albumName: rawAlbum != null && rawAlbum !== 'No Album' ? rawAlbum : '',
     imageUrl: typeof d.imageUrl === 'string' && d.imageUrl ? d.imageUrl : null,
     isPlaying: d.isPlaying === true,
     spotifyUrl: String(d.spotifyUrl ?? ''),
-    timestamp,
+    timestamp: typeof d.timestamp === 'string' ? parseDate(d.timestamp) : null,
     spotifyTrackId: typeof d.spotifyTrackId === 'string' ? d.spotifyTrackId : null,
     spotifyEmbedUrl: typeof d.spotifyEmbedUrl === 'string' ? d.spotifyEmbedUrl : null,
     previewUrl: typeof d.previewUrl === 'string' ? d.previewUrl : null,
@@ -160,33 +183,19 @@ function parseMusicStatusFromMap(d: Record<string, unknown>, fallbackUser: strin
 
 function parseRecentTrackJson(track: Record<string, unknown>, username: string): MusicStatus {
   const name = String(track.name ?? '');
-  const rawArtist = track.artist;
-  const artist =
-    rawArtist && typeof rawArtist === 'object'
-      ? String((rawArtist as Record<string, unknown>)['#text'] ?? '')
-      : String(rawArtist ?? '');
-  const rawAlbum = track.album;
-  const album =
-    rawAlbum && typeof rawAlbum === 'object'
-      ? String((rawAlbum as Record<string, unknown>)['#text'] ?? '')
-      : String(rawAlbum ?? '');
+  const artist = lastfmText(track.artist);
   const attr = track['@attr'] as Record<string, unknown> | undefined;
-  const isPlaying = attr?.nowplaying === 'true';
-  let timestamp: Date | null = null;
   const dateObj = track.date as Record<string, unknown> | undefined;
-  if (dateObj?.uts != null) {
-    const uts = Number(dateObj.uts);
-    if (!Number.isNaN(uts) && uts > 0) timestamp = new Date(uts * 1000);
-  }
+  const uts = dateObj?.uts != null ? Number(dateObj.uts) : NaN;
   return {
     username,
     trackName: name,
     artistName: artist,
-    albumName: album,
+    albumName: lastfmText(track.album),
     imageUrl: pickLastfmImageUrl(track.image),
-    isPlaying,
-    spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(`${artist} ${name}`)}`,
-    timestamp,
+    isPlaying: attr?.nowplaying === 'true',
+    spotifyUrl: spotifySearchUrl(artist, name),
+    timestamp: !Number.isNaN(uts) && uts > 0 ? new Date(uts * 1000) : null,
   };
 }
 
@@ -208,17 +217,12 @@ function isCurrentSession(gen: number, uid: string): boolean {
 const lastfmInFlight = new Map<string, Promise<Record<string, unknown> | null>>();
 clearOnLogout(lastfmInFlight);
 
-export async function fetchLastfmJson(params: Record<string, string>): Promise<Record<string, unknown> | null> {
+export function fetchLastfmJson(params: Record<string, string>): Promise<Record<string, unknown> | null> {
   const gen = cacheGeneration;
   const uid = currentSessionUid();
-  if (!uid) return null;
-  const sortedEntries = Object.entries({ ...params, format: 'json' }).sort(([a], [b]) => a.localeCompare(b));
-  const qs = new URLSearchParams(sortedEntries).toString();
-  const key = `${gen}|${uid}|${qs}`;
-  const existing = lastfmInFlight.get(key);
-  if (existing) return existing;
-
-  const task = (async (): Promise<Record<string, unknown> | null> => {
+  if (!uid) return Promise.resolve(null);
+  const qs = new URLSearchParams(Object.entries({ ...params, format: 'json' }).sort(([a], [b]) => a.localeCompare(b))).toString();
+  return dedupeInFlight(lastfmInFlight, `${gen}|${uid}|${qs}`, async () => {
     const token = await getIdToken();
     if (!token || !isCurrentSession(gen, uid)) return null;
     try {
@@ -231,14 +235,7 @@ export async function fetchLastfmJson(params: Record<string, string>): Promise<R
       Logger.w(`Last.fm proxy fetch failed: ${String(e)}`);
       return null;
     }
-  })();
-
-  lastfmInFlight.set(key, task);
-  try {
-    return await task;
-  } finally {
-    if (lastfmInFlight.get(key) === task) lastfmInFlight.delete(key);
-  }
+  });
 }
 
 export function musicStatusSource(): Source<Record<string, MusicStatus>> {
@@ -503,15 +500,7 @@ function mapSpotifyTrackPayload(raw: Record<string, unknown>, username: string):
       ? raw.spotifyUrl
       : trackId
         ? `https://open.spotify.com/track/${trackId}`
-        : `https://open.spotify.com/search/${encodeURIComponent(`${artistName} ${trackName}`)}`;
-  const rawTs = raw.timestamp;
-  let timestamp: Date | null = null;
-  if (typeof rawTs === 'number' && Number.isFinite(rawTs) && rawTs > 0) {
-    timestamp = new Date(rawTs);
-  } else if (typeof rawTs === 'string') {
-    const parsed = new Date(rawTs);
-    if (!Number.isNaN(parsed.getTime())) timestamp = parsed;
-  }
+        : spotifySearchUrl(artistName, trackName);
   return {
     username,
     trackName,
@@ -520,7 +509,7 @@ function mapSpotifyTrackPayload(raw: Record<string, unknown>, username: string):
     imageUrl: typeof raw.imageUrl === 'string' && raw.imageUrl ? raw.imageUrl : null,
     isPlaying: raw.isPlaying === true,
     spotifyUrl,
-    timestamp,
+    timestamp: parseDate(raw.timestamp),
     spotifyTrackId: trackId,
     spotifyEmbedUrl: typeof raw.embedUrl === 'string' ? raw.embedUrl : trackId ? `https://open.spotify.com/embed/track/${trackId}` : null,
     previewUrl: typeof raw.previewUrl === 'string' ? raw.previewUrl : null,
@@ -533,23 +522,18 @@ const spotifyPlaybackInFlight = new Map<string, Promise<SpotifyPlaybackResult | 
 const spotifyPlaybackCache = new Map<string, { at: number; value: SpotifyPlaybackResult }>();
 clearOnLogout(spotifyPlaybackInFlight, spotifyPlaybackCache);
 
-export async function fetchSpotifyPlayback(
+export function fetchSpotifyPlayback(
   includeRecent: boolean,
   username: string,
 ): Promise<SpotifyPlaybackResult | null> {
   const gen = cacheGeneration;
   const uid = currentSessionUid();
-  if (!uid) return null;
+  if (!uid) return Promise.resolve(null);
   const cacheKey = `${gen}|${uid}|${username}|${includeRecent ? '1' : '0'}`;
   const cached = spotifyPlaybackCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < SPOTIFY_PLAYBACK_TTL_MS) {
-    return cached.value;
-  }
-  const existing = spotifyPlaybackInFlight.get(cacheKey);
-  if (existing) return existing;
-
+  if (cached && Date.now() - cached.at < SPOTIFY_PLAYBACK_TTL_MS) return Promise.resolve(cached.value);
   const qs = includeRecent ? '?includeRecent=1' : '';
-  const task = (async (): Promise<SpotifyPlaybackResult | null> => {
+  return dedupeInFlight(spotifyPlaybackInFlight, cacheKey, async () => {
     const token = await getIdToken();
     if (!token || !isCurrentSession(gen, uid)) return null;
     try {
@@ -559,40 +543,29 @@ export async function fetchSpotifyPlayback(
         10000,
       );
       if (!data) return null;
-      if (data.connected !== true) {
-        const res: SpotifyPlaybackResult = { connected: false, isPlaying: false, current: null, recentTracks: [] };
-        if (isCurrentSession(gen, uid)) setBoundedCache(spotifyPlaybackCache, cacheKey, { at: Date.now(), value: res }, SPOTIFY_PLAYBACK_CACHE_MAX);
-        return res;
-      }
-      const current = mapSpotifyTrackPayload(data, username);
-      const recentTracks = Array.isArray(data.recentTracks)
-        ? data.recentTracks
-            .map((item) =>
-              item && typeof item === 'object' ? mapSpotifyTrackPayload(item as Record<string, unknown>, username) : null,
-            )
-            .filter((item): item is MusicStatus => item !== null)
-        : [];
-      const res: SpotifyPlaybackResult = {
-        connected: true,
-        isPlaying: data.isPlaying === true,
-        current,
-        recentTracks,
-        needsRecentScope: data.needsRecentScope === true,
-      };
+      const res: SpotifyPlaybackResult =
+        data.connected !== true
+          ? { connected: false, isPlaying: false, current: null, recentTracks: [] }
+          : {
+              connected: true,
+              isPlaying: data.isPlaying === true,
+              current: mapSpotifyTrackPayload(data, username),
+              recentTracks: Array.isArray(data.recentTracks)
+                ? data.recentTracks
+                    .map((item) =>
+                      item && typeof item === 'object' ? mapSpotifyTrackPayload(item as Record<string, unknown>, username) : null,
+                    )
+                    .filter((item): item is MusicStatus => item !== null)
+                : [],
+              needsRecentScope: data.needsRecentScope === true,
+            };
       if (isCurrentSession(gen, uid)) setBoundedCache(spotifyPlaybackCache, cacheKey, { at: Date.now(), value: res }, SPOTIFY_PLAYBACK_CACHE_MAX);
       return res;
     } catch (e) {
       Logger.w(`Spotify playback fetch failed: ${String(e)}`);
       return null;
     }
-  })();
-
-  spotifyPlaybackInFlight.set(cacheKey, task);
-  try {
-    return await task;
-  } finally {
-    if (spotifyPlaybackInFlight.get(cacheKey) === task) spotifyPlaybackInFlight.delete(cacheKey);
-  }
+  });
 }
 
 const lastSyncedTrackKeys: Record<string, string> = {};
@@ -600,6 +573,17 @@ if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
     for (const key of Object.keys(lastSyncedTrackKeys)) delete lastSyncedTrackKeys[key];
   });
+}
+
+async function syncStatusDocIfChanged(username: string, status: MusicStatus, label: string): Promise<void> {
+  const key = musicStatusTrackKey(status);
+  if (lastSyncedTrackKeys[username] === key) return;
+  try {
+    await withGetTimeout(setDoc(doc(db, 'music_status', username), musicStatusToMap(status), { merge: true }), label, 15_000, true);
+    lastSyncedTrackKeys[username] = key;
+  } catch (e) {
+    Logger.w(`Jukebox: failed to sync music_status for ${username}: ${String(e)}`);
+  }
 }
 
 export async function syncMusicStatusPoll(
@@ -622,49 +606,14 @@ export async function syncMusicStatusPoll(
   const raw = asArray<Record<string, unknown>>((rec?.recenttracks as Record<string, unknown> | undefined)?.track);
   const lastfmFirst = raw.length > 0 ? parseRecentTrackJson(raw[0], currentUsername) : null;
   const spotifyLatest = spotify?.current ?? spotify?.recentTracks[0] ?? null;
-  const status = pickPreferredMusicStatus(
-    lastfmFirst && lastfmFirst.trackName ? lastfmFirst : null,
-    spotifyLatest,
-  );
-
-  if (status) {
-    const key = musicStatusTrackKey(status);
-    if (lastSyncedTrackKeys[currentUsername] !== key) {
-      try {
-        // Bounded: an unbounded write wedges the caller's poll loop (inFlight
-        // guard + finally-reschedule) until remount. Key updates on success
-        // only, so the next poll retries.
-        await withGetTimeout(
-          setDoc(doc(db, 'music_status', currentUsername), musicStatusToMap(status), { merge: true }),
-          'music_status own write',
-          15_000,
-          true,
-        );
-        lastSyncedTrackKeys[currentUsername] = key;
-      } catch (e) {
-        Logger.w(`Jukebox: failed to sync music_status for ${currentUsername}: ${String(e)}`);
-      }
-    }
-  }
+  const status = pickPreferredMusicStatus(lastfmFirst && lastfmFirst.trackName ? lastfmFirst : null, spotifyLatest);
+  if (status) await syncStatusDocIfChanged(currentUsername, status, 'music_status own write');
 
   const partnerRaw = asArray<Record<string, unknown>>((partnerRec?.recenttracks as Record<string, unknown> | undefined)?.track);
   const partnerLastfm = partnerRaw.length > 0 ? parseRecentTrackJson(partnerRaw[0], partnerUsername) : null;
   const existingPartner = existingStatuses?.[partnerUsername];
   if (existingPartner !== undefined && partnerLastfm && shouldSyncPartnerStatus(existingPartner, partnerLastfm)) {
-    const partnerKey = musicStatusTrackKey(partnerLastfm);
-    if (lastSyncedTrackKeys[partnerUsername] !== partnerKey) {
-      try {
-        await withGetTimeout(
-          setDoc(doc(db, 'music_status', partnerUsername), musicStatusToMap(partnerLastfm), { merge: true }),
-          'music_status partner write',
-          15_000,
-          true,
-        );
-        lastSyncedTrackKeys[partnerUsername] = partnerKey;
-      } catch (e) {
-        Logger.w(`Jukebox: failed to sync music_status for ${partnerUsername}: ${String(e)}`);
-      }
-    }
+    await syncStatusDocIfChanged(partnerUsername, partnerLastfm, 'music_status partner write');
   }
 
   return Boolean(status?.isPlaying || partnerLastfm?.isPlaying);
@@ -722,54 +671,48 @@ function todayDateKey(): string {
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
+function readPrefsRecord(key: string): Record<string, unknown> | null {
+  const saved = Prefs.get(key);
+  return saved && typeof saved === 'object' && !Array.isArray(saved) ? (saved as Record<string, unknown>) : null;
+}
+
+function persistMap<V>(key: string, map: Map<string, V>, transform: (v: V) => unknown = (v) => v): void {
+  if (AgentMode.demo) return;
+  const obj: Record<string, unknown> = {};
+  for (const [k, v] of map.entries()) obj[k] = transform(v);
+  Prefs.set(key, obj);
+}
+
 function hydrateTrackMetaCache(): void {
   if (trackMetaHydrated || AgentMode.demo) return;
   trackMetaHydrated = true;
-  const saved = Prefs.get(TRACK_META_PERSIST_KEY);
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
-  for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
+  const saved = readPrefsRecord(TRACK_META_PERSIST_KEY);
+  if (!saved) return;
+  for (const [k, v] of Object.entries(saved)) {
     if (!v || typeof v !== 'object') continue;
     const rec = v as Record<string, unknown>;
     const artworkUrl = typeof rec.artworkUrl === 'string' && rec.artworkUrl ? rec.artworkUrl : null;
     const albumName = typeof rec.albumName === 'string' && rec.albumName ? rec.albumName : null;
-    if (artworkUrl || albumName) {
-      setBoundedCache(resolvedTrackMeta, k, { artworkUrl, albumName }, TRACK_META_CACHE_MAX);
-    }
+    if (artworkUrl || albumName) setBoundedCache(resolvedTrackMeta, k, { artworkUrl, albumName }, TRACK_META_CACHE_MAX);
   }
-}
-
-function persistTrackMetaCache(): void {
-  if (AgentMode.demo) return;
-  const obj: Record<string, TrackMetadata> = {};
-  for (const [k, v] of resolvedTrackMeta.entries()) obj[k] = v;
-  Prefs.set(TRACK_META_PERSIST_KEY, obj);
 }
 
 function hydrateArtistImgCache(): void {
   if (artistImgHydrated || AgentMode.demo) return;
   artistImgHydrated = true;
-  const saved = Prefs.get(ARTIST_IMG_PERSIST_KEY);
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
-  for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
-    if (typeof v === 'string' && v) {
-      setBoundedCache(resolvedArtistImages, k, v, ARTIST_IMAGE_CACHE_MAX);
-    }
+  const saved = readPrefsRecord(ARTIST_IMG_PERSIST_KEY);
+  if (!saved) return;
+  for (const [k, v] of Object.entries(saved)) {
+    if (typeof v === 'string' && v) setBoundedCache(resolvedArtistImages, k, v, ARTIST_IMAGE_CACHE_MAX);
   }
-}
-
-function persistArtistImgCache(): void {
-  if (AgentMode.demo) return;
-  const obj: Record<string, string> = {};
-  for (const [k, v] of resolvedArtistImages.entries()) obj[k] = v;
-  Prefs.set(ARTIST_IMG_PERSIST_KEY, obj);
 }
 
 function hydrateShowdownCache(): void {
   if (showdownHydrated || AgentMode.demo) return;
   showdownHydrated = true;
-  const saved = Prefs.get(SHOWDOWN_PERSIST_KEY);
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
-  for (const [k, v] of Object.entries(saved as Record<string, unknown>)) {
+  const saved = readPrefsRecord(SHOWDOWN_PERSIST_KEY);
+  if (!saved) return;
+  for (const [k, v] of Object.entries(saved)) {
     if (!v || typeof v !== 'object') continue;
     const rec = v as Record<string, unknown>;
     const khentTotal = typeof rec.khentTotal === 'number' && Number.isFinite(rec.khentTotal) ? rec.khentTotal : 0;
@@ -792,33 +735,15 @@ function hydrateShowdownCache(): void {
   }
 }
 
-function persistShowdownCache(): void {
-  if (AgentMode.demo) return;
-  const obj: Record<string, ShowdownResult> = {};
-  for (const [k, v] of showdownMem.entries()) obj[k] = v.data;
-  Prefs.set(SHOWDOWN_PERSIST_KEY, obj);
-}
-
 function hydrateLovedCache(): void {
   if (lovedHydrated || AgentMode.demo) return;
   lovedHydrated = true;
-  const saved = Prefs.get(LOVED_PERSIST_KEY);
-  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
-  for (const [user, rawList] of Object.entries(saved as Record<string, unknown>)) {
+  const saved = readPrefsRecord(LOVED_PERSIST_KEY);
+  if (!saved) return;
+  for (const [user, rawList] of Object.entries(saved)) {
     const parsed = deserializeLovedTracks(rawList);
-    if (parsed && parsed.length > 0) {
-      lovedMem.set(user, { at: 0, data: parsed });
-    }
+    if (parsed && parsed.length > 0) lovedMem.set(user, { at: 0, data: parsed });
   }
-}
-
-function persistLovedCache(): void {
-  if (AgentMode.demo) return;
-  const obj: Record<string, unknown> = {};
-  for (const [user, entry] of lovedMem.entries()) {
-    obj[user] = serializeLovedTracks(entry.data);
-  }
-  Prefs.set(LOVED_PERSIST_KEY, obj);
 }
 
 clearOnLogout(trackMetadataCache, artistImageCache, resolvedTrackMeta, resolvedArtistImages, showdownMem, showdownInFlight, lovedMem, lovedInFlight);
@@ -924,8 +849,7 @@ export async function fetchMusicStats(
     const raw = asArray<Record<string, unknown>>((data?.toptracks as Record<string, unknown> | undefined)?.track);
     return raw
       .map((t, i) => {
-        const artistObj = t.artist as Record<string, unknown> | string | undefined;
-        const artistName = typeof artistObj === 'object' ? String(artistObj?.name ?? '') : String(artistObj ?? '');
+        const artistName = lastfmArtistName(t.artist);
         const trackName = String(t.name ?? '');
         return {
           rank: i + 1,
@@ -933,7 +857,7 @@ export async function fetchMusicStats(
           artistName,
           playCount: Number(t.playcount ?? 0) || 0,
           imageUrl: pickLastfmImageUrl(t.image),
-          spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(`${artistName} ${trackName}`)}`,
+          spotifyUrl: spotifySearchUrl(artistName, trackName),
           mbid: typeof t.mbid === 'string' ? t.mbid : null,
         };
       })
@@ -1067,23 +991,26 @@ async function fetchItunesTrackMeta(artist: string, track: string): Promise<Trac
   }
 }
 
-async function fetchSpotifyTrackMeta(artist: string, track: string): Promise<TrackMetadata | null> {
+async function fetchSpotifySearchJson(params: Record<string, string>): Promise<Record<string, unknown> | null> {
   const token = await getIdToken();
   if (!token) return null;
   try {
-    const qs = new URLSearchParams({ artist, track, type: 'track' });
-    const data = await fetchJsonBounded<Record<string, unknown>>(
-      `${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`,
+    return await fetchJsonBounded<Record<string, unknown>>(
+      `${functionEndpointUrl('proxySpotifySearch')}?${new URLSearchParams(params).toString()}`,
       { headers: { Authorization: `Bearer ${token}` } },
       8000,
     );
-    if (!data) return null;
-    const artworkUrl = typeof data.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
-    const albumName = typeof data.albumName === 'string' && data.albumName ? data.albumName : null;
-    return artworkUrl || albumName ? { artworkUrl, albumName } : null;
   } catch {
     return null;
   }
+}
+
+async function fetchSpotifyTrackMeta(artist: string, track: string): Promise<TrackMetadata | null> {
+  const data = await fetchSpotifySearchJson({ artist, track, type: 'track' });
+  if (!data) return null;
+  const artworkUrl = typeof data.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
+  const albumName = typeof data.albumName === 'string' && data.albumName ? data.albumName : null;
+  return artworkUrl || albumName ? { artworkUrl, albumName } : null;
 }
 
 export function fetchTrackMetadata(opts: {
@@ -1129,7 +1056,7 @@ export function fetchTrackMetadata(opts: {
   void pending.then((val) => {
     if (val && isCurrentSession(gen, uid)) {
       setBoundedCache(resolvedTrackMeta, key, val, TRACK_META_CACHE_MAX);
-      persistTrackMetaCache();
+      persistMap(TRACK_META_PERSIST_KEY, resolvedTrackMeta);
     } else if (trackMetadataCache.get(inFlightKey) === pending) {
       trackMetadataCache.delete(inFlightKey);
     }
@@ -1153,26 +1080,15 @@ export function fetchArtistImage(artist: string): Promise<string | null> {
   if (cached) return cached;
 
   const pending = (async (): Promise<string | null> => {
-    const token = await getIdToken();
-    if (!token || !isCurrentSession(gen, uid)) return null;
-    try {
-      const qs = new URLSearchParams({ artist: trimmed, type: 'artist' });
-      const data = await fetchJsonBounded<Record<string, unknown>>(
-        `${functionEndpointUrl('proxySpotifySearch')}?${qs.toString()}`,
-        { headers: { Authorization: `Bearer ${token}` } },
-        8000,
-      );
-      if (!data) return null;
-      return typeof data.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
-    } catch {
-      return null;
-    }
+    const data = await fetchSpotifySearchJson({ artist: trimmed, type: 'artist' });
+    if (!data || !isCurrentSession(gen, uid)) return null;
+    return typeof data.imageUrl === 'string' && data.imageUrl ? data.imageUrl : null;
   })();
   setBoundedCache(artistImageCache, inFlightKey, pending, ARTIST_IMAGE_CACHE_MAX);
   void pending.then((val) => {
     if (val && isCurrentSession(gen, uid)) {
       setBoundedCache(resolvedArtistImages, key, val, ARTIST_IMAGE_CACHE_MAX);
-      persistArtistImgCache();
+      persistMap(ARTIST_IMG_PERSIST_KEY, resolvedArtistImages);
     } else if (artistImageCache.get(inFlightKey) === pending) {
       artistImageCache.delete(inFlightKey);
     }
@@ -1207,7 +1123,7 @@ export function saveCachedArtistShowdown(artist: string, data: ShowdownResult): 
   if (!key || AgentMode.demo || !currentSessionUid()) return;
   const prevAt = showdownMem.get(key)?.at ?? 0;
   setBoundedCache(showdownMem, key, { at: prevAt, data }, SHOWDOWN_CACHE_MAX);
-  persistShowdownCache();
+  persistMap(SHOWDOWN_PERSIST_KEY, showdownMem, (v) => v.data);
 }
 
 export async function fetchArtistShowdown(
@@ -1232,9 +1148,6 @@ export async function fetchArtistShowdown(
   if (!options?.force && cached && cached.at > 0 && Date.now() - cached.at < SHOWDOWN_TTL_MS) {
     return cached.data;
   }
-  const inFlightKey = `${gen}|${uid}|${cacheKey}`;
-  const existing = showdownInFlight.get(inFlightKey);
-  if (existing) return existing;
 
   const fetchUserArtistCounts = async (
     user: string,
@@ -1248,10 +1161,7 @@ export async function fetchArtistShowdown(
     for (const data of pages) {
       const raw = asArray<Record<string, unknown>>((data?.toptracks as Record<string, unknown> | undefined)?.track);
       for (const t of raw) {
-        const artistObj = t.artist as Record<string, unknown> | string | undefined;
-        const aName = (typeof artistObj === 'object' ? String(artistObj?.name ?? '') : String(artistObj ?? ''))
-          .trim()
-          .toLowerCase();
+        const aName = lastfmArtistName(t.artist).trim().toLowerCase();
         if (aName !== cacheKey) continue;
         const trackName = String(t.name ?? '').trim();
         const key = trackName.toLowerCase();
@@ -1269,7 +1179,7 @@ export async function fetchArtistShowdown(
     return out;
   };
 
-  const task = (async (): Promise<ShowdownResult> => {
+  return dedupeInFlight(showdownInFlight, `${gen}|${uid}|${cacheKey}`, async (): Promise<ShowdownResult> => {
     const token = await getIdToken();
     if (!token || !isCurrentSession(gen, uid)) {
       return cached?.data ?? { khentTotal: 0, clairTotal: 0, tracks: [] };
@@ -1300,7 +1210,7 @@ export async function fetchArtistShowdown(
         clairPlays: cp,
         imageUrl: k?.image ?? c?.image ?? null,
         mbid: k?.mbid ?? c?.mbid ?? null,
-        spotifyUrl: `https://open.spotify.com/search/${encodeURIComponent(`${trimmed} ${trackName}`)}`,
+        spotifyUrl: spotifySearchUrl(trimmed, trackName),
       });
     }
     rawTracks.sort((a, b) => b.khentPlays + b.clairPlays - (a.khentPlays + a.clairPlays));
@@ -1309,18 +1219,11 @@ export async function fetchArtistShowdown(
     const result: ShowdownResult = { khentTotal, clairTotal, tracks };
     if ((khentTotal > 0 || clairTotal > 0 || tracks.length > 0) && isCurrentSession(gen, uid)) {
       setBoundedCache(showdownMem, cacheKey, { at: Date.now(), data: result }, SHOWDOWN_CACHE_MAX);
-      persistShowdownCache();
+      persistMap(SHOWDOWN_PERSIST_KEY, showdownMem, (v) => v.data);
       return result;
     }
     return cached?.data ?? result;
-  })();
-
-  showdownInFlight.set(inFlightKey, task);
-  try {
-    return await task;
-  } finally {
-    if (showdownInFlight.get(inFlightKey) === task) showdownInFlight.delete(inFlightKey);
-  }
+  });
 }
 
 export async function fetchArtistShowdownHistory(artist: string): Promise<{
@@ -1418,29 +1321,16 @@ export async function fetchLovedTracks(user: string, limit = 12): Promise<LovedT
   if (cached && cached.at > 0 && Date.now() - cached.at < INSIGHTS_TTL_MS) {
     return cached.data.slice(0, limit);
   }
-  const inFlightKey = `${gen}|${uid}|${user}`;
-  const existing = lovedInFlight.get(inFlightKey);
-  if (existing) return existing;
-
-  const task = (async (): Promise<LovedTrack[]> => {
-    const data = await fetchLastfmJson({
-      method: 'user.getlovedtracks',
-      user,
-      limit: String(limit),
-    });
+  return dedupeInFlight(lovedInFlight, `${gen}|${uid}|${user}`, async (): Promise<LovedTrack[]> => {
+    const data = await fetchLastfmJson({ method: 'user.getlovedtracks', user, limit: String(limit) });
     if (!data || !isCurrentSession(gen, uid)) return cached?.data ?? [];
-    const raw = asArray<Record<string, unknown>>(
-      (data.lovedtracks as Record<string, unknown> | undefined)?.track,
-    );
+    const raw = asArray<Record<string, unknown>>((data.lovedtracks as Record<string, unknown> | undefined)?.track);
     const list = raw
       .map((t): LovedTrack => {
-        const artistObj = t.artist as Record<string, unknown> | string | undefined;
-        const artist = typeof artistObj === 'string' ? artistObj : String(artistObj?.name ?? '');
-        const dateObj = t.date as Record<string, unknown> | undefined;
-        const uts = Number(dateObj?.uts ?? 0);
+        const uts = Number((t.date as Record<string, unknown> | undefined)?.uts ?? 0);
         return {
           name: String(t.name ?? ''),
-          artist,
+          artist: lastfmArtistName(t.artist),
           imageUrl: pickLastfmImageUrl(t.image) ?? '',
           lovedAt: uts > 0 ? new Date(uts * 1000) : undefined,
           url: typeof t.url === 'string' ? t.url : undefined,
@@ -1449,18 +1339,11 @@ export async function fetchLovedTracks(user: string, limit = 12): Promise<LovedT
       .filter((t) => t.name.length > 0);
     if (list.length > 0 && isCurrentSession(gen, uid)) {
       lovedMem.set(user, { at: Date.now(), data: list });
-      persistLovedCache();
+      persistMap(LOVED_PERSIST_KEY, lovedMem, (e) => serializeLovedTracks(e.data));
       return list;
     }
     return cached?.data ?? [];
-  })();
-
-  lovedInFlight.set(inFlightKey, task);
-  try {
-    return await task;
-  } finally {
-    if (lovedInFlight.get(inFlightKey) === task) lovedInFlight.delete(inFlightKey);
-  }
+  });
 }
 
 async function fetchWindowTracks(user: string, startSec: number, endSec: number, limit = 6): Promise<MusicStatus[]> {

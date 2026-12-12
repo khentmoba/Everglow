@@ -46,7 +46,6 @@ export interface AnimeXPlayerFrameProps {
   onContentError?: () => void;
   onProgress?: (p: VideasyProgress) => void;
   seekSeconds?: number;
-  seekRequest?: number;
   skipTimes?: AniSkipTimes | null;
   nextToken?: string;
   nextIsSeason?: boolean;
@@ -105,10 +104,9 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
     const p = latest.current;
     if (!video || !isDirectVideo) return;
     const seconds = p.seekSeconds;
-    if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return;
-    if (seconds === 0 && !p.seekRequest) return;
+    if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return;
     if (video.readyState < 1) return;
-    const key = `${p.url}|${seconds}|${p.seekRequest ?? 0}`;
+    const key = `${p.url}|${seconds}`;
     if (lastAppliedSeekRef.current === key) return;
     lastAppliedSeekRef.current = key;
     try {
@@ -220,7 +218,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
     sendSeek();
     applyDirectVideoSeek();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.seekSeconds, props.seekRequest, isDirectVideo, url]);
+  }, [props.seekSeconds, isDirectVideo, url]);
   useEffect(() => {
     sendPlayerState();
     // eslint-disable-next-line react-hooks/exhaustive-deps

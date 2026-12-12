@@ -16,7 +16,6 @@ export function FeatureSection({
   trailing,
   children,
   onTap,
-  padding = 18,
 }: {
   icon: string;
   hue: string;
@@ -25,7 +24,6 @@ export function FeatureSection({
   trailing?: ReactNode;
   children: ReactNode;
   onTap?: () => void;
-  padding?: number;
 }) {
   const { width, height } = useViewport();
   const reduceAmbient = reduceAmbientMotion(width, height);
@@ -82,7 +80,7 @@ export function FeatureSection({
             pointerEvents: 'none',
           }}
         />
-        <div style={{ padding, flex: 1, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ padding: 18, flex: 1, display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
             <div
               style={{

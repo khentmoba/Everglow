@@ -19,6 +19,7 @@ import { EverglowSkeleton } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
 import { ExpansionTile, MaterialIconButton } from '../../shared/widgets/MaterialFields';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
+import { jm as hmma } from '../../shared/utils/text';
 import {
   isMatch,
   isTied,
@@ -43,12 +44,6 @@ function defaultPlanTime(): Date {
 function slotTime(hour: number): Date {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour, 0);
-}
-
-/** DateFormat('h:mm a'). */
-function hmma(d: Date): string {
-  const h = d.getHours() % 12 || 12;
-  return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
 }
 
 function typeLabel(t: TonightOption['type']): string {
@@ -151,55 +146,62 @@ export function TonightPage() {
     />
   );
 
-  let body: ReactNode;
-  if (decision === undefined && streamFailed) {
-    body = (
-      <div className="no-scrollbar" style={{ height: '100%', overflowY: 'auto' }}>
+  const centeredState = (icon: string, heading: string, copy: string, footer: ReactNode) => (
+    <div className="no-scrollbar" style={{ height: '100%', overflowY: 'auto' }}>
+      <div
+        style={{
+          maxWidth: 480,
+          margin: '0 auto',
+          padding: AppSpacing.xl,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+        }}
+      >
         <div
           style={{
-            maxWidth: 480,
-            margin: '0 auto',
-            padding: AppSpacing.xl,
+            width: 72,
+            height: 72,
+            borderRadius: '50%',
+            background: withAlpha(AppColors.auroraRose, 0.12),
+            boxShadow: `inset 0 0 0 1px ${withAlpha(AppColors.auroraRose, 0.3)}`,
             display: 'flex',
-            flexDirection: 'column',
             alignItems: 'center',
+            justifyContent: 'center',
           }}
         >
-          <div
-            style={{
-              width: 72,
-              height: 72,
-              borderRadius: '50%',
-              background: withAlpha(AppColors.auroraRose, 0.12),
-              boxShadow: `inset 0 0 0 1px ${withAlpha(AppColors.auroraRose, 0.3)}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Icon name="cloud_off" size={36} color={AppColors.auroraRose} />
-          </div>
-          <div style={{ height: AppSpacing.lg }} />
-          <div style={{ ...AppTypography.cormorantBold, fontSize: 24, color: AppColors.moonlight, textAlign: 'center' }}>
-            Couldn’t load tonight’s picks
-          </div>
-          <div style={{ height: AppSpacing.sm }} />
-          <div style={{ ...AppTypography.bodyMedium, color: withAlpha(AppColors.moonlight, 0.7), textAlign: 'center' }}>
-            Check your connection and try again.
-          </div>
-          <div style={{ height: AppSpacing.xl }} />
-          <EverglowButton
-            label="Retry"
-            icon="refresh"
-            backgroundColor={AppColors.auroraRose}
-            foregroundColor={AppColors.inkDeep}
-            onPressed={() => {
-              setStreamFailed(false);
-              setRetryKey((k) => k + 1);
-            }}
-          />
+          <Icon name={icon} size={36} color={AppColors.auroraRose} />
         </div>
+        <div style={{ height: AppSpacing.lg }} />
+        <div style={{ ...AppTypography.cormorantBold, fontSize: 24, color: AppColors.moonlight, textAlign: 'center' }}>
+          {heading}
+        </div>
+        <div style={{ height: AppSpacing.sm }} />
+        <div style={{ ...AppTypography.bodyMedium, color: withAlpha(AppColors.moonlight, 0.7), textAlign: 'center' }}>
+          {copy}
+        </div>
+        <div style={{ height: AppSpacing.xl }} />
+        {footer}
       </div>
+    </div>
+  );
+
+  let body: ReactNode;
+  if (decision === undefined && streamFailed) {
+    body = centeredState(
+      'cloud_off',
+      'Couldn’t load tonight’s picks',
+      'Check your connection and try again.',
+      <EverglowButton
+        label="Retry"
+        icon="refresh"
+        backgroundColor={AppColors.auroraRose}
+        foregroundColor={AppColors.inkDeep}
+        onPressed={() => {
+          setStreamFailed(false);
+          setRetryKey((k) => k + 1);
+        }}
+      />,
     );
   } else if (decision === undefined) {
     body = (
@@ -222,52 +224,21 @@ export function TonightPage() {
       </div>
     );
   } else if (decision == null || decision.options.length === 0) {
-    body = (
-      <div className="no-scrollbar" style={{ height: '100%', overflowY: 'auto' }}>
-        <div
-          style={{
-            maxWidth: 480,
-            margin: '0 auto',
-            padding: AppSpacing.xl,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-          }}
-        >
-          <div
-            style={{
-              width: 72,
-              height: 72,
-              borderRadius: '50%',
-              background: withAlpha(AppColors.auroraRose, 0.12),
-              boxShadow: `inset 0 0 0 1px ${withAlpha(AppColors.auroraRose, 0.3)}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Icon name="auto_awesome" size={36} color={AppColors.auroraRose} />
-          </div>
-          <div style={{ height: AppSpacing.lg }} />
-          <div style={{ ...AppTypography.cormorantBold, fontSize: 24, color: AppColors.moonlight, textAlign: 'center' }}>
-            “What should we do tonight?”
-          </div>
-          <div style={{ height: AppSpacing.sm }} />
-          <div style={{ ...AppTypography.bodyMedium, color: withAlpha(AppColors.moonlight, 0.7), textAlign: 'center' }}>
-            Choose what suits your evening, then find three ideas.
-          </div>
-          <div style={{ height: AppSpacing.xl }} />
-          <div style={{ alignSelf: 'stretch' }}>{preferences}</div>
-          <EverglowButton
-            label="Roll Suggestions"
-            icon="casino"
-            backgroundColor={AppColors.auroraRose}
-            foregroundColor={AppColors.inkDeep}
-            enabled={!shuffling}
-            onPressed={() => void handleShuffle()}
-          />
-        </div>
-      </div>
+    body = centeredState(
+      'auto_awesome',
+      '“What should we do tonight?”',
+      'Choose what suits your evening, then find three ideas.',
+      <>
+        <div style={{ alignSelf: 'stretch' }}>{preferences}</div>
+        <EverglowButton
+          label="Roll Suggestions"
+          icon="casino"
+          backgroundColor={AppColors.auroraRose}
+          foregroundColor={AppColors.inkDeep}
+          enabled={!shuffling}
+          onPressed={() => void handleShuffle()}
+        />
+      </>,
     );
   } else {
     const winner = winningOption(decision);

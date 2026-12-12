@@ -1,11 +1,12 @@
 'use strict';
 
 const common = require('./common.js');
-const { httpRoute } = common;
-const { streamMediaBody } = require('./stream_media_body');
-const { safeUrlPath } = require('./media_proxy_core.js');
+const { httpRoute, ttfbSignal } = common;
+const { makeImageProxyHandler } = require('./media_proxy_core.js');
 
-const RASTER_IMAGE_RE = /^image\/(jpeg|jpg|png|webp|gif|avif|bmp|x-icon|vnd\.microsoft\.icon)(?:;|$)/i;
+const allowedSuffixes = ['.crunchyroll.com', '.funimation.com'];
+const isAllowedAnimeImage = (u) =>
+  !u.port && allowedSuffixes.some((s) => u.hostname.toLowerCase().endsWith(s));
 
 const proxyAnimeImage = httpRoute(
   {
@@ -15,81 +16,14 @@ const proxyAnimeImage = httpRoute(
     auth: 'media',
     varyAuth: true,
   },
-  async (req, res) => {
-
-
-
-
-
-
-
-  const targetUrl = req.query.url;
-  if (typeof targetUrl !== 'string' || targetUrl.length === 0) {
-    res.status(400).json({ error: 'Missing ?url=<image url> query param' });
-    return;
-  }
-
-  let parsed;
-  try {
-    parsed = new URL(targetUrl);
-  } catch (_) {
-    res.status(400).json({ error: 'Invalid url' });
-    return;
-  }
-
-  const allowedSuffixes = [
-    '.crunchyroll.com',
-    '.funimation.com',
-  ];
-  const isAllowedAnimeImage = (u) =>
-    !u.port && allowedSuffixes.some((s) => u.hostname.toLowerCase().endsWith(s));
-  if (parsed.protocol !== 'https:' || !isAllowedAnimeImage(parsed)) {
-    res.status(400).json({ error: 'Host not allowed' });
-    return;
-  }
-
-  const ttfb = common.ttfbSignal(20000);
-  try {
-    let upstream;
-    try {
-      upstream = await common.fetchPublicUrl(targetUrl, {
-        headers: { 'Accept': 'image/*,*/*;q=0.8' },
-        signal: ttfb.signal,
-        httpsOnly: true,
-        isAllowedUrl: isAllowedAnimeImage,
-      });
-    } finally {
-      ttfb.clear();
-    }
-    if (!upstream.ok) {
-      await upstream.body?.cancel().catch(() => {});
-      res
-        .status(upstream.status)
-        .json({ error: `Upstream returned ${upstream.status}` });
-      return;
-    }
-    const contentType =
-      (upstream.headers.get('content-type') || '').trim() || 'image/jpeg';
-    if (!RASTER_IMAGE_RE.test(contentType)) {
-      if (upstream.body && typeof upstream.body.cancel === 'function') {
-        await upstream.body.cancel().catch(() => {});
-      }
-      res.status(415).json({ error: 'Upstream did not return a supported image' });
-      return;
-    }
-    res.set('Content-Type', contentType);
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-    res.set('Cache-Control', 'public, max-age=600');
-    await streamMediaBody(upstream.body, res);
-  } catch (e) {
-    console.warn(`proxyAnimeImage failed (${safeUrlPath(targetUrl)}):`, e.message);
-    if (res.headersSent || res.destroyed) {
-      if (!res.destroyed) res.destroy(e);
-      return;
-    }
-    res.status(502).json({ error: 'Upstream fetch failed' });
-  }
-});
+  makeImageProxyHandler({
+    endpoint: 'proxyAnimeImage',
+    isAllowed: isAllowedAnimeImage,
+    cacheControl: 'public, max-age=600',
+    unsupportedError: 'Upstream did not return a supported image',
+    normalizeContentType: (rawCt) => rawCt || 'image/jpeg',
+    makeTtfb: () => ttfbSignal(20000),
+  }),
+);
 
 module.exports = { proxyAnimeImage };

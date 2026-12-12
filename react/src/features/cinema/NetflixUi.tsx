@@ -5,7 +5,8 @@ import { useNavigate } from 'react-router';
 import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { Align, boxShadow, linear } from '../../core/theme/paint';
+import { AppColors, withAlpha } from '../../core/theme/colors';
+import { Align, boxShadow, lineHeight, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
@@ -46,37 +47,16 @@ export function cinemaNavLinks(isCinemaOnlyUser: boolean): NetflixNavLink[] {
 }
 
 export function cinemaMobileNavItems(isCinemaOnlyUser: boolean, showDownloads = true): NetflixMobileItem[] {
-  const all: NetflixMobileItem[] = isCinemaOnlyUser
-    ? [
-        { label: 'Home', icon: 'home', activeIcon: 'home', tab: 0 },
-        {
-          // The tab opens the Movies collection, and the page heading says Movies.
-          label: 'Movies',
-          icon: 'movie',
-          activeIcon: 'movie',
-          tab: 2,
-          browseOptionId: 'collection-movies',
-        },
-        { label: 'My List', icon: 'bookmark_border', activeIcon: 'bookmark', tab: 3 },
-        { label: 'Downloads', icon: 'download_for_offline', activeIcon: 'download_for_offline', tab: 5 },
-        { label: 'Search', icon: 'search', activeIcon: 'search', tab: 1 },
-        { label: 'Anime', icon: 'animation', activeIcon: 'animation', tab: 0, isAnimeLink: true },
-      ]
-    : [
-        { label: 'Home', icon: 'home', activeIcon: 'home', tab: 0 },
-        {
-          // The tab opens the Movies collection, and the page heading says Movies.
-          label: 'Movies',
-          icon: 'movie',
-          activeIcon: 'movie',
-          tab: 2,
-          browseOptionId: 'collection-movies',
-        },
-        { label: 'My List', icon: 'bookmark_border', activeIcon: 'bookmark', tab: 3 },
-        { label: 'Downloads', icon: 'download_for_offline', activeIcon: 'download_for_offline', tab: 5 },
-        { label: 'Search', icon: 'search', activeIcon: 'search', tab: 1 },
-        { label: 'Together', icon: 'favorite_outline', activeIcon: 'favorite', tab: 4 },
-      ];
+  const all: NetflixMobileItem[] = [
+    { label: 'Home', icon: 'home', activeIcon: 'home', tab: 0 },
+    { label: 'Movies', icon: 'movie', activeIcon: 'movie', tab: 2, browseOptionId: 'collection-movies' },
+    { label: 'My List', icon: 'bookmark_border', activeIcon: 'bookmark', tab: 3 },
+    { label: 'Downloads', icon: 'download_for_offline', activeIcon: 'download_for_offline', tab: 5 },
+    { label: 'Search', icon: 'search', activeIcon: 'search', tab: 1 },
+    isCinemaOnlyUser
+      ? { label: 'Anime', icon: 'animation', activeIcon: 'animation', tab: 0, isAnimeLink: true }
+      : { label: 'Together', icon: 'favorite_outline', activeIcon: 'favorite', tab: 4 },
+  ];
   return showDownloads ? all : all.filter((i) => i.tab !== 5);
 }
 
@@ -90,8 +70,125 @@ export function rowCardWidth(isDesktop: boolean, vw: number): number {
   return Math.round(Math.max(vw < 700 ? 112 : 148, Math.min(vw < 700 ? 136 : 216, width)));
 }
 
+export function NetflixPill({
+  label,
+  selected,
+  onTap,
+  paddingX = 14,
+  muted = false,
+}: {
+  label: string;
+  selected: boolean;
+  onTap: () => void;
+  paddingX?: number;
+  /** My List filters: unselected text sits in the secondary tone, slightly larger. */
+  muted?: boolean;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const bg = selected ? NetflixColors.textPrimary : NetflixColors.surface;
+  const fg = selected ? NetflixColors.background : muted ? NetflixColors.textSecondary : NetflixColors.textPrimary;
+  const fontSize = muted ? 12.5 : 12;
+  return (
+    <button
+      type="button"
+      className="bare-button"
+      aria-pressed={selected}
+      onClick={onTap}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        flexShrink: 0,
+        minWidth: 48,
+        height: 48,
+        padding: `0 ${paddingX}px`,
+        boxSizing: 'border-box',
+        borderRadius: 24,
+        border: `1px solid ${selected ? NetflixColors.textPrimary : NetflixColors.hairline}`,
+        background: hovered ? `linear-gradient(${withAlpha('#FFFFFF', 0.08)}, ${withAlpha('#FFFFFF', 0.08)}), ${bg}` : bg,
+        ...(muted ? { display: 'flex', alignItems: 'center', justifyContent: 'center' } : {}),
+        ...AppTypography.outfitHeading,
+        fontSize,
+        lineHeight: lineHeight(fontSize),
+        color: fg,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * The big title every Cinema tab opens with (Browse, Search, My List):
+ * the 22/20px heading under the top inset, then the caller's meta row.
+ */
+export function CinemaTabTitle({
+  title,
+  isDesktop,
+  children,
+}: {
+  title: string;
+  isDesktop: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <>
+      <div
+        style={{
+          ...AppTypography.outfitHeading,
+          fontSize: isDesktop ? 22 : 20,
+          lineHeight: lineHeight(isDesktop ? 22 : 20),
+          color: NetflixColors.textPrimary,
+        }}
+      >
+        {title}
+      </div>
+      {children}
+    </>
+  );
+}
+
+/** M3 TextButton with `minimumSize: Size(48, 48)` and a white foreground; Browse and Search share it. */
+export function CinemaTextButton({
+  children,
+  onPressed,
+  background,
+  disabled = false,
+}: {
+  children: string;
+  onPressed: () => void;
+  background?: string;
+  disabled?: boolean;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const fg = NetflixColors.textPrimary;
+  const bg = background ?? 'transparent';
+  return (
+    <button
+      type="button"
+      className="bare-button"
+      disabled={disabled}
+      onClick={onPressed}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        minWidth: 48,
+        height: 48,
+        padding: '0 12px',
+        borderRadius: 24,
+        background: hovered && !disabled ? `linear-gradient(${withAlpha(fg, 0.08)}, ${withAlpha(fg, 0.08)}), ${bg}` : bg,
+        ...AppTypography.labelLarge,
+        lineHeight: lineHeight(14),
+        color: disabled ? withAlpha(AppColors.petalWhite, 0.38) : fg,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 /** 1:43:00 — the same clock the resume sheet shows. */
-function clockOf(seconds: number): string {
+export function clockOf(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
@@ -992,50 +1089,31 @@ export function NetflixRow({
           {/* Trailing room so the last poster or its numeral is not sliced. */}
           <div style={{ flex: `0 0 ${hPad}px`, flexShrink: 0 }} />
         </div>
-        {(isDesktop || rowViewport >= 700) && (edges.left || edges.right) && (
-          <>
+        {(isDesktop || rowViewport >= 700) &&
+          (edges.left || edges.right) &&
+          (['left', 'right'] as const).map((dir) => (
             <button
+              key={dir}
               type="button"
               className="bare-button"
-              aria-label="Scroll left"
-              onClick={() => scrollBy(-540)}
+              aria-label={dir === 'left' ? 'Scroll left' : 'Scroll right'}
+              onClick={() => scrollBy(dir === 'left' ? -540 : 540)}
               style={{
                 position: 'absolute',
-                left: 6,
+                [dir]: 6,
                 top: '42%',
                 width: 44,
                 height: 44,
                 borderRadius: '50%',
                 background: 'rgba(0,0,0,0.6)',
-                display: edges.left ? 'flex' : 'none',
+                display: edges[dir] ? 'flex' : 'none',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <Icon name="chevron_left" size={22} color="#FFFFFF" />
+              <Icon name={dir === 'left' ? 'chevron_left' : 'chevron_right'} size={22} color="#FFFFFF" />
             </button>
-            <button
-              type="button"
-              className="bare-button"
-              aria-label="Scroll right"
-              onClick={() => scrollBy(540)}
-              style={{
-                position: 'absolute',
-                right: 6,
-                top: '42%',
-                width: 44,
-                height: 44,
-                borderRadius: '50%',
-                background: 'rgba(0,0,0,0.6)',
-                display: edges.right ? 'flex' : 'none',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Icon name="chevron_right" size={22} color="#FFFFFF" />
-            </button>
-          </>
-        )}
+          ))}
       </div>
     </section>
   );
@@ -1378,13 +1456,8 @@ export function NetflixBottomNav({
       }}
     >
       {items.map((item) => {
-        // One tab is always lit: a collection picked inside the Movies tab is
-        // still the Movies tab, so the bar never goes dark on a sub-choice.
         const active = !item.isAnimeLink && item.tab === currentIndex;
-        // The Anime door is a link out, never the current tab: one thing looks selected.
         const color = active ? '#FFFFFF' : 'rgba(255,255,255,0.55)';
-        // The Anime door links out, so it wears the same grey as every other tab.
-        const iconColor = active ? '#FFFFFF' : 'rgba(255,255,255,0.55)';
         return (
           <button
             key={item.label}
@@ -1401,7 +1474,7 @@ export function NetflixBottomNav({
               gap: 3,
             }}
           >
-            <Icon name={active ? item.activeIcon : item.icon} variant={active ? 'round' : 'outlined'} size={23} color={iconColor} />
+            <Icon name={active ? item.activeIcon : item.icon} variant={active ? 'round' : 'outlined'} size={23} color={color} />
             <span
               style={{
                 ...AppTypography.outfitHeading,
@@ -1658,85 +1731,30 @@ export function NetflixCinemaTopBar({
               flexDirection: 'column',
             }}
           >
-            {onDashboardTap && (
+            {(
+              [
+                ...(onDashboardTap ? ([['Dashboard', onDashboardTap]] as const) : []),
+                ['Anime', onAnimeTap],
+                ['Mangacelestia', () => void navigate('/manga')],
+                ['Books', () => void navigate('/books')],
+                ['Watch Party', () => void navigate('/watch-party')],
+                ['Global Chat', () => void navigate('/global-chat')],
+                ['Logout', onLogout],
+              ] as Array<[string, () => void]>
+            ).map(([label, action]) => (
               <button
+                key={label}
                 type="button"
                 className="bare-button"
                 onClick={() => {
                   setMenuOpen(false);
-                  onDashboardTap();
+                  action();
                 }}
                 style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
               >
-                Dashboard
+                {label}
               </button>
-            )}
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => {
-                setMenuOpen(false);
-                onAnimeTap();
-              }}
-              style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
-            >
-              Anime
-            </button>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => {
-                setMenuOpen(false);
-                void navigate('/manga');
-              }}
-              style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
-            >
-              Mangacelestia
-            </button>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => {
-                setMenuOpen(false);
-                void navigate('/books');
-              }}
-              style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
-            >
-              Books
-            </button>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => {
-                setMenuOpen(false);
-                void navigate('/watch-party');
-              }}
-              style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
-            >
-              Watch Party
-            </button>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => {
-                setMenuOpen(false);
-                void navigate('/global-chat');
-              }}
-              style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
-            >
-              Global Chat
-            </button>
-            <button
-              type="button"
-              className="bare-button"
-              onClick={() => {
-                setMenuOpen(false);
-                onLogout();
-              }}
-              style={{ padding: '8px 12px', textAlign: 'left', ...AppTypography.outfitWhite, fontSize: 13 }}
-            >
-              Logout
-            </button>
+            ))}
           </div>
         )}
       </div>

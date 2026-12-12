@@ -15,11 +15,9 @@ export type Alignment = [x: number, y: number];
 export const Align = {
   topLeft: [-1, -1] as Alignment,
   topCenter: [0, -1] as Alignment,
-  topRight: [1, -1] as Alignment,
   centerLeft: [-1, 0] as Alignment,
   center: [0, 0] as Alignment,
   centerRight: [1, 0] as Alignment,
-  bottomLeft: [-1, 1] as Alignment,
   bottomCenter: [0, 1] as Alignment,
   bottomRight: [1, 1] as Alignment,
 };

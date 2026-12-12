@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Logger } from '../../core/system/logger';
 import { useAuth } from '../../core/services/auth';
@@ -41,6 +41,35 @@ import {
 } from './booksService';
 import { BookCover, BookCoverCard } from './BookCover';
 
+
+const TOAST_BASE = {
+  position: 'absolute' as const,
+  top: 12,
+  left: '50%',
+  transform: 'translateX(-50%)',
+  padding: '10px 18px',
+  borderRadius: 22,
+  fontSize: 13,
+  fontWeight: 700,
+  whiteSpace: 'nowrap' as const,
+};
+
+const SHELF_GLOWS = [
+  { color: AppColors.warmAmber, alignment: [-0.7, -0.85] as [number, number], size: 0.85, opacity: 0.14 },
+  { color: AppColors.deepRose, alignment: [0.85, 0.95] as [number, number], size: 0.8, opacity: 0.10 },
+];
+
+/** Shared page chrome for the book sub-pages (detail shell, list, categories). */
+function BookSubPageShell({ children, topPadding = 0 }: { children: ReactNode; topPadding?: number }) {
+  return (
+    <div style={{ position: 'relative', height: '100%', background: BookColors.black, color: BookColors.white, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <ShelfAtmosphericBackdrop glows={SHELF_GLOWS} />
+      <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', paddingTop: topPadding }}>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 export function BookDetailPage() {
   const { currentUser, isCoupleUser } = useAuth();
@@ -253,31 +282,22 @@ export function BookDetailPage() {
         ]}
       />
       {addedToast && (
-        <div
-          role="status"
-          aria-live="polite"
-          style={{
-            position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 5,
-            padding: '10px 18px', borderRadius: 22, background: withAlpha(AppColors.success, 0.18),
-            border: `1px solid ${withAlpha(AppColors.success, 0.5)}`, color: AppColors.petalWhite,
-            fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap',
-          }}
-        >
+        <div role="status" aria-live="polite" style={{ ...TOAST_BASE, zIndex: 5, background: withAlpha(AppColors.success, 0.18), border: `1px solid ${withAlpha(AppColors.success, 0.5)}`, color: AppColors.petalWhite }}>
           Added to Our Books
         </div>
       )}
       {shareToast && (
-        <div role="status" aria-live="polite" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 5, padding: '10px 18px', borderRadius: 22, background: withAlpha(AppColors.deepRose, 0.9), color: '#FFF', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
+        <div role="status" aria-live="polite" style={{ ...TOAST_BASE, zIndex: 5, background: withAlpha(AppColors.deepRose, 0.9), color: '#FFF' }}>
           Link copied
         </div>
       )}
       {actionError && (
-        <div role="alert" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 6, padding: '10px 18px', borderRadius: 22, background: withAlpha(AppColors.error, 0.9), color: '#FFF', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
+        <div role="alert" style={{ ...TOAST_BASE, zIndex: 6, background: withAlpha(AppColors.error, 0.9), color: '#FFF' }}>
           Couldn’t save that change — try again
         </div>
       )}
       {shelfError && (
-        <div role="alert" style={{ position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 6, display: 'flex', alignItems: 'center', gap: 8, padding: '10px 18px', borderRadius: 22, background: withAlpha(AppColors.error, 0.9), color: '#FFF', fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap' }}>
+        <div role="alert" style={{ ...TOAST_BASE, zIndex: 6, display: 'flex', alignItems: 'center', gap: 8, background: withAlpha(AppColors.error, 0.9), color: '#FFF' }}>
           <span>Saved lists could not load — they may be stale.</span>
           <button type="button" className="bare-button" onClick={() => setShelfRetryKey((k) => k + 1)} style={{ color: '#FFF', fontWeight: 700, textDecoration: 'underline' }}>
             Retry
@@ -652,40 +672,19 @@ export function BookListPage() {
   const cols = width >= 1024 ? 7 : width >= 600 ? 5 : 3;
 
   return (
-    <div style={{ position: 'relative', height: '100%', background: BookColors.black, color: BookColors.white, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <ShelfAtmosphericBackdrop
-        glows={[
-          { color: AppColors.warmAmber, alignment: [-0.7, -0.85], size: 0.85, opacity: 0.14 },
-          { color: AppColors.deepRose, alignment: [0.85, 0.95], size: 0.8, opacity: 0.10 },
-        ]}
-      />
-      <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+    <BookSubPageShell>
         <div style={{ padding: '14px 20px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
           <ShelfIconButton icon="arrow_back_ios_new" label="Back" tooltip="Back" onClick={() => (canPop() ? navigate(-1) : navigate('/books'))} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <h1 style={{ fontFamily: Fonts.display, fontSize: 26, fontWeight: 700, margin: 0, color: BookColors.white, lineHeight: 1.1 }}>{title}</h1>
-            <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 11, color: BookColors.muted, letterSpacing: 1.8, marginTop: 2 }}>
-              {eyebrow}
-            </div>
+            <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 11, color: BookColors.muted, letterSpacing: 1.8, marginTop: 2 }}>{eyebrow}</div>
           </div>
           {results.length > 0 && (
-            <span
-              style={{
-                padding: '6px 12px',
-                borderRadius: 20,
-                background: withAlpha(BookColors.deepRose, 0.15),
-                border: `1px solid ${withAlpha(BookColors.deepRose, 0.3)}`,
-                fontFamily: Fonts.body,
-                color: BookColors.deepRose,
-                fontWeight: 800,
-                fontSize: 14,
-              }}
-            >
+            <span style={{ padding: '6px 12px', borderRadius: 20, background: withAlpha(BookColors.deepRose, 0.15), border: `1px solid ${withAlpha(BookColors.deepRose, 0.3)}`, fontFamily: Fonts.body, color: BookColors.deepRose, fontWeight: 800, fontSize: 14 }}>
               {results.length}
             </span>
           )}
         </div>
-
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 20px 40px' }}>
           {loading && results.length === 0 ? (
             <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: '18px 14px' }}>
@@ -738,8 +737,7 @@ export function BookListPage() {
             </>
           )}
         </div>
-      </div>
-    </div>
+    </BookSubPageShell>
   );
 }
 
@@ -749,23 +747,12 @@ export function BookCategoriesPage() {
   const cols = width >= 1024 ? 4 : width >= 600 ? 3 : 2;
 
   return (
-    <div style={{ position: 'relative', height: '100%', background: BookColors.black, color: BookColors.white, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      <ShelfAtmosphericBackdrop
-        glows={[
-          { color: AppColors.warmAmber, alignment: [-0.7, -0.85], size: 0.85, opacity: 0.14 },
-          { color: AppColors.deepRose, alignment: [0.85, 0.95], size: 0.8, opacity: 0.10 },
-        ]}
-      />
-      <div style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+    <BookSubPageShell>
         <div style={{ padding: '14px 20px 16px', display: 'flex', alignItems: 'center', gap: 12 }}>
           <ShelfIconButton icon="arrow_back_ios_new" label="Back" tooltip="Back" onClick={() => (canPop() ? navigate(-1) : navigate('/books'))} />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h1 style={{ fontFamily: Fonts.display, fontSize: 26, fontWeight: 700, margin: 0, color: BookColors.white, lineHeight: lineHeight(26) }}>
-              Categories
-            </h1>
-            <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 11, color: BookColors.muted, letterSpacing: 1.8, marginTop: 2 }}>
-              PICK A SHELF
-            </div>
+            <h1 style={{ fontFamily: Fonts.display, fontSize: 26, fontWeight: 700, margin: 0, color: BookColors.white, lineHeight: lineHeight(26) }}>Categories</h1>
+            <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 11, color: BookColors.muted, letterSpacing: 1.8, marginTop: 2 }}>PICK A SHELF</div>
           </div>
         </div>
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '0 20px 40px' }}>
@@ -824,7 +811,6 @@ export function BookCategoriesPage() {
             ))}
           </div>
         </div>
-      </div>
-    </div>
+    </BookSubPageShell>
   );
 }

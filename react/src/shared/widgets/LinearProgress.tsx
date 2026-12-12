@@ -2,6 +2,7 @@
 // otherwise the indeterminate two-line sweep with Flutter's curves.
 import { useEffect, useRef } from 'react';
 import { cubic } from '../../core/theme/motion';
+import { startVisibleRaf } from '../../core/utils/liveSource';
 
 const PERIOD = 1800;
 const seg = (start: number, length: number, curve: (t: number) => number) => (ms: number) =>
@@ -28,13 +29,8 @@ export function LinearProgress({
   const bar2 = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (value != null) return;
-    let frame = 0;
     const start = performance.now();
-    const draw = (now: number) => {
-      if (document.hidden) {
-        frame = 0;
-        return;
-      }
+    return startVisibleRaf((now) => {
       const ms = (now - start) % PERIOD;
       const place = (el: HTMLDivElement | null, head: number, tail: number) => {
         if (!el) return;
@@ -43,24 +39,7 @@ export function LinearProgress({
       };
       place(bar1.current, line1Head(ms), line1Tail(ms));
       place(bar2.current, line2Head(ms), line2Tail(ms));
-      frame = requestAnimationFrame(draw);
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        if (frame) {
-          cancelAnimationFrame(frame);
-          frame = 0;
-        }
-      } else if (!frame) {
-        frame = requestAnimationFrame(draw);
-      }
-    };
-    if (!document.hidden) frame = requestAnimationFrame(draw);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
+    });
   }, [value]);
   const bar = { position: 'absolute' as const, top: 0, bottom: 0, background: color };
   return (

@@ -261,17 +261,7 @@ export function LetterboxArchivePage() {
 }
 
 /** `AppBar` with a transparent background: 56px leading slot, title 16px after it, actions flush right. */
-function LetterAppBar({
-  title,
-  titleSize,
-  onBack,
-  action,
-}: {
-  title: string;
-  titleSize?: number;
-  onBack: () => void;
-  action?: ReactNode;
-}) {
+function LetterAppBar({ title, onBack }: { title: string; onBack: () => void }) {
   return (
     <header style={{ height: 56, display: 'flex', alignItems: 'center', flexShrink: 0 }}>
       <div style={{ width: 56, height: 56, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -292,7 +282,7 @@ function LetterAppBar({
           flex: 1,
           minWidth: 0,
           ...AppTypography.cormorantBold,
-          fontSize: titleSize ?? 22,
+          fontSize: 22,
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
@@ -300,7 +290,6 @@ function LetterAppBar({
       >
         {title}
       </h1>
-      {action}
     </header>
   );
 }

@@ -1283,12 +1283,6 @@ export class AIChatService {
     this.notify();
   }
 
-  startFreshSession() {
-    this.currentSession = null;
-    this.repo.startFresh();
-    this.notify();
-  }
-
   watchSessions(max: number, onData: (s: AISession[]) => void, onError: (e: unknown) => void): () => void {
     return this.repo.watchSessions(max, onData, onError);
   }
@@ -1331,11 +1325,6 @@ export class AIChatService {
   async deleteSession(sessionId: string): Promise<void> {
     await this.repo.deleteSession(sessionId);
     this.notify();
-  }
-
-  async archiveCurrentSession(): Promise<void> {
-    const conv = this.repo.assistant;
-    if (conv && conv.messages.length >= 2) await this.repo.archiveSession(conv);
   }
 }
 

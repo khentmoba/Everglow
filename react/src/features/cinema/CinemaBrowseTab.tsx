@@ -1,6 +1,5 @@
 // Port of lib/features/cinema/presentation/widgets/tabs/cinema_browse_tab.dart.
 import { useEffect, useRef, useState } from 'react';
-import { AppColors, withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
@@ -14,7 +13,7 @@ import {
 } from './cinemaBrowseConfig';
 import { cinemaTopInset } from './CinemaLibraryTab';
 import { NetflixColors, type MediaItem } from './cinemaTypes';
-import { NetflixPosterCard } from './NetflixUi';
+import { CinemaTabTitle, CinemaTextButton, NetflixPill, NetflixPosterCard } from './NetflixUi';
 import { discoverMedia } from './tmdbService';
 
 type Selection = {
@@ -179,17 +178,9 @@ export function CinemaBrowseTab({
   return (
     <div>
       <div style={{ padding: `${cinemaTopInset(width)}px ${h}px 4px` }}>
-        <div
-          style={{
-            ...AppTypography.outfitHeading,
-            fontSize: isDesktop ? 22 : 20,
-            lineHeight: lineHeight(isDesktop ? 22 : 20),
-            color: NetflixColors.textPrimary,
-          }}
-        >
-          {collection.group === 'collection' ? collection.label : 'Browse'}
-        </div>
-        <div style={{ height: 6 }} />
+        <CinemaTabTitle title={collection.group === 'collection' ? collection.label : 'Browse'} isDesktop={isDesktop}>
+          <div style={{ height: 6 }} />
+        </CinemaTabTitle>
         <div
           style={{
             display: 'flex',
@@ -312,7 +303,7 @@ function FilterGroup({
         style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `2px ${h}px`, overflowX: 'auto', overflowY: 'hidden' }}
       >
         {options.map((o) => (
-          <BrowsePill key={o.id} label={o.label} selected={effectiveId === o.id} onTap={() => onPick(o)} />
+          <NetflixPill key={o.id} label={o.label} selected={effectiveId === o.id} onTap={() => onPick(o)} />
         ))}
         <div style={{ flex: `0 0 ${h - 8}px` }} />
       </div>
@@ -374,9 +365,9 @@ function Results({
       ) : (
         state.hasMore && (
           <div style={{ padding: '18px 16px 8px', display: 'flex', justifyContent: 'center' }}>
-            <FlatTextButton background={NetflixColors.surface} disabled={state.loading} onPressed={onLoadMore}>
+            <CinemaTextButton background={NetflixColors.surface} disabled={state.loading} onPressed={onLoadMore}>
               {state.loading ? 'Loading…' : 'Load More'}
-            </FlatTextButton>
+            </CinemaTextButton>
           </div>
         )
       )}
@@ -390,81 +381,7 @@ function BrowseError({ onRetry }: { onRetry: () => void }) {
       <div style={{ ...AppTypography.outfitWhite, fontSize: 14, lineHeight: lineHeight(14), color: NetflixColors.textSecondary }}>
         Couldn’t load titles. Please try again.
       </div>
-      <FlatTextButton onPressed={onRetry}>Retry</FlatTextButton>
+      <CinemaTextButton onPressed={onRetry}>Retry</CinemaTextButton>
     </div>
-  );
-}
-
-/** M3 TextButton with `minimumSize: Size(48, 48)` and a white foreground. */
-function FlatTextButton({
-  children,
-  onPressed,
-  background,
-  disabled = false,
-}: {
-  children: string;
-  onPressed: () => void;
-  background?: string;
-  disabled?: boolean;
-}) {
-  const [hovered, setHovered] = useState(false);
-  const fg = NetflixColors.textPrimary;
-  return (
-    <button
-      type="button"
-      className="bare-button"
-      disabled={disabled}
-      onClick={onPressed}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        minWidth: 48,
-        height: 48,
-        padding: '0 12px',
-        borderRadius: 24,
-        background:
-          hovered && !disabled
-            ? `linear-gradient(${withAlpha(fg, 0.08)}, ${withAlpha(fg, 0.08)}), ${background ?? 'transparent'}`
-            : (background ?? 'transparent'),
-        ...AppTypography.labelLarge,
-        lineHeight: lineHeight(14),
-        color: disabled ? withAlpha(AppColors.petalWhite, 0.38) : fg,
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
-function BrowsePill({ label, selected, onTap }: { label: string; selected: boolean; onTap: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  // One selected language everywhere: a white chip (same as My List), not a red block.
-  const bg = selected ? NetflixColors.textPrimary : NetflixColors.surface;
-  return (
-    <button
-      type="button"
-      className="bare-button"
-      aria-pressed={selected}
-      onClick={onTap}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        flexShrink: 0,
-        minWidth: 48,
-        height: 48,
-        padding: '0 14px',
-        boxSizing: 'border-box',
-        borderRadius: 24,
-        border: `1px solid ${selected ? NetflixColors.textPrimary : NetflixColors.hairline}`,
-        background: hovered ? `linear-gradient(${withAlpha('#FFFFFF', 0.08)}, ${withAlpha('#FFFFFF', 0.08)}), ${bg}` : bg,
-        ...AppTypography.outfitHeading,
-        fontSize: 12,
-        lineHeight: lineHeight(12),
-        color: selected ? NetflixColors.background : NetflixColors.textPrimary,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {label}
-    </button>
   );
 }

@@ -11,7 +11,6 @@ export const AppBreakpoint = {
     if (width >= 600) return 'tablet';
     return 'mobile';
   },
-  isMobile: (width: number) => width < 600,
 };
 
 export function responsive<T>(width: number, values: Record<Breakpoint, T>): T {
@@ -28,7 +27,6 @@ export const AppSpacing = {
   x3: 32,
   x4: 48,
   x5: 64,
-  x6: 80,
   section: (width: number) => (width >= 1024 ? 80 : width >= 600 ? 64 : 48),
   pageH: (width: number) => (width >= 1024 ? 48 : width >= 600 ? 32 : 16),
 };

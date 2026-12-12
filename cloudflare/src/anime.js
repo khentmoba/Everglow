@@ -242,37 +242,30 @@ function isAnimeCdnHost(hostname) {
   return isMegavidHost(hostname) || isMegaPlayHost(hostname);
 }
 
-function megavidHeaders(extra) {
+/** Browser-like origin headers for a provider host; `extra` overrides/merges. */
+function makeOriginHeaders(origin, extra, includeFetchMetadata = false) {
   return {
     'User-Agent': DESKTOP_UA,
     Accept: '*/*',
-    Referer: `${MEGAVID_ORIGIN}/`,
-    Origin: MEGAVID_ORIGIN,
+    Referer: `${origin}/`,
+    Origin: origin,
+    ...(includeFetchMetadata
+      ? { 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-origin' }
+      : {}),
     ...(extra || {}),
   };
+}
+
+function megavidHeaders(extra) {
+  return makeOriginHeaders(MEGAVID_ORIGIN, extra);
 }
 
 function megaplayHeaders(extra) {
-  return {
-    'User-Agent': DESKTOP_UA,
-    Accept: '*/*',
-    Referer: `${MEGAPLAY_ORIGIN}/`,
-    Origin: MEGAPLAY_ORIGIN,
-    ...(extra || {}),
-  };
+  return makeOriginHeaders(MEGAPLAY_ORIGIN, extra);
 }
 
 function fmovHeaders(extra) {
-  return {
-    'User-Agent': DESKTOP_UA,
-    Accept: '*/*',
-    Referer: `${FMOV_ORIGIN}/`,
-    Origin: FMOV_ORIGIN,
-    'Sec-Fetch-Dest': 'empty',
-    'Sec-Fetch-Mode': 'cors',
-    'Sec-Fetch-Site': 'same-origin',
-    ...(extra || {}),
-  };
+  return makeOriginHeaders(FMOV_ORIGIN, extra, true);
 }
 
 function cinemaHeaders(_provider, extra) {
@@ -2379,6 +2372,7 @@ export {
   isMegavidHost,
   isMegaPlayHost,
   isAnimeCdnHost,
+  makeOriginHeaders,
   megavidHeaders,
   megaplayHeaders,
   fmovHeaders,

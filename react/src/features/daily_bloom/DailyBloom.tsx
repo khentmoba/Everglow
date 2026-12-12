@@ -9,6 +9,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, letterSpacing, linear, radial, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { BottomSheetOverlay } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { GardenPlantView } from './GardenPlantView';
 import {
@@ -365,28 +366,7 @@ export function DailyBloom() {
       </div>
 
       {pickerOpen && (
-        <div
-          onClick={() => setPickerOpen(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: withAlpha(AppColors.inkDeep, 0.72),
-            zIndex: 1100,
-            display: 'flex',
-            alignItems: 'flex-end',
-            justifyContent: 'center',
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 520,
-              background: AppColors.velvet,
-              borderRadius: '24px 24px 0 0',
-              padding: 24,
-            }}
-          >
+        <BottomSheetOverlay onClose={() => setPickerOpen(false)} maxWidth={520}>
             <div style={{ ...AppTypography.cormorantBold, fontSize: 22, marginBottom: 14 }}>Choose your plant</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {PLANT_TYPES.map((p) => (
@@ -413,8 +393,7 @@ export function DailyBloom() {
                 </button>
               ))}
             </div>
-          </div>
-        </div>
+        </BottomSheetOverlay>
       )}
     </div>
   );

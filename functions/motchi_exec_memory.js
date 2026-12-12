@@ -3,6 +3,7 @@
 const { isSafeDocId } = require('./common.js');
 const { parseFactStructure, rankMemories, findContradiction, simpleEmbedding, tokenize, monthDayOf } = require('./motchi_core.js');
 const { loadMemoryFacts, invalidateMemoryCache } = require('./motchi_memory.js');
+const { _lookupByIdOrTitle } = require('./motchi_exec_planning.js');
 
 // Tool args arrive as strings; readers assume a Firestore Timestamp
 // (`.toDate?.()`), so normalise to one, or null when unparseable.
@@ -465,27 +466,12 @@ async function exec_read_journal_entry(ctx, args) {
 }
 
 async function exec_edit_journal_entry(ctx, args) {
-  const id = String(args.id || args.entry_id || '').trim();
-  const title = String(args.title || '').trim();
-  if (!id && !title) return JSON.stringify({ error: 'Provide id or title' });
-  if (id && !isSafeDocId(id)) return JSON.stringify({ error: 'Invalid journal entry id' });
-  let ref = id ? ctx.db.collection('journal_entries').doc(id) : null;
-  if (!ref) {
-    const snap = await ctx.db.collection('journal_entries').limit(20).get();
-    const qLower = title.toLowerCase();
-    const matches = snap.docs.filter((d) => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
-    });
-    if (matches.length === 0) return JSON.stringify({ error: `No journal entry found for "${title}"` });
-    if (matches.length > 1) {
-      const cands = matches.slice(0, 5).map((d) => ({ id: d.id, title: d.data().title || '' }));
-      return JSON.stringify({ needs_confirmation: true, message: `Which entry? Re-call edit_journal_entry with one of these ids: ${cands.map((c) => c.title).join(', ')}.`, candidates: cands });
-    }
-    ref = matches[0].ref;
-  }
-  const snap = await ref.get();
-  if (!snap.exists) return JSON.stringify({ error: `Journal entry ${id} not found` });
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'journal_entries', id: args.id || args.entry_id, title: args.title,
+    label: 'journal entry', toolName: 'edit_journal_entry', prompt: 'Which entry?', limit: 20,
+  });
+  if (found.errorJson) return found.errorJson;
+  const { ref, snap } = found;
   const update = { updatedAt: ctx.admin.firestore.Timestamp.fromDate(new Date()) };
   if (args.new_title !== undefined) {
     const t = String(args.new_title).trim();
@@ -524,30 +510,16 @@ async function exec_edit_journal_entry(ctx, args) {
 }
 
 async function exec_delete_journal_entry(ctx, args) {
-  const id = String(args.id || '').trim();
-  const title = String(args.title || '').trim();
-  if (!id && !title) return JSON.stringify({ error: 'Provide id or title' });
-  if (id && !isSafeDocId(id)) return JSON.stringify({ error: 'Invalid journal entry id' });
-  let ref = id ? ctx.db.collection('journal_entries').doc(id) : null;
-  if (!ref) {
-    const snap = await ctx.db.collection('journal_entries').limit(20).get();
-    const qLower = title.toLowerCase();
-    const matches = snap.docs.filter((d) => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
-    });
-    if (matches.length === 0) return JSON.stringify({ error: `No journal entry found for "${title}"` });
-    if (matches.length > 1) {
-      const cands = matches.slice(0, 5).map((d) => ({ id: d.id, title: d.data().title || '' }));
-      return JSON.stringify({ needs_confirmation: true, message: `Which entry? Re-call delete_journal_entry with one of these ids: ${cands.map((c) => c.title).join(', ')}.`, candidates: cands });
-    }
-    ref = matches[0].ref;
-  }
-  const snap = await ref.get();
-  if (!snap.exists) return JSON.stringify({ error: `Journal entry ${id} not found` });
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'journal_entries', id: args.id, title: args.title,
+    label: 'journal entry', toolName: 'delete_journal_entry', prompt: 'Which entry?', limit: 20,
+  });
+  if (found.errorJson) return found.errorJson;
+  const { ref, snap } = found;
   const entryTitle = snap.data()?.title || '';
   if (!args.confirm) {
-    return JSON.stringify({ needs_confirmation: true, message: `Delete the journal entry "${entryTitle}"? Re-call delete_journal_entry with confirm:true to proceed.`, id: ref.id, title: entryTitle });
+    const msg = `Delete the journal entry "${entryTitle}"? Re-call delete_journal_entry with confirm:true to proceed.`;
+    return JSON.stringify({ needs_confirmation: true, message: msg, id: ref.id, title: entryTitle });
   }
   const en = snap.data() || {};
   await ref.delete();

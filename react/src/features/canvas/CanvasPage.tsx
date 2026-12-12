@@ -15,7 +15,7 @@ import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography, Fonts } from '../../core/theme/typography';
-import { useSource, useSourceState } from '../../core/utils/liveSource';
+import { useSource, useSourceState, useVisibleInterval } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
@@ -308,18 +308,7 @@ export function CanvasPage() {
     });
   };
 
-  const saveText = (text: string, x: number, y: number, aspect: number) => {
-    if (text.trim() === '') return;
-    const stroke: DoodleStroke = {
-      id: '',
-      userId,
-      color,
-      strokeWidth: width,
-      canvasAspectRatio: aspect,
-      points: [{ x, y }],
-      text: text.trim(),
-      createdAt: null,
-    };
+  const persistStroke = (stroke: DoodleStroke, kind: 'text' | 'stroke') => {
     canvasService
       .saveStroke(stroke)
       .then((s) => {
@@ -327,9 +316,17 @@ export function CanvasPage() {
         setRedo([]);
       })
       .catch((e) => {
-        Logger.e('Canvas: text save failed', e);
-        showSnackBar("Couldn't save that text — check your connection and try again.");
+        Logger.e(`Canvas: ${kind} save failed`, e);
+        showSnackBar(`Couldn't save that ${kind} — check your connection and try again.`);
       });
+  };
+
+  const saveText = (text: string, x: number, y: number, aspect: number) => {
+    if (text.trim() === '') return;
+    persistStroke(
+      { id: '', userId, color, strokeWidth: width, canvasAspectRatio: aspect, points: [{ x, y }], text: text.trim(), createdAt: null },
+      'text',
+    );
   };
 
   const textTool = (clientX: number, clientY: number) => {
@@ -467,16 +464,7 @@ export function CanvasPage() {
     if (!cur) return;
     canvasService.clearActiveStroke(userId).catch((e) => Logger.e('Canvas clear live stroke failed', e));
     if (cur.points.length >= 2) {
-      canvasService
-        .saveStroke({ ...cur, points: simplifyCanvasPoints(cur.points) })
-        .then((s) => {
-          setSession((list) => [...list, s]);
-          setRedo([]);
-        })
-        .catch((e) => {
-          Logger.e('Canvas: stroke save failed', e);
-          showSnackBar("Couldn't save that stroke — check your connection and try again.");
-        });
+      persistStroke({ ...cur, points: simplifyCanvasPoints(cur.points) }, 'stroke');
     }
     activeRef.current = null;
     setActive(null);
@@ -962,43 +950,16 @@ function PartnerDoodleIndicator() {
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const doodlingRef = useRef(false);
   const lastDoodleAtRef = useRef<Date | null>(null);
-  useEffect(() => {
-    if (!partnerUid) return;
-    let id = 0;
-    const sync = () => {
-      // Re-render only while doodling: the elapsed text is updated via ref,
-      // so a per-second setState while the partner is simply online-idle
-      // re-renders this whole subtree for nothing. When not doodling, the
-      // online/doodling state is still refreshed by presence emissions
-      // (useSource below), which re-render with a fresh `now`.
+  useVisibleInterval(
+    () => {
       if (doodlingRef.current) setNow(Date.now());
       if (elapsedRef.current && doodlingRef.current) {
         elapsedRef.current.textContent = formatElapsed(lastDoodleAtRef.current ? Date.now() - lastDoodleAtRef.current.getTime() : 0);
       }
-    };
-    const start = () => {
-      if (id || document.hidden) return;
-      id = window.setInterval(sync, 1000);
-    };
-    const stop = () => {
-      if (!id) return;
-      clearInterval(id);
-      id = 0;
-    };
-    const onVis = () => {
-      if (document.hidden) stop();
-      else {
-        sync();
-        start();
-      }
-    };
-    start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [partnerUid]);
+    },
+    1000,
+    { enabled: Boolean(partnerUid), onResume: true },
+  );
   const status = useSource<PresenceStatus | null>(
     () => (partnerUid ? presenceService.watchPresence(partnerUid) : null),
     [partnerUid],

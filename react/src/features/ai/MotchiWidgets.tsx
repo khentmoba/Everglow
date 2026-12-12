@@ -45,6 +45,38 @@ export function MotchiPageAvatar({ size = 28 }: { size?: number }) {
   );
 }
 
+const MENU_PANEL_STYLE = {
+  position: 'absolute' as const,
+  padding: 6,
+  borderRadius: AppRadius.lg,
+  background: AppColors.silk,
+  border: `1px solid ${Derived.border}`,
+  boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+  zIndex: 1000,
+  display: 'flex',
+  flexDirection: 'column' as const,
+};
+
+function PopupMenu({
+  open,
+  onClose,
+  style,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  style: React.CSSProperties;
+  children: React.ReactNode;
+}) {
+  if (!open) return null;
+  return (
+    <>
+      <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 999 }} />
+      <div style={{ ...MENU_PANEL_STYLE, ...style }}>{children}</div>
+    </>
+  );
+}
+
 const HEADER_ROUTES: Array<[route: string, label: string]> = [
   ['/motchi-preferences', 'Preferences'],
   ['/motchi-memory', 'Memory Book'],
@@ -116,48 +148,28 @@ export function MotchiHeader({
           color={Derived.textMuted}
           onPressed={() => setMenuOpen((v) => !v)}
         />
-        {menuOpen && (
-          <>
-            <div onClick={() => setMenuOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 999 }} />
-            <div
+        <PopupMenu open={menuOpen} onClose={() => setMenuOpen(false)} style={{ right: 4, top: 48, minWidth: 168 }}>
+          {HEADER_ROUTES.map(([route, label]) => (
+            <button
+              key={route}
+              type="button"
+              className="bare-button"
+              onClick={() => {
+                setMenuOpen(false);
+                void navigate(route);
+              }}
               style={{
-                position: 'absolute',
-                right: 4,
-                top: 48,
-                minWidth: 168,
-                padding: 6,
-                borderRadius: AppRadius.lg,
-                background: AppColors.silk,
-                border: `1px solid ${Derived.border}`,
-                boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-                zIndex: 1000,
-                display: 'flex',
-                flexDirection: 'column',
+                padding: '10px 14px',
+                borderRadius: AppRadius.sm,
+                ...AppTypography.bodyMedium,
+                color: Derived.textMedium,
+                textAlign: 'left',
               }}
             >
-              {HEADER_ROUTES.map(([route, label]) => (
-                <button
-                  key={route}
-                  type="button"
-                  className="bare-button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void navigate(route);
-                  }}
-                  style={{
-                    padding: '10px 14px',
-                    borderRadius: AppRadius.sm,
-                    ...AppTypography.bodyMedium,
-                    color: Derived.textMedium,
-                    textAlign: 'left',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+              {label}
+            </button>
+          ))}
+        </PopupMenu>
       </div>
     </header>
   );
@@ -348,71 +360,20 @@ function formatToolStatus(status: string): string {
   return TOOL_NAMES[status] ?? status.replaceAll('_', ' ');
 }
 
-function toolAccent(status: string): string {
-  switch (status) {
-    case 'add_to_watchlist':
-    case 'search_movies':
-    case 'get_watchlist':
-    case 'search_anime':
-    case 'search_spotify':
-    case 'search_everglow':
-    case 'add_bucket_item':
-      return AppColors.blushGold;
-    case 'save_to_starlight_jar':
-    case 'read_starlight_jar':
-    case 'get_gallery':
-    case 'get_canvas':
-    case 'create_journal_entry':
-    case 'send_note_to_partner':
-    case 'send_sanctuary_message':
-    case 'get_relationship_insights':
-      return AppColors.auroraLilac;
-    case 'set_mood':
-    case 'get_weather':
-    case 'get_garden':
-    case 'add_calendar_event':
-    case 'add_trip':
-    case 'add_trip_pin':
-    case 'web_search':
-    case 'read_web_page':
-    case 'browse_web':
-    case 'mark_watchlist_item_watched':
-    case 'update_book_progress':
-    case 'add_xp':
-    case 'remove_from_watchlist':
-      return AppColors.auroraTeal;
-    case 'get_date_ideas':
-    case 'remember_fact':
-    case 'read_memories':
-    case 'pin_memory':
-    case 'delete_memory':
-    case 'edit_memory':
-    case 'get_memory_trivia':
-    case 'get_today_recap':
-    case 'plan_date_night':
-    case 'log_habit':
-    case 'complete_habit':
-      return AppColors.roseQuartz;
-    case 'get_calendar_events':
-    case 'get_bucket_list':
-    case 'get_journal_entries':
-    case 'search_journal_entries':
-    case 'read_journal_entry':
-    case 'get_trips':
-    case 'list_reminders':
-    case 'cancel_reminder':
-      return Derived.textMuted;
-    case 'edit_journal_entry':
-    case 'delete_journal_entry':
-    case 'update_calendar_event':
-    case 'delete_calendar_event':
-    case 'complete_bucket_item':
-    case 'delete_bucket_item':
-      return AppColors.auroraRose;
-    default:
-      return AppColors.blushGold;
-  }
-}
+const TOOL_ACCENTS: Record<string, string> = (() => {
+  const buckets: Array<[string, string[]]> = [
+    [AppColors.auroraLilac, ['save_to_starlight_jar', 'read_starlight_jar', 'get_gallery', 'get_canvas', 'create_journal_entry', 'send_note_to_partner', 'send_sanctuary_message', 'get_relationship_insights']],
+    [AppColors.auroraTeal, ['set_mood', 'get_weather', 'get_garden', 'add_calendar_event', 'add_trip', 'add_trip_pin', 'web_search', 'read_web_page', 'browse_web', 'mark_watchlist_item_watched', 'update_book_progress', 'add_xp', 'remove_from_watchlist']],
+    [AppColors.roseQuartz, ['get_date_ideas', 'remember_fact', 'read_memories', 'pin_memory', 'delete_memory', 'edit_memory', 'get_memory_trivia', 'get_today_recap', 'plan_date_night', 'log_habit', 'complete_habit']],
+    [Derived.textMuted, ['get_calendar_events', 'get_bucket_list', 'get_journal_entries', 'search_journal_entries', 'read_journal_entry', 'get_trips', 'list_reminders', 'cancel_reminder']],
+    [AppColors.auroraRose, ['edit_journal_entry', 'delete_journal_entry', 'update_calendar_event', 'delete_calendar_event', 'complete_bucket_item', 'delete_bucket_item']],
+  ];
+  const map: Record<string, string> = {};
+  for (const [color, names] of buckets) for (const n of names) map[n] = color;
+  return map;
+})();
+
+const toolAccent = (status: string): string => TOOL_ACCENTS[status] ?? AppColors.blushGold;
 
 export function LiveToolStrip({ tools }: { tools: string[] }) {
   if (tools.length === 0) return null;
@@ -1113,79 +1074,59 @@ export function ComposerInput({
                 color={Derived.textMuted}
                 onPressed={enabled ? () => setAddMenuOpen((v) => !v) : undefined}
               />
-              {addMenuOpen && (
-                <>
-                  <div onClick={() => setAddMenuOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 999 }} />
-                  <div
+              <PopupMenu open={addMenuOpen} onClose={() => setAddMenuOpen(false)} style={{ left: 0, bottom: 48, minWidth: 185 }}>
+                <button
+                  type="button"
+                  className="bare-button"
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    onPickImages();
+                  }}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: AppRadius.sm,
+                    ...AppTypography.bodyMedium,
+                    textAlign: 'left',
+                  }}
+                >
+                  Attach images
+                </button>
+                <button
+                  type="button"
+                  className="bare-button"
+                  onClick={() => {
+                    setAddMenuOpen(false);
+                    onToggleCanvas?.();
+                  }}
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: AppRadius.sm,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Icon
+                    name="dashboard_customize_outlined"
+                    size={18}
+                    color={canvasEnabled ? AppColors.roseQuartz : Derived.textMuted}
+                  />
+                  <span style={{ flex: 1, ...AppTypography.bodyMedium, textAlign: 'left' }}>Canvas</span>
+                  <span
                     style={{
-                      position: 'absolute',
-                      left: 0,
-                      bottom: 48,
-                      minWidth: 185,
-                      padding: 6,
-                      borderRadius: AppRadius.lg,
-                      background: AppColors.silk,
-                      border: `1px solid ${Derived.border}`,
-                      boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-                      zIndex: 1000,
-                      display: 'flex',
-                      flexDirection: 'column',
+                      ...AppTypography.labelSmall,
+                      color: canvasEnabled ? AppColors.roseQuartz : Derived.textMuted,
                     }}
                   >
-                    <button
-                      type="button"
-                      className="bare-button"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onPickImages();
-                      }}
-                      style={{
-                        padding: '10px 12px',
-                        borderRadius: AppRadius.sm,
-                        ...AppTypography.bodyMedium,
-                        textAlign: 'left',
-                      }}
-                    >
-                      Attach images
-                    </button>
-                    <button
-                      type="button"
-                      className="bare-button"
-                      onClick={() => {
-                        setAddMenuOpen(false);
-                        onToggleCanvas?.();
-                      }}
-                      style={{
-                        padding: '10px 12px',
-                        borderRadius: AppRadius.sm,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                      }}
-                    >
-                      <Icon
-                        name="dashboard_customize_outlined"
-                        size={18}
-                        color={canvasEnabled ? AppColors.roseQuartz : Derived.textMuted}
-                      />
-                      <span style={{ flex: 1, ...AppTypography.bodyMedium, textAlign: 'left' }}>Canvas</span>
-                      <span
-                        style={{
-                          ...AppTypography.labelSmall,
-                          color: canvasEnabled ? AppColors.roseQuartz : Derived.textMuted,
-                        }}
-                      >
-                        {canvasEnabled ? 'On' : 'Off'}
-                      </span>
-                      <Icon
-                        name={canvasEnabled ? 'toggle_on' : 'toggle_off'}
-                        size={24}
-                        color={canvasEnabled ? AppColors.roseQuartz : Derived.textMuted}
-                      />
-                    </button>
-                  </div>
-                </>
-              )}
+                    {canvasEnabled ? 'On' : 'Off'}
+                  </span>
+                  <Icon
+                    name={canvasEnabled ? 'toggle_on' : 'toggle_off'}
+                    size={24}
+                    color={canvasEnabled ? AppColors.roseQuartz : Derived.textMuted}
+                  />
+                </button>
+              </PopupMenu>
             </div>
 
             {/* DeepThink pill */}
@@ -1212,57 +1153,37 @@ export function ComposerInput({
                   <Icon name="expand_more" size={16} color={Derived.textMuted} />
                 </button>
               </Tooltip>
-              {thinkMenuOpen && (
-                <>
-                  <div onClick={() => setThinkMenuOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 999 }} />
-                  <div
+              <PopupMenu open={thinkMenuOpen} onClose={() => setThinkMenuOpen(false)} style={{ left: 0, bottom: 48, minWidth: 260 }}>
+                {THINK_OPTIONS.map(([mode, title, desc]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className="bare-button"
+                    onClick={() => {
+                      setThinkMenuOpen(false);
+                      onSelectDeepThink(mode);
+                    }}
                     style={{
-                      position: 'absolute',
-                      left: 0,
-                      bottom: 48,
-                      minWidth: 260,
-                      padding: 6,
-                      borderRadius: AppRadius.lg,
-                      background: AppColors.silk,
-                      border: `1px solid ${Derived.border}`,
-                      boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
-                      zIndex: 1000,
+                      padding: '10px 12px',
+                      borderRadius: AppRadius.sm,
                       display: 'flex',
-                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 12,
+                      textAlign: 'left',
                     }}
                   >
-                    {THINK_OPTIONS.map(([mode, title, desc]) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        className="bare-button"
-                        onClick={() => {
-                          setThinkMenuOpen(false);
-                          onSelectDeepThink(mode);
-                        }}
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: AppRadius.sm,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 12,
-                          textAlign: 'left',
-                        }}
-                      >
-                        <Icon
-                          name={mode === deepThinkMode ? 'check' : 'remove'}
-                          size={18}
-                          color={mode === deepThinkMode ? AppColors.roseQuartz : Derived.textMuted}
-                        />
-                        <div style={{ flex: 1 }}>
-                          <div style={{ ...AppTypography.bodyMedium }}>{title}</div>
-                          <div style={{ ...AppTypography.bodySmall }}>{desc}</div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
+                    <Icon
+                      name={mode === deepThinkMode ? 'check' : 'remove'}
+                      size={18}
+                      color={mode === deepThinkMode ? AppColors.roseQuartz : Derived.textMuted}
+                    />
+                    <div style={{ flex: 1 }}>
+                      <div style={{ ...AppTypography.bodyMedium }}>{title}</div>
+                      <div style={{ ...AppTypography.bodySmall }}>{desc}</div>
+                    </div>
+                  </button>
+                ))}
+              </PopupMenu>
             </div>
 
             {canvasEnabled && (

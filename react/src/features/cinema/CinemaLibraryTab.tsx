@@ -10,7 +10,7 @@ import { DropdownField, ExpansionTile, SwitchListTile, UnderlineTextField } from
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { cinemaPreferences } from './cinemaPreferences';
 import { NetflixColors, type MediaItem } from './cinemaTypes';
-import { NetflixPosterCard } from './NetflixUi';
+import { CinemaTabTitle, NetflixPill, NetflixPosterCard } from './NetflixUi';
 import { isWatchedItem } from './tmdbService';
 
 type Filter = 'all' | 'watching' | 'toWatch' | 'watched' | 'reminders';
@@ -90,16 +90,7 @@ export function CinemaLibraryTab({
   return (
     <div>
       <div style={{ padding: `${cinemaTopInset(width)}px ${h}px 2px`, display: 'flex', alignItems: 'flex-end' }}>
-        <span
-          style={{
-            ...AppTypography.outfitHeading,
-            fontSize: isDesktop ? 22 : 20,
-            lineHeight: lineHeight(isDesktop ? 22 : 20),
-            color: NetflixColors.textPrimary,
-          }}
-        >
-          My List
-        </span>
+        <CinemaTabTitle title="My List" isDesktop={isDesktop} />
         <div style={{ width: 10 }} />
         <span
           style={{
@@ -127,7 +118,7 @@ export function CinemaLibraryTab({
             ['reminders', 'Reminders'],
           ] as const
         ).map(([id, label]) => (
-          <LibraryPill key={id} label={label} selected={filter === id} onTap={() => setFilter(id)} />
+          <NetflixPill key={id} muted paddingX={15} label={label} selected={filter === id} onTap={() => setFilter(id)} />
         ))}
       </div>
       <div style={{ padding: `0 ${h}px 16px` }}>
@@ -202,89 +193,6 @@ export function CinemaLibraryTab({
       )}
       <div style={{ height: 110 }} />
     </div>
-  );
-}
-
-/** `NetflixRemoveBadge`: a 48px outlined IconButton on a dark wash. */
-export function NetflixRemoveBadge({
-  onTap,
-  tooltip = 'Remove from Continue Watching',
-}: {
-  onTap: () => void;
-  tooltip?: string;
-}) {
-  return (
-    <Tooltip message={tooltip}>
-      <button
-        type="button"
-        className="bare-button"
-        aria-label={tooltip}
-        onClick={(e) => {
-          e.stopPropagation();
-          onTap();
-        }}
-        style={{
-          width: 44,
-          height: 44,
-          boxSizing: 'border-box',
-          borderRadius: '50%',
-          background: 'transparent',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <span
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: '50%',
-            background: 'rgba(8,8,8,0.72)',
-            border: '1px solid rgba(245,245,245,0.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Icon name="close" size={15} color={NetflixColors.textPrimary} />
-        </span>
-      </button>
-    </Tooltip>
-  );
-}
-
-function LibraryPill({ label, selected, onTap }: { label: string; selected: boolean; onTap: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  const fg = selected ? NetflixColors.background : NetflixColors.textSecondary;
-  const bg = selected ? NetflixColors.textPrimary : NetflixColors.surface;
-  return (
-    <button
-      type="button"
-      className="bare-button"
-      aria-pressed={selected}
-      onClick={onTap}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        minWidth: 48,
-        height: 48,
-        padding: '0 15px',
-        boxSizing: 'border-box',
-        borderRadius: 24,
-        border: `1px solid ${selected ? NetflixColors.textPrimary : NetflixColors.hairline}`,
-        background: hovered ? `linear-gradient(${fg}14, ${fg}14), ${bg}` : bg,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        ...AppTypography.outfitHeading,
-        fontSize: 12.5,
-        lineHeight: lineHeight(12.5),
-        color: fg,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {label}
-    </button>
   );
 }
 

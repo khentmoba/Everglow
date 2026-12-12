@@ -54,7 +54,6 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 export const isCinemaItem = (i: OfflineMediaItem) => i.type === 'movie' || i.type === 'tv';
-export const isEpisodeItem = (i: OfflineMediaItem) => i.type === 'tv' || i.type === 'anime';
 const isCompleted = (i: OfflineMediaItem | undefined) => !!i && i.status === 'completed';
 const isDownloading = (i: OfflineMediaItem) => i.status === 'downloading';
 
@@ -367,6 +366,25 @@ async function saveStreamToCacheParts(
     };
     let buffer: Uint8Array[] = [];
     let buffered = 0;
+    const storePart = async (blob: Blob): Promise<boolean> => {
+      try {
+        await cache.put(
+          cacheKey(partKey(key, partIndex), false),
+          new Response(blob, {
+            status: 200,
+            statusText: 'OK',
+            headers: { 'Content-Type': mimeType, 'Content-Length': String(blob.size) },
+          }),
+        );
+      } catch (e) {
+        Logger.e(`OfflineMediaStorage: could not store part ${partIndex} of ${key}`, e);
+        return false;
+      }
+      storedBytes += blob.size;
+      partIndex++;
+      report();
+      return true;
+    };
     // Flush exactly PART_SIZE per part (splitting chunks at the boundary)
     // so the resume index floor(bytes / PART_SIZE) always names the next
     // unwritten part; whole-buffer flushes overshoot and skew it.
@@ -390,46 +408,14 @@ async function saveStreamToCacheParts(
       }
       const blob = new Blob(slices as BlobPart[], { type: mimeType });
       if (blob.size !== PART_SIZE) return false;
-      try {
-        await cache.put(
-          cacheKey(partKey(key, partIndex), false),
-          new Response(blob, {
-            status: 200,
-            statusText: 'OK',
-            headers: { 'Content-Type': mimeType, 'Content-Length': String(blob.size) },
-          }),
-        );
-      } catch (e) {
-        Logger.e(`OfflineMediaStorage: could not store part ${partIndex} of ${key}`, e);
-        return false;
-      }
-      storedBytes += blob.size;
-      partIndex++;
-      report();
-      return true;
+      return storePart(blob);
     };
     const flushPart = async (): Promise<boolean> => {
       if (buffered <= 0) return true;
       const blob = new Blob(buffer as BlobPart[], { type: mimeType });
       buffer = [];
       buffered = 0;
-      try {
-        await cache.put(
-          cacheKey(partKey(key, partIndex), false),
-          new Response(blob, {
-            status: 200,
-            statusText: 'OK',
-            headers: { 'Content-Type': mimeType, 'Content-Length': String(blob.size) },
-          }),
-        );
-      } catch (e) {
-        Logger.e(`OfflineMediaStorage: could not store part ${partIndex} of ${key}`, e);
-        return false;
-      }
-      storedBytes += blob.size;
-      partIndex++;
-      report();
-      return true;
+      return storePart(blob);
     };
     while (true) {
       const { done, value } = await reader.read();
@@ -836,9 +822,6 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
   private storage(filter: (i: OfflineMediaItem) => boolean) {
     return formatBytes(this.allItems.filter(filter).reduce((sum, i) => sum + i.downloadedBytes, 0));
   }
-  get formattedTotalStorage() {
-    return this.storage(() => true);
-  }
   get formattedCinemaStorage() {
     return this.storage(isCinemaItem);
   }
@@ -863,18 +846,6 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
   isDownloading(id: string) {
     const item = this.value[id];
     return !!item && isDownloading(item);
-  }
-
-  getEpisodesForSeries(mediaId: string, season?: number): OfflineMediaItem[] {
-    return Object.values(this.value)
-      .filter((i) => i.mediaId === mediaId && isEpisodeItem(i) && (season == null || i.season === season))
-      .sort((a, b) => (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0));
-  }
-
-  getChaptersForManga(slug: string): OfflineMediaItem[] {
-    return Object.values(this.value)
-      .filter((i) => i.type === 'manga' && i.mediaId === slug)
-      .sort((a, b) => ((a.chapterId ?? '') < (b.chapterId ?? '') ? -1 : (a.chapterId ?? '') > (b.chapterId ?? '') ? 1 : 0));
   }
 
   private activeControllers = new Map<string, AbortController>();
@@ -979,32 +950,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     // not be fetched on resume either, so treat that stored URL as absent.
     const rawUrl = !AgentMode.demo && args.sourceUrl === DEMO_SOURCE ? '' : args.sourceUrl;
     const url = rawUrl || (AgentMode.demo ? DEMO_SOURCE : '');
-    if (!url) {
-      const failed: OfflineMediaItem = {
-        id: args.id,
-        type: args.type,
-        mediaId: args.mediaId,
-        title: args.title,
-        subtitle: args.subtitle ?? '',
-        season: args.season,
-        episode: args.episode,
-        coverUrl: args.coverUrl ?? '',
-        status: 'failed',
-        progress: 0,
-        totalBytes: estimated,
-        downloadedBytes: 0,
-        downloadedAt: new Date().toISOString(),
-        durationSeconds: args.durationSeconds,
-        pageUrls: [],
-        blobKey: args.id,
-      };
-      this.put(failed);
-      this.save();
-      Logger.e(`Offline download unavailable for ${args.id}: no direct source URL`);
-      return;
-    }
-    const priorResume = !isCompleted(existing) ? (existing?.resumeBytes ?? 0) : 0;
-    const initial: OfflineMediaItem = {
+    const baseItem: OfflineMediaItem = {
       id: args.id,
       type: args.type,
       mediaId: args.mediaId,
@@ -1013,21 +959,33 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       season: args.season,
       episode: args.episode,
       coverUrl: args.coverUrl ?? '',
+      status: 'failed',
+      progress: 0,
+      totalBytes: estimated,
+      downloadedBytes: 0,
+      downloadedAt: new Date().toISOString(),
+      durationSeconds: args.durationSeconds,
+      pageUrls: [],
+      blobKey: args.id,
+    };
+    if (!url) {
+      this.put(baseItem);
+      this.save();
+      Logger.e(`Offline download unavailable for ${args.id}: no direct source URL`);
+      return;
+    }
+    const priorResume = !isCompleted(existing) ? (existing?.resumeBytes ?? 0) : 0;
+    this.put({
+      ...baseItem,
       sourceUrl: url,
       status: 'downloading',
       progress: priorResume > 0 ? Math.min(0.99, Math.max(0.05, priorResume / estimated)) : 0.05,
-      totalBytes: estimated,
       downloadedBytes: priorResume > 0 ? priorResume : Math.round(estimated * 0.05),
-      downloadedAt: new Date().toISOString(),
-      durationSeconds: args.durationSeconds,
       // Carry the resume point across restarts; dropping it here would null
       // it in the positions key on the next incremental save.
       lastPositionSeconds: existing?.lastPositionSeconds,
-      pageUrls: [],
-      blobKey: args.id,
       resumeBytes: priorResume > 0 ? priorResume : undefined,
-    };
-    this.put(initial);
+    });
     this.save();
 
     const controller = new AbortController();
@@ -1386,24 +1344,6 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     }
   }
 
-  pauseDownload(id: string) {
-    this.activeControllers.get(id)?.abort();
-    this.activeControllers.delete(id);
-    const item = this.value[id];
-    if (!item) return;
-    // The pump's last flushed count is already in resumeBytes via the
-    // progress callback; persist it now instead of waiting for a throttle.
-    this.put({
-      ...item,
-      status: 'paused',
-      progress:
-        item.resumeBytes && item.resumeBytes > 0
-          ? Math.min(0.99, item.resumeBytes / Math.max(item.totalBytes, item.resumeBytes))
-          : item.progress,
-    });
-    this.save();
-  }
-
   async resumeDownload(id: string) {
     const item = this.value[id];
     if (!item) return;
@@ -1716,10 +1656,6 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
 
   revokeBlobUrl(url: string | null | undefined) {
     revokeObjectUrl(url);
-  }
-
-  revokeBlobUrls(urls: Iterable<string>) {
-    for (const url of urls) revokeObjectUrl(url);
   }
 
   /**

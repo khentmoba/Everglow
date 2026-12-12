@@ -11,34 +11,8 @@ import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { AlertDialog, showDialog, TextButton } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
+import { groupByDate } from './motchiDomain';
 import { studyHistory, type StudySession } from './studyDocs';
-
-function groupByDate(sessions: StudySession[]): Map<string, StudySession[]> {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const yesterday = today - 86400000;
-  const lastWeek = today - 7 * 86400000;
-  const lastMonth = today - 30 * 86400000;
-  const groups = new Map<string, StudySession[]>();
-  for (const s of sessions) {
-    const d = s.updatedAt;
-    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-    const label =
-      day >= today
-        ? 'Today'
-        : day >= yesterday
-          ? 'Yesterday'
-          : day >= lastWeek
-            ? 'Last 7 days'
-            : day >= lastMonth
-              ? 'Last 30 days'
-              : 'Older';
-    const list = groups.get(label) ?? [];
-    list.push(s);
-    groups.set(label, list);
-  }
-  return groups;
-}
 
 export function StudyHistoryPanel({
   isOpen,
@@ -62,6 +36,7 @@ export function StudyHistoryPanel({
   const [isLoading, setIsLoading] = useState(true);
   const [isDeleting, setIsDeleting] = useState(false);
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
 
   const refresh = useCallback(async () => {
     setIsLoading(true);
@@ -91,7 +66,7 @@ export function StudyHistoryPanel({
     return sessions.filter((s) => s.title.toLowerCase().includes(q) || s.sourceNames.some((n) => n.toLowerCase().includes(q)));
   }, [query, sessions]);
 
-  const grouped = useMemo(() => groupByDate(filtered), [filtered]);
+  const grouped = useMemo(() => groupByDate(filtered, (s) => s.updatedAt), [filtered]);
 
   const handleDelete = async (session: StudySession) => {
     const confirmed = await showDialog<boolean>((close) => (
@@ -126,74 +101,8 @@ export function StudyHistoryPanel({
     }
   };
 
+  const hasSessions = sessions.length > 0;
   const panel = (
-    <PanelContent
-      query={query}
-      onQueryChanged={setQuery}
-      sessions={filtered}
-      hasSessions={sessions.length > 0}
-      historyFailed={historyFailed}
-      isLoading={isLoading}
-      isDeleting={isDeleting}
-      grouped={grouped}
-      activeId={activeSessionId}
-      onNewStudy={onNewStudy}
-      onClose={onClose}
-      onSelect={onSelect}
-      onDelete={(s) => void handleDelete(s)}
-      onRefresh={() => void refresh()}
-      desktop={desktop}
-    />
-  );
-
-  if (desktop) return panel;
-  if (!isOpen) return null;
-
-  return (
-    <div style={{ position: 'absolute', inset: 0, zIndex: 50 }}>
-      <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)' }} />
-      <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0 }}>{panel}</div>
-    </div>
-  );
-}
-
-function PanelContent({
-  query,
-  onQueryChanged,
-  sessions,
-  hasSessions,
-  historyFailed,
-  isLoading,
-  isDeleting,
-  grouped,
-  activeId,
-  onNewStudy,
-  onClose,
-  onSelect,
-  onDelete,
-  onRefresh,
-  desktop,
-}: {
-  query: string;
-  onQueryChanged: (q: string) => void;
-  sessions: StudySession[];
-  /** Unfiltered list is non-empty (sessions here is the search-filtered view). */
-  hasSessions: boolean;
-  historyFailed: boolean;
-  isLoading: boolean;
-  isDeleting: boolean;
-  grouped: Map<string, StudySession[]>;
-  activeId: string | null;
-  onNewStudy: () => void;
-  onClose: () => void;
-  onSelect: (s: StudySession) => void;
-  onDelete: (s: StudySession) => void;
-  onRefresh: () => void;
-  desktop: boolean;
-}) {
-  const [searchFocused, setSearchFocused] = useState(false);
-
-  return (
     <div
       style={{
         width: desktop ? 320 : 300,
@@ -253,7 +162,7 @@ function PanelContent({
           <Icon name="search" size={18} color={Derived.textMuted} />
           <input
             value={query}
-            onChange={(e) => onQueryChanged(e.target.value)}
+            onChange={(e) => setQuery(e.target.value)}
             onFocus={() => setSearchFocused(true)}
             onBlur={() => setSearchFocused(false)}
             placeholder="Search studies"
@@ -273,7 +182,7 @@ function PanelContent({
               type="button"
               className="bare-button"
               aria-label="Clear search"
-              onClick={() => onQueryChanged('')}
+              onClick={() => setQuery('')}
               style={{ padding: 4, display: 'flex' }}
             >
               <Icon name="close" size={16} color={Derived.textMuted} />
@@ -326,7 +235,7 @@ function PanelContent({
           type="button"
           className="bare-button"
           aria-label="Refresh"
-          onClick={onRefresh}
+          onClick={() => void refresh()}
           style={{ width: 28, height: 28, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
         >
           <Icon name="refresh" size={18} color={Derived.textMuted} />
@@ -341,7 +250,7 @@ function PanelContent({
           <button
             type="button"
             className="bare-button"
-            onClick={onRefresh}
+            onClick={() => void refresh()}
             style={{ padding: '4px 10px', borderRadius: AppRadius.sm, background: withAlpha(AppColors.blushGold, 0.18) }}
           >
             <span style={{ ...AppTypography.bodySmall, color: AppColors.blushGold, fontWeight: 600, fontSize: 11 }}>
@@ -357,7 +266,7 @@ function PanelContent({
           <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <CircularProgress size={24} strokeWidth={2} color={withAlpha(AppColors.blushGold, 0.65)} />
           </div>
-        ) : historyFailed && !hasSessions ? (
+        ) : (historyFailed && !hasSessions) || filtered.length === 0 ? (
           <div
             style={{
               height: '100%',
@@ -369,45 +278,39 @@ function PanelContent({
               textAlign: 'center',
             }}
           >
-            <Icon name="error_outline" size={28} color={Derived.textMuted} />
-            <div style={{ height: 10 }} />
-            <div style={{ ...AppTypography.bodySmall, color: Derived.textMuted, lineHeight: 1.5 }}>
-              Could not load study history.
-            </div>
-            <div style={{ height: 12 }} />
-            <button
-              type="button"
-              className="bare-button"
-              onClick={onRefresh}
-              style={{
-                padding: '8px 16px',
-                borderRadius: AppRadius.lg,
-                background: linear([AppColors.blushGold, AppColors.deepRose], {
-                  begin: Align.topLeft,
-                  end: Align.bottomRight,
-                }),
-              }}
-            >
-              <span style={{ ...AppTypography.bodySmall, color: AppColors.petalWhite, fontWeight: 600 }}>Retry</span>
-            </button>
-          </div>
-        ) : sessions.length === 0 ? (
-          <div
-            style={{
-              height: '100%',
-              padding: AppSpacing.lg + 8,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              textAlign: 'center',
-            }}
-          >
-            <Icon name="menu_book_outlined" size={28} color={Derived.textDisabled} />
+            <Icon
+              name={historyFailed && !hasSessions ? 'error_outline' : 'menu_book_outlined'}
+              size={28}
+              color={historyFailed && !hasSessions ? Derived.textMuted : Derived.textDisabled}
+            />
             <div style={{ height: 10 }} />
             <div style={{ ...AppTypography.bodySmall, color: Derived.textMuted, lineHeight: 1.5, whiteSpace: 'pre-line' }}>
-              {query ? `No matches for “${query}”.` : 'No study sessions yet.\nAsk Motchi about a PDF to start one.'}
+              {historyFailed && !hasSessions
+                ? 'Could not load study history.'
+                : query
+                  ? `No matches for “${query}”.`
+                  : 'No study sessions yet.\nAsk Motchi about a PDF to start one.'}
             </div>
+            {historyFailed && !hasSessions && (
+              <>
+                <div style={{ height: 12 }} />
+                <button
+                  type="button"
+                  className="bare-button"
+                  onClick={() => void refresh()}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: AppRadius.lg,
+                    background: linear([AppColors.blushGold, AppColors.deepRose], {
+                      begin: Align.topLeft,
+                      end: Align.bottomRight,
+                    }),
+                  }}
+                >
+                  <span style={{ ...AppTypography.bodySmall, color: AppColors.petalWhite, fontWeight: 600 }}>Retry</span>
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div style={{ padding: '8px 12px' }}>
@@ -429,10 +332,10 @@ function PanelContent({
                   <SessionItem
                     key={s.id}
                     session={s}
-                    isActive={s.id === activeId}
+                    isActive={s.id === activeSessionId}
                     deleting={isDeleting}
                     onTap={() => onSelect(s)}
-                    onDelete={() => onDelete(s)}
+                    onDelete={() => void handleDelete(s)}
                   />
                 ))}
               </div>
@@ -454,6 +357,16 @@ function PanelContent({
           Study sessions are shared — you both see the same shelf history.
         </div>
       )}
+    </div>
+  );
+
+  if (desktop) return panel;
+  if (!isOpen) return null;
+
+  return (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 50 }}>
+      <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)' }} />
+      <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0 }}>{panel}</div>
     </div>
   );
 }

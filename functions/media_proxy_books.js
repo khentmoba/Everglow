@@ -1,7 +1,7 @@
 'use strict';
 
 const common = require('./common.js');
-const { applyCors, cappedHttps, enforceRateLimit, isAllowedBookTextUrl, requireAuth } = common;
+const { httpRoute, isAllowedBookTextUrl } = common;
 const { safeUrlPath } = require('./media_proxy_core.js');
 
 const MAX_URLS = 10;
@@ -28,175 +28,131 @@ async function readStreamCapped(body, maxBytes) {
   }
 }
 
-const proxyBookText = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Only POST is accepted' });
-    return;
-  }
-
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
-  if (enforceRateLimit(req, res, { endpoint: 'proxyBookText', limit: 30, windowMs: 60000, uid: decoded.uid })) return;
-
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const { urls } = body;
-  if (!Array.isArray(urls) || urls.length === 0) {
-    res.status(400).json({ error: 'Provide a non-empty urls array' });
-    return;
-  }
-
-  const candidates = urls.slice(0, MAX_URLS);
-  const deadline = Date.now() + OVERALL_BUDGET_MS;
-  for (let i = 0; i < candidates.length; i++) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 1000) break;
-    const url = candidates[i];
-    if (typeof url !== 'string' || !isAllowedBookTextUrl(url)) {
-      console.warn(`proxyBookText rejected URL ${safeUrlPath(url)}`);
-      continue;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(12000, remaining));
-    try {
-      const response = await common.fetchPublicUrl(url, {
-        headers: { 'Accept': 'text/plain' },
-        signal: controller.signal,
-        httpsOnly: true,
-        isAllowedUrl: (u) => isAllowedBookTextUrl(u.toString()),
-      });
-      const contentType = response.headers.get('content-type') || '';
-      const isPlainText = contentType.toLowerCase().includes('text/plain');
-      if (response.ok && isPlainText) {
-        const buf = await readStreamCapped(response.body, MAX_TEXT_BYTES);
-        if (!buf) continue;
-        const text = buf.toString('utf8');
-        const looksLikeHtml =
-          text.trimStart().toLowerCase().startsWith('<!doctype') ||
-          text.trimStart().toLowerCase().startsWith('<html') ||
-          (text.trimStart().startsWith('<') && text.trim().length < 4096);
-        if (text.trim().length > 0 && !looksLikeHtml) {
-          res.json({ text, usedUrl: url, attempted: candidates.slice(0, i + 1) });
-          return;
-        }
-      } else {
-        await response.body?.cancel().catch(() => {});
+function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse, failField, failLabel }) {
+  return httpRoute(
+    {
+      maxInstances: 10,
+      methods: ['POST'],
+      headers,
+      cache: 'private, no-store',
+      varyAuth: true,
+      auth: 'auth',
+      rateLimit: { endpoint, limit: 30, windowMs: 60000, byUid: true },
+    },
+    async (req, res) => {
+      const { urls } = req.body && typeof req.body === 'object' ? req.body : {};
+      if (!Array.isArray(urls) || urls.length === 0) {
+        res.status(400).json({ error: 'Provide a non-empty urls array' });
+        return;
       }
-    } catch (e) {
-      console.warn(`proxyBookText attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
 
-  res.json({
-    text: '',
-    usedUrl: '',
-    attempted: candidates,
-    error: `Tried ${candidates.length} source(s); none responded with readable text.`,
-  });
+      const candidates = urls.slice(0, MAX_URLS);
+      const deadline = Date.now() + OVERALL_BUDGET_MS;
+      for (let i = 0; i < candidates.length; i++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 1000) break;
+        const url = candidates[i];
+        if (typeof url !== 'string' || !isAllowedBookTextUrl(url)) {
+          console.warn(`${endpoint} rejected URL ${safeUrlPath(url)}`);
+          continue;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, remaining));
+        try {
+          const response = await common.fetchPublicUrl(url, {
+            headers: { 'Accept': accept },
+            signal: controller.signal,
+            httpsOnly: true,
+            isAllowedUrl: (u) => isAllowedBookTextUrl(u.toString()),
+          });
+          if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1))) return;
+        } catch (e) {
+          console.warn(`${endpoint} attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      res.json({
+        [failField]: '',
+        usedUrl: '',
+        attempted: candidates,
+        error: `Tried ${candidates.length} source(s); none responded with ${failLabel}.`,
+      });
+    },
+  );
+}
+
+const proxyBookText = createBookProxy({
+  endpoint: 'proxyBookText',
+  accept: 'text/plain',
+  timeoutMs: 12000,
+  failField: 'text',
+  failLabel: 'readable text',
+  async handleResponse(_req, res, response, url, attempted) {
+    const contentType = response.headers.get('content-type') || '';
+    if (!response.ok || !contentType.toLowerCase().includes('text/plain')) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const buf = await readStreamCapped(response.body, MAX_TEXT_BYTES);
+    if (!buf) return false;
+    const text = buf.toString('utf8');
+    const trimmedStart = text.trimStart().toLowerCase();
+    const looksLikeHtml =
+      trimmedStart.startsWith('<!doctype') ||
+      trimmedStart.startsWith('<html') ||
+      (trimmedStart.startsWith('<') && text.trim().length < 4096);
+    if (text.trim().length > 0 && !looksLikeHtml) {
+      res.json({ text, usedUrl: url, attempted });
+      return true;
+    }
+    return false;
+  },
 });
 
-const proxyBookFile = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'POST, OPTIONS');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  res.set('Access-Control-Expose-Headers', 'X-Book-Source');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Only POST is accepted' });
-    return;
-  }
-
-  const decoded = await requireAuth(req, res);
-  if (!decoded) return;
-  if (enforceRateLimit(req, res, { endpoint: 'proxyBookFile', limit: 30, windowMs: 60000, uid: decoded.uid })) return;
-
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
-  const { urls } = body;
-  if (!Array.isArray(urls) || urls.length === 0) {
-    res.status(400).json({ error: 'Provide a non-empty urls array' });
-    return;
-  }
-
-  const candidates = urls.slice(0, MAX_URLS);
-  const deadline = Date.now() + OVERALL_BUDGET_MS;
-  for (let i = 0; i < candidates.length; i++) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 1000) break;
-    const url = candidates[i];
-    if (typeof url !== 'string' || !isAllowedBookTextUrl(url)) {
-      console.warn(`proxyBookFile rejected URL ${safeUrlPath(url)}`);
-      continue;
+const proxyBookFile = createBookProxy({
+  endpoint: 'proxyBookFile',
+  headers: { 'Access-Control-Expose-Headers': 'X-Book-Source' },
+  accept: 'application/epub+zip, application/octet-stream, */*',
+  timeoutMs: 20000,
+  failField: 'base64',
+  failLabel: 'a readable EPUB',
+  async handleResponse(req, res, response, url, attempted) {
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return false;
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(20000, remaining));
-    try {
-      const response = await common.fetchPublicUrl(url, {
-        headers: { 'Accept': 'application/epub+zip, application/octet-stream, */*' },
-        signal: controller.signal,
-        httpsOnly: true,
-        isAllowedUrl: (u) => isAllowedBookTextUrl(u.toString()),
-      });
-      if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        continue;
-      }
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      const looksEpub =
-        contentType.includes('epub') ||
-        contentType.includes('octet-stream') ||
-        contentType.includes('zip') ||
-        new URL(url).pathname.toLowerCase().endsWith('.epub');
-      if (!looksEpub) {
-        await response.body?.cancel().catch(() => {});
-        continue;
-      }
-      const declared = Number(response.headers.get('content-length') || 0);
-      if (declared > MAX_EPUB_BYTES) {
-        console.warn(`proxyBookFile skipped oversize file ${safeUrlPath(url)} (${declared} bytes)`);
-        await response.body?.cancel().catch(() => {});
-        continue;
-      }
-      const buf = await readStreamCapped(response.body, MAX_EPUB_BYTES);
-      if (!buf || buf.length === 0 || buf.length > MAX_EPUB_BYTES) continue;
-      if (buf[0] !== 0x50 || buf[1] !== 0x4b) continue;
-      if (String(req.get('Accept') || '').includes('application/epub+zip')) {
-        res.set('Content-Type', 'application/epub+zip');
-        res.set('X-Content-Type-Options', 'nosniff');
-        res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-        res.set('X-Book-Source', encodeURIComponent(url));
-        res.send(buf);
-      } else {
-        res.json({ base64: buf.toString('base64'), usedUrl: url, attempted: candidates.slice(0, i + 1) });
-      }
-      return;
-    } catch (e) {
-      console.warn(`proxyBookFile attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
-    } finally {
-      clearTimeout(timer);
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const looksEpub =
+      contentType.includes('epub') ||
+      contentType.includes('octet-stream') ||
+      contentType.includes('zip') ||
+      new URL(url).pathname.toLowerCase().endsWith('.epub');
+    if (!looksEpub) {
+      await response.body?.cancel().catch(() => {});
+      return false;
     }
-  }
-
-  res.json({
-    base64: '',
-    usedUrl: '',
-    attempted: candidates,
-    error: `Tried ${candidates.length} source(s); none responded with a readable EPUB.`,
-  });
+    const declared = Number(response.headers.get('content-length') || 0);
+    if (declared > MAX_EPUB_BYTES) {
+      console.warn(`proxyBookFile skipped oversize file ${safeUrlPath(url)} (${declared} bytes)`);
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const buf = await readStreamCapped(response.body, MAX_EPUB_BYTES);
+    if (!buf || buf.length === 0 || buf.length > MAX_EPUB_BYTES) return false;
+    if (buf[0] !== 0x50 || buf[1] !== 0x4b) return false;
+    if (String(req.get('Accept') || '').includes('application/epub+zip')) {
+      res.set('Content-Type', 'application/epub+zip');
+      res.set('X-Content-Type-Options', 'nosniff');
+      res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.set('X-Book-Source', encodeURIComponent(url));
+      res.send(buf);
+    } else {
+      res.json({ base64: buf.toString('base64'), usedUrl: url, attempted });
+    }
+    return true;
+  },
 });
 
 module.exports = { proxyBookText, proxyBookFile };

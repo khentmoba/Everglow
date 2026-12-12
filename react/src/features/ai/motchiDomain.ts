@@ -252,3 +252,22 @@ export function motchiPetName(username: string | null | undefined): string {
   if (username === 'clairjassen') return 'Mama';
   return '';
 }
+
+export function groupByDate<T>(items: T[], dateOf: (item: T) => Date): Map<string, T[]> {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const yesterday = today - 86400000;
+  const lastWeek = today - 7 * 86400000;
+  const lastMonth = today - 30 * 86400000;
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const d = dateOf(item);
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const label =
+      day >= today ? 'Today' : day >= yesterday ? 'Yesterday' : day >= lastWeek ? 'Last 7 days' : day >= lastMonth ? 'Last 30 days' : 'Older';
+    const list = groups.get(label) ?? [];
+    list.push(item);
+    groups.set(label, list);
+  }
+  return groups;
+}

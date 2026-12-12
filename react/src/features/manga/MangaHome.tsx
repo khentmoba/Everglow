@@ -54,7 +54,6 @@ function TypeChip({
   onClick,
 }: {
   label: string;
-  icon?: string;
   selected: boolean;
   compact?: boolean;
   onClick: () => void;
@@ -2435,19 +2434,14 @@ export const MangaHome = memo(function MangaHome({
         ) : (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
             {type === 'all' && (
-              <div
-                role="tablist"
-                aria-label="Discovery feed"
-                style={{
-                  display: 'inline-flex',
-                  gap: 14,
-                }}
-              >
-                {([
-                  { key: 'latest', label: 'Latest' },
-                  { key: 'new_hot', label: 'New & Hot' },
-                  { key: 'updates', label: 'My Updates' },
-                ] as const).map((t) => {
+              <div role="tablist" aria-label="Discovery feed" style={{ display: 'inline-flex', gap: 14 }}>
+                {(
+                  [
+                    { key: 'latest', label: 'Latest' },
+                    { key: 'new_hot', label: 'New & Hot' },
+                    { key: 'updates', label: 'My Updates' },
+                  ] as const
+                ).map((t) => {
                   const active = feedTab === t.key;
                   return (
                     <button
@@ -2498,11 +2492,13 @@ export const MangaHome = memo(function MangaHome({
           </div>
           {type === 'all' && (
             <div role="tablist" aria-label="Discovery feed" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {([
-                { key: 'latest', label: 'Latest' },
-                { key: 'new_hot', label: 'New & Hot' },
-                { key: 'updates', label: 'My Updates' },
-              ] as const).map((t) => {
+              {(
+                [
+                  { key: 'latest', label: 'Latest' },
+                  { key: 'new_hot', label: 'New & Hot' },
+                  { key: 'updates', label: 'My Updates' },
+                ] as const
+              ).map((t) => {
                 const active = feedTab === t.key;
                 return (
                   <button
@@ -2532,52 +2528,37 @@ export const MangaHome = memo(function MangaHome({
           )}
           {type === 'all' && libraryBookmarks.length > 0 && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="bare-button"
-                aria-pressed={feedUnreadOnly}
-                onClick={() => setFeedUnreadOnly((v) => !v)}
-                style={{
-                  minHeight: 44,
-                  padding: '4px 11px',
-                  borderRadius: 99,
-                  background: feedUnreadOnly ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                  border: `1px solid ${feedUnreadOnly ? KatanaColors.chipSelectedBorder : 'transparent'}`,
-                  fontFamily: Fonts.body,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: feedUnreadOnly ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                <Icon name="mark_chat_unread" size={14} color={feedUnreadOnly ? KatanaColors.accent : KatanaColors.textLight} />
-                Unread only
-              </button>
-              <button
-                type="button"
-                className="bare-button"
-                aria-pressed={feedAlertsOnly}
-                onClick={() => setFeedAlertsOnly((v) => !v)}
-                style={{
-                  minHeight: 44,
-                  padding: '4px 11px',
-                  borderRadius: 99,
-                  background: feedAlertsOnly ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                  border: `1px solid ${feedAlertsOnly ? KatanaColors.chipSelectedBorder : 'transparent'}`,
-                  fontFamily: Fonts.body,
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: feedAlertsOnly ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                <Icon name="notifications_active" size={14} color={feedAlertsOnly ? KatanaColors.accent : KatanaColors.textLight} />
-                Alerts on
-              </button>
+              {(
+                [
+                  ['unread', feedUnreadOnly, () => setFeedUnreadOnly((v) => !v), 'mark_chat_unread', 'Unread only'],
+                  ['alerts', feedAlertsOnly, () => setFeedAlertsOnly((v) => !v), 'notifications_active', 'Alerts on'],
+                ] as const
+              ).map(([k, on, toggle, icon, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className="bare-button"
+                  aria-pressed={on}
+                  onClick={toggle}
+                  style={{
+                    minHeight: 44,
+                    padding: '4px 11px',
+                    borderRadius: 99,
+                    background: on ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
+                    border: `1px solid ${on ? KatanaColors.chipSelectedBorder : 'transparent'}`,
+                    fontFamily: Fonts.body,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: on ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <Icon name={icon} size={14} color={on ? KatanaColors.accent : KatanaColors.textLight} />
+                  {label}
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -2585,46 +2566,34 @@ export const MangaHome = memo(function MangaHome({
 
       {!compact && type === 'all' && libraryBookmarks.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginTop: 8 }}>
-          <button
-            type="button"
-            className="bare-button"
-            aria-pressed={feedUnreadOnly}
-            onClick={() => setFeedUnreadOnly((v) => !v)}
-            style={{
-              minHeight: 34,
-              padding: '0 2px',
-              fontFamily: Fonts.body,
-              fontSize: 12.5,
-              fontWeight: feedUnreadOnly ? 700 : 500,
-              color: feedUnreadOnly ? KatanaColors.accentSoft : KatanaColors.textMuted,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-            }}
-          >
-            <Icon name="mark_chat_unread" size={14} color={feedUnreadOnly ? KatanaColors.accent : KatanaColors.textLight} />
-            Unread only
-          </button>
-          <button
-            type="button"
-            className="bare-button"
-            aria-pressed={feedAlertsOnly}
-            onClick={() => setFeedAlertsOnly((v) => !v)}
-            style={{
-              minHeight: 34,
-              padding: '0 2px',
-              fontFamily: Fonts.body,
-              fontSize: 12.5,
-              fontWeight: feedAlertsOnly ? 700 : 500,
-              color: feedAlertsOnly ? KatanaColors.accentSoft : KatanaColors.textMuted,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-            }}
-          >
-            <Icon name="notifications_active" size={14} color={feedAlertsOnly ? KatanaColors.accent : KatanaColors.textLight} />
-            Alerts on
-          </button>
+          {(
+            [
+              ['unread', feedUnreadOnly, () => setFeedUnreadOnly((v) => !v), 'mark_chat_unread', 'Unread only'],
+              ['alerts', feedAlertsOnly, () => setFeedAlertsOnly((v) => !v), 'notifications_active', 'Alerts on'],
+            ] as const
+          ).map(([k, on, toggle, icon, label]) => (
+            <button
+              key={k}
+              type="button"
+              className="bare-button"
+              aria-pressed={on}
+              onClick={toggle}
+              style={{
+                minHeight: 34,
+                padding: '0 2px',
+                fontFamily: Fonts.body,
+                fontSize: 12.5,
+                fontWeight: on ? 700 : 500,
+                color: on ? KatanaColors.accentSoft : KatanaColors.textMuted,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+              }}
+            >
+              <Icon name={icon} size={14} color={on ? KatanaColors.accent : KatanaColors.textLight} />
+              {label}
+            </button>
+          ))}
         </div>
       )}
 

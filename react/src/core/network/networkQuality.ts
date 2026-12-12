@@ -53,10 +53,6 @@ class NetworkQualityServiceImpl {
     return this.qualityNotifier.value === 'slow' || this.saveDataNotifier.value;
   }
 
-  get isSaveData(): boolean {
-    return this.saveDataNotifier.value;
-  }
-
   shouldSkipPrefetch(): boolean {
     return !ConnectivityService.isOnline || this.isSlowConnection;
   }

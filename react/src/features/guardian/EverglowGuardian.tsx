@@ -6,6 +6,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Curves, motionReduced, orZero, reduceAmbientMotion } from '../../core/theme/motion';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { BottomSheetOverlay } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { CatVisuals } from './CatVisuals';
 import { guardianController } from './guardianController';
@@ -209,28 +210,7 @@ export function EverglowGuardian() {
       </div>
 
       {sheetOpen && (
-        <div
-          onClick={() => setSheetOpen(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: withAlpha(AppColors.inkDeep, 0.72),
-            zIndex: 1100,
-            display: 'flex',
-            alignItems: 'flex-end',
-            justifyContent: 'center',
-          }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 600,
-              padding: '20px 20px 20px',
-              background: AppColors.moonlight,
-              borderRadius: '24px 24px 0 0',
-            }}
-          >
+        <BottomSheetOverlay onClose={() => setSheetOpen(false)} background={AppColors.moonlight} padding="20px 20px 20px">
             <div style={{ width: 40, height: 4, margin: '0 auto 20px', borderRadius: 2, background: withAlpha(AppColors.blushGold, 0.65) }} />
             <div style={{ display: 'flex', alignItems: 'center', marginBottom: 16 }}>
               <Icon name="auto_awesome" size={20} color={AppColors.blushGold} />
@@ -292,8 +272,7 @@ export function EverglowGuardian() {
                 <Icon name="send" size={20} color={AppColors.petalWhite} />
               </button>
             </div>
-          </div>
-        </div>
+        </BottomSheetOverlay>
       )}
     </div>
   );

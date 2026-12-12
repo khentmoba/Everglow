@@ -2,30 +2,32 @@
 
 const crypto = require('node:crypto');
 
-const { getAdmin, clientIp, cappedHttps, applyCors } = require('./common.js');
+const { getAdmin, clientIp, httpRoute } = require('./common.js');
 const { isValidPasscodeFormat } = require('./auth_core.js');
 
-const _pcAttempts = new Map();
-function _pcHit(ip) {
+function _slidingHit(map, ip, maxPerMinute) {
   const now = Date.now();
-  const recent = (_pcAttempts.get(ip) || []).filter((time) => now - time < 60000);
+  const recent = (map.get(ip) || []).filter((time) => now - time < 60000);
   recent.push(now);
-  _pcAttempts.delete(ip);
-  _pcAttempts.set(ip, recent);
-  if (_pcAttempts.size > 400) {
-    for (const [k, times] of _pcAttempts) {
+  map.delete(ip);
+  map.set(ip, recent);
+  if (map.size > 400) {
+    for (const [k, times] of map) {
       if (times.length === 0 || now - times[times.length - 1] >= 60000) {
-        _pcAttempts.delete(k);
+        map.delete(k);
       }
     }
-    while (_pcAttempts.size > 400) {
-      const oldestKey = _pcAttempts.keys().next().value;
+    while (map.size > 400) {
+      const oldestKey = map.keys().next().value;
       if (oldestKey === undefined) break;
-      _pcAttempts.delete(oldestKey);
+      map.delete(oldestKey);
     }
   }
-  return recent.length > 8;
+  return recent.length > maxPerMinute;
 }
+
+const _pcAttempts = new Map();
+const _pcHit = (ip) => _slidingHit(_pcAttempts, ip, 8);
 const _PC_WINDOW_MS = 10 * 60 * 1000;
 const _PC_MAX_FAILS = 20;
 const _PC_LOCK_MS = 15 * 60 * 1000;
@@ -142,12 +144,9 @@ function profileForPasscode(code, env = process.env) {
   return matches.length === 1 ? matches[0][0] : null;
 }
 
-const verifyPasscode = cappedHttps(10, async(req,res)=>{
-  applyCors(req, res, 'POST, OPTIONS', 'Content-Type');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('Vary', 'Origin, Authorization');
-  if(req.method==='OPTIONS'){res.status(204).send('');return;}
-  if(req.method!=='POST'){res.status(405).json({error:'POST only'});return;}
+const verifyPasscode = httpRoute(
+  { maxInstances: 10, methods: ['POST'], corsHeaders: 'Content-Type', cache: 'private, no-store', varyAuth: true },
+  async (req, res) => {
   const ip = clientIp(req);
   if(_pcHit(ip)){res.status(429).json({error:'Too many attempts'});return;}
   const code=String((req.body&&req.body.passcode)||'').trim();
@@ -191,4 +190,4 @@ const verifyPasscode = cappedHttps(10, async(req,res)=>{
 });
 
 
-module.exports = { verifyPasscode, _pcLockoutAttempt, profileForPasscode, _sleep };
+module.exports = { verifyPasscode, _pcLockoutAttempt, profileForPasscode, _sleep, _sha256Hex, _slidingHit };

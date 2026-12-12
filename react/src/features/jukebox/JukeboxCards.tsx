@@ -7,6 +7,7 @@ import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, boxShadow, linear, radial } from '../../core/theme/paint';
 import { AppTypography, Fonts } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
+import { jm } from '../../shared/utils/text';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { hasAnyMusicStats, mergeMusicStats, trackLookupKey } from './jukeboxPure';
@@ -39,14 +40,6 @@ import {
   type TopMusicTrack,
 } from './jukeboxService';
 import { showListenAlong } from './ListenAlongPopup';
-
-function formatTime(dt: Date): string {
-  const h = dt.getHours();
-  const m = String(dt.getMinutes()).padStart(2, '0');
-  const ampm = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${m} ${ampm}`;
-}
 
 function formatNumber(n: number): string {
   return n.toLocaleString('en-US');
@@ -152,34 +145,25 @@ export function JukeboxWidget({ showHeader = true }: { showHeader?: boolean } = 
         aria-hidden
         style={{ position: 'absolute', inset: 0, borderRadius: AppRadius.x2, overflow: 'hidden', pointerEvents: 'none' }}
       >
-        <div
-          aria-hidden
-          style={{
-            position: 'absolute',
-            top: -40,
-            left: -30,
-            width: 180,
-            height: 180,
-            borderRadius: '50%',
-            opacity: 0.22 * (0.85 + Math.sin(0) * 0.15) + 0.06,
-            background: radial([withAlpha(AppColors.deepRose, 0.55), AppColors.transparent], { size: [180, 180] }),
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden
-          style={{
-            position: 'absolute',
-            bottom: -50,
-            right: -20,
-            width: 220,
-            height: 220,
-            borderRadius: '50%',
-            opacity: 0.22 * (0.85 + Math.sin(1.2) * 0.15) + 0.06,
-            background: radial([withAlpha(AppColors.auroraLilac, 0.55), AppColors.transparent], { size: [220, 220] }),
-            pointerEvents: 'none',
-          }}
-        />
+        {[
+          { top: -40, left: -30, size: 180, color: AppColors.deepRose, phase: 0 },
+          { bottom: -50, right: -20, size: 220, color: AppColors.auroraLilac, phase: 1.2 },
+        ].map((g, i) => (
+          <div
+            key={i}
+            aria-hidden
+            style={{
+              position: 'absolute',
+              ...(g.top !== undefined ? { top: g.top, left: g.left } : { bottom: g.bottom, right: g.right }),
+              width: g.size,
+              height: g.size,
+              borderRadius: '50%',
+              opacity: 0.22 * (0.85 + Math.sin(g.phase) * 0.15) + 0.06,
+              background: radial([withAlpha(g.color, 0.55), AppColors.transparent], { size: [g.size, g.size] }),
+              pointerEvents: 'none',
+            }}
+          />
+        ))}
         <svg aria-hidden style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}>
           {GRAIN_DOTS.map((d, i) => (
             <circle key={i} cx={`${d.x}%`} cy={`${d.y}%`} r={d.r} fill="rgba(255,255,255,0.015)" />
@@ -384,7 +368,7 @@ function MusicCard({ status, name, hue }: { status: MusicStatus; name: string; h
   const [hovered, setHovered] = useState(false);
   const isLive = status.isPlaying;
   const isEmpty = !isLive && status.timestamp == null && status.trackName === 'Silent Night';
-  const line = isLive ? 'tap to listen along' : isEmpty ? 'nothing playing yet' : status.timestamp ? `last heard ${formatTime(status.timestamp)}` : 'not listening right now';
+  const line = isLive ? 'tap to listen along' : isEmpty ? 'nothing playing yet' : status.timestamp ? `last heard ${jm(status.timestamp)}` : 'not listening right now';
   const content = (
     <div
       style={{
@@ -581,77 +565,69 @@ function JukeboxArtwork({
 }
 
 function podiumColorFor(rank: number, isPink: boolean): string {
-  if (isPink) {
-    if (rank === 1) return AppColors.cinemaPink;
-    if (rank === 2) return AppColors.roseQuartz;
-    if (rank === 3) return AppColors.softLavender;
-    return AppColors.auroraRose;
-  }
-  if (rank === 1) return AppColors.auroraGold;
-  if (rank === 2) return '#D8D6F0';
-  if (rank === 3) return '#E69F6B';
-  return AppColors.blushGold;
+  const palette = isPink
+    ? [AppColors.cinemaPink, AppColors.roseQuartz, AppColors.softLavender, AppColors.auroraRose]
+    : [AppColors.auroraGold, '#D8D6F0', '#E69F6B', AppColors.blushGold];
+  return palette[Math.min(rank, 4) - 1];
 }
 
 function RankBadge({ rank, isPink }: { rank: number; isPink: boolean }) {
-  if (rank <= 3) {
-    const c = podiumColorFor(rank, isPink);
-    return (
-      <div
-        style={{
-          width: 32,
-          height: 32,
-          borderRadius: '50%',
-          background: linear([withAlpha(c, 0.34), withAlpha(c, 0.1)], { begin: Align.topLeft, end: Align.bottomRight }),
-          border: `1.4px solid ${withAlpha(c, 0.72)}`,
-          boxShadow: boxShadow([{ blur: 12, color: withAlpha(c, 0.35) }]),
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          flexShrink: 0,
-        }}
-      >
-        <span style={{ ...AppTypography.cormorantBold, fontSize: 17, lineHeight: 1, color: c }}>{rank}</span>
-      </div>
-    );
-  }
+  const isPodium = rank <= 3;
+  const c = podiumColorFor(rank, isPink);
   return (
     <div
       style={{
         width: 32,
         height: 32,
         borderRadius: '50%',
-        background: isPink ? withAlpha(AppColors.auroraRose, 0.1) : withAlpha(AppColors.moonlight, 0.06),
-        border: `1px solid ${isPink ? withAlpha(AppColors.auroraRose, 0.35) : withAlpha(AppColors.moonlight, 0.12)}`,
+        background: isPodium
+          ? linear([withAlpha(c, 0.34), withAlpha(c, 0.1)], { begin: Align.topLeft, end: Align.bottomRight })
+          : withAlpha(isPink ? AppColors.auroraRose : AppColors.moonlight, isPink ? 0.1 : 0.06),
+        border: isPodium
+          ? `1.4px solid ${withAlpha(c, 0.72)}`
+          : `1px solid ${withAlpha(isPink ? AppColors.auroraRose : AppColors.moonlight, isPink ? 0.35 : 0.12)}`,
+        boxShadow: isPodium ? boxShadow([{ blur: 12, color: withAlpha(c, 0.35) }]) : undefined,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
       }}
     >
-      <span style={{ ...AppTypography.cormorantHeading, fontSize: 16, lineHeight: 1, color: Derived.textMedium }}>
+      <span
+        style={{
+          ...(isPodium ? AppTypography.cormorantBold : AppTypography.cormorantHeading),
+          fontSize: isPodium ? 17 : 16,
+          lineHeight: 1,
+          color: isPodium ? c : Derived.textMedium,
+        }}
+      >
         {rank}
       </span>
     </div>
   );
 }
 
-function PodiumArtwork({
-  imageUrl,
-  rank,
-  isPink,
-}: {
-  imageUrl: string | null;
-  rank: number;
-  isPink: boolean;
-}) {
+const MEDAL_ICONS = ['emoji_events', 'workspace_premium', 'military_tech'] as const;
+const MEDAL_GRADIENTS = {
+  pink: [
+    ['#FFF0F6', AppColors.cinemaPink],
+    ['#FFF0F6', AppColors.roseQuartz],
+    [AppColors.moonlight, AppColors.softLavender],
+  ],
+  gold: [
+    ['#FFF3B0', AppColors.auroraGold],
+    ['#F0F0FF', '#B8B9D6'],
+    ['#FFD7B5', '#C47A3A'],
+  ],
+} as const;
+
+function PodiumArtwork({ imageUrl, rank, isPink }: { imageUrl: string | null; rank: number; isPink: boolean }) {
   const isPodium = rank <= 3;
   const color = podiumColorFor(rank, isPink);
-  const size = isPodium ? 48 : 44;
   const art = (
     <JukeboxArtwork
       imageUrl={imageUrl}
-      size={size}
+      size={isPodium ? 48 : 44}
       radius={12}
       borderColor={isPodium ? withAlpha(color, rank === 1 ? 0.9 : 0.75) : withAlpha(AppColors.moonlight, 0.14)}
       borderWidth={isPodium ? 1.6 : 1}
@@ -659,7 +635,7 @@ function PodiumArtwork({
     />
   );
   if (!isPodium) return art;
-  const medalIcon = rank === 1 ? 'emoji_events' : rank === 2 ? 'workspace_premium' : 'military_tech';
+  const stops = MEDAL_GRADIENTS[isPink ? 'pink' : 'gold'][rank - 1];
   return (
     <div style={{ position: 'relative', flexShrink: 0 }}>
       {art}
@@ -671,20 +647,7 @@ function PodiumArtwork({
           width: 20,
           height: 20,
           borderRadius: '50%',
-          background: linear(
-            isPink
-              ? rank === 1
-                ? ['#FFF0F6', AppColors.cinemaPink]
-                : rank === 2
-                  ? ['#FFF0F6', AppColors.roseQuartz]
-                  : [AppColors.moonlight, AppColors.softLavender]
-              : rank === 1
-                ? ['#FFF3B0', AppColors.auroraGold]
-                : rank === 2
-                  ? ['#F0F0FF', '#B8B9D6']
-                  : ['#FFD7B5', '#C47A3A'],
-            { begin: Align.topLeft, end: Align.bottomRight },
-          ),
+          background: linear([...stops], { begin: Align.topLeft, end: Align.bottomRight }),
           border: `1.2px solid ${withAlpha(AppColors.petalWhite, 0.85)}`,
           boxShadow: boxShadow([{ blur: 8, color: withAlpha(color, 0.55) }]),
           display: 'flex',
@@ -692,7 +655,7 @@ function PodiumArtwork({
           justifyContent: 'center',
         }}
       >
-        <Icon name={medalIcon} size={11} color={isPink ? (rank === 1 ? '#5D1032' : '#2A2340') : rank === 1 ? '#5E4200' : '#2A2340'} />
+        <Icon name={MEDAL_ICONS[rank - 1]} size={11} color={rank === 1 ? (isPink ? '#5D1032' : '#5E4200') : '#2A2340'} />
       </div>
     </div>
   );
@@ -816,17 +779,18 @@ function TopTrackRow({
     );
   }
 
-  const cardGradient = isPink
+  const [startAlpha, midColor, midAlpha, endAlpha]: [number, string, number, number] = isPink
     ? track.rank === 1
-      ? [withAlpha(AppColors.cinemaPink, 0.22), withAlpha(AppColors.deepRose, 0.2), withAlpha(AppColors.inkDeep, 0.32)]
+      ? [0.22, AppColors.deepRose, 0.2, 0.32]
       : track.rank === 2
-        ? [withAlpha(AppColors.roseQuartz, 0.2), withAlpha('#522443', 0.22), withAlpha(AppColors.inkDeep, 0.3)]
-        : [withAlpha(AppColors.softLavender, 0.2), withAlpha('#5B2A4A', 0.2), withAlpha(AppColors.inkDeep, 0.28)]
+        ? [0.2, '#522443', 0.22, 0.3]
+        : [0.2, '#5B2A4A', 0.2, 0.28]
     : track.rank === 1
-      ? [withAlpha(AppColors.auroraGold, 0.22), withAlpha('#8D6500', 0.22), withAlpha(AppColors.inkDeep, 0.35)]
+      ? [0.22, '#8D6500', 0.22, 0.35]
       : track.rank === 2
-        ? [withAlpha('#D8D6F0', 0.22), withAlpha('#3A3566', 0.22), withAlpha(AppColors.inkDeep, 0.32)]
-        : [withAlpha('#E69F6B', 0.22), withAlpha('#6B3A14', 0.22), withAlpha(AppColors.inkDeep, 0.3)];
+        ? [0.22, '#3A3566', 0.22, 0.32]
+        : [0.22, '#6B3A14', 0.22, 0.3];
+  const cardGradient = [withAlpha(color, startAlpha), withAlpha(midColor, midAlpha), withAlpha(AppColors.inkDeep, endAlpha)];
 
   return (
     <div style={{ position: 'relative', marginTop: track.rank === 1 ? 6 : 0 }}>
@@ -1008,36 +972,25 @@ export function MusicStatsSection() {
             });
           };
 
+          const enrichTop = (key: 'topTracks' | 'clairTopTracks') =>
+            enrichTrackListArtwork(
+              res[key],
+              undefined,
+              (patches) => applyAndPersist((prev) => ({ ...prev, [key]: patchTrackList(prev[key], patches, true) })),
+              () => alive,
+            );
+          const enrichRecent = (key: 'recentTracks' | 'clairRecentTracks') =>
+            enrichTrackListArtwork(
+              res[key],
+              undefined,
+              (patches) => applyAndPersist((prev) => ({ ...prev, [key]: patchTrackList(prev[key], patches, false) })),
+              () => alive,
+            );
           void Promise.allSettled([
-            enrichTrackListArtwork(
-              res.topTracks,
-              undefined,
-              (patches) => applyAndPersist((prev) => ({ ...prev, topTracks: patchTrackList(prev.topTracks, patches, true) })),
-              () => alive,
-            ),
-            enrichTrackListArtwork(
-              res.clairTopTracks,
-              undefined,
-              (patches) =>
-                applyAndPersist((prev) => ({ ...prev, clairTopTracks: patchTrackList(prev.clairTopTracks, patches, true) })),
-              () => alive,
-            ),
-            enrichTrackListArtwork(
-              res.recentTracks,
-              undefined,
-              (patches) => applyAndPersist((prev) => ({ ...prev, recentTracks: patchTrackList(prev.recentTracks, patches, false) })),
-              () => alive,
-            ),
-            enrichTrackListArtwork(
-              res.clairRecentTracks,
-              undefined,
-              (patches) =>
-                applyAndPersist((prev) => ({
-                  ...prev,
-                  clairRecentTracks: patchTrackList(prev.clairRecentTracks, patches, false),
-                })),
-              () => alive,
-            ),
+            enrichTop('topTracks'),
+            enrichTop('clairTopTracks'),
+            enrichRecent('recentTracks'),
+            enrichRecent('clairRecentTracks'),
           ]);
         })
         .finally(() => {
@@ -1113,8 +1066,29 @@ export function MusicStatsSection() {
   }
 
   const isWide = width - 32 >= 720;
-  const kLeader = data.khentTotalPlays > 0 && data.khentTotalPlays > data.clairTotalPlays;
-  const cLeader = data.clairTotalPlays > 0 && data.clairTotalPlays > data.khentTotalPlays;
+  const khentBlock = (
+    <MusicStatsBlock
+      displayName="Khent"
+      username={LASTFM_USER_KHENT}
+      topTracks={data.topTracks}
+      recentTracks={data.recentTracks}
+      totalPlays={data.khentTotalPlays}
+      isLeader={data.khentTotalPlays > 0 && data.khentTotalPlays > data.clairTotalPlays}
+      needsSpotifyRecentScope={Boolean(data.needsSpotifyRecentScope && auth.currentUser === LASTFM_USER_KHENT)}
+    />
+  );
+  const clairBlock = (
+    <MusicStatsBlock
+      displayName="Clair"
+      username={LASTFM_USER_CLAIR}
+      topTracks={data.clairTopTracks}
+      recentTracks={data.clairRecentTracks}
+      totalPlays={data.clairTotalPlays}
+      isLeader={data.clairTotalPlays > 0 && data.clairTotalPlays > data.khentTotalPlays}
+      isClair
+      needsSpotifyRecentScope={Boolean(data.needsSpotifyRecentScope && auth.currentUser === LASTFM_USER_CLAIR)}
+    />
+  );
 
   return (
     <div
@@ -1132,52 +1106,14 @@ export function MusicStatsSection() {
     >
       {isWide ? (
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 20 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <MusicStatsBlock
-              displayName="Khent"
-              username={LASTFM_USER_KHENT}
-              topTracks={data.topTracks}
-              recentTracks={data.recentTracks}
-              totalPlays={data.khentTotalPlays}
-              isLeader={kLeader}
-              needsSpotifyRecentScope={Boolean(data.needsSpotifyRecentScope && auth.currentUser === LASTFM_USER_KHENT)}
-            />
-          </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <MusicStatsBlock
-              displayName="Clair"
-              username={LASTFM_USER_CLAIR}
-              topTracks={data.clairTopTracks}
-              recentTracks={data.clairRecentTracks}
-              totalPlays={data.clairTotalPlays}
-              isLeader={cLeader}
-              isClair
-              needsSpotifyRecentScope={Boolean(data.needsSpotifyRecentScope && auth.currentUser === LASTFM_USER_CLAIR)}
-            />
-          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>{khentBlock}</div>
+          <div style={{ flex: 1, minWidth: 0 }}>{clairBlock}</div>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: AppSpacing.x2 }}>
-          <MusicStatsBlock
-            displayName="Khent"
-            username={LASTFM_USER_KHENT}
-            topTracks={data.topTracks}
-            recentTracks={data.recentTracks}
-            totalPlays={data.khentTotalPlays}
-            isLeader={kLeader}
-            needsSpotifyRecentScope={Boolean(data.needsSpotifyRecentScope && auth.currentUser === LASTFM_USER_KHENT)}
-          />
+          {khentBlock}
           <StatsDivider />
-          <MusicStatsBlock
-            displayName="Clair"
-            username={LASTFM_USER_CLAIR}
-            topTracks={data.clairTopTracks}
-            recentTracks={data.clairRecentTracks}
-            totalPlays={data.clairTotalPlays}
-            isLeader={cLeader}
-            isClair
-            needsSpotifyRecentScope={Boolean(data.needsSpotifyRecentScope && auth.currentUser === LASTFM_USER_CLAIR)}
-          />
+          {clairBlock}
         </div>
       )}
     </div>
@@ -1590,51 +1526,35 @@ export function ArtistShowdownCard() {
             {`${artist} • Khent vs Clair`}
           </div>
         </div>
-        <button
-          type="button"
-          className="bare-button"
-          onClick={() => void loadArtist(artist, true)}
-          style={{
-            padding: isCompact ? '6px 8px' : '6px 10px',
-            borderRadius: 99,
-            background: withAlpha(AppColors.petalWhite, 0.08),
-            border: `1px solid ${withAlpha(AppColors.blushGold, 0.35)}`,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            color: AppColors.blushGold,
-            opacity: isLoading ? 0.65 : 1,
-          }}
-        >
-          <Icon name="refresh" size={14} color={AppColors.blushGold} />
-          {!isCompact && (
-            <span style={{ ...AppTypography.outfitBold, fontSize: 11, letterSpacing: '0.5px', color: AppColors.blushGold }}>
-              Refresh
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          className="bare-button"
-          onClick={() => setHistoryOpen(true)}
-          style={{
-            padding: '6px 10px',
-            borderRadius: 99,
-            background: withAlpha(AppColors.petalWhite, 0.08),
-            border: `1px solid ${withAlpha(AppColors.blushGold, 0.35)}`,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            color: AppColors.blushGold,
-          }}
-        >
-          <Icon name="schedule" size={14} color={AppColors.blushGold} />
-          {!isCompact && (
-            <span style={{ ...AppTypography.outfitBold, fontSize: 11, letterSpacing: '0.5px', color: AppColors.blushGold }}>
-              History
-            </span>
-          )}
-        </button>
+        {[
+          { icon: 'refresh', label: 'Refresh', onClick: () => void loadArtist(artist, true), padding: isCompact ? '6px 8px' : '6px 10px', opacity: isLoading ? 0.65 : 1 },
+          { icon: 'schedule', label: 'History', onClick: () => setHistoryOpen(true), padding: '6px 10px', opacity: undefined },
+        ].map((btn) => (
+          <button
+            key={btn.label}
+            type="button"
+            className="bare-button"
+            onClick={btn.onClick}
+            style={{
+              padding: btn.padding,
+              borderRadius: 99,
+              background: withAlpha(AppColors.petalWhite, 0.08),
+              border: `1px solid ${withAlpha(AppColors.blushGold, 0.35)}`,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              color: AppColors.blushGold,
+              opacity: btn.opacity,
+            }}
+          >
+            <Icon name={btn.icon} size={14} color={AppColors.blushGold} />
+            {!isCompact && (
+              <span style={{ ...AppTypography.outfitBold, fontSize: 11, letterSpacing: '0.5px', color: AppColors.blushGold }}>
+                {btn.label}
+              </span>
+            )}
+          </button>
+        ))}
       </div>
 
       <div style={{ height: AppSpacing.lg }} />

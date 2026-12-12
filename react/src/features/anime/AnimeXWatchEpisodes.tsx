@@ -1,6 +1,6 @@
 // Faithful port of animex_watch_page_episodes.dart, animex_episodes_mobile.dart,
 // animex_episodes_desktop.dart and the spoiler helpers of animex_watch_page_sheets.dart.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
@@ -252,19 +252,6 @@ function DownloadButton({
   );
 }
 
-function useRevealed(episodeNumber: number, hideSpoilers: boolean) {
-  const [revealed, setRevealed] = useState(false);
-  const prev = useRef({ episodeNumber, hideSpoilers });
-  useLayoutEffect(() => {
-    if (prev.current.episodeNumber !== episodeNumber) setRevealed(false);
-    else if (prev.current.hideSpoilers && !hideSpoilers) setRevealed(false);
-    prev.current = { episodeNumber, hideSpoilers };
-  }, [episodeNumber, hideSpoilers]);
-  return [revealed, setRevealed] as const;
-}
-
-// ---------- _HideSpoilersSwitch ----------
-
 export function HideSpoilersSwitch() {
   const hide = useHideSpoilers();
   const toggle = (v: boolean) => AnimexStores.setHideSpoilers(v);
@@ -302,7 +289,6 @@ interface CardProps {
   watched?: boolean;
   resumeFraction?: number;
   onTap: () => void;
-  onInfoTap: () => void;
 }
 
 export interface EpisodesProps {
@@ -322,20 +308,83 @@ export interface EpisodesProps {
   isBroken?: boolean;
 }
 
-function infoTapFor(p: EpisodesProps, hideSpoilers: boolean, ep: AniListEpisode, active: boolean) {
-  return () => {
-    if (hideSpoilers && ep.number >= p.selectedEpisode) {
-      showEpisodeInfoSheet({
-        episode: ep,
-        animeTitle: p.animeTitle,
-        fallbackPoster: p.fallbackPoster,
-        isPlaying: active,
-        onPlay: () => p.onSelectEpisode(ep.number),
-      });
-    } else {
-      p.onShowInfo(ep);
-    }
-  };
+function resumeFractionFor(
+  epNumber: number,
+  active: boolean,
+  progress: { watchedThrough: number; resumeAt: number; totalSeconds: number },
+): number | undefined {
+  if (active || epNumber !== progress.watchedThrough || progress.resumeAt <= 0 || progress.totalSeconds <= 0) {
+    return undefined;
+  }
+  return progress.resumeAt / progress.totalSeconds;
+}
+
+function EpisodeThumbWithBadge({
+  episode,
+  fallbackPoster,
+  isPlaying,
+  width,
+  height,
+  inset,
+  resumeFraction,
+  withWidth,
+}: {
+  episode: AniListEpisode;
+  fallbackPoster: string;
+  isPlaying: boolean;
+  width: number;
+  height: number;
+  inset: number;
+  resumeFraction?: number;
+  withWidth?: boolean;
+}) {
+  return (
+    <div style={{ position: 'relative', flexShrink: 0, ...(withWidth ? { width } : {}) }}>
+      <EpisodeThumbnail
+        episode={episode}
+        fallbackPoster={fallbackPoster}
+        isPlaying={isPlaying}
+        width={width}
+        height={height}
+        compact
+      />
+      <div
+        style={{
+          position: 'absolute',
+          left: inset,
+          bottom: resumeFraction != null ? inset + 5 : inset,
+          padding: '1px 5px',
+          borderRadius: 4,
+          background: 'rgba(0,0,0,0.75)',
+          ...dmSansStyle({ size: 10, color: '#FFFFFF', weight: 800 }),
+        }}
+      >
+        E{episode.number}
+      </div>
+      {resumeFraction != null && (
+        <div
+          style={{
+            position: 'absolute',
+            left: inset,
+            right: inset,
+            bottom: inset,
+            height: 3,
+            borderRadius: 2,
+            background: white(0.22),
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              width: `${Math.round(Math.min(Math.max(resumeFraction, 0.02), 1) * 100)}%`,
+              height: '100%',
+              background: T.accent,
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Pill({
@@ -381,9 +430,56 @@ function Pill({
 }
 
 /** One episode of a binge list: thumb, number chip, title, duration, state. */
+/** The Playing / Watched / duration line under an episode title (mobile + desktop cards). */
+function EpisodeStatusLine({
+  isPlaying,
+  isBroken,
+  watched,
+  duration,
+  playingSize,
+  metaSize,
+  iconSize,
+  wrapStyle,
+}: {
+  isPlaying: boolean;
+  isBroken: boolean;
+  watched: boolean;
+  duration?: number;
+  playingSize: number;
+  metaSize: number;
+  iconSize: number;
+  wrapStyle?: React.CSSProperties;
+}) {
+  const wrap: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, ...wrapStyle };
+  if (isPlaying) {
+    return (
+      <div style={wrap}>
+        <span style={dmSansStyle({ size: playingSize, color: isBroken ? T.textSecondary : T.textPrimary, weight: 700 })}>
+          {isBroken ? 'Not playing' : 'Playing'}
+        </span>
+      </div>
+    );
+  }
+  if (watched) {
+    return (
+      <div style={wrap}>
+        <Icon name="check_circle" size={iconSize} color={T.textSecondary} />
+        <span style={dmSansStyle({ size: metaSize, color: T.textSecondary })}>Watched</span>
+      </div>
+    );
+  }
+  if (duration != null && duration > 0) {
+    return (
+      <div style={wrap}>
+        <span style={dmSansStyle({ size: metaSize, color: T.textSecondary })}>{duration} min</span>
+      </div>
+    );
+  }
+  return null;
+}
+
 function MobileEpisodeRow(p: CardProps) {
-  const [revealed] = useRevealed(p.episode.number, p.hideSpoilers);
-  const hidden = p.hideSpoilers && !revealed;
+  const hidden = p.hideSpoilers;
   const ep = hidden ? episodeWithoutSpoilers(p.episode) : p.episode;
   const title = !hidden && ep.title ? ep.title : `Episode ${ep.number}`;
   return (
@@ -406,51 +502,16 @@ function MobileEpisodeRow(p: CardProps) {
         textAlign: 'left',
       }}
     >
-      <div style={{ position: 'relative', flexShrink: 0, width: 104 }}>
-        <EpisodeThumbnail
-          episode={p.episode}
-          fallbackPoster={p.fallbackPoster}
-          isPlaying={p.isPlaying && !p.isBroken}
-          width={104}
-          height={59}
-          compact
-        />
-        <div
-          style={{
-            position: 'absolute',
-            left: 4,
-            bottom: p.resumeFraction != null ? 9 : 4,
-            padding: '1px 5px',
-            borderRadius: 4,
-            background: 'rgba(0,0,0,0.75)',
-            ...dmSansStyle({ size: 10, color: '#FFFFFF', weight: 800 }),
-          }}
-        >
-          E{p.episode.number}
-        </div>
-        {p.resumeFraction != null && (
-          <div
-            style={{
-              position: 'absolute',
-              left: 4,
-              right: 4,
-              bottom: 4,
-              height: 3,
-              borderRadius: 2,
-              background: white(0.22),
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                width: `${Math.round(Math.min(Math.max(p.resumeFraction, 0.02), 1) * 100)}%`,
-                height: '100%',
-                background: T.accent,
-              }}
-            />
-          </div>
-        )}
-      </div>
+      <EpisodeThumbWithBadge
+        episode={p.episode}
+        fallbackPoster={p.fallbackPoster}
+        isPlaying={p.isPlaying && !p.isBroken}
+        width={104}
+        height={59}
+        inset={4}
+        resumeFraction={p.resumeFraction}
+        withWidth
+      />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div
           style={{
@@ -463,22 +524,16 @@ function MobileEpisodeRow(p: CardProps) {
           {title}
         </div>
         <div style={{ height: 2 }} />
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginLeft: 'auto' }}>
-          {p.isPlaying && (
-            <span style={dmSansStyle({ size: 11, color: p.isBroken ? T.textSecondary : T.textPrimary, weight: 700 })}>
-              {p.isBroken ? 'Not playing' : 'Playing'}
-            </span>
-          )}
-          {!p.isPlaying && p.watched && (
-            <>
-              <Icon name="check_circle" size={12} color={T.textSecondary} />
-              <span style={dmSansStyle({ size: 11.5, color: T.textSecondary })}>Watched</span>
-            </>
-          )}
-          {!p.isPlaying && !p.watched && ep.duration != null && ep.duration > 0 && (
-            <span style={dmSansStyle({ size: 11.5, color: T.textSecondary })}>{ep.duration} min</span>
-          )}
-        </div>
+        <EpisodeStatusLine
+          isPlaying={p.isPlaying ?? false}
+          isBroken={p.isBroken ?? false}
+          watched={p.watched ?? false}
+          duration={ep.duration}
+          playingSize={11}
+          metaSize={11.5}
+          iconSize={12}
+          wrapStyle={{ flexWrap: 'wrap', marginLeft: 'auto' }}
+        />
       </div>
       <DownloadButton animeId={p.animeId} episode={p.episode} animeTitle={p.animeTitle} fallbackPoster={p.fallbackPoster} />
     </button>
@@ -626,16 +681,9 @@ export function MobileEpisodesSection(p: EpisodesProps) {
                 isPlaying={active}
                 isBroken={active && p.isBroken}
                 watched={!active && ep.number < progress.watchedThrough}
-                resumeFraction={
-                  !active && ep.number === progress.watchedThrough && progress.resumeAt > 0
-                    ? progress.totalSeconds > 0
-                      ? progress.resumeAt / progress.totalSeconds
-                      : undefined
-                    : undefined
-                }
+                resumeFraction={resumeFractionFor(ep.number, active, progress)}
                 hideSpoilers={Boolean(p.airing) && hideSpoilers && ep.number >= p.selectedEpisode}
                 onTap={() => p.onSelectEpisode(ep.number)}
-                onInfoTap={infoTapFor(p, hideSpoilers, ep, active)}
               />
             );
           })}
@@ -670,51 +718,15 @@ function DesktopEpisodeTile(p: CardProps) {
         cursor: 'pointer',
       }}
     >
-      <div style={{ position: 'relative', flexShrink: 0 }}>
-        <EpisodeThumbnail
-          episode={p.episode}
-          fallbackPoster={p.fallbackPoster}
-          isPlaying={p.isPlaying && !p.isBroken}
-          width={96}
-          height={54}
-          compact
-        />
-        <div
-          style={{
-            position: 'absolute',
-            left: 3,
-            bottom: p.resumeFraction != null ? 8 : 3,
-            padding: '1px 5px',
-            borderRadius: 4,
-            background: 'rgba(0,0,0,0.75)',
-            ...dmSansStyle({ size: 10, color: '#FFFFFF', weight: 800 }),
-          }}
-        >
-          E{p.episode.number}
-        </div>
-        {p.resumeFraction != null && (
-          <div
-            style={{
-              position: 'absolute',
-              left: 3,
-              right: 3,
-              bottom: 3,
-              height: 3,
-              borderRadius: 2,
-              background: white(0.22),
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                width: `${Math.round(Math.min(Math.max(p.resumeFraction, 0.02), 1) * 100)}%`,
-                height: '100%',
-                background: T.accent,
-              }}
-            />
-          </div>
-        )}
-      </div>
+      <EpisodeThumbWithBadge
+        episode={p.episode}
+        fallbackPoster={p.fallbackPoster}
+        isPlaying={p.isPlaying && !p.isBroken}
+        width={96}
+        height={54}
+        inset={3}
+        resumeFraction={p.resumeFraction}
+      />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div
           style={{
@@ -725,22 +737,15 @@ function DesktopEpisodeTile(p: CardProps) {
           {title}
         </div>
         <div style={{ height: 3 }} />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {p.isPlaying && (
-            <span style={dmSansStyle({ size: 10.5, color: p.isBroken ? T.textSecondary : T.textPrimary, weight: 700 })}>
-              {p.isBroken ? 'Not playing' : 'Playing'}
-            </span>
-          )}
-          {!p.isPlaying && p.watched && (
-            <>
-              <Icon name="check_circle" size={11} color={T.textSecondary} />
-              <span style={dmSansStyle({ size: 10.5, color: T.textSecondary })}>Watched</span>
-            </>
-          )}
-          {!p.isPlaying && !p.watched && p.episode.duration != null && p.episode.duration > 0 && (
-            <span style={dmSansStyle({ size: 10.5, color: T.textSecondary })}>{p.episode.duration} min</span>
-          )}
-        </div>
+        <EpisodeStatusLine
+          isPlaying={p.isPlaying ?? false}
+          isBroken={p.isBroken ?? false}
+          watched={p.watched ?? false}
+          duration={p.episode.duration}
+          playingSize={10.5}
+          metaSize={10.5}
+          iconSize={11}
+        />
         {synopsis && p.isPlaying && (
           <div style={{ ...dmSansStyle({ size: 11, color: withAlpha(T.textSecondary, 0.85), height: 1.3 }), ...ellipsis(1), marginTop: 2 }}>
             {synopsis}
@@ -997,16 +1002,9 @@ export function DesktopEpisodesSidebar(p: EpisodesProps) {
                   isPlaying={active}
                   isBroken={active && p.isBroken}
                   watched={!active && ep.number < progress.watchedThrough}
-                  resumeFraction={
-                    !active && ep.number === progress.watchedThrough && progress.resumeAt > 0
-                      ? progress.totalSeconds > 0
-                        ? progress.resumeAt / progress.totalSeconds
-                        : undefined
-                      : undefined
-                  }
+                  resumeFraction={resumeFractionFor(ep.number, active, progress)}
                   hideSpoilers={Boolean(p.airing) && hideSpoilers && ep.number >= p.selectedEpisode}
                   onTap={() => p.onSelectEpisode(ep.number)}
-                  onInfoTap={infoTapFor(p, hideSpoilers, ep, active)}
                 />
               );
             })}

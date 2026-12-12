@@ -35,49 +35,33 @@ export function GlassBox({
   );
 }
 
-export function MotchiAvatar({
-  size = 36,
-  radius = 12,
-  glow = AppColors.blushGold,
-}: {
-  size?: number;
-  radius?: number;
-  glow?: string;
-}) {
+export function MotchiAvatar() {
   return (
-    <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-      <div style={{ ...shadowLayer({ color: withAlpha(glow, 0.25), blur: 14, spread: 1 }, { radius }) }} />
+    <div style={{ position: 'relative', width: 36, height: 36, flexShrink: 0 }}>
+      <div style={{ ...shadowLayer({ color: withAlpha(AppColors.blushGold, 0.25), blur: 14, spread: 1 }, { radius: 12 }) }} />
       <div
         style={{
           position: 'relative',
-          width: size,
-          height: size,
-          borderRadius: radius,
-          boxShadow: `inset 0 0 0 1.2px ${withAlpha(glow, 0.45)}`,
+          width: 36,
+          height: 36,
+          borderRadius: 12,
+          boxShadow: `inset 0 0 0 1.2px ${withAlpha(AppColors.blushGold, 0.45)}`,
           overflow: 'hidden',
         }}
       >
         <img
           src="/images/motchi_avatar.webp"
           alt=""
-          width={size}
-          height={size}
-          style={{ display: 'block', width: size, height: size, objectFit: 'cover', borderRadius: radius - 1 }}
+          width={36}
+          height={36}
+          style={{ display: 'block', width: 36, height: 36, objectFit: 'cover', borderRadius: 11 }}
         />
       </div>
     </div>
   );
 }
 
-export function EverglowUserBubble({
-  text,
-  timeLabel,
-  maxWidthFactor = 0.78,
-}: {
-  text: string;
-  timeLabel?: string;
-  maxWidthFactor?: number;
-}) {
+export function EverglowUserBubble({ text }: { text: string }) {
   const { width } = useViewport();
   const radius = '20px 20px 6px 20px';
   return (
@@ -88,7 +72,7 @@ export function EverglowUserBubble({
           { color: 'rgba(0,0,0,0.25)', blur: 14, offset: [0, 4] },
           { color: withAlpha(AppColors.deepRose, 0.32), blur: 20, offset: [0, 6] },
         ]}
-        style={{ maxWidth: width * maxWidthFactor, minWidth: 0 }}
+        style={{ maxWidth: width * 0.78, minWidth: 0 }}
       >
         <div
           onContextMenu={undefined}
@@ -121,21 +105,6 @@ export function EverglowUserBubble({
           >
             {text}
           </div>
-          {timeLabel ? (
-            <div style={{ marginTop: 5, display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Icon name="favorite" size={9} color={withAlpha(AppColors.petalWhite, 0.65)} />
-              <span
-                style={{
-                  ...AppTypography.bodySmall,
-                  fontSize: 11,
-                  fontWeight: 500,
-                  color: withAlpha(AppColors.petalWhite, 0.78),
-                }}
-              >
-                {timeLabel}
-              </span>
-            </div>
-          ) : null}
         </div>
       </GlassBox>
     </div>
@@ -157,37 +126,24 @@ export function EverglowAssistantBubble({
   title = 'Motchi',
   subtitle,
   timeLabel,
-  isStreaming = false,
-  streamingFooter,
   leadingReasoning,
-  showAvatar = true,
-  maxWidth,
 }: {
   text: string;
   title?: string;
   subtitle?: string;
   timeLabel?: string;
-  isStreaming?: boolean;
-  streamingFooter?: ReactNode;
   leadingReasoning?: ReactNode;
-  showAvatar?: boolean;
-  maxWidth?: number;
 }) {
   const { width } = useViewport();
-  const bubbleMax = maxWidth ?? width * 0.82;
   const body = text.trimStart();
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start' }}>
-      {showAvatar && (
-        <>
-          <MotchiAvatar />
-          <div style={{ width: 10, flexShrink: 0 }} />
-        </>
-      )}
+      <MotchiAvatar />
+      <div style={{ width: 10, flexShrink: 0 }} />
       <GlassBox
         radius={assistantBubbleRadius}
         shadows={assistantBubbleShadows}
-        style={{ flex: '0 1 auto', minWidth: 0, maxWidth: bubbleMax }}
+        style={{ flex: '0 1 auto', minWidth: 0, maxWidth: width * 0.82 }}
       >
         <div
           style={{
@@ -253,29 +209,19 @@ export function EverglowAssistantBubble({
               <div style={{ height: 8 }} />
             </>
           )}
-          {isStreaming && !body ? (
-            streamingFooter
-          ) : (
-            <div style={{ userSelect: 'text' }}>
-              <EverglowMarkdown
-                text={body}
-                baseStyle={{
-                  ...AppTypography.bodyMedium,
-                  color: Derived.textHigh,
-                  lineHeight: 1.65,
-                  fontSize: 14.5,
-                  fontWeight: 500,
-                }}
-              />
-            </div>
-          )}
-          {isStreaming && body ? (
-            <>
-              <div style={{ height: 8 }} />
-              {streamingFooter}
-            </>
-          ) : null}
-          {!isStreaming && timeLabel != null ? (
+          <div style={{ userSelect: 'text' }}>
+            <EverglowMarkdown
+              text={body}
+              baseStyle={{
+                ...AppTypography.bodyMedium,
+                color: Derived.textHigh,
+                lineHeight: 1.65,
+                fontSize: 14.5,
+                fontWeight: 500,
+              }}
+            />
+          </div>
+          {timeLabel != null ? (
             <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 5 }}>
               <Icon name="auto_awesome" size={11} color={withAlpha(AppColors.blushGold, 0.75)} />
               <span style={{ ...AppTypography.bodySmall, fontSize: 11, fontWeight: 500, color: Derived.textMuted }}>

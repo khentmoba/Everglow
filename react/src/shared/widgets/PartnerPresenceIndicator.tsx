@@ -1,5 +1,5 @@
 // Port of lib/shared/widgets/partner_presence_indicator.dart.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { DocumentData, DocumentSnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
@@ -7,7 +7,7 @@ import { ONLINE_THRESHOLD_MS } from '../../core/services/presence';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
-import { snapshots, just, lazySource, useSourceState, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
+import { snapshots, just, lazySource, useSourceState, useVisibleInterval, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 
 type PresenceData = {
   isOnline: boolean;
@@ -49,45 +49,13 @@ function formatAgo(ms: number): string {
   return `${Math.floor(hrs / 24)}d`;
 }
 
-export function PartnerPresenceIndicator({
-  dotSize = 8,
-  fontSize = 10,
-}: {
-  dotSize?: number;
-  fontSize?: number;
-}) {
+export function PartnerPresenceIndicator({ fontSize = 10 }: { fontSize?: number }) {
   const auth = useAuth();
   const [now, setNow] = useState(() => Date.now());
   const partnerUid = auth.partnerUid;
   const partnerName = auth.partnerName;
 
-  useEffect(() => {
-    let id = 0;
-    const sync = () => setNow(Date.now());
-    const start = () => {
-      if (id || document.hidden) return;
-      id = window.setInterval(sync, 30_000);
-    };
-    const stop = () => {
-      if (!id) return;
-      clearInterval(id);
-      id = 0;
-    };
-    const onVis = () => {
-      if (document.hidden) {
-        stop();
-      } else {
-        sync();
-        start();
-      }
-    };
-    start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, []);
+  useVisibleInterval(() => setNow(Date.now()), 30_000, { onResume: true });
 
   const [retryKey, setRetryKey] = useState(0);
   const {
@@ -102,20 +70,10 @@ export function PartnerPresenceIndicator({
 
   if (!auth.isCoupleUser) return null;
 
-  if (!partnerUid) {
-    return (
-      <span
-        style={{
-          ...AppTypography.outfitWhite,
-          fontSize,
-          color: withAlpha(AppColors.roseQuartz, 0.5),
-          fontWeight: 400,
-        }}
-      >
-        {partnerName} · linking...
-      </span>
-    );
-  }
+  const mutedText = { ...AppTypography.outfitWhite, fontSize, color: withAlpha(AppColors.roseQuartz, 0.5), fontWeight: 400 };
+  if (!partnerUid) return <span style={mutedText}>{partnerName} · linking...</span>;
+
+  const dotBase = { width: 8, height: 8, borderRadius: '50%', flexShrink: 0 } as const;
 
   if (presenceError != null) {
     return (
@@ -134,15 +92,7 @@ export function PartnerPresenceIndicator({
           fontWeight: 400,
         }}
       >
-        <span
-          style={{
-            width: dotSize,
-            height: dotSize,
-            borderRadius: '50%',
-            background: withAlpha(AppColors.roseQuartz, 0.35),
-            flexShrink: 0,
-          }}
-        />
+        <span style={{ ...dotBase, background: withAlpha(AppColors.roseQuartz, 0.35) }} />
         Couldn’t tell if {partnerName} is online · retry
       </button>
     );
@@ -155,66 +105,26 @@ export function PartnerPresenceIndicator({
     presence.isOnline &&
     (!presenceLoading || !presence.lastSeen || now - presence.lastSeen.getTime() < ONLINE_THRESHOLD_MS);
 
-  if (freshOnline) {
-    return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <span
-          style={{
-            width: dotSize,
-            height: dotSize,
-            borderRadius: '50%',
-            background: AppColors.success,
-            boxShadow: `0 0 6px ${withAlpha(AppColors.success, 0.7)}`,
-          }}
-        />
-        <span
-          style={{
-            ...AppTypography.outfitWhite,
-            fontSize,
-            color: AppColors.success,
-            fontWeight: 500,
-          }}
-        >
-          {partnerName} is active
-        </span>
-      </span>
-    );
-  }
-
-  if (!presence.lastSeen) {
-    return (
-      <span
-        style={{
-          ...AppTypography.outfitWhite,
-          fontSize,
-          color: withAlpha(AppColors.roseQuartz, 0.5),
-          fontWeight: 400,
-        }}
-      >
-        {partnerName} · not online yet
-      </span>
-    );
-  }
+  if (!freshOnline && !presence.lastSeen) return <span style={mutedText}>{partnerName} · not online yet</span>;
 
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
       <span
         style={{
-          width: dotSize,
-          height: dotSize,
-          borderRadius: '50%',
-          background: withAlpha(AppColors.roseQuartz, 0.6),
+          ...dotBase,
+          background: freshOnline ? AppColors.success : withAlpha(AppColors.roseQuartz, 0.6),
+          boxShadow: freshOnline ? `0 0 6px ${withAlpha(AppColors.success, 0.7)}` : undefined,
         }}
       />
       <span
         style={{
           ...AppTypography.outfitWhite,
           fontSize,
-          color: withAlpha(AppColors.roseQuartz, 0.85),
+          color: freshOnline ? AppColors.success : withAlpha(AppColors.roseQuartz, 0.85),
           fontWeight: 500,
         }}
       >
-        Active {formatAgo(now - presence.lastSeen.getTime())} ago
+        {freshOnline ? `${partnerName} is active` : `Active ${formatAgo(now - presence.lastSeen!.getTime())} ago`}
       </span>
     </span>
   );

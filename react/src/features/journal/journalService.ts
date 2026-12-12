@@ -210,10 +210,6 @@ class JournalService {
     }
   }
 
-  get cachedPreview() {
-    return this.cachedPreviewList;
-  }
-
   loadPreviewCache(): JournalEntry[] {
     if (this.cachedPreviewList.length > 0) return this.cachedPreviewList;
     try {

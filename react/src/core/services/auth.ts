@@ -180,16 +180,8 @@ class AuthService {
     return this.currentUser != null && !COUPLE.has(this.currentUser);
   }
 
-  get displayName(): string {
-    return displayNameFor(this.currentUser);
-  }
-
   get isAnonymousSession(): boolean {
     return !this.isAgentSession && this.user?.isAnonymous === true;
-  }
-
-  get isAuthenticated(): boolean {
-    return this.user != null || this.isAgentSession;
   }
 
   get hasActiveSession(): boolean {
@@ -295,21 +287,6 @@ class AuthService {
   }
 
   /**
-   * Wait until the restored Firebase session settles, then warn once if the
-   * caller is still signed out. This never signs anyone in (anonymous fallback
-   * is disabled by security rules) — callers must not spin a mount animation
-   * off it for a fixed duration; await the session instead.
-   */
-  async ensureAuthenticated(): Promise<void> {
-    if (!this.isAgentSession && !this.isOfflineMode && !this.hasResolvedAuthState) {
-      await this.waitForAuthReady();
-    }
-    if (this.user == null && !this.isAgentSession) {
-      Logger.e('Authentication required; anonymous fallback is disabled by security rules.');
-    }
-  }
-
-  /**
    * Drop the previous profile's instant snapshots + cached media token when
    * signing in as a different uid without logging out first. Server rules
    * still block live reads, so this is UI-only hygiene: without it the next
@@ -361,58 +338,21 @@ class AuthService {
         return { kind: 'error', error: e };
       }
     };
-    // Resolve as soon as any URL gives a definitive answer (ok / wrong /
-    // rate-limited); transport errors keep waiting for another URL or the
-    // 12s deadline. Waiting for allSettled would negate the race for the
-    // common wrong-code case behind one black-holed endpoint.
     type AttemptResult = Awaited<ReturnType<typeof attempt>>;
-    let lastError: unknown = null;
-    const winner = await new Promise<AttemptResult | null>((resolve) => {
-      let decided = false;
-      let pending = urls.length;
-      const finish = (v: AttemptResult | null) => {
-        if (decided) return;
-        decided = true;
-        controller.abort();
-        resolve(v);
-      };
-      setTimeout(() => finish(null), 12_000);
-      for (const url of urls) {
-        void attempt(url).then((v) => {
-          if (decided) return;
-          if (v.kind === 'error') {
-            lastError = v.error;
-            pending -= 1;
-            if (pending === 0) finish(null);
-            return;
-          }
-          finish(v);
-        });
-      }
-    });
+    const { winner, lastError } = await this.raceEndpoints<AttemptResult>(urls, controller, attempt, (v) =>
+      v.kind === 'error' ? { retry: true, error: v.error } : { retry: false },
+    );
     const sawWrong = winner?.kind === 'wrong';
     const sawRateLimited = winner?.kind === 'rateLimited';
     if (winner?.kind === 'ok') {
-      const prevUid = this.user?.uid ?? null;
-      const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
-      try {
-        await signInWithCustomToken(auth, winner.token);
-      } catch (e) {
-        Logger.e('verifyCouplePasscode sign-in failed', e);
-        throw new PasscodeConnectionError(String(e));
-      }
-      this.clearPreviousProfileCaches(prevUid, auth.currentUser?.uid);
-      this.user = auth.currentUser;
-      this.hasResolvedAuthState = true;
-      this.currentUser = winner.username;
-      resetLogoutGeneration();
-      this.isAgentSession = false;
-      await this.saveSession(winner.username, this.isCoupleUser ? passcode : null);
-      void this.syncUserDoc();
-      this.lastAuthError = null;
-      this.isOfflineMode = false;
-      this.notify();
-      return winner.username;
+      return this.finishTokenSignIn(winner.token, winner.username, {
+        passcode,
+        wrapSignInError: (e) => {
+          Logger.e('verifyCouplePasscode sign-in failed', e);
+          return new PasscodeConnectionError(String(e));
+        },
+        awaitSync: false,
+      });
     }
     if (sawWrong) return null;
     if (sawRateLimited) throw new PasscodeConnectionError('HTTP 429');
@@ -590,22 +530,42 @@ class AuthService {
           return { kind: 'transport', error: e };
         }
       })();
+    const { winner, lastError } = await this.raceEndpoints<LoginResult>(urls, controller, attempt, (v) =>
+      v.kind === 'transport' ? { retry: true, error: v.error } : { retry: false },
+    );
+    if (winner?.kind === 'error') throw winner.error;
+    if (winner?.kind === 'ok') {
+      return this.finishTokenSignIn(winner.token, winner.username, { awaitSync: true });
+    }
+    throw new AccountAuthError(
+      lastError ? 'Could not reach the server. Check your connection and try again.' : 'Sign in failed.',
+      'connection',
+    );
+  }
+
+  private raceEndpoints<T>(
+    urls: string[],
+    controller: AbortController,
+    attempt: (url: string) => Promise<T>,
+    classify: (v: T) => { retry: true; error: unknown } | { retry: false },
+  ): Promise<{ winner: T | null; lastError: unknown }> {
     let lastError: unknown = null;
-    const winner = await new Promise<LoginResult | null>((resolve) => {
+    return new Promise((resolve) => {
       let decided = false;
       let pending = urls.length;
-      const finish = (v: LoginResult | null) => {
+      const finish = (winner: T | null) => {
         if (decided) return;
         decided = true;
         controller.abort();
-        resolve(v);
+        resolve({ winner, lastError });
       };
       setTimeout(() => finish(null), 12_000);
       for (const url of urls) {
         void attempt(url).then((v) => {
           if (decided) return;
-          if (v.kind === 'transport') {
-            lastError = v.error;
+          const res = classify(v);
+          if (res.retry) {
+            lastError = res.error;
             pending -= 1;
             if (pending === 0) finish(null);
             return;
@@ -614,28 +574,33 @@ class AuthService {
         });
       }
     });
-    if (winner?.kind === 'error') throw winner.error;
-    if (winner?.kind === 'ok') {
-      const prevUid = this.user?.uid ?? null;
-      const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
-      await signInWithCustomToken(auth, winner.token);
-      this.clearPreviousProfileCaches(prevUid, auth.currentUser?.uid);
-      this.user = auth.currentUser;
-      this.hasResolvedAuthState = true;
-      this.currentUser = winner.username;
-      resetLogoutGeneration();
-      this.isAgentSession = false;
-      await this.saveSession(winner.username, null);
-      await this.syncUserDoc();
-      this.lastAuthError = null;
-      this.isOfflineMode = false;
-      this.notify();
-      return winner.username;
+  }
+
+  private async finishTokenSignIn(
+    token: string,
+    username: string,
+    opts: { passcode?: string; wrapSignInError?: (e: unknown) => Error; awaitSync: boolean },
+  ): Promise<string> {
+    const prevUid = this.user?.uid ?? null;
+    const { auth, signInWithCustomToken } = await this.ensureFirebaseAuth();
+    try {
+      await signInWithCustomToken(auth, token);
+    } catch (e) {
+      throw opts.wrapSignInError ? opts.wrapSignInError(e) : e;
     }
-    throw new AccountAuthError(
-      lastError ? 'Could not reach the server. Check your connection and try again.' : 'Sign in failed.',
-      'connection',
-    );
+    this.clearPreviousProfileCaches(prevUid, auth.currentUser?.uid);
+    this.user = auth.currentUser;
+    this.hasResolvedAuthState = true;
+    this.currentUser = username;
+    resetLogoutGeneration();
+    this.isAgentSession = false;
+    await this.saveSession(username, opts.passcode && this.isCoupleUser ? opts.passcode : null);
+    if (opts.awaitSync) await this.syncUserDoc();
+    else void this.syncUserDoc();
+    this.lastAuthError = null;
+    this.isOfflineMode = false;
+    this.notify();
+    return username;
   }
 
   /** True when the saved offline verifier is missing/unstamped, non-finite, future-dated beyond clock skew, or older than 7 days (a 4-digit PIN digest in localStorage is brute-forceable offline, so its useful window is bounded). */

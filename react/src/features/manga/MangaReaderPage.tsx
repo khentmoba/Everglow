@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
@@ -7,6 +7,7 @@ import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { motionReduced, reduceAmbientMotion } from '../../core/theme/motion';
+import { useVisibleInterval } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { canPop } from '../../shared/widgets/MaterialFields';
 import {
@@ -103,6 +104,10 @@ interface ChapterSegment {
 
 const MAX_PREFETCH_CACHE = 36;
 const MAX_ASPECT_CACHE = 240;
+
+function blurStyle(allowBlur: boolean, px: number): CSSProperties {
+  return allowBlur ? { backdropFilter: `blur(${px}px)` } : {};
+}
 
 export function MangaReaderView({
   params,
@@ -1098,42 +1103,51 @@ export function MangaReaderView({
     chapterAspectsRef.current = seededAspects;
     setWidePages(seededWide);
 
+    const resetScrollToTop = (clearAccum: boolean) => {
+      if (!scrollRef.current) return;
+      if (clearAccum) {
+        window.clearTimeout(programmaticScrollTimerRef.current);
+        scrollDownAccumRef.current = 0;
+      }
+      programmaticScrollRef.current = true;
+      scrollRef.current.scrollTop = 0;
+      scrollRef.current.scrollLeft = 0;
+      lastScrollTopRef.current = 0;
+      window.requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
+    };
+
+    const activateChapterSegment = (ch: KatanaChapter, urls: string[], clearAccum: boolean) => {
+      const resume = pendingResumeRef.current?.chapterId === chapterId ? pendingResumeRef.current : null;
+      const targetIdx =
+        resume?.pageIdx === -1
+          ? Math.max(0, urls.length - 1)
+          : resume != null
+            ? Math.min(urls.length - 1, Math.max(0, resume.pageIdx))
+            : 0;
+      pendingResumeRef.current = resume
+        ? { chapterId, pageIdx: targetIdx, offsetRatio: resume.offsetRatio }
+        : null;
+      activeKeyRef.current = `${chapterId}:${targetIdx}`;
+      setPageIdx(targetIdx);
+      if (targetIdx === 0) resetScrollToTop(clearAccum);
+      const portraitTabletSpreadHint =
+        viewportWidth >= 720 && viewportWidth <= viewportHeight && !isWebtoon && !isDouble
+          ? ' • Rotate or tap Spread for 2-page view'
+          : '';
+      writeProgressNow(chapterId, targetIdx + 1, urls.length, resume?.offsetRatio ?? 0, false);
+      flashToast(`${resolvedModeShortLabel} • ${chapterDisplayTitle(ch)}${portraitTabletSpreadHint}`);
+    };
+
     if (existing && !forceReload) {
       setLoading(false);
       setLoadFailed(false);
       if (isExplicitNav) {
-        const resume = pendingResumeRef.current?.chapterId === chapterId ? pendingResumeRef.current : null;
-        const targetIdx =
-          resume?.pageIdx === -1
-            ? Math.max(0, existing.pages.length - 1)
-            : resume != null
-              ? Math.min(existing.pages.length - 1, Math.max(0, resume.pageIdx))
-              : 0;
-        if (resume) {
-          pendingResumeRef.current = { chapterId, pageIdx: targetIdx, offsetRatio: resume.offsetRatio };
-        } else {
-          pendingResumeRef.current = null;
-        }
-        activeKeyRef.current = `${chapterId}:${targetIdx}`;
         if (segmentsRef.current.length !== 1 || segmentsRef.current[0]?.chapter.id !== existing.chapter.id) {
           setSegments([existing]);
         }
-        setPageIdx(targetIdx);
-        if (targetIdx === 0 && scrollRef.current) {
-          programmaticScrollRef.current = true;
-          scrollRef.current.scrollTop = 0;
-          scrollRef.current.scrollLeft = 0;
-          lastScrollTopRef.current = 0;
-          window.requestAnimationFrame(() => {
-            programmaticScrollRef.current = false;
-          });
-        }
-        const portraitTabletSpreadHint =
-          viewportWidth >= 720 && viewportWidth <= viewportHeight && !isWebtoon && !isDouble
-            ? ' • Rotate or tap Spread for 2-page view'
-            : '';
-        writeProgressNow(chapterId, targetIdx + 1, existing.pages.length, resume?.offsetRatio ?? 0, false);
-        flashToast(`${resolvedModeShortLabel} • ${chapterDisplayTitle(existing.chapter)}${portraitTabletSpreadHint}`);
+        activateChapterSegment(existing.chapter, existing.pages, false);
       }
       return;
     }
@@ -1160,37 +1174,7 @@ export function MangaReaderView({
       }
       setSegments([{ chapter: ch, pages: urls }]);
       setLoading(false);
-      const resume = pendingResumeRef.current?.chapterId === chapterId ? pendingResumeRef.current : null;
-      const targetIdx =
-        resume?.pageIdx === -1
-          ? Math.max(0, urls.length - 1)
-          : resume != null
-            ? Math.min(urls.length - 1, Math.max(0, resume.pageIdx))
-            : 0;
-      if (resume) {
-        pendingResumeRef.current = { chapterId, pageIdx: targetIdx, offsetRatio: resume.offsetRatio };
-      } else {
-        pendingResumeRef.current = null;
-      }
-      activeKeyRef.current = `${chapterId}:${targetIdx}`;
-      setPageIdx(targetIdx);
-      if (targetIdx === 0 && scrollRef.current) {
-        window.clearTimeout(programmaticScrollTimerRef.current);
-        programmaticScrollRef.current = true;
-        scrollDownAccumRef.current = 0;
-        scrollRef.current.scrollTop = 0;
-        scrollRef.current.scrollLeft = 0;
-        lastScrollTopRef.current = 0;
-        window.requestAnimationFrame(() => {
-          programmaticScrollRef.current = false;
-        });
-      }
-      const portraitTabletSpreadHint =
-        viewportWidth >= 720 && viewportWidth <= viewportHeight && !isWebtoon && !isDouble
-          ? ' • Rotate or tap Spread for 2-page view'
-          : '';
-      writeProgressNow(chapterId, targetIdx + 1, urls.length, resume?.offsetRatio ?? 0, false);
-      flashToast(`${resolvedModeShortLabel} • ${chapterDisplayTitle(ch)}${portraitTabletSpreadHint}`);
+      activateChapterSegment(ch, urls, true);
     });
 
     return () => {
@@ -1759,47 +1743,23 @@ export function MangaReaderView({
   }, [settings.keepAwake, sleepTimerExpired]);
 
   // Sleep timer: stops auto-scroll, releases wake lock, and dims screen gently when expired (or waits for chapter end)
-  useEffect(() => {
-    if (!sleepTimerEndAt || sleepTimerEndAt === -1) return;
-    const check = () => {
-      if (document.hidden) return;
-      if (Date.now() >= sleepTimerEndAt) {
-        if (sleepWaitChapterEnd && pages.length > 0 && pageIdx < pages.length - 1) {
-          setSleepPendingChapterEnd(true);
-          setSleepTimerEndAt(-1);
-          flashToast('Sleep timer reached — will pause at end of chapter', true);
-          return;
-        }
-        setAutoScrolling(false);
-        setSleepTimerExpired(true);
-        setSleepTimerEndAt(null);
-        setSleepPendingChapterEnd(false);
+  useVisibleInterval(
+    () => {
+      if (!sleepTimerEndAt || sleepTimerEndAt === -1 || Date.now() < sleepTimerEndAt) return;
+      if (sleepWaitChapterEnd && pages.length > 0 && pageIdx < pages.length - 1) {
+        setSleepPendingChapterEnd(true);
+        setSleepTimerEndAt(-1);
+        flashToast('Sleep timer reached — will pause at end of chapter', true);
+        return;
       }
-    };
-    // Pause while hidden (house pattern): the check recomputes from
-    // sleepTimerEndAt, so returning to the tab fires it immediately.
-    let id = 0;
-    const start = () => {
-      if (id || document.hidden) return;
-      check();
-      id = window.setInterval(check, 5000);
-    };
-    const stop = () => {
-      if (!id) return;
-      window.clearInterval(id);
-      id = 0;
-    };
-    const onVis = () => {
-      if (document.hidden) stop();
-      else start();
-    };
-    start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [sleepTimerEndAt, sleepWaitChapterEnd, pages.length, pageIdx, flashToast]);
+      setAutoScrolling(false);
+      setSleepTimerExpired(true);
+      setSleepTimerEndAt(null);
+      setSleepPendingChapterEnd(false);
+    },
+    5000,
+    { enabled: Boolean(sleepTimerEndAt && sleepTimerEndAt !== -1), immediate: true },
+  );
 
   const handleSetSleepTimer = useCallback(
     (minutes: number) => {
@@ -3147,6 +3107,76 @@ export function MangaReaderView({
   }, [settings.widthUnit, settings.maxWidthPct, settings.maxWidth]);
 
   const activeSegIndexForRender = segments.findIndex((s) => s.chapter.id === chapterId);
+  const renderStripPage = (
+    seg: { chapter: KatanaChapter; pages: string[] },
+    segIdx: number,
+    url: string,
+    idx: number,
+    horizontal: boolean,
+  ) => {
+    const key = `${seg.chapter.id}:${idx}`;
+    const isActiveSeg = seg.chapter.id === chapterId;
+    const pendingIdx = !horizontal && pendingResumeRef.current?.chapterId === seg.chapter.id ? pendingResumeRef.current.pageIdx : -1;
+    const eagerForResume = pendingIdx >= 0 && idx <= pendingIdx;
+    const eagerForSegment = isActiveSeg
+      ? settings.dataSaver
+        ? idx === pageIdx
+        : horizontal
+          ? Math.abs(idx - pageIdx) <= 2
+          : eagerForResume || Math.abs(idx - pageIdx) <= 2 || idx >= seg.pages.length - 6
+      : !settings.dataSaver &&
+        (activeSegIndexForRender >= 0 && segIdx < activeSegIndexForRender
+          ? idx >= seg.pages.length - 2
+          : idx <= 4);
+    return (
+      <div
+        key={key}
+        data-chapter-id={seg.chapter.id}
+        data-page-idx={idx}
+        ref={(node) => {
+          if (node) pageElMapRef.current.set(key, node);
+          else pageElMapRef.current.delete(key);
+        }}
+        style={
+          horizontal
+            ? {
+                height: '100%',
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                scrollSnapAlign: 'center',
+              }
+            : {
+                // 1px overlap eliminates subpixel hairline seams in gapless webtoon strips
+                marginTop: idx > 0 && settings.pageGap === 0 ? -1 : 0,
+              }
+        }
+      >
+        <ReaderPageImage
+          src={horizontal ? url : (pageSrcOverrides[key] ?? url)}
+          pageNumber={idx + 1}
+          fitMode={horizontal ? 'fit-height' : settings.fitMode}
+          isWebtoon={!horizontal}
+          eager={eagerForSegment}
+          lowPriority={settings.dataSaver && (!isActiveSeg || idx !== pageIdx)}
+          cropBorders={settings.cropBorders}
+          knownAspect={aspectMapRef.current.get(key)}
+          defaultAspect={seriesDefaultAspect}
+          containerWidth={stripWidth}
+          reloadToken={pageReloadTokens[key] ?? 0}
+          sampleEdgeColor={settings.background === 'auto' && isActiveSeg && idx === pageIdx}
+          onEdgeColor={setAdaptiveBgColor}
+          onDimensions={(w, h) => handlePageDimensions(seg.chapter.id, idx, w, h)}
+          onCdnStepResolved={(s) => { workingCdnStepRef.current = s; }}
+          onErrorChange={(err) => handlePageErrorChange(key, err)}
+          onLongPress={(resolvedUrl, num) => {
+            lastSwipeAtRef.current = Date.now();
+            setPageAction({ url: resolvedUrl, pageNumber: num, key });
+          }}
+        />
+      </div>
+    );
+  };
 
   const displayPageLabel = useMemo(() => {
     if (pages.length === 0) return '0 / 0';
@@ -3467,59 +3497,7 @@ export function MangaReaderView({
                     <div style={{ flex: 1, height: 1, background: KatanaColors.border }} />
                   </div>
                 )}
-                {seg.pages.map((url, idx) => {
-                  const key = `${seg.chapter.id}:${idx}`;
-                  const isActiveSeg = seg.chapter.id === chapterId;
-                  const activeSegIndex = activeSegIndexForRender;
-                  const pendingIdx = pendingResumeRef.current?.chapterId === seg.chapter.id ? pendingResumeRef.current.pageIdx : -1;
-                  const eagerForResume = pendingIdx >= 0 && idx <= pendingIdx;
-                  const eagerForSegment = isActiveSeg
-                    ? settings.dataSaver
-                      ? idx === pageIdx
-                      : eagerForResume || Math.abs(idx - pageIdx) <= 2 || idx >= seg.pages.length - 6
-                    : !settings.dataSaver &&
-                      (activeSegIndex >= 0 && segIdx < activeSegIndex
-                        ? idx >= seg.pages.length - 2
-                        : idx <= 4);
-                  return (
-                    <div
-                      key={key}
-                      data-chapter-id={seg.chapter.id}
-                      data-page-idx={idx}
-                      ref={(node) => {
-                        if (node) pageElMapRef.current.set(key, node);
-                        else pageElMapRef.current.delete(key);
-                      }}
-                      style={{
-                        // 1px overlap eliminates subpixel hairline seams in gapless webtoon strips
-                        marginTop: idx > 0 && settings.pageGap === 0 ? -1 : 0,
-                      }}
-                    >
-                      <ReaderPageImage
-                        src={pageSrcOverrides[key] ?? url}
-                        pageNumber={idx + 1}
-                        fitMode={settings.fitMode}
-                        isWebtoon
-                        eager={eagerForSegment}
-                        lowPriority={settings.dataSaver && (!isActiveSeg || idx !== pageIdx)}
-                        cropBorders={settings.cropBorders}
-                        knownAspect={aspectMapRef.current.get(key)}
-                        defaultAspect={seriesDefaultAspect}
-                        containerWidth={stripWidth}
-                        reloadToken={pageReloadTokens[key] ?? 0}
-                        sampleEdgeColor={settings.background === 'auto' && isActiveSeg && idx === pageIdx}
-                        onEdgeColor={setAdaptiveBgColor}
-                        onDimensions={(w, h) => handlePageDimensions(seg.chapter.id, idx, w, h)}
-                        onCdnStepResolved={(s) => { workingCdnStepRef.current = s; }}
-                        onErrorChange={(err) => handlePageErrorChange(key, err)}
-                        onLongPress={(resolvedUrl, num) => {
-                          lastSwipeAtRef.current = Date.now();
-                          setPageAction({ url: resolvedUrl, pageNumber: num, key });
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                {seg.pages.map((url, idx) => renderStripPage(seg, segIdx, url, idx, false))}
               </div>
             ))}
 
@@ -3618,60 +3596,7 @@ export function MangaReaderView({
                     </span>
                   </div>
                 )}
-                {seg.pages.map((url, idx) => {
-                  const key = `${seg.chapter.id}:${idx}`;
-                  const isActiveSeg = seg.chapter.id === chapterId;
-                  const activeSegIndex = activeSegIndexForRender;
-                  const eagerForSegment = isActiveSeg
-                    ? settings.dataSaver
-                      ? idx === pageIdx
-                      : Math.abs(idx - pageIdx) <= 2
-                    : !settings.dataSaver &&
-                      (activeSegIndex >= 0 && segIdx < activeSegIndex
-                        ? idx >= seg.pages.length - 2
-                        : idx <= 4);
-                  return (
-                    <div
-                      key={key}
-                      data-chapter-id={seg.chapter.id}
-                      data-page-idx={idx}
-                      ref={(node) => {
-                        if (node) pageElMapRef.current.set(key, node);
-                        else pageElMapRef.current.delete(key);
-                      }}
-                      style={{
-                        height: '100%',
-                        flexShrink: 0,
-                        display: 'flex',
-                        alignItems: 'center',
-                        scrollSnapAlign: 'center',
-                      }}
-                    >
-                      <ReaderPageImage
-                        src={url}
-                        pageNumber={idx + 1}
-                        fitMode="fit-height"
-                        isWebtoon={false}
-                        eager={eagerForSegment}
-                        lowPriority={settings.dataSaver && (!isActiveSeg || idx !== pageIdx)}
-                        cropBorders={settings.cropBorders}
-                        knownAspect={aspectMapRef.current.get(key)}
-                        defaultAspect={seriesDefaultAspect}
-                        containerWidth={stripWidth}
-                        reloadToken={pageReloadTokens[key] ?? 0}
-                        sampleEdgeColor={settings.background === 'auto' && isActiveSeg && idx === pageIdx}
-                        onEdgeColor={setAdaptiveBgColor}
-                        onDimensions={(w, h) => handlePageDimensions(seg.chapter.id, idx, w, h)}
-                        onCdnStepResolved={(s) => { workingCdnStepRef.current = s; }}
-                        onErrorChange={(err) => handlePageErrorChange(key, err)}
-                        onLongPress={(resolvedUrl, num) => {
-                          lastSwipeAtRef.current = Date.now();
-                          setPageAction({ url: resolvedUrl, pageNumber: num, key });
-                        }}
-                      />
-                    </div>
-                  );
-                })}
+                {seg.pages.map((url, idx) => renderStripPage(seg, segIdx, url, idx, true))}
               </div>
             ))}
           </div>
@@ -3897,7 +3822,7 @@ export function MangaReaderView({
             borderRadius: 99,
             background: allowBlur ? 'rgba(11, 13, 18, 0.56)' : 'rgba(11, 13, 18, 0.82)',
             border: `1px solid ${showUi ? 'rgba(245, 158, 11, 0.36)' : 'rgba(255, 255, 255, 0.14)'}`,
-            ...(allowBlur ? { backdropFilter: 'blur(8px)' } : {}),
+            ...blurStyle(allowBlur, 8),
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -4023,7 +3948,7 @@ export function MangaReaderView({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                ...(allowBlur ? { backdropFilter: 'blur(10px)' } : {}),
+                ...blurStyle(allowBlur, 10),
               }}
             >
               <Icon name="zoom_out_map" size={16} color={KatanaColors.accentSoft} />
@@ -4050,7 +3975,7 @@ export function MangaReaderView({
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                ...(allowBlur ? { backdropFilter: 'blur(8px)' } : {}),
+                ...blurStyle(allowBlur, 8),
               }}
             >
               <Icon name="pause" size={16} color={KatanaColors.accentSoft} />
@@ -4083,7 +4008,7 @@ export function MangaReaderView({
             maxWidth: '86vw',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
-            ...(allowBlur ? { backdropFilter: 'blur(10px)' } : {}),
+            ...blurStyle(allowBlur, 10),
           }}
         >
           {toast}
@@ -4123,7 +4048,7 @@ export function MangaReaderView({
             gap: 5,
             cursor: 'pointer',
             boxShadow: '0 4px 12px rgba(0, 0, 0, 0.45)',
-            ...(allowBlur ? { backdropFilter: 'blur(8px)' } : {}),
+            ...blurStyle(allowBlur, 8),
           }}
         >
           <Icon name="tune" size={14} color={KatanaColors.accentSoft} />
@@ -4147,7 +4072,7 @@ export function MangaReaderView({
           paddingBottom: 8,
           background: allowBlur ? 'rgba(11, 13, 18, 0.82)' : 'rgba(11, 13, 18, 0.96)',
           borderBottom: `1px solid ${KatanaColors.border}`,
-          ...(allowBlur ? { backdropFilter: 'blur(12px)' } : {}),
+          ...blurStyle(allowBlur, 12),
           display: 'flex',
           alignItems: 'center',
           gap: 6,
@@ -4336,7 +4261,7 @@ export function MangaReaderView({
           paddingBottom: 'max(8px, env(safe-area-inset-bottom))',
           background: allowBlur ? 'rgba(11, 13, 18, 0.88)' : 'rgba(11, 13, 18, 0.97)',
           borderTop: `1px solid ${KatanaColors.border}`,
-          ...(allowBlur ? { backdropFilter: 'blur(12px)' } : {}),
+          ...blurStyle(allowBlur, 12),
           display: 'flex',
           flexDirection: 'column',
           gap: 6,

@@ -138,15 +138,6 @@ export const WebTts = {
   get isSupported() {
     return supported();
   },
-  get isSpeaking() {
-    return supported() && window.speechSynthesis.speaking;
-  },
-  get isPaused() {
-    return supported() && window.speechSynthesis.paused;
-  },
-  get rate() {
-    return rate;
-  },
   get voices(): { uri: string; name: string; lang: string }[] {
     if (!supported()) return [];
     return window.speechSynthesis.getVoices().map((v) => ({ uri: v.voiceURI, name: v.name, lang: v.lang }));

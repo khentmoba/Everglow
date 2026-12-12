@@ -36,14 +36,12 @@ export function ShelfHeader({
   accent,
   title,
   itemCount,
-  badge,
   tagline,
   onViewAll,
 }: {
   accent: ShelfAccentKey;
   title: string;
   itemCount: number;
-  badge?: string;
   /** A handwritten line under the title; replaces the title count. */
   tagline?: string;
   onViewAll: () => void;
@@ -90,22 +88,6 @@ export function ShelfHeader({
           >
             {title}
           </span>
-          {badge && (
-            <span
-              style={{
-                marginLeft: 8,
-                padding: '2px 8px',
-                borderRadius: 999,
-                background: withAlpha(a.color, 0.16),
-                border: `1px solid ${withAlpha(a.color, 0.35)}`,
-                ...AppTypography.outfitBold,
-                fontSize: 10,
-                color: a.color,
-              }}
-            >
-              {badge}
-            </span>
-          )}
         </div>
         <div style={{ height: 4 }} />
         {tagline != null ? (

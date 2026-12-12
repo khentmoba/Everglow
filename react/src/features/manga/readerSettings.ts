@@ -314,188 +314,103 @@ function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
 }
 
+function pickEnum<T extends string>(valid: Set<string>, value: unknown, fallback: T): T {
+  return valid.has(String(value)) ? (value as T) : fallback;
+}
+
+function pickBool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function pickClamped(value: unknown, fallback: number, min: number, max: number, round = false): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return clamp(round ? Math.round(value) : value, min, max);
+}
+
+function pickFitByMode(value: unknown): Partial<Record<FitModeBucket, FitMode>> {
+  const out: Partial<Record<FitModeBucket, FitMode>> = { ...(DEFAULT_READER_SETTINGS.fitByMode ?? {}) };
+  if (value && typeof value === 'object') {
+    for (const bucket of ['webtoon', 'single', 'double', 'strip'] as const) {
+      const candidate = (value as Record<string, unknown>)[bucket];
+      if (typeof candidate === 'string' && VALID_FITS.has(candidate)) {
+        out[bucket] = candidate as FitMode;
+      }
+    }
+  }
+  return out;
+}
+
 export function loadGlobalReaderSettings(): ReaderSettings {
   const raw = Prefs.getString(GLOBAL_KEY);
   if (!raw) return { ...DEFAULT_READER_SETTINGS };
   try {
     const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
+    const d = DEFAULT_READER_SETTINGS;
     return {
-      readingMode: VALID_MODES.has(String(parsed.readingMode))
-        ? (parsed.readingMode as ReadingMode)
-        : DEFAULT_READER_SETTINGS.readingMode,
-      fitMode: VALID_FITS.has(String(parsed.fitMode))
-        ? (parsed.fitMode as FitMode)
-        : DEFAULT_READER_SETTINGS.fitMode,
-      fitByMode: (() => {
-        const out: Partial<Record<FitModeBucket, FitMode>> = { ...(DEFAULT_READER_SETTINGS.fitByMode ?? {}) };
-        if (parsed.fitByMode && typeof parsed.fitByMode === 'object') {
-          for (const bucket of ['webtoon', 'single', 'double', 'strip'] as const) {
-            const candidate = (parsed.fitByMode as Record<string, unknown>)[bucket];
-            if (typeof candidate === 'string' && VALID_FITS.has(candidate)) {
-              out[bucket] = candidate as FitMode;
-            }
-          }
-        }
-        return out;
-      })(),
-      coverOffset: typeof parsed.coverOffset === 'boolean' ? parsed.coverOffset : DEFAULT_READER_SETTINGS.coverOffset,
-      autoSpreadWide:
-        typeof parsed.autoSpreadWide === 'boolean' ? parsed.autoSpreadWide : DEFAULT_READER_SETTINGS.autoSpreadWide,
-      splitWidePages:
-        typeof parsed.splitWidePages === 'boolean' ? parsed.splitWidePages : DEFAULT_READER_SETTINGS.splitWidePages,
-      rotateWidePages:
-        typeof parsed.rotateWidePages === 'boolean' ? parsed.rotateWidePages : DEFAULT_READER_SETTINGS.rotateWidePages,
-      spreadGutter:
-        typeof parsed.spreadGutter === 'number' && Number.isFinite(parsed.spreadGutter)
-          ? clamp(Math.round(parsed.spreadGutter), 0, 32)
-          : DEFAULT_READER_SETTINGS.spreadGutter,
-      background: VALID_BGS.has(String(parsed.background))
-        ? (parsed.background as ReaderBackground)
-        : DEFAULT_READER_SETTINGS.background,
-      brightness:
-        typeof parsed.brightness === 'number' && Number.isFinite(parsed.brightness)
-          ? clamp(parsed.brightness, 0.15, 1)
-          : DEFAULT_READER_SETTINGS.brightness,
-      warmTint:
-        typeof parsed.warmTint === 'number' && Number.isFinite(parsed.warmTint)
-          ? clamp(parsed.warmTint, 0, 0.4)
-          : DEFAULT_READER_SETTINGS.warmTint,
-      contrast:
-        typeof parsed.contrast === 'number' && Number.isFinite(parsed.contrast)
-          ? clamp(parsed.contrast, 0.75, 1.35)
-          : DEFAULT_READER_SETTINGS.contrast,
-      grayscale: typeof parsed.grayscale === 'boolean' ? parsed.grayscale : DEFAULT_READER_SETTINGS.grayscale,
-      invertColors: typeof parsed.invertColors === 'boolean' ? parsed.invertColors : DEFAULT_READER_SETTINGS.invertColors,
-      pageGap:
-        typeof parsed.pageGap === 'number' && Number.isFinite(parsed.pageGap)
-          ? clamp(Math.round(parsed.pageGap), 0, 24)
-          : DEFAULT_READER_SETTINGS.pageGap,
-      webtoonSidePadding:
-        typeof parsed.webtoonSidePadding === 'number' && Number.isFinite(parsed.webtoonSidePadding)
-          ? clamp(Math.round(parsed.webtoonSidePadding), 0, 25)
-          : DEFAULT_READER_SETTINGS.webtoonSidePadding,
+      readingMode: pickEnum<ReadingMode>(VALID_MODES, parsed.readingMode, d.readingMode),
+      fitMode: pickEnum<FitMode>(VALID_FITS, parsed.fitMode, d.fitMode),
+      fitByMode: pickFitByMode(parsed.fitByMode),
+      coverOffset: pickBool(parsed.coverOffset, d.coverOffset),
+      autoSpreadWide: pickBool(parsed.autoSpreadWide, d.autoSpreadWide),
+      splitWidePages: pickBool(parsed.splitWidePages, d.splitWidePages),
+      rotateWidePages: pickBool(parsed.rotateWidePages, d.rotateWidePages),
+      spreadGutter: pickClamped(parsed.spreadGutter, d.spreadGutter, 0, 32, true),
+      background: pickEnum<ReaderBackground>(VALID_BGS, parsed.background, d.background),
+      brightness: pickClamped(parsed.brightness, d.brightness, 0.15, 1),
+      warmTint: pickClamped(parsed.warmTint, d.warmTint, 0, 0.4),
+      contrast: pickClamped(parsed.contrast, d.contrast, 0.75, 1.35),
+      grayscale: pickBool(parsed.grayscale, d.grayscale),
+      invertColors: pickBool(parsed.invertColors, d.invertColors),
+      pageGap: pickClamped(parsed.pageGap, d.pageGap, 0, 24, true),
+      webtoonSidePadding: pickClamped(parsed.webtoonSidePadding, d.webtoonSidePadding, 0, 25, true),
       maxWidth:
         typeof parsed.maxWidth === 'number' && Number.isFinite(parsed.maxWidth)
           ? parsed.maxWidth === 0
             ? 0
             : clamp(Math.round(parsed.maxWidth), 480, 1400)
-          : DEFAULT_READER_SETTINGS.maxWidth,
-      widthUnit: VALID_UNITS.has(String(parsed.widthUnit))
-        ? (parsed.widthUnit as WidthUnit)
-        : DEFAULT_READER_SETTINGS.widthUnit,
-      maxWidthPct:
-        typeof parsed.maxWidthPct === 'number' && Number.isFinite(parsed.maxWidthPct)
-          ? clamp(Math.round(parsed.maxWidthPct), 50, 100)
-          : DEFAULT_READER_SETTINGS.maxWidthPct,
-      doubleTapZoom:
-        typeof parsed.doubleTapZoom === 'number' && Number.isFinite(parsed.doubleTapZoom)
-          ? clamp(parsed.doubleTapZoom, 1.5, 3)
-          : DEFAULT_READER_SETTINGS.doubleTapZoom,
-      disableZoomOut:
-        typeof parsed.disableZoomOut === 'boolean'
-          ? parsed.disableZoomOut
-          : DEFAULT_READER_SETTINGS.disableZoomOut,
-      zoomStartPosition: VALID_ZOOM_START.has(String(parsed.zoomStartPosition))
-        ? (parsed.zoomStartPosition as ZoomStartPosition)
-        : DEFAULT_READER_SETTINGS.zoomStartPosition,
-      keepZoomAcrossPages:
-        typeof parsed.keepZoomAcrossPages === 'boolean'
-          ? parsed.keepZoomAcrossPages
-          : DEFAULT_READER_SETTINGS.keepZoomAcrossPages,
-      guidedPanelZoom:
-        typeof parsed.guidedPanelZoom === 'boolean'
-          ? parsed.guidedPanelZoom
-          : DEFAULT_READER_SETTINGS.guidedPanelZoom,
-      autoScrollSpeed:
-        typeof parsed.autoScrollSpeed === 'number' && Number.isFinite(parsed.autoScrollSpeed)
-          ? clamp(parsed.autoScrollSpeed, 0.5, 3)
-          : DEFAULT_READER_SETTINGS.autoScrollSpeed,
+          : d.maxWidth,
+      widthUnit: pickEnum<WidthUnit>(VALID_UNITS, parsed.widthUnit, d.widthUnit),
+      maxWidthPct: pickClamped(parsed.maxWidthPct, d.maxWidthPct, 50, 100, true),
+      doubleTapZoom: pickClamped(parsed.doubleTapZoom, d.doubleTapZoom, 1.5, 3),
+      disableZoomOut: pickBool(parsed.disableZoomOut, d.disableZoomOut),
+      zoomStartPosition: pickEnum<ZoomStartPosition>(VALID_ZOOM_START, parsed.zoomStartPosition, d.zoomStartPosition),
+      keepZoomAcrossPages: pickBool(parsed.keepZoomAcrossPages, d.keepZoomAcrossPages),
+      guidedPanelZoom: pickBool(parsed.guidedPanelZoom, d.guidedPanelZoom),
+      autoScrollSpeed: pickClamped(parsed.autoScrollSpeed, d.autoScrollSpeed, 0.5, 3),
       preloadCount:
         typeof parsed.preloadCount === 'number' && Number.isFinite(parsed.preloadCount)
           ? parsed.preloadCount >= 99
             ? 99
             : clamp(Math.round(parsed.preloadCount), 1, 12)
-          : DEFAULT_READER_SETTINGS.preloadCount,
-      preloadWifiOnly:
-        typeof parsed.preloadWifiOnly === 'boolean' ? parsed.preloadWifiOnly : DEFAULT_READER_SETTINGS.preloadWifiOnly,
-      webtoonTapScroll:
-        typeof parsed.webtoonTapScroll === 'boolean' ? parsed.webtoonTapScroll : DEFAULT_READER_SETTINGS.webtoonTapScroll,
-      verticalSeekbar: VALID_SEEKBAR.has(String(parsed.verticalSeekbar))
-        ? (parsed.verticalSeekbar as VerticalSeekbarSide)
-        : DEFAULT_READER_SETTINGS.verticalSeekbar,
-      tapZoneLayout: VALID_TAPS.has(String(parsed.tapZoneLayout))
-        ? (parsed.tapZoneLayout as TapZoneLayout)
-        : DEFAULT_READER_SETTINGS.tapZoneLayout,
-      invertTapZones:
-        typeof parsed.invertTapZones === 'boolean' ? parsed.invertTapZones : DEFAULT_READER_SETTINGS.invertTapZones,
-      volumeKeys:
-        typeof parsed.volumeKeys === 'boolean' ? parsed.volumeKeys : DEFAULT_READER_SETTINGS.volumeKeys,
-      invertVolumeKeys:
-        typeof parsed.invertVolumeKeys === 'boolean'
-          ? parsed.invertVolumeKeys
-          : DEFAULT_READER_SETTINGS.invertVolumeKeys,
-      showTapZonesOverlay:
-        typeof parsed.showTapZonesOverlay === 'boolean'
-          ? parsed.showTapZonesOverlay
-          : DEFAULT_READER_SETTINGS.showTapZonesOverlay,
-      confirmChapterSwipe:
-        typeof parsed.confirmChapterSwipe === 'boolean'
-          ? parsed.confirmChapterSwipe
-          : DEFAULT_READER_SETTINGS.confirmChapterSwipe,
-      showPageIndicator:
-        typeof parsed.showPageIndicator === 'boolean'
-          ? parsed.showPageIndicator
-          : DEFAULT_READER_SETTINGS.showPageIndicator,
-      showModeToast:
-        typeof parsed.showModeToast === 'boolean' ? parsed.showModeToast : DEFAULT_READER_SETTINGS.showModeToast,
-      hideChromeOnScroll:
-        typeof parsed.hideChromeOnScroll === 'boolean'
-          ? parsed.hideChromeOnScroll
-          : DEFAULT_READER_SETTINGS.hideChromeOnScroll,
-      showChromeOnScrollUp:
-        typeof parsed.showChromeOnScrollUp === 'boolean'
-          ? parsed.showChromeOnScrollUp
-          : DEFAULT_READER_SETTINGS.showChromeOnScrollUp,
-      scrollHideSensitivity: VALID_SENS.has(String(parsed.scrollHideSensitivity))
-        ? (parsed.scrollHideSensitivity as ScrollHideSensitivity)
-        : DEFAULT_READER_SETTINGS.scrollHideSensitivity,
-      autoHideChrome:
-        typeof parsed.autoHideChrome === 'boolean' ? parsed.autoHideChrome : DEFAULT_READER_SETTINGS.autoHideChrome,
-      autoHideDelayMs:
-        typeof parsed.autoHideDelayMs === 'number' && Number.isFinite(parsed.autoHideDelayMs)
-          ? clamp(Math.round(parsed.autoHideDelayMs), 0, 15000)
-          : DEFAULT_READER_SETTINGS.autoHideDelayMs,
-      pageTransition: VALID_TRANSITIONS.has(String(parsed.pageTransition))
-        ? (parsed.pageTransition as PageTransition)
-        : DEFAULT_READER_SETTINGS.pageTransition,
-      keepAwake: typeof parsed.keepAwake === 'boolean' ? parsed.keepAwake : DEFAULT_READER_SETTINGS.keepAwake,
-      orientationLock: VALID_ORIENT.has(String(parsed.orientationLock))
-        ? (parsed.orientationLock as OrientationLock)
-        : DEFAULT_READER_SETTINGS.orientationLock,
-      seamlessNextChapter:
-        typeof parsed.seamlessNextChapter === 'boolean'
-          ? parsed.seamlessNextChapter
-          : DEFAULT_READER_SETTINGS.seamlessNextChapter,
-      alwaysShowChapterDivider:
-        typeof parsed.alwaysShowChapterDivider === 'boolean'
-          ? parsed.alwaysShowChapterDivider
-          : DEFAULT_READER_SETTINGS.alwaysShowChapterDivider,
-      cropBorders: typeof parsed.cropBorders === 'boolean' ? parsed.cropBorders : DEFAULT_READER_SETTINGS.cropBorders,
-      skipReadChapters:
-        typeof parsed.skipReadChapters === 'boolean'
-          ? parsed.skipReadChapters
-          : DEFAULT_READER_SETTINGS.skipReadChapters,
-      skipDuplicateChapters:
-        typeof parsed.skipDuplicateChapters === 'boolean'
-          ? parsed.skipDuplicateChapters
-          : DEFAULT_READER_SETTINGS.skipDuplicateChapters,
-      skipFilteredChapters:
-        typeof parsed.skipFilteredChapters === 'boolean'
-          ? parsed.skipFilteredChapters
-          : DEFAULT_READER_SETTINGS.skipFilteredChapters,
-      dataSaver: typeof parsed.dataSaver === 'boolean' ? parsed.dataSaver : DEFAULT_READER_SETTINGS.dataSaver,
-      haptics: typeof parsed.haptics === 'boolean' ? parsed.haptics : DEFAULT_READER_SETTINGS.haptics,
-      einkFlash: typeof parsed.einkFlash === 'boolean' ? parsed.einkFlash : DEFAULT_READER_SETTINGS.einkFlash,
+          : d.preloadCount,
+      preloadWifiOnly: pickBool(parsed.preloadWifiOnly, d.preloadWifiOnly),
+      webtoonTapScroll: pickBool(parsed.webtoonTapScroll, d.webtoonTapScroll),
+      verticalSeekbar: pickEnum<VerticalSeekbarSide>(VALID_SEEKBAR, parsed.verticalSeekbar, d.verticalSeekbar),
+      tapZoneLayout: pickEnum<TapZoneLayout>(VALID_TAPS, parsed.tapZoneLayout, d.tapZoneLayout),
+      invertTapZones: pickBool(parsed.invertTapZones, d.invertTapZones),
+      volumeKeys: pickBool(parsed.volumeKeys, d.volumeKeys),
+      invertVolumeKeys: pickBool(parsed.invertVolumeKeys, d.invertVolumeKeys),
+      showTapZonesOverlay: pickBool(parsed.showTapZonesOverlay, d.showTapZonesOverlay),
+      confirmChapterSwipe: pickBool(parsed.confirmChapterSwipe, d.confirmChapterSwipe),
+      showPageIndicator: pickBool(parsed.showPageIndicator, d.showPageIndicator),
+      showModeToast: pickBool(parsed.showModeToast, d.showModeToast),
+      hideChromeOnScroll: pickBool(parsed.hideChromeOnScroll, d.hideChromeOnScroll),
+      showChromeOnScrollUp: pickBool(parsed.showChromeOnScrollUp, d.showChromeOnScrollUp),
+      scrollHideSensitivity: pickEnum<ScrollHideSensitivity>(VALID_SENS, parsed.scrollHideSensitivity, d.scrollHideSensitivity),
+      autoHideChrome: pickBool(parsed.autoHideChrome, d.autoHideChrome),
+      autoHideDelayMs: pickClamped(parsed.autoHideDelayMs, d.autoHideDelayMs, 0, 15000, true),
+      pageTransition: pickEnum<PageTransition>(VALID_TRANSITIONS, parsed.pageTransition, d.pageTransition),
+      keepAwake: pickBool(parsed.keepAwake, d.keepAwake),
+      orientationLock: pickEnum<OrientationLock>(VALID_ORIENT, parsed.orientationLock, d.orientationLock),
+      seamlessNextChapter: pickBool(parsed.seamlessNextChapter, d.seamlessNextChapter),
+      alwaysShowChapterDivider: pickBool(parsed.alwaysShowChapterDivider, d.alwaysShowChapterDivider),
+      cropBorders: pickBool(parsed.cropBorders, d.cropBorders),
+      skipReadChapters: pickBool(parsed.skipReadChapters, d.skipReadChapters),
+      skipDuplicateChapters: pickBool(parsed.skipDuplicateChapters, d.skipDuplicateChapters),
+      skipFilteredChapters: pickBool(parsed.skipFilteredChapters, d.skipFilteredChapters),
+      dataSaver: pickBool(parsed.dataSaver, d.dataSaver),
+      haptics: pickBool(parsed.haptics, d.haptics),
+      einkFlash: pickBool(parsed.einkFlash, d.einkFlash),
     };
   } catch {
     return { ...DEFAULT_READER_SETTINGS };

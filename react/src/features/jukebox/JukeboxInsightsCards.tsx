@@ -100,14 +100,13 @@ function TrackRow({
 export function OnThisDayMusicCard() {
   const auth = useAuth();
   const [data, setData] = useState<OnThisDayMusicData | null>(() => getCachedOnThisDayMusic());
-  const [loading, setLoading] = useState(() => getCachedOnThisDayMusic() === null);
-  const [mode, setMode] = useState<'today' | 'anniversary'>(() => {
-    const initial = getCachedOnThisDayMusic();
-    if (!initial) return 'today';
-    const hasToday = initial.khentOnThisDay.length > 0 || initial.clairOnThisDay.length > 0;
-    const hasAnn = initial.khentAnniversary.length > 0 || initial.clairAnniversary.length > 0;
-    return !hasToday && hasAnn ? 'anniversary' : 'today';
-  });
+  const [loading, setLoading] = useState(() => data === null);
+  const [mode, setMode] = useState<'today' | 'anniversary'>(() =>
+    data && !(data.khentOnThisDay.length > 0 || data.clairOnThisDay.length > 0) &&
+    (data.khentAnniversary.length > 0 || data.clairAnniversary.length > 0)
+      ? 'anniversary'
+      : 'today',
+  );
 
   useEffect(() => {
     let alive = true;
@@ -271,14 +270,9 @@ export function LovedTracksCard() {
   const auth = useAuth();
   const [khentLoved, setKhentLoved] = useState<LovedTrack[]>(() => getCachedLovedTracks(LASTFM_USER_KHENT) ?? []);
   const [clairLoved, setClairLoved] = useState<LovedTrack[]>(() => getCachedLovedTracks(LASTFM_USER_CLAIR) ?? []);
-  const [loading, setLoading] = useState(
-    () => !(getCachedLovedTracks(LASTFM_USER_KHENT)?.length || getCachedLovedTracks(LASTFM_USER_CLAIR)?.length),
+  const [selected, setSelected] = useState<'khent' | 'clair'>(() =>
+    clairLoved.length === 0 && khentLoved.length > 0 ? 'khent' : 'clair',
   );
-  const [selected, setSelected] = useState<'khent' | 'clair'>(() => {
-    const k = getCachedLovedTracks(LASTFM_USER_KHENT) ?? [];
-    const c = getCachedLovedTracks(LASTFM_USER_CLAIR) ?? [];
-    return c.length === 0 && k.length > 0 ? 'khent' : 'clair';
-  });
 
   useEffect(() => {
     let alive = true;
@@ -288,17 +282,14 @@ export function LovedTracksCard() {
         if (k.length > 0) setKhentLoved(k);
         if (c.length > 0) setClairLoved(c);
         if (c.length === 0 && k.length > 0) setSelected('khent');
-        setLoading(false);
       })
-      .catch(() => {
-        if (alive) setLoading(false);
-      });
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
   }, [auth.uid]);
 
-  if ((loading && khentLoved.length === 0 && clairLoved.length === 0) || (khentLoved.length === 0 && clairLoved.length === 0)) {
+  if (khentLoved.length === 0 && clairLoved.length === 0) {
     return null;
   }
 

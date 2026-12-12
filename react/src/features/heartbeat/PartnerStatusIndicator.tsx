@@ -7,6 +7,7 @@ import { reduceAmbientMotion } from '../../core/theme/motion';
 import { shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { useInstantSource } from '../../core/utils/liveSource';
+import { BottomSheetOverlay } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { HeartNeeds, isCurrentAt, moodService, type UserMood } from './moodService';
@@ -130,28 +131,7 @@ function PartnerCheckInModal({
   };
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: withAlpha(AppColors.inkDeep, 0.72),
-        zIndex: 1100,
-        display: 'flex',
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-      }}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          width: '100%',
-          maxWidth: 600,
-          background: AppColors.velvet,
-          borderRadius: '24px 24px 0 0',
-          padding: 24,
-        }}
-      >
+    <BottomSheetOverlay onClose={onClose}>
         <div style={{ ...AppTypography.titleLarge, marginBottom: 12 }}>{partnerName} today</div>
         <div style={{ fontSize: 14 }}>Feeling {mood.moodEmoji}</div>
         {mood.need != null && (
@@ -182,7 +162,6 @@ function PartnerCheckInModal({
           </>
         )}
         {error && <div style={{ color: AppColors.error, marginTop: 8 }}>{error}</div>}
-      </div>
-    </div>
+    </BottomSheetOverlay>
   );
 }

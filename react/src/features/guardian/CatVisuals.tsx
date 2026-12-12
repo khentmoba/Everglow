@@ -51,15 +51,11 @@ function ensureModelViewer(): Promise<boolean> {
 export function CatVisuals({
   size = 80,
   autoRotate = true,
-  orientation,
-  clip = true,
   initDelayMs = 1500,
   fallbackSrc = '/images/motchi_avatar.webp',
 }: {
   size?: number;
   autoRotate?: boolean;
-  orientation?: string;
-  clip?: boolean;
   initDelayMs?: number;
   fallbackSrc?: string;
 }) {
@@ -99,7 +95,6 @@ export function CatVisuals({
         'auto-play': '',
         'interaction-prompt': 'none',
         ...(autoRotate ? { 'auto-rotate': '', 'auto-rotate-delay': '2000', 'rotation-per-second': '18deg' } : {}),
-        ...(orientation ? { orientation } : {}),
         style: { width: '100%', height: '100%', backgroundColor: 'transparent', display: 'block' },
       })
     : createElement('img', {
@@ -113,8 +108,8 @@ export function CatVisuals({
       style={{
         width: size,
         height: size,
-        borderRadius: !show3d && clip ? size * 0.2 : 0,
-        overflow: !show3d && clip ? 'hidden' : 'visible',
+        borderRadius: !show3d ? size * 0.2 : 0,
+        overflow: !show3d ? 'hidden' : 'visible',
       }}
     >
       {inner}

@@ -27,8 +27,6 @@ export const AnimeXTokens = {
   white85: 'rgba(255, 255, 255, 0.851)',
   borderStrong: 'rgba(255, 255, 255, 0.2)',
   card: 'rgba(255, 255, 255, 0.0392)',
-  cardHover: 'rgba(255, 255, 255, 0.0784)',
-  glass: 'rgba(18, 18, 25, 0.702)',
   posterScrimBottom: 'rgba(0, 0, 0, 0.851)',
 
   radiusSm: 4,

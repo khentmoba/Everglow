@@ -2,22 +2,17 @@
 
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
-const { APP_VERSION, getAdmin, getDb, enforceRateLimit, cappedHttps, applyCors } = require('./common.js');
+const { APP_VERSION, getAdmin, getDb, httpRoute } = require('./common.js');
 const { STALE_PRESENCE_MS, isStalePresence } = require('./system_core.js');
 
-const health = cappedHttps(10, async (req, res) => {
-  applyCors(req, res, 'GET, OPTIONS');
-  res.set('Cache-Control', 'no-store');
-
-  if (req.method === 'OPTIONS') {
-    res.status(204).send('');
-    return;
-  }
-  if (req.method !== 'GET') {
-    res.status(405).json({ error: 'Only GET is accepted' });
-    return;
-  }
-  if (enforceRateLimit(req, res, { endpoint: 'health', limit: 60, windowMs: 60000 })) return;
+const health = httpRoute(
+  {
+    maxInstances: 10,
+    methods: ['GET'],
+    cache: 'no-store',
+    rateLimit: { endpoint: 'health', limit: 60, windowMs: 60000 },
+  },
+  async (_req, res) => {
 
   // Read-free liveness: this route is public and unauthenticated, so it must
   // not spend a Firestore read per hit. Detail stays in authenticated probes.

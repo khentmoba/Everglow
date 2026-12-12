@@ -477,21 +477,6 @@ class CalendarService {
     }
   }
 
-  async updateEvent(id: string, data: Record<string, unknown>): Promise<void> {
-    if (AgentMode.demo) {
-      this.demoEvents = this.ensureDemo().map((e) => (e.id === id ? { ...e, ...data } : e));
-      this.demoChanges.emit();
-      return;
-    }
-    try {
-      const { db, fs } = await loadFirestore();
-      await withGetTimeout(fs.updateDoc(fs.doc(db, 'calendar_events', id), data), 'calendar event update', 15_000, true);
-    } catch (e) {
-      Logger.e('Error updating calendar event', e);
-      throw e;
-    }
-  }
-
   async deleteEvent(id: string): Promise<void> {
     if (AgentMode.demo) {
       this.demoEvents = this.ensureDemo().filter((e) => e.id !== id);

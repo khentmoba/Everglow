@@ -12,11 +12,11 @@ export function homeRouteFor(isAuthenticated: boolean, isCinemaOnlyUser: boolean
   return isCinemaOnlyUser ? '/cinema' : '/dashboard';
 }
 
-export function ErrorPage({ uri }: { uri?: string }) {
+export function ErrorPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const auth = useAuth();
-  const displayUri = uri ?? `${location.pathname}${location.search}${location.hash}`;
+  const displayUri = `${location.pathname}${location.search}${location.hash}`;
 
   const handleGoHome = () => {
     void navigate(homeRouteFor(auth.hasActiveSession, auth.isCinemaOnlyUser));

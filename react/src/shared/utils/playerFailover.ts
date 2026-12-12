@@ -35,6 +35,17 @@ export function createFailoverState<T extends string | number>(
   };
 }
 
+function retryFromPreferred<T extends string | number>(state: FailoverState<T>): {
+  state: FailoverState<T>;
+  action: FailoverAction<T>;
+} {
+  const preferred = state.providers[0] ?? state.current;
+  return {
+    state: { ...state, current: preferred, failed: new Set<T>(), showingError: false, lastReason: null },
+    action: { type: 'retry', provider: preferred },
+  };
+}
+
 export function nextUntriedProvider<T extends string | number>(state: FailoverState<T>): T | null {
   return (
     state.providers.find((p) => p !== state.current && !state.failed.has(p)) ?? null
@@ -101,32 +112,11 @@ export function stepFailover<T extends string | number>(
           action: { type: 'switch', provider: untried },
         };
       }
-      const preferred = state.providers[0] ?? state.current;
-      return {
-        state: {
-          ...state,
-          current: preferred,
-          failed: new Set<T>(),
-          showingError: false,
-          lastReason: null,
-        },
-        action: { type: 'retry', provider: preferred },
-      };
+      return retryFromPreferred(state);
     }
 
-    case 'retry': {
-      const preferred = state.providers[0] ?? state.current;
-      return {
-        state: {
-          ...state,
-          current: preferred,
-          failed: new Set<T>(),
-          showingError: false,
-          lastReason: null,
-        },
-        action: { type: 'retry', provider: preferred },
-      };
-    }
+    case 'retry':
+      return retryFromPreferred(state);
 
     case 'user-picked':
       return {

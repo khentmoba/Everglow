@@ -40,6 +40,32 @@ function isAllowedOriginUrl(raw, selfOrigin) {
   }
 }
 
+function pruneMap(map, max, isExpired) {
+  if (map.size < max) return;
+  for (const [k, v] of map) {
+    if (isExpired(v)) map.delete(k);
+  }
+  while (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function makeError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+const upstreamReadTimeout = () => makeError('Upstream read timed out', 'READ_TIMEOUT');
+const upstreamTooLarge = (detail) => makeError(detail, 'TOO_LARGE');
+
+const SANDBOX_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "default-src 'none'; sandbox",
+};
+
 function checkWorkerRateLimit(request, bucket, limit, windowMs = 60_000) {
   const ip =
     request?.headers?.get('cf-connecting-ip') ||
@@ -49,16 +75,7 @@ function checkWorkerRateLimit(request, bucket, limit, windowMs = 60_000) {
   const key = `${bucket}:${ip}`;
   let entry = WORKER_RATE_BUCKETS.get(key);
   if (!entry || now >= entry.resetAt) {
-    if (WORKER_RATE_BUCKETS.size >= 2000) {
-      for (const [k, v] of WORKER_RATE_BUCKETS) {
-        if (now >= v.resetAt) WORKER_RATE_BUCKETS.delete(k);
-      }
-      while (WORKER_RATE_BUCKETS.size >= 2000) {
-        const oldest = WORKER_RATE_BUCKETS.keys().next().value;
-        if (oldest === undefined) break;
-        WORKER_RATE_BUCKETS.delete(oldest);
-      }
-    }
+    pruneMap(WORKER_RATE_BUCKETS, 2000, (v) => now >= v.resetAt);
     entry = { count: 1, resetAt: now + windowMs };
     WORKER_RATE_BUCKETS.set(key, entry);
     return false;
@@ -122,17 +139,17 @@ export function __setTokenVerifierForTests(fn) {
   _tokenVerifierOverride = fn;
 }
 
-function base64UrlJson(seg) {
+function base64UrlDecode(seg) {
   const b64 = seg.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
-  return JSON.parse(atob(padded));
+  return atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, '='));
+}
+
+function base64UrlJson(seg) {
+  return JSON.parse(base64UrlDecode(seg));
 }
 
 function base64UrlBytes(seg) {
-  const b64 = seg.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = b64.padEnd(Math.ceil(b64.length / 4) * 4, '=');
-  const bin = atob(padded);
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return Uint8Array.from(base64UrlDecode(seg), (c) => c.charCodeAt(0));
 }
 
 async function loadFirebaseJwks(force = false) {
@@ -230,15 +247,7 @@ async function verifyFirebaseIdToken(token) {
     const revocation = await isTokenNotRevoked(rawToken, payload);
     const valid = signatureValid && revocation.ok;
     if (valid && revocation.confirmed) {
-      if (_verifiedTokenCache.size >= VERIFIED_TOKEN_MAX) {
-        for (const [k, exp] of _verifiedTokenCache) {
-          if (nowMs >= exp) _verifiedTokenCache.delete(k);
-        }
-        if (_verifiedTokenCache.size >= VERIFIED_TOKEN_MAX) {
-          const oldest = _verifiedTokenCache.keys().next().value;
-          if (oldest !== undefined) _verifiedTokenCache.delete(oldest);
-        }
-      }
+      pruneMap(_verifiedTokenCache, VERIFIED_TOKEN_MAX, (exp) => nowMs >= exp);
       _verifiedTokenCache.set(rawToken, Math.min(payload.exp * 1000, nowMs + VERIFIED_TOKEN_TTL_MS));
     }
     return valid;
@@ -303,19 +312,13 @@ async function isTokenNotRevoked(rawToken, payload) {
   if (FIREBASE_WEB_API_KEY_IS_FALLBACK) {
     console.warn('[worker] FIREBASE_WEB_API_KEY not set; using hardcoded fallback key for revocation lookup');
   }
-  const noteOutage = () => {
+  const noteOutage = (err) => {
+    if (err !== undefined) console.warn('[worker] revocation lookup failed; failing open for this token', err);
+    else console.warn('[worker] revocation lookup failed; failing open for this token');
     noteRevocationFailure();
-    if (revocationOutageUntilByToken.size >= REVOCATION_OUTAGE_MAX) {
-      for (const [k, exp] of revocationOutageUntilByToken) {
-        if (Date.now() >= exp) revocationOutageUntilByToken.delete(k);
-      }
-      while (revocationOutageUntilByToken.size >= REVOCATION_OUTAGE_MAX) {
-        const oldest = revocationOutageUntilByToken.keys().next().value;
-        if (oldest === undefined) break;
-        revocationOutageUntilByToken.delete(oldest);
-      }
-    }
-    revocationOutageUntilByToken.set(rawToken, Date.now() + REVOCATION_OUTAGE_MS);
+    const ts = Date.now();
+    pruneMap(revocationOutageUntilByToken, REVOCATION_OUTAGE_MAX, (exp) => ts >= exp);
+    revocationOutageUntilByToken.set(rawToken, ts + REVOCATION_OUTAGE_MS);
     // The failure that trips the threshold fails closed right away; every
     // failure before it fails open (blip tolerance).
     return revocationBreakerTripped() ? { ok: false, confirmed: false } : failOpen;
@@ -335,28 +338,18 @@ async function isTokenNotRevoked(rawToken, payload) {
       signal: controller.signal,
     });
     clearTimeout(headerTimer);
-    if (!res.ok) {
-      console.warn('[worker] revocation lookup failed; failing open for this token');
-      return noteOutage();
-    }
+    if (!res.ok) return noteOutage();
     const bodyText = await readLimitedText(res, 8000, 8000).catch(() => null);
     const body = bodyText == null ? null : JSON.parse(bodyText);
     const user = body?.users?.[0];
-    if (!user) {
-      console.warn('[worker] revocation lookup failed; failing open for this token');
-      return noteOutage();
-    }
+    if (!user) return noteOutage();
     const validSinceSec = Number(user.validSince) / 1000;
-    if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) {
-      console.warn('[worker] revocation lookup failed; failing open for this token');
-      return noteOutage();
-    }
+    if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) return noteOutage();
     revocationOutageUntilByToken.delete(rawToken);
     noteRevocationSuccess();
     return { ok: payload.iat >= Math.floor(validSinceSec), confirmed: true };
   } catch (e) {
-    console.warn('[worker] revocation lookup failed; failing open for this token', e?.message || e);
-    return noteOutage();
+    return noteOutage(e?.message || e);
   }
 }
 
@@ -474,8 +467,7 @@ async function prewarmPlaylists(prefetched, base, selfOrigin, sealKey, edgeCache
           status: 200,
           headers: {
             'Content-Type': 'application/vnd.apple.mpegurl',
-            'X-Content-Type-Options': 'nosniff',
-            'Content-Security-Policy': "default-src 'none'; sandbox",
+            ...SANDBOX_HEADERS,
             'Cache-Control': 'public, max-age=45',
           },
         });
@@ -583,58 +575,23 @@ async function handleProxyAnime(request, env, ctx) {
     }
 
     if (!out) {
-      const resolveOnce = async () => {
+      const resolveOnce = () => {
         if (params.source === 'yumezone') {
-          return resolveYumeZone(
-            params.anilistId,
-            params.ep,
-            params.audio,
-            params.server,
-            base,
-            key,
-            { malId: params.malId },
-          );
+          return resolveYumeZone(params.anilistId, params.ep, params.audio, params.server, base, key, { malId: params.malId });
         }
         if (params.source === 'megavid') {
-          return resolveMegavid(
-            params.anilistId,
-            params.malId,
-            params.ep,
-            params.audio,
-            base,
-            key,
-          );
+          return resolveMegavid(params.anilistId, params.malId, params.ep, params.audio, base, key);
         }
         if (params.source === 'megaplay') {
-          return resolveMegaPlay(
-            params.anilistId,
-            params.malId,
-            params.ep,
-            params.audio,
-            base,
-            key,
-          );
+          return resolveMegaPlay(params.anilistId, params.malId, params.ep, params.audio, base, key);
         }
         if (params.source === 'everglow') {
-          return resolveEverglow(
-            params.anilistId,
-            params.malId,
-            params.ep,
-            params.audio,
-            params.server,
-            base,
-            key,
-          );
+          return resolveEverglow(params.anilistId, params.malId, params.ep, params.audio, params.server, base, key);
         }
-        return resolveCinema(
-          params.mediaType,
-          params.tmdbId,
-          params.season,
-          params.ep,
-          base,
-          key,
-          { server: params.server, lang: params.lang },
-        );
+        return resolveCinema(params.mediaType, params.tmdbId, params.season, params.ep, base, key, {
+          server: params.server,
+          lang: params.lang,
+        });
       };
       const flightKey = resCacheKey ? resCacheKey.url : null;
       let shared = flightKey ? _inFlightResolves.get(flightKey) : null;
@@ -700,11 +657,17 @@ async function handleProxyAnime(request, env, ctx) {
     // a 503 is safer than a silent token leak. wrangler dev keeps the
     // raw-token fallback (its history/logs are the developer's own machine).
     const isLocalDevOrigin = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(selfOrigin);
+    const sendPickerMisconfigured = () =>
+      wantsJson
+        ? jsonResponse({ error: 'Stream picker misconfigured' }, 503, request)
+        : htmlResponse(
+            failHtml('Episode unavailable', 'Stream picker is misconfigured — contact Khent.', { notify, parentOrigin }),
+            503,
+            request,
+          );
     if (!key && !isLocalDevOrigin) {
       console.warn('[proxyAnime] CDN_STAMP_KEY not configured — refusing to embed the raw ID token in picker URLs.');
-      return wantsJson
-        ? jsonResponse({ error: 'Stream picker misconfigured' }, 503, request)
-        : htmlResponse(failHtml('Episode unavailable', 'Stream picker is misconfigured — contact Khent.', { notify, parentOrigin }), 503, request);
+      return sendPickerMisconfigured();
     }
     const pickerSeal = key
       ? await sealTarget(key, { a: 'picker', exp: Date.now() + 10 * 60 * 1000 }).catch((e) => {
@@ -713,9 +676,7 @@ async function handleProxyAnime(request, env, ctx) {
         })
       : '';
     if (key && !pickerSeal && !isLocalDevOrigin) {
-      return wantsJson
-        ? jsonResponse({ error: 'Stream picker misconfigured' }, 503, request)
-        : htmlResponse(failHtml('Episode unavailable', 'Stream picker is misconfigured — contact Khent.', { notify, parentOrigin }), 503, request);
+      return sendPickerMisconfigured();
     }
     if (!key) {
       console.warn(
@@ -861,31 +822,65 @@ async function fetchPublicHls(initialTarget, initialHeaders, timeoutMs = 25_000,
   }
 }
 
-async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
-  const makeTooLarge = () => {
-    const err = new Error('Upstream response exceeded size limit');
-    err.code = 'TOO_LARGE';
-    return err;
+function raceTimeout(promise, deadlineMs) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(upstreamReadTimeout()), deadlineMs)),
+  ]);
+}
+
+function wrapIdleReader(reader, deadlineMs, prefixChunks = []) {
+  let idx = 0;
+  let timedOut = false;
+  let idleTimer = 0;
+  const armIdle = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      timedOut = true;
+      reader.cancel().catch(() => {});
+    }, deadlineMs);
   };
+  return new ReadableStream({
+    async pull(controller) {
+      if (idx < prefixChunks.length) {
+        controller.enqueue(prefixChunks[idx++]);
+        return;
+      }
+      armIdle();
+      let next;
+      try {
+        next = await reader.read();
+      } catch (e) {
+        clearTimeout(idleTimer);
+        controller.error(timedOut ? upstreamReadTimeout() : e);
+        return;
+      }
+      clearTimeout(idleTimer);
+      if (timedOut) {
+        controller.error(upstreamReadTimeout());
+        return;
+      }
+      if (next.done) {
+        controller.close();
+        return;
+      }
+      if (next.value && next.value.byteLength) controller.enqueue(next.value);
+    },
+    cancel(reason) {
+      clearTimeout(idleTimer);
+      return reader.cancel(reason).catch(() => {});
+    },
+  });
+}
+
+async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
   if (!response.body || typeof response.body.getReader !== 'function') {
-    const text = await Promise.race([
-      response.text(),
-      new Promise((_, reject) => {
-        setTimeout(() => {
-          const err = new Error('Upstream read timed out');
-          err.code = 'READ_TIMEOUT';
-          reject(err);
-        }, deadlineMs);
-      }),
-    ]);
+    const text = await raceTimeout(response.text(), deadlineMs);
     if (new TextEncoder().encode(text).byteLength > maxBytes) {
-      throw makeTooLarge();
+      throw upstreamTooLarge('Upstream response exceeded size limit');
     }
     return text;
   }
-  // fetchPublicHls clears its timeout once headers arrive (correct for
-  // media bodies), but playlist/subtitle reads go through here — a
-  // slow-drip upstream must not hang the request until the platform kills it.
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let total = 0;
@@ -898,12 +893,11 @@ async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      if (timedOut) break;
+      if (done || timedOut) break;
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => {});
-        throw makeTooLarge();
+        throw upstreamTooLarge('Upstream response exceeded size limit');
       }
       out += decoder.decode(value, { stream: true });
     }
@@ -911,40 +905,22 @@ async function readLimitedText(response, maxBytes, deadlineMs = 25_000) {
     clearTimeout(deadline);
     reader.releaseLock();
   }
-  if (timedOut) {
-    const err = new Error('Upstream read timed out');
-    err.code = 'READ_TIMEOUT';
-    throw err;
-  }
+  if (timedOut) throw upstreamReadTimeout();
   out += decoder.decode();
   return out;
 }
 
 async function readBytesOrPassthrough(response, maxBytes, deadlineMs = 25_000) {
   if (!response.body || typeof response.body.getReader !== 'function') {
-    const bytes = new Uint8Array(await Promise.race([
-      response.arrayBuffer(),
-      new Promise((_, reject) => {
-        setTimeout(() => {
-          const err = new Error('Upstream read timed out');
-          err.code = 'READ_TIMEOUT';
-          reject(err);
-        }, deadlineMs);
-      }),
-    ]));
+    const bytes = new Uint8Array(await raceTimeout(response.arrayBuffer(), deadlineMs));
     if (bytes.byteLength > maxBytes) {
-      const err = new Error('Upstream response exceeded passthrough size limit');
-      err.code = 'TOO_LARGE';
-      throw err;
+      throw upstreamTooLarge('Upstream response exceeded passthrough size limit');
     }
     return { bytes, stream: null };
   }
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
-  // Same slow-drip guard as readLimitedText: the TS-audio-filter read below
-  // 8MB must not hang until the platform kills the request. The deadline
-  // cancels the reader and surfaces READ_TIMEOUT (mapped to 502 by callers).
   let timedOut = false;
   const deadline = setTimeout(() => {
     timedOut = true;
@@ -953,70 +929,16 @@ async function readBytesOrPassthrough(response, maxBytes, deadlineMs = 25_000) {
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      if (timedOut) break;
+      if (done || timedOut) break;
       if (!value || !value.byteLength) continue;
       total += value.byteLength;
       chunks.push(value);
       if (total > maxBytes) {
-        let idx = 0;
         clearTimeout(deadline);
-        let passthroughTimedOut = false;
-        let idleTimer = 0;
-        const armIdle = () => {
-          clearTimeout(idleTimer);
-          idleTimer = setTimeout(() => {
-            passthroughTimedOut = true;
-            reader.cancel().catch(() => {});
-          }, deadlineMs);
-        };
-        const stream = new ReadableStream({
-          async pull(controller) {
-            if (idx < chunks.length) {
-              controller.enqueue(chunks[idx++]);
-              return;
-            }
-            armIdle();
-            let next;
-            try {
-              next = await reader.read();
-            } catch (e) {
-              clearTimeout(idleTimer);
-              if (passthroughTimedOut) {
-                const err = new Error('Upstream read timed out');
-                err.code = 'READ_TIMEOUT';
-                controller.error(err);
-              } else {
-                controller.error(e);
-              }
-              return;
-            }
-            clearTimeout(idleTimer);
-            if (passthroughTimedOut) {
-              const err = new Error('Upstream read timed out');
-              err.code = 'READ_TIMEOUT';
-              controller.error(err);
-              return;
-            }
-            if (next.done) {
-              controller.close();
-              return;
-            }
-            if (next.value && next.value.byteLength) controller.enqueue(next.value);
-          },
-          cancel(reason) {
-            clearTimeout(idleTimer);
-            return reader.cancel(reason);
-          },
-        });
-        return { bytes: null, stream };
+        return { bytes: null, stream: wrapIdleReader(reader, deadlineMs, chunks) };
       }
     }
-    if (timedOut) {
-      const err = new Error('Upstream read timed out');
-      err.code = 'READ_TIMEOUT';
-      throw err;
-    }
+    if (timedOut) throw upstreamReadTimeout();
     const out = new Uint8Array(total);
     let offset = 0;
     for (const chunk of chunks) {
@@ -1112,18 +1034,15 @@ async function handleProxyHls(request, env, ctx) {
 
   let consumed = null;
   if (looksLikePlaylist) {
+    const playlistHeaders = (maxAge) => ({
+      ...cors,
+      'Content-Type': 'application/vnd.apple.mpegurl',
+      ...SANDBOX_HEADERS,
+      'Cache-Control': `public, max-age=${maxAge}`,
+    });
     if (request.method === 'HEAD') {
       await upstream.body?.cancel().catch(() => {});
-      return new Response(null, {
-        status: 200,
-        headers: {
-          ...cors,
-          'Content-Type': 'application/vnd.apple.mpegurl',
-          'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "default-src 'none'; sandbox",
-          'Cache-Control': 'public, max-age=30',
-        },
-      });
+      return new Response(null, { status: 200, headers: playlistHeaders(30) });
     }
     let text;
     try {
@@ -1149,16 +1068,7 @@ async function handleProxyHls(request, env, ctx) {
         audioLang,
         profile.rewriteHeaders,
       );
-      const response = new Response(rewritten, {
-        status: 200,
-        headers: {
-          ...cors,
-          'Content-Type': 'application/vnd.apple.mpegurl',
-          'X-Content-Type-Options': 'nosniff',
-          'Content-Security-Policy': "default-src 'none'; sandbox",
-          'Cache-Control': 'public, max-age=45',
-        },
-      });
+      const response = new Response(rewritten, { status: 200, headers: playlistHeaders(45) });
       if (cacheKey) cachePut(ctx, edgeCache, cacheKey, response.clone());
       return response;
     }
@@ -1178,8 +1088,7 @@ async function handleProxyHls(request, env, ctx) {
     const vttHeaders = {
       ...cors,
       'Content-Type': 'text/vtt; charset=utf-8',
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; sandbox",
+      ...SANDBOX_HEADERS,
       'Cache-Control': 'public, max-age=3600',
     };
     if (request.method === 'HEAD') {
@@ -1215,17 +1124,13 @@ async function handleProxyHls(request, env, ctx) {
     ? 'application/octet-stream'
     : (upstream.headers.get('content-type') || 'application/octet-stream');
 
-  const outHeaders = { ...cors };
-  outHeaders['Content-Type'] = safeCt;
-  outHeaders['X-Content-Type-Options'] = 'nosniff';
-  outHeaders['Content-Security-Policy'] = "default-src 'none'; sandbox";
-  // Range is forwarded upstream. Key the cache on it so a full response is
-  // never replayed for a byte-range request. A cached 206 must not be reused
-  // for a different range — that stalls or corrupts video playback.
-  outHeaders['Vary'] = 'Origin, Range';
-  outHeaders['Cache-Control'] = upstream.status === 206
-    ? 'private, no-store'
-    : 'public, max-age=3600';
+  const outHeaders = {
+    ...cors,
+    'Content-Type': safeCt,
+    ...SANDBOX_HEADERS,
+    'Vary': 'Origin, Range',
+    'Cache-Control': upstream.status === 206 ? 'private, no-store' : 'public, max-age=3600',
+  };
   for (const h of ['accept-ranges', 'content-range', 'content-length']) {
     const v = upstream.headers.get(h);
     if (v) outHeaders[h.replace(/(^|-)([a-z])/g, (_m, a, b) => a + b.toUpperCase())] = v;
@@ -1254,59 +1159,8 @@ async function handleProxyHls(request, env, ctx) {
       return jsonResponse({ error: 'Upstream read failed' }, 502, request);
     }
   }
-  // Idle deadline on the plain passthrough: without it a slow-drip segment
-  // hangs until the platform kills the request. Skipped when consumed text
-  // or the TS-filter path already owns (and bounds) the body.
   if (!tsFilterHandled && consumed === null && body && typeof body.getReader === 'function') {
-    const reader = body.getReader();
-    let idleTimer = 0;
-    let idleTimedOut = false;
-    const armIdle = () => {
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => {
-        idleTimedOut = true;
-        reader.cancel().catch(() => {});
-      }, 30_000);
-    };
-    body = new ReadableStream({
-      async pull(controller) {
-        armIdle();
-        let next;
-        try {
-          next = await reader.read();
-        } catch (e) {
-          clearTimeout(idleTimer);
-          if (idleTimedOut) {
-            const err = new Error('Upstream read timed out');
-            err.code = 'READ_TIMEOUT';
-            controller.error(err);
-          } else {
-            controller.error(e);
-          }
-          return;
-        }
-        // reader.cancel() on timeout resolves read() with {done:true}, so the
-        // timeout flag must be re-checked before the done branch — otherwise
-        // a slow-drip segment closes cleanly and the truncated body gets
-        // edge-cached below. Same pattern as readBytesOrPassthrough (:954).
-        clearTimeout(idleTimer);
-        if (idleTimedOut) {
-          const err = new Error('Upstream read timed out');
-          err.code = 'READ_TIMEOUT';
-          controller.error(err);
-          return;
-        }
-        if (next.done) {
-          controller.close();
-          return;
-        }
-        if (next.value && next.value.byteLength) controller.enqueue(next.value);
-      },
-      async cancel(reason) {
-        clearTimeout(idleTimer);
-        await reader.cancel(reason).catch(() => {});
-      },
-    });
+    body = wrapIdleReader(body.getReader(), 30_000);
   }
   const mediaResponse = new Response(body, {
     status: mediaStatus,

@@ -1,7 +1,7 @@
 // Flutter's showDialog / showModalBottomSheet + Material 3 AlertDialog,
 // SimpleDialog and TextButton, themed the way app_theme.dart themes them
 // (panelGlass, 24px radius, a border, inkDeep @ 72% barrier).
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { ValueNotifier, useValue } from '../../core/system/store';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -203,24 +203,14 @@ export function DialogPanel({
   radius = AppRadius.x2,
   border = true,
   children,
-  style,
 }: {
   background?: string;
   radius?: number;
   border?: boolean;
   children: ReactNode;
-  style?: CSSProperties;
 }) {
   return (
-    <div
-      style={{
-        ...dialogBox(background, radius, border),
-        width: '100%',
-        maxHeight: '100%',
-        overflowY: 'auto',
-        ...style,
-      }}
-    >
+    <div style={{ ...dialogBox(background, radius, border), width: '100%', maxHeight: '100%', overflowY: 'auto' }}>
       {children}
     </div>
   );
@@ -363,4 +353,74 @@ export function TextButton({
       </button>
     </div>
   );
+}
+
+/** Fixed bottom-sheet backdrop + rounded panel used by inline sheets. */
+export function BottomSheetOverlay({
+  onClose,
+  maxWidth = 600,
+  background = AppColors.velvet,
+  padding = 24,
+  children,
+}: {
+  onClose: () => void;
+  maxWidth?: number;
+  background?: string;
+  padding?: number | string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        background: withAlpha(AppColors.inkDeep, 0.72),
+        zIndex: 1100,
+        display: 'flex',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: '100%', maxWidth, background, borderRadius: '24px 24px 0 0', padding }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Shared drag-to-resize/dismiss state for draggable bottom sheets. */
+export function useDraggableSheetExtent(
+  initial: number,
+  minDrag: number,
+  dismissBelow: number,
+  max: number,
+  availHeight: number,
+  close: () => void,
+) {
+  const [extent, setExtent] = useState(initial);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ y: number; extent: number } | null>(null);
+  const onPointerUp = () => {
+    drag.current = null;
+    setDragging(false);
+    if (extent < dismissBelow) close();
+  };
+  const dragProps = {
+    onPointerDown: (e: PointerEvent) => {
+      drag.current = { y: e.clientY, extent };
+      setDragging(true);
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+    },
+    onPointerMove: (e: PointerEvent) => {
+      if (!drag.current) return;
+      setExtent(Math.min(max, Math.max(minDrag, drag.current.extent - (e.clientY - drag.current.y) / availHeight)));
+    },
+    onPointerUp,
+    onPointerCancel: onPointerUp,
+  };
+  return { extent, setExtent, dragging, dragProps };
 }

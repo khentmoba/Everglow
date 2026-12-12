@@ -8,8 +8,8 @@ import {
   fetchAnimexPage,
   type AnimexHistoryEntry,
   type AnimexPageKind,
-  type AnimexPlaylist,
 } from './animeService';
+import type { AnimexPlaylist } from './animexStores';
 import { AnimeXTokens, bebasStyle, dmSansStyle } from './animeTokens';
 import {
   AnimeXBadge,

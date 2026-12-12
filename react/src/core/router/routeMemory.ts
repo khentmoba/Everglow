@@ -16,8 +16,6 @@ const EXTRA_ONLY_PATHS = new Set([
 ]);
 
 export const RouteMemory = {
-  storageKey: STORAGE_KEY,
-
   restorableOrNull(location: string | null | undefined): string | null {
     if (!location) return null;
     if (location.includes('..') || location.startsWith('//')) return null;
@@ -35,12 +33,6 @@ export const RouteMemory = {
 
   load(): string | null {
     return this.restorableOrNull(Prefs.getString(STORAGE_KEY));
-  },
-
-  remember(location: string): void {
-    const safe = this.restorableOrNull(location);
-    if (!safe) return;
-    Prefs.set(STORAGE_KEY, safe);
   },
 
   clear(): void {

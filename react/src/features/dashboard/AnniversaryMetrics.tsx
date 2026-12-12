@@ -5,6 +5,7 @@ import { AppRadius } from '../../core/theme/layout';
 import { motionReduced } from '../../core/theme/motion';
 import { Align, insetBorder, letterSpacing, linear, radial, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { useVisibleInterval } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import {
   ANNIVERSARY_DATE,
@@ -16,33 +17,7 @@ import {
 export function AnniversaryMetrics() {
   const [minuteKey, setMinuteKey] = useState(() => Math.floor(Date.now() / 60_000));
 
-  useEffect(() => {
-    let id = 0;
-    const sync = () => setMinuteKey(Math.floor(Date.now() / 60_000));
-    const start = () => {
-      if (id || document.hidden) return;
-      id = window.setInterval(sync, 15_000);
-    };
-    const stop = () => {
-      if (!id) return;
-      clearInterval(id);
-      id = 0;
-    };
-    const onVis = () => {
-      if (document.hidden) {
-        stop();
-      } else {
-        sync();
-        start();
-      }
-    };
-    start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, []);
+  useVisibleInterval(() => setMinuteKey(Math.floor(Date.now() / 60_000)), 15_000, { onResume: true });
 
   const now = new Date(minuteKey * 60_000);
   const counter = calculateAnniversary(ANNIVERSARY_DATE, now);

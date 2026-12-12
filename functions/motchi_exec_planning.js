@@ -401,28 +401,47 @@ async function exec_cancel_reminder(ctx, args) {
   return JSON.stringify({ success: true, cancelled: preview.map((p) => p.title), count: preview.length });
 }
 
-async function exec_update_calendar_event(ctx, args) {
-  const id = String(args.id || '').trim();
-  const title = String(args.title || '').trim();
-  if (!id && !title) return JSON.stringify({ error: 'Provide id or title' });
-  if (id && !isSafeDocId(id)) return JSON.stringify({ error: 'Invalid calendar event id' });
-  let ref = id ? ctx.db.collection('calendar_events').doc(id) : null;
+async function _lookupByIdOrTitle(ctx, { collection, id, title, label, toolName, prompt, limit = 30 }) {
+  const cleanId = String(id || '').trim();
+  const cleanTitle = String(title || '').trim();
+  const lower = label.toLowerCase();
+  const cap = label[0].toUpperCase() + label.slice(1);
+  if (!cleanId && !cleanTitle) return { errorJson: JSON.stringify({ error: 'Provide id or title' }) };
+  if (cleanId && !isSafeDocId(cleanId)) return { errorJson: JSON.stringify({ error: `Invalid ${lower} id` }) };
+  let ref = cleanId ? ctx.db.collection(collection).doc(cleanId) : null;
   if (!ref) {
-    const snap = await ctx.db.collection('calendar_events').limit(30).get();
-    const qLower = title.toLowerCase();
+    const snap = await ctx.db.collection(collection).limit(limit).get();
+    const qLower = cleanTitle.toLowerCase();
     const matches = snap.docs.filter((d) => {
       const t = (d.data().title || '').trim().toLowerCase();
       return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
     });
-    if (matches.length === 0) return JSON.stringify({ error: `No calendar event found for "${title}"` });
+    if (matches.length === 0) return { errorJson: JSON.stringify({ error: `No ${lower} found for "${cleanTitle}"` }) };
     if (matches.length > 1) {
       const cands = matches.slice(0, 5).map((d) => ({ id: d.id, title: d.data().title || '' }));
-      return JSON.stringify({ needs_confirmation: true, message: `Which event? Re-call update_calendar_event with one of these ids: ${cands.map((c) => c.title).join(', ')}.`, candidates: cands });
+      const list = cands.map((c) => c.title).join(', ');
+      return {
+        errorJson: JSON.stringify({
+          needs_confirmation: true,
+          message: `${prompt} Re-call ${toolName} with one of these ids: ${list}.`,
+          candidates: cands,
+        }),
+      };
     }
     ref = matches[0].ref;
   }
   const snap = await ref.get();
-  if (!snap.exists) return JSON.stringify({ error: `Calendar event ${id} not found` });
+  if (!snap.exists) return { errorJson: JSON.stringify({ error: `${cap} ${cleanId} not found` }) };
+  return { ref, snap };
+}
+
+async function exec_update_calendar_event(ctx, args) {
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'calendar_events', id: args.id, title: args.title,
+    label: 'calendar event', toolName: 'update_calendar_event', prompt: 'Which event?',
+  });
+  if (found.errorJson) return found.errorJson;
+  const { ref, snap } = found;
   const update = {};
   if (args.new_title !== undefined) {
     const t = String(args.new_title).trim();
@@ -456,30 +475,16 @@ async function exec_update_calendar_event(ctx, args) {
 }
 
 async function exec_delete_calendar_event(ctx, args) {
-  const id = String(args.id || '').trim();
-  const title = String(args.title || '').trim();
-  if (!id && !title) return JSON.stringify({ error: 'Provide id or title' });
-  if (id && !isSafeDocId(id)) return JSON.stringify({ error: 'Invalid calendar event id' });
-  let ref = id ? ctx.db.collection('calendar_events').doc(id) : null;
-  if (!ref) {
-    const snap = await ctx.db.collection('calendar_events').limit(30).get();
-    const qLower = title.toLowerCase();
-    const matches = snap.docs.filter((d) => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
-    });
-    if (matches.length === 0) return JSON.stringify({ error: `No calendar event found for "${title}"` });
-    if (matches.length > 1) {
-      const cands = matches.slice(0, 5).map((d) => ({ id: d.id, title: d.data().title || '' }));
-      return JSON.stringify({ needs_confirmation: true, message: `Which event? Re-call delete_calendar_event with one of these ids: ${cands.map((c) => c.title).join(', ')}.`, candidates: cands });
-    }
-    ref = matches[0].ref;
-  }
-  const snap = await ref.get();
-  if (!snap.exists) return JSON.stringify({ error: `Calendar event ${id} not found` });
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'calendar_events', id: args.id, title: args.title,
+    label: 'calendar event', toolName: 'delete_calendar_event', prompt: 'Which event?',
+  });
+  if (found.errorJson) return found.errorJson;
+  const { ref, snap } = found;
   const eventTitle = snap.data()?.title || '';
   if (!args.confirm) {
-    return JSON.stringify({ needs_confirmation: true, message: `Delete the event "${eventTitle}"? Re-call delete_calendar_event with confirm:true to proceed.`, id: ref.id, title: eventTitle });
+    const message = `Delete the event "${eventTitle}"? Re-call delete_calendar_event with confirm:true to proceed.`;
+    return JSON.stringify({ needs_confirmation: true, message, id: ref.id, title: eventTitle });
   }
   const ev = snap.data() || {};
   const ts = (v) => (v && typeof v.toDate === 'function' ? v.toDate().toISOString() : null);
@@ -496,27 +501,12 @@ async function exec_delete_calendar_event(ctx, args) {
 }
 
 async function exec_complete_bucket_item(ctx, args) {
-  const id = String(args.id || '').trim();
-  const title = String(args.title || '').trim();
-  if (!id && !title) return JSON.stringify({ error: 'Provide id or title' });
-  if (id && !isSafeDocId(id)) return JSON.stringify({ error: 'Invalid bucket item id' });
-  let ref = id ? ctx.db.collection('bucket_list').doc(id) : null;
-  if (!ref) {
-    const snap = await ctx.db.collection('bucket_list').limit(30).get();
-    const qLower = title.toLowerCase();
-    const matches = snap.docs.filter((d) => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
-    });
-    if (matches.length === 0) return JSON.stringify({ error: `No bucket item found for "${title}"` });
-    if (matches.length > 1) {
-      const cands = matches.slice(0, 5).map((d) => ({ id: d.id, title: d.data().title || '' }));
-      return JSON.stringify({ needs_confirmation: true, message: `Which one did you finish? Re-call complete_bucket_item with one of these ids: ${cands.map((c) => c.title).join(', ')}.`, candidates: cands });
-    }
-    ref = matches[0].ref;
-  }
-  const snap = await ref.get();
-  if (!snap.exists) return JSON.stringify({ error: `Bucket item ${id} not found` });
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'bucket_list', id: args.id, title: args.title,
+    label: 'bucket item', toolName: 'complete_bucket_item', prompt: 'Which one did you finish?',
+  });
+  if (found.errorJson) return found.errorJson;
+  const { ref, snap } = found;
   if (snap.data()?.status === 'completed') {
     return JSON.stringify({ success: true, id: ref.id, already_completed: true });
   }
@@ -529,30 +519,16 @@ async function exec_complete_bucket_item(ctx, args) {
 }
 
 async function exec_delete_bucket_item(ctx, args) {
-  const id = String(args.id || '').trim();
-  const title = String(args.title || '').trim();
-  if (!id && !title) return JSON.stringify({ error: 'Provide id or title' });
-  if (id && !isSafeDocId(id)) return JSON.stringify({ error: 'Invalid bucket item id' });
-  let ref = id ? ctx.db.collection('bucket_list').doc(id) : null;
-  if (!ref) {
-    const snap = await ctx.db.collection('bucket_list').limit(30).get();
-    const qLower = title.toLowerCase();
-    const matches = snap.docs.filter((d) => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
-    });
-    if (matches.length === 0) return JSON.stringify({ error: `No bucket item found for "${title}"` });
-    if (matches.length > 1) {
-      const cands = matches.slice(0, 5).map((d) => ({ id: d.id, title: d.data().title || '' }));
-      return JSON.stringify({ needs_confirmation: true, message: `Which one? Re-call delete_bucket_item with one of these ids: ${cands.map((c) => c.title).join(', ')}.`, candidates: cands });
-    }
-    ref = matches[0].ref;
-  }
-  const snap = await ref.get();
-  if (!snap.exists) return JSON.stringify({ error: `Bucket item ${id} not found` });
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'bucket_list', id: args.id, title: args.title,
+    label: 'bucket item', toolName: 'delete_bucket_item', prompt: 'Which one?',
+  });
+  if (found.errorJson) return found.errorJson;
+  const { ref, snap } = found;
   const itemTitle = snap.data()?.title || '';
   if (!args.confirm) {
-    return JSON.stringify({ needs_confirmation: true, message: `Delete "${itemTitle}" from the bucket list? Re-call delete_bucket_item with confirm:true to proceed.`, id: ref.id, title: itemTitle });
+    const message = `Delete "${itemTitle}" from the bucket list? Re-call delete_bucket_item with confirm:true to proceed.`;
+    return JSON.stringify({ needs_confirmation: true, message, id: ref.id, title: itemTitle });
   }
   const it = snap.data() || {};
   await ref.delete();
@@ -566,37 +542,12 @@ async function exec_delete_bucket_item(ctx, args) {
   } });
 }
 
-async function _lookupByIdOrTitle(ctx, collection, id, title, label) {
-  const cleanId = String(id || '').trim();
-  const cleanTitle = String(title || '').trim();
-  if (!cleanId && !cleanTitle) return { error: 'Provide id or title' };
-  if (cleanId && !isSafeDocId(cleanId)) return { error: `Invalid ${label} id` };
-  let ref = cleanId ? ctx.db.collection(collection).doc(cleanId) : null;
-  if (!ref) {
-    const snap = await ctx.db.collection(collection).limit(30).get();
-    const qLower = cleanTitle.toLowerCase();
-    const matches = snap.docs.filter((d) => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(qLower) || qLower.includes(t));
-    });
-    if (matches.length === 0) return { error: `No ${label} found for "${cleanTitle}"` };
-    if (matches.length > 1) {
-      const cands = matches.slice(0, 5).map((d) => ({ id: d.id, title: d.data().title || '' }));
-      return { needsConfirmation: true, candidates: cands };
-    }
-    ref = matches[0].ref;
-  }
-  const snap = await ref.get();
-  if (!snap.exists) return { error: `${label} ${cleanId} not found` };
-  return { ref, snap };
-}
-
 async function exec_edit_bucket_item(ctx, args) {
-  const found = await _lookupByIdOrTitle(ctx, 'bucket_list', args.id, args.title, 'Bucket item');
-  if (found.error) return JSON.stringify({ error: found.error });
-  if (found.needsConfirmation) {
-    return JSON.stringify({ needs_confirmation: true, message: `Which item? Re-call edit_bucket_item with one of these ids: ${found.candidates.map((c) => c.title).join(', ')}.`, candidates: found.candidates });
-  }
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'bucket_list', id: args.id, title: args.title,
+    label: 'Bucket item', toolName: 'edit_bucket_item', prompt: 'Which item?',
+  });
+  if (found.errorJson) return found.errorJson;
   const update = {};
   if (args.new_title !== undefined) {
     const t = String(args.new_title).trim();
@@ -629,11 +580,11 @@ async function exec_edit_bucket_item(ctx, args) {
 }
 
 async function exec_edit_habit(ctx, args) {
-  const found = await _lookupByIdOrTitle(ctx, 'habits', args.id, args.title, 'Habit');
-  if (found.error) return JSON.stringify({ error: found.error });
-  if (found.needsConfirmation) {
-    return JSON.stringify({ needs_confirmation: true, message: `Which habit? Re-call edit_habit with one of these ids: ${found.candidates.map((c) => c.title).join(', ')}.`, candidates: found.candidates });
-  }
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'habits', id: args.id, title: args.title,
+    label: 'Habit', toolName: 'edit_habit', prompt: 'Which habit?',
+  });
+  if (found.errorJson) return found.errorJson;
   const update = {};
   if (args.new_title !== undefined) {
     const t = String(args.new_title).trim();
@@ -661,11 +612,11 @@ async function exec_edit_habit(ctx, args) {
 }
 
 async function exec_edit_reminder(ctx, args) {
-  const found = await _lookupByIdOrTitle(ctx, 'reminders', args.id, args.title, 'Reminder');
-  if (found.error) return JSON.stringify({ error: found.error });
-  if (found.needsConfirmation) {
-    return JSON.stringify({ needs_confirmation: true, message: `Which reminder? Re-call edit_reminder with one of these ids: ${found.candidates.map((c) => c.title).join(', ')}.`, candidates: found.candidates });
-  }
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'reminders', id: args.id, title: args.title,
+    label: 'Reminder', toolName: 'edit_reminder', prompt: 'Which reminder?',
+  });
+  if (found.errorJson) return found.errorJson;
   const update = {};
   if (args.new_title !== undefined) {
     const t = String(args.new_title).trim();
@@ -686,11 +637,11 @@ async function exec_edit_reminder(ctx, args) {
 }
 
 async function exec_edit_trip(ctx, args) {
-  const found = await _lookupByIdOrTitle(ctx, 'travel_trips', args.id, args.title, 'Trip');
-  if (found.error) return JSON.stringify({ error: found.error });
-  if (found.needsConfirmation) {
-    return JSON.stringify({ needs_confirmation: true, message: `Which trip? Re-call edit_trip with one of these ids: ${found.candidates.map((c) => c.title).join(', ')}.`, candidates: found.candidates });
-  }
+  const found = await _lookupByIdOrTitle(ctx, {
+    collection: 'travel_trips', id: args.id, title: args.title,
+    label: 'Trip', toolName: 'edit_trip', prompt: 'Which trip?',
+  });
+  if (found.errorJson) return found.errorJson;
   const update = {};
   if (args.new_title !== undefined) {
     const t = String(args.new_title).trim();
@@ -820,4 +771,5 @@ module.exports = {
   exec_get_subscriptions,
   exec_add_subscription,
   subNextRenewal,
+  _lookupByIdOrTitle,
 };

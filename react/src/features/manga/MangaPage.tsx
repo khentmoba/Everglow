@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { loadNamedModule } from '../../core/router/routeChunks';
@@ -85,6 +85,7 @@ import {
   extractChapterNumber,
   fetchKatanaByType,
   fetchKatanaCatalog,
+  type KatanaPageResult,
   fetchKatanaChapterPages,
   fetchKatanaDetail,
   fetchKatanaHome,
@@ -231,6 +232,178 @@ function parseCsv(raw: string | null): string[] {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+const overflowItemStyle = (extra?: CSSProperties): CSSProperties => ({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '8px 10px',
+  borderRadius: 7,
+  color: KatanaColors.text,
+  fontFamily: Fonts.body,
+  fontSize: 12.5,
+  fontWeight: 600,
+  textAlign: 'left',
+  ...extra,
+});
+
+const toolbarActionStyle = (active: boolean, extra?: CSSProperties): CSSProperties => ({
+  padding: '0 4px',
+  minHeight: 38,
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 5,
+  fontFamily: Fonts.body,
+  fontSize: 12.5,
+  fontWeight: 600,
+  color: active ? KatanaColors.accentSoft : KatanaColors.textMuted,
+  ...extra,
+});
+
+function useSheetFocusTrap(
+  open: boolean,
+  sheetRef: React.RefObject<HTMLDivElement | null>,
+  onClose: () => void,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const prevFocused = document.activeElement as HTMLElement | null;
+    const sheet = sheetRef.current;
+    const focusables = () =>
+      Array.from(
+        sheet?.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      );
+    focusables()[0]?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const nodes = focusables();
+      if (nodes.length === 0) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      prevFocused?.focus?.();
+    };
+  }, [open, sheetRef, onClose]);
+}
+
+function trackerFieldStyle(extra?: CSSProperties): CSSProperties {
+  return {
+    height: 36,
+    padding: '0 10px',
+    borderRadius: 8,
+    background: KatanaColors.background,
+    border: `1px solid ${KatanaColors.border}`,
+    fontFamily: Fonts.body,
+    fontSize: 12.5,
+    color: KatanaColors.text,
+    ...extra,
+  };
+}
+
+function BottomSheetDialog({
+  ariaLabel,
+  zIndex,
+  maxWidth,
+  maxHeight,
+  sheetRef,
+  onClose,
+  header,
+  closeAriaLabel,
+  closeSize,
+  headerPadding,
+  body,
+  bodyStyle,
+  footer,
+  footerStyle,
+}: {
+  ariaLabel: string;
+  zIndex: number;
+  maxWidth: number;
+  maxHeight: string;
+  sheetRef: React.RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  header: React.ReactNode;
+  closeAriaLabel: string;
+  closeSize: number;
+  headerPadding: string;
+  body: React.ReactNode;
+  bodyStyle?: CSSProperties;
+  footer: React.ReactNode;
+  footerStyle?: CSSProperties;
+}) {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={ariaLabel}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex,
+        background: 'rgba(5, 7, 11, 0.72)',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'flex-end',
+        alignItems: 'center',
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={sheetRef}
+        style={{
+          width: '100%',
+          maxWidth,
+          maxHeight,
+          borderRadius: '20px 20px 0 0',
+          background: KatanaColors.surface,
+          borderTop: `1px solid ${KatanaColors.borderStrong}`,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 10 }}>
+          <div style={{ width: 38, height: 4, borderRadius: 99, background: KatanaColors.borderStrong }} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: headerPadding, borderBottom: `1px solid ${KatanaColors.border}` }}>
+          {header}
+          <button type="button" className="bare-button" aria-label={closeAriaLabel} onClick={onClose} style={{ width: closeSize, height: closeSize, display: 'grid', placeItems: 'center' }}>
+            <Icon name="close" size={20} color={KatanaColors.textMuted} />
+          </button>
+        </div>
+        <div style={{ flex: 1, overflowY: 'auto', padding: 16, ...bodyStyle }}>{body}</div>
+        <div
+          style={{
+            borderTop: `1px solid ${KatanaColors.border}`,
+            background: KatanaColors.headerDark,
+            ...footerStyle,
+          }}
+        >
+          {footer}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function MangaPage() {
@@ -563,95 +736,24 @@ export function MangaPage() {
     setHistoryEntries(loadKatanaHistory(userName));
   }, [userName]);
 
-  // Filter sheet accessibility: Escape-to-close + Tab focus trap while open on phone/tablet.
-  useEffect(() => {
-    if (!filterOpen) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-    const sheet = filterSheetRef.current;
-    const focusables = () =>
-      Array.from(
-        sheet?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      );
-    const initial = focusables()[0];
-    initial?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setFilterOpen(false);
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const nodes = focusables();
-      if (nodes.length === 0) return;
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      prevFocused?.focus?.();
-    };
-  }, [filterOpen]);
+  const closeFilterSheet = useCallback(() => setFilterOpen(false), []);
+  const closeLibraryToolsSheet = useCallback(() => setLibraryToolsOpen(false), []);
+  useSheetFocusTrap(filterOpen, filterSheetRef, closeFilterSheet);
+  useSheetFocusTrap(libraryToolsOpen, libraryToolsSheetRef, closeLibraryToolsSheet);
 
-  // Library Tools sheet accessibility: Escape-to-close + Tab focus trap + focus restoration.
-  useEffect(() => {
-    if (!libraryToolsOpen) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-    const sheet = libraryToolsSheetRef.current;
-    const focusables = () =>
-      Array.from(
-        sheet?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      );
-    focusables()[0]?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setLibraryToolsOpen(false);
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const nodes = focusables();
-      if (nodes.length === 0) return;
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      prevFocused?.focus?.();
-    };
-  }, [libraryToolsOpen]);
+  const closeDetailMenus = useCallback(() => {
+    setStatusMenuOpen(false);
+    setDetailOverflowOpen(false);
+  }, []);
 
   useEffect(() => {
     if (!statusMenuOpen && !detailOverflowOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setStatusMenuOpen(false);
-        setDetailOverflowOpen(false);
-      }
+      if (e.key === 'Escape') closeDetailMenus();
     };
     const onPointerDown = (e: PointerEvent) => {
       if (detailActionsRef.current && !detailActionsRef.current.contains(e.target as Node)) {
-        setStatusMenuOpen(false);
-        setDetailOverflowOpen(false);
+        closeDetailMenus();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -660,7 +762,7 @@ export function MangaPage() {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [statusMenuOpen, detailOverflowOpen]);
+  }, [statusMenuOpen, detailOverflowOpen, closeDetailMenus]);
 
   const themeLabel = (mode: KatanaThemeMode) =>
     mode === 'oled'
@@ -727,10 +829,18 @@ export function MangaPage() {
     setTrackerTokens(loadKatanaTrackerTokens(userName));
   }, [userName]);
 
-  const syncSeriesWithMal = async (manga: KatanaManga, explicitMalId?: string) => {
+  const withTrackerSync = async (work: () => Promise<void>) => {
     if (!userName || trackerSyncing) return;
     setTrackerSyncing(true);
     try {
+      await work();
+    } finally {
+      setTrackerSyncing(false);
+    }
+  };
+
+  const syncSeriesWithMal = (manga: KatanaManga, explicitMalId?: string) =>
+    withTrackerSync(async () => {
       const snap = await lookupMalManga(manga.title, explicitMalId);
       if (!snap) {
         showSnackBar('No MyAnimeList match found — enter an ID manually or retry');
@@ -749,15 +859,10 @@ export function MangaPage() {
       showSnackBar(
         `Synced to MAL #${snap.malId}${snap.score ? ` (★ ${snap.score})` : ''}${pushed ? ` · Ch. ${pushed.chapterProgress}` : ''}`,
       );
-    } finally {
-      setTrackerSyncing(false);
-    }
-  };
+    });
 
-  const syncSeriesWithAniList = async (manga: KatanaManga, explicitId?: string) => {
-    if (!userName || trackerSyncing) return;
-    setTrackerSyncing(true);
-    try {
+  const syncSeriesWithAniList = (manga: KatanaManga, explicitId?: string) =>
+    withTrackerSync(async () => {
       const snap = await lookupAniListManga(manga.title, explicitId);
       if (!snap) {
         showSnackBar('No AniList match found — enter an ID manually or retry');
@@ -773,15 +878,10 @@ export function MangaPage() {
       showSnackBar(
         `Synced to AniList #${snap.anilistId}${snap.score ? ` (${snap.score}%)` : ''}${pushed ? ` · Ch. ${pushed.chapterProgress}` : ''}`,
       );
-    } finally {
-      setTrackerSyncing(false);
-    }
-  };
+    });
 
-  const syncSeriesWithKitsu = async (manga: KatanaManga, explicitId?: string) => {
-    if (!userName || trackerSyncing) return;
-    setTrackerSyncing(true);
-    try {
+  const syncSeriesWithKitsu = (manga: KatanaManga, explicitId?: string) =>
+    withTrackerSync(async () => {
       const snap = await lookupKitsuManga(manga.title, explicitId);
       if (!snap) {
         showSnackBar('No Kitsu match found — enter an ID manually or retry');
@@ -797,15 +897,10 @@ export function MangaPage() {
       showSnackBar(
         `Synced to Kitsu #${snap.kitsuId}${snap.score ? ` (${snap.score}%)` : ''}${pushed ? ` · Ch. ${pushed.chapterProgress}` : ''}`,
       );
-    } finally {
-      setTrackerSyncing(false);
-    }
-  };
+    });
 
-  const pushAllLinkedTrackers = async (manga: KatanaManga) => {
-    if (!userName || trackerSyncing) return;
-    setTrackerSyncing(true);
-    try {
+  const pushAllLinkedTrackers = (manga: KatanaManga) =>
+    withTrackerSync(async () => {
       const pushed = await pushKatanaTrackerProgress(manga, userName);
       if (!pushed) {
         showSnackBar('Link an AniList, MAL, Kitsu, or other tracker ID first to push progress');
@@ -814,24 +909,16 @@ export function MangaPage() {
       showSnackBar(
         `Pushed Ch. ${pushed.chapterProgress} (${pushed.status}${pushed.score ? ` · ★${pushed.score}` : ''}) to ${pushed.pushedProviders.join(', ')}`,
       );
-    } finally {
-      setTrackerSyncing(false);
-    }
-  };
+    });
 
-  const handleAutoMatchAllTrackers = async (manga: KatanaManga) => {
-    if (!userName || trackerSyncing) return;
-    setTrackerSyncing(true);
-    try {
+  const handleAutoMatchAllTrackers = (manga: KatanaManga) =>
+    withTrackerSync(async () => {
       const res = await autoMatchAllTrackers(manga, userName);
       if (res.patch.anilistId) setTrackerAnilistDraft(res.patch.anilistId);
       if (res.patch.malId) setTrackerMalDraft(res.patch.malId);
       if (res.patch.kitsuId) setTrackerKitsuDraft(res.patch.kitsuId);
       showSnackBar(`Auto-matched & synced ${res.matchedProviders.length} trackers (${res.matchedProviders.slice(0, 3).join(', ')}…)`);
-    } finally {
-      setTrackerSyncing(false);
-    }
-  };
+    });
 
   const openMigrationPicker = async (manga: KatanaManga) => {
     if (migrationOpen) {
@@ -1146,51 +1233,30 @@ export function MangaPage() {
       author: authorFilter,
     };
 
+    const applyCatalogResult = (res: KatanaPageResult) => {
+      setCatItems(res.items);
+      setCatHasNext(res.hasNext);
+      setCatTotalPages(res.totalPages);
+      setCatTotalResults(res.totalResults);
+      setCatError(res.error);
+      setCatLoading(false);
+    };
+
+    const isSearchOrDir = catalogMode === 'search' || catalogMode === 'directory';
     if (!force) {
-      if (catalogSource === 'bato' && (catalogMode === 'search' || catalogMode === 'directory')) {
-        const hit = getCachedBatoCatalog(sharedFilterOpts);
-        if (hit) {
-          setCatItems(hit.items);
-          setCatHasNext(hit.hasNext);
-          setCatTotalPages(hit.totalPages);
-          setCatTotalResults(hit.totalResults);
-          setCatError(hit.error);
-          setCatLoading(false);
-          return;
-        }
-      } else if (catalogSource === 'comick' && (catalogMode === 'search' || catalogMode === 'directory')) {
-        const hit = getCachedComickCatalog(sharedFilterOpts);
-        if (hit) {
-          setCatItems(hit.items);
-          setCatHasNext(hit.hasNext);
-          setCatTotalPages(hit.totalPages);
-          setCatTotalResults(hit.totalResults);
-          setCatError(hit.error);
-          setCatLoading(false);
-          return;
-        }
-      } else if (catalogSource === 'mangadex' && (catalogMode === 'search' || catalogMode === 'directory')) {
-        const hit = getCachedMangaDexCatalog(sharedFilterOpts);
-        if (hit) {
-          setCatItems(hit.items);
-          setCatHasNext(hit.hasNext);
-          setCatTotalPages(hit.totalPages);
-          setCatTotalResults(hit.totalResults);
-          setCatError(hit.error);
-          setCatLoading(false);
-          return;
-        }
-      } else if (catalogSource !== 'all' || (catalogMode !== 'search' && catalogMode !== 'directory')) {
-        const hit = getCachedKatanaCatalog(katanaFilterOpts);
-        if (hit) {
-          setCatItems(hit.items);
-          setCatHasNext(hit.hasNext);
-          setCatTotalPages(hit.totalPages);
-          setCatTotalResults(hit.totalResults);
-          setCatError(hit.error);
-          setCatLoading(false);
-          return;
-        }
+      const hit =
+        catalogSource === 'bato' && isSearchOrDir
+          ? getCachedBatoCatalog(sharedFilterOpts)
+          : catalogSource === 'comick' && isSearchOrDir
+            ? getCachedComickCatalog(sharedFilterOpts)
+            : catalogSource === 'mangadex' && isSearchOrDir
+              ? getCachedMangaDexCatalog(sharedFilterOpts)
+              : catalogSource !== 'all' || !isSearchOrDir
+                ? getCachedKatanaCatalog(katanaFilterOpts)
+                : null;
+      if (hit) {
+        applyCatalogResult(hit);
+        return;
       }
     }
 
@@ -1307,56 +1373,16 @@ export function MangaPage() {
         alive = false;
       };
     }
-    if (catalogSource === 'bato' && (catalogMode === 'search' || catalogMode === 'directory')) {
-      void searchBatoCatalog({ ...sharedFilterOpts, force }).then((res) => {
-        if (!alive) return;
-        setCatItems(res.items);
-        setCatHasNext(res.hasNext);
-        setCatTotalPages(res.totalPages);
-        setCatTotalResults(res.totalResults);
-        setCatError(res.error);
-        setCatLoading(false);
-      });
-      return () => {
-        alive = false;
-      };
-    }
-    if (catalogSource === 'comick' && (catalogMode === 'search' || catalogMode === 'directory')) {
-      void searchComickCatalog({ ...sharedFilterOpts, force }).then((res) => {
-        if (!alive) return;
-        setCatItems(res.items);
-        setCatHasNext(res.hasNext);
-        setCatTotalPages(res.totalPages);
-        setCatTotalResults(res.totalResults);
-        setCatError(res.error);
-        setCatLoading(false);
-      });
-      return () => {
-        alive = false;
-      };
-    }
-    if (catalogSource === 'mangadex' && (catalogMode === 'search' || catalogMode === 'directory')) {
-      void searchMangaDexCatalog({ ...sharedFilterOpts, force }).then((res) => {
-        if (!alive) return;
-        setCatItems(res.items);
-        setCatHasNext(res.hasNext);
-        setCatTotalPages(res.totalPages);
-        setCatTotalResults(res.totalResults);
-        setCatError(res.error);
-        setCatLoading(false);
-      });
-      return () => {
-        alive = false;
-      };
-    }
-    void fetchKatanaCatalog({ ...katanaFilterOpts, force }).then((res) => {
-      if (!alive) return;
-      setCatItems(res.items);
-      setCatHasNext(res.hasNext);
-      setCatTotalPages(res.totalPages);
-      setCatTotalResults(res.totalResults);
-      setCatError(res.error);
-      setCatLoading(false);
+    const fetchSingleCatalog =
+      catalogSource === 'bato' && isSearchOrDir
+        ? searchBatoCatalog({ ...sharedFilterOpts, force })
+        : catalogSource === 'comick' && isSearchOrDir
+          ? searchComickCatalog({ ...sharedFilterOpts, force })
+          : catalogSource === 'mangadex' && isSearchOrDir
+            ? searchMangaDexCatalog({ ...sharedFilterOpts, force })
+            : fetchKatanaCatalog({ ...katanaFilterOpts, force });
+    void fetchSingleCatalog.then((res) => {
+      if (alive) applyCatalogResult(res);
     });
     return () => {
       alive = false;
@@ -1397,7 +1423,7 @@ export function MangaPage() {
     setChapterWindow(40);
     setSelectMode(false);
     setSelectedChapterIds(new Set());
-    setDetailOverflowOpen(false);
+    closeDetailMenus();
     if (!force) {
       const cached = getCachedKatanaDetail(detailSlug);
       if (cached) {
@@ -1494,41 +1520,52 @@ export function MangaPage() {
     });
   };
 
-  const bulkMoveLibraryStatus = async (status: KatanaLibraryStatus) => {
+  const runBulkLibraryAction = async (
+    action: (bm: KatanaBookmark) => Promise<void>,
+    logLabel: string,
+    verb: string,
+    pastVerb: string,
+    targetLabel: string,
+  ) => {
     if (!userName || selectedLibrarySlugs.size === 0) return;
     const targets = savedBookmarks.filter((b) => selectedLibrarySlugs.has(b.slug));
-    const results = await Promise.allSettled(
-      targets.map((bm) =>
-        setKatanaLibraryStatus(
-          { slug: bm.slug, title: bm.title, coverUrl: bm.coverUrl, status: bm.status || 'ongoing' },
-          userName,
-          status,
-        ),
-      ),
-    );
+    const results = await Promise.allSettled(targets.map(action));
     const failedIndexes = results.flatMap((r, i) => (r.status === 'rejected' ? [i] : []));
-    for (const i of failedIndexes) Logger.e('Manga: bulk library status move failed for one title', (results[i] as PromiseRejectedResult).reason);
+    for (const i of failedIndexes) Logger.e(logLabel, (results[i] as PromiseRejectedResult).reason);
+    const noun = targets.length === 1 ? 'title' : 'titles';
     if (failedIndexes.length > 0) {
       // Keep the failed titles selected (in select mode) so the retry the
       // snack promises is one tap, not a full reselection.
       setSelectedLibrarySlugs(new Set(failedIndexes.map((i) => targets[i].slug)));
       showSnackBar(
         failedIndexes.length === targets.length
-          ? `Couldn't move ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
-          : `Moved ${targets.length - failedIndexes.length} of ${targets.length} to ${STATUS_LABELS[status].label}`,
+          ? `Couldn't ${verb} ${targets.length} ${noun} — check your connection and try again`
+          : `${pastVerb} ${targets.length - failedIndexes.length} of ${targets.length} ${targetLabel}`,
       );
       return;
     }
-    showSnackBar(`Moved ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} to ${STATUS_LABELS[status].label}`);
+    showSnackBar(`${pastVerb} ${targets.length} ${noun} ${targetLabel}`);
     setSelectedLibrarySlugs(new Set());
     setLibrarySelectMode(false);
   };
 
-  const bulkRemoveLibrary = async () => {
-    if (!userName || selectedLibrarySlugs.size === 0) return;
-    const targets = savedBookmarks.filter((b) => selectedLibrarySlugs.has(b.slug));
-    const results = await Promise.allSettled(
-      targets.map((bm) =>
+  const bulkMoveLibraryStatus = (status: KatanaLibraryStatus) =>
+    runBulkLibraryAction(
+      (bm) =>
+        setKatanaLibraryStatus(
+          { slug: bm.slug, title: bm.title, coverUrl: bm.coverUrl, status: bm.status || 'ongoing' },
+          userName,
+          status,
+        ),
+      'Manga: bulk library status move failed for one title',
+      'move',
+      'Moved',
+      `to ${STATUS_LABELS[status].label}`,
+    );
+
+  const bulkRemoveLibrary = () =>
+    runBulkLibraryAction(
+      (bm) =>
         setKatanaBookmark(
           {
             slug: bm.slug,
@@ -1548,25 +1585,11 @@ export function MangaPage() {
           userName,
           false,
         ),
-      ),
+      'Manga: bulk library remove failed for one title',
+      'remove',
+      'Removed',
+      'from Library',
     );
-    const failedIndexes = results.flatMap((r, i) => (r.status === 'rejected' ? [i] : []));
-    for (const i of failedIndexes) Logger.e('Manga: bulk library remove failed for one title', (results[i] as PromiseRejectedResult).reason);
-    if (failedIndexes.length > 0) {
-      // Keep the failed titles selected (in select mode) so the retry the
-      // snack promises is one tap, not a full reselection.
-      setSelectedLibrarySlugs(new Set(failedIndexes.map((i) => targets[i].slug)));
-      showSnackBar(
-        failedIndexes.length === targets.length
-          ? `Couldn't remove ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} — check your connection and try again`
-          : `Removed ${targets.length - failedIndexes.length} of ${targets.length} from Library`,
-      );
-      return;
-    }
-    showSnackBar(`Removed ${targets.length} ${targets.length === 1 ? 'title' : 'titles'} from Library`);
-    setSelectedLibrarySlugs(new Set());
-    setLibrarySelectMode(false);
-  };
 
   // Exclude completed & dropped series from Currently Reading, and order by most recently read!
   const activeReadingList = useCallback((list: KatanaBookmark[]) => {
@@ -2932,7 +2955,7 @@ export function MangaPage() {
                                       aria-label="Change library shelf status"
                                       aria-expanded={statusMenuOpen}
                                       onClick={() => {
-                                        setDetailOverflowOpen(false);
+                                        closeDetailMenus();
                                         setStatusMenuOpen((v) => !v);
                                       }}
                                       style={{
@@ -3149,8 +3172,7 @@ export function MangaPage() {
                                     aria-label="Open personal tracker and rating"
                                     aria-expanded={trackerOpen}
                                     onClick={() => {
-                                      setDetailOverflowOpen(false);
-                                      setStatusMenuOpen(false);
+                                      closeDetailMenus();
                                       if (!trackerOpen) {
                                         setTrackerAnilistDraft(detailBm?.anilistId ?? '');
                                         setTrackerKitsuDraft(detailBm?.kitsuId ?? '');
@@ -3221,25 +3243,14 @@ export function MangaPage() {
                                           type="button"
                                           className="bare-button"
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             setTrackerAnilistDraft(detailBm?.anilistId ?? '');
                                             setTrackerKitsuDraft(detailBm?.kitsuId ?? '');
                                             setTrackerMalDraft(detailBm?.malId ?? '');
                                             setTrackerNoteDraft(detailBm?.trackerNote ?? '');
                                             setTrackerOpen((v) => !v);
                                           }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 8,
-                                            padding: '10px 10px',
-                                            borderRadius: 7,
-                                            color: KatanaColors.text,
-                                            fontFamily: Fonts.body,
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            textAlign: 'left',
-                                          }}
+                                          style={overflowItemStyle({ padding: '10px 10px', fontSize: 13 })}
                                         >
                                           <Icon name={detailBm?.userScore ? 'star' : 'tune'} size={16} color={KatanaColors.accent} />
                                           <span>{detailBm?.userScore ? `Tracker (${detailBm.userScore}/10)` : 'Personal tracker & rating'}</span>
@@ -3251,22 +3262,10 @@ export function MangaPage() {
                                           className="bare-button"
                                           disabled={batchProgress != null}
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             void downloadNextUnread(detail, readSet, 3);
                                           }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 8,
-                                            minHeight: 44,
-                                            padding: '9px 10px',
-                                            borderRadius: 7,
-                                            color: KatanaColors.text,
-                                            fontFamily: Fonts.body,
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            textAlign: 'left',
-                                          }}
+                                          style={overflowItemStyle({ minHeight: 44, padding: '9px 10px', fontSize: 13 })}
                                         >
                                           <Icon name="download" size={16} color={KatanaColors.accent} />
                                           <span>
@@ -3282,22 +3281,10 @@ export function MangaPage() {
                                           className="bare-button"
                                           disabled={batchProgress != null}
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             void downloadAllUnread(detail, readSet);
                                           }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 8,
-                                            minHeight: 44,
-                                            padding: '9px 10px',
-                                            borderRadius: 7,
-                                            color: KatanaColors.text,
-                                            fontFamily: Fonts.body,
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            textAlign: 'left',
-                                          }}
+                                          style={overflowItemStyle({ minHeight: 44, padding: '9px 10px', fontSize: 13 })}
                                         >
                                           <Icon name="download_for_offline" size={16} color={KatanaColors.accent} />
                                           <span>
@@ -3314,21 +3301,10 @@ export function MangaPage() {
                                           type="button"
                                           className="bare-button"
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             void toggleSeriesAlerts(detail, alertsEnabled);
                                           }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 8,
-                                            padding: '9px 10px',
-                                            borderRadius: 7,
-                                            color: KatanaColors.text,
-                                            fontFamily: Fonts.body,
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            textAlign: 'left',
-                                          }}
+                                          style={overflowItemStyle({ padding: '9px 10px', fontSize: 13 })}
                                         >
                                           <Icon
                                             name={alertsEnabled ? 'notifications_active' : 'notifications_off'}
@@ -3343,21 +3319,10 @@ export function MangaPage() {
                                           type="button"
                                           className="bare-button"
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             void shareSeriesLink(detail);
                                           }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 8,
-                                            padding: '10px 10px',
-                                            borderRadius: 7,
-                                            color: KatanaColors.text,
-                                            fontFamily: Fonts.body,
-                                            fontSize: 13,
-                                            fontWeight: 600,
-                                            textAlign: 'left',
-                                          }}
+                                          style={overflowItemStyle({ padding: '10px 10px', fontSize: 13 })}
                                         >
                                           <Icon name="share" size={16} color={KatanaColors.textMuted} />
                                           <span>Copy series link</span>
@@ -3368,21 +3333,10 @@ export function MangaPage() {
                                           type="button"
                                           className="bare-button"
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             void downloadNextUnread(detail, readSet, unreadCount);
                                           }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 8,
-                                            padding: '8px 10px',
-                                            borderRadius: 7,
-                                            color: KatanaColors.text,
-                                            fontFamily: Fonts.body,
-                                            fontSize: 12.5,
-                                            fontWeight: 600,
-                                            textAlign: 'left',
-                                          }}
+                                          style={overflowItemStyle()}
                                         >
                                           <Icon name="downloading" size={16} color={KatanaColors.accent} />
                                           <span>Download all unread ({unreadCount})</span>
@@ -3396,19 +3350,8 @@ export function MangaPage() {
                                         }
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        onClick={() => setDetailOverflowOpen(false)}
-                                        style={{
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          gap: 8,
-                                          padding: '8px 10px',
-                                          borderRadius: 7,
-                                          color: KatanaColors.text,
-                                          fontFamily: Fonts.body,
-                                          fontSize: 12.5,
-                                          fontWeight: 600,
-                                          textDecoration: 'none',
-                                        }}
+                                        onClick={closeDetailMenus}
+                                        style={overflowItemStyle({ textAlign: undefined, textDecoration: 'none' })}
                                       >
                                         <Icon name="open_in_new" size={16} color={KatanaColors.link} />
                                         <span>{detailBm?.anilistId ? `Open on AniList (#${detailBm.anilistId})` : 'Find on AniList'}</span>
@@ -3421,19 +3364,8 @@ export function MangaPage() {
                                         }
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        onClick={() => setDetailOverflowOpen(false)}
-                                        style={{
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          gap: 8,
-                                          padding: '8px 10px',
-                                          borderRadius: 7,
-                                          color: KatanaColors.text,
-                                          fontFamily: Fonts.body,
-                                          fontSize: 12.5,
-                                          fontWeight: 600,
-                                          textDecoration: 'none',
-                                        }}
+                                        onClick={closeDetailMenus}
+                                        style={overflowItemStyle({ textAlign: undefined, textDecoration: 'none' })}
                                       >
                                         <Icon name="open_in_new" size={16} color={KatanaColors.link} />
                                         <span>{detailBm?.malId ? `Open on MAL (#${detailBm.malId})` : 'Find on MyAnimeList'}</span>
@@ -3443,21 +3375,10 @@ export function MangaPage() {
                                           type="button"
                                           className="bare-button"
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             void openMigrationPicker(detail);
                                           }}
-                                          style={{
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            gap: 8,
-                                            padding: '8px 10px',
-                                            borderRadius: 7,
-                                            color: KatanaColors.text,
-                                            fontFamily: Fonts.body,
-                                            fontSize: 12.5,
-                                            fontWeight: 600,
-                                            textAlign: 'left',
-                                          }}
+                                          style={overflowItemStyle()}
                                         >
                                           <Icon name="swap_horiz" size={16} color={KatanaColors.teal} />
                                           <span>Migrate Catalog Source</span>
@@ -3468,7 +3389,7 @@ export function MangaPage() {
                                           type="button"
                                           className="bare-button"
                                           onClick={() => {
-                                            setDetailOverflowOpen(false);
+                                            closeDetailMenus();
                                             confirmResetProgress(detail.slug, detail.title);
                                           }}
                                           style={{
@@ -5428,18 +5349,7 @@ export function MangaPage() {
                                   onChange={(e) => setTrackerAnilistDraft(e.target.value)}
                                   placeholder="AniList ID or link (e.g. 105398)"
                                   aria-label="AniList ID or link"
-                                  style={{
-                                    flex: 1,
-                                    minWidth: 0,
-                                    height: 40,
-                                    padding: '0 10px',
-                                    borderRadius: 8,
-                                    background: KatanaColors.background,
-                                    border: `1px solid ${KatanaColors.border}`,
-                                    fontFamily: Fonts.body,
-                                    fontSize: 12.5,
-                                    color: KatanaColors.text,
-                                  }}
+                                  style={trackerFieldStyle({ flex: 1, minWidth: 0, height: 40 })}
                                 />
                                 {detailBm?.anilistId && (
                                   <a
@@ -5475,16 +5385,7 @@ export function MangaPage() {
                                 onChange={(e) => setTrackerMalDraft(e.target.value)}
                                 placeholder="MyAnimeList ID or URL (auto-syncs)"
                                 aria-label="MyAnimeList ID or URL"
-                                style={{
-                                  height: 36,
-                                  padding: '0 10px',
-                                  borderRadius: 8,
-                                  background: KatanaColors.background,
-                                  border: `1px solid ${KatanaColors.border}`,
-                                  fontFamily: Fonts.body,
-                                  fontSize: 12.5,
-                                  color: KatanaColors.text,
-                                }}
+                                style={trackerFieldStyle()}
                               />
                               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                                 <input
@@ -5492,17 +5393,7 @@ export function MangaPage() {
                                   onChange={(e) => setTrackerKitsuDraft(e.target.value)}
                                   placeholder="Kitsu ID or URL (auto-syncs)"
                                   aria-label="Kitsu ID or URL"
-                                  style={{
-                                    flex: 1,
-                                    height: 36,
-                                    padding: '0 10px',
-                                    borderRadius: 8,
-                                    background: KatanaColors.background,
-                                    border: `1px solid ${KatanaColors.border}`,
-                                    fontFamily: Fonts.body,
-                                    fontSize: 12.5,
-                                    color: KatanaColors.text,
-                                  }}
+                                  style={trackerFieldStyle({ flex: 1 })}
                                 />
                                 {detailBm?.kitsuId && (
                                   <a
@@ -5703,57 +5594,23 @@ export function MangaPage() {
                                   </button>
                                 </div>
                                 <div style={{ display: 'grid', gridTemplateColumns: tablet ? 'repeat(3, 1fr)' : '1fr', gap: 6 }}>
-                                  <input
-                                    type="password"
-                                    value={trackerTokens.anilistToken ?? ''}
-                                    onChange={(e) => setTrackerTokens(saveKatanaTrackerTokens(userName, { anilistToken: e.target.value }))}
-                                    placeholder="AniList OAuth token (optional)"
-                                    aria-label="AniList OAuth token"
-                                    style={{
-                                      height: 36,
-                                      padding: '0 10px',
-                                      borderRadius: 8,
-                                      background: KatanaColors.background,
-                                      border: `1px solid ${KatanaColors.border}`,
-                                      fontFamily: Fonts.body,
-                                      fontSize: 12,
-                                      color: KatanaColors.text,
-                                    }}
-                                  />
-                                  <input
-                                    type="password"
-                                    value={trackerTokens.malToken ?? ''}
-                                    onChange={(e) => setTrackerTokens(saveKatanaTrackerTokens(userName, { malToken: e.target.value }))}
-                                    placeholder="MyAnimeList OAuth token (optional)"
-                                    aria-label="MyAnimeList OAuth token"
-                                    style={{
-                                      height: 36,
-                                      padding: '0 10px',
-                                      borderRadius: 8,
-                                      background: KatanaColors.background,
-                                      border: `1px solid ${KatanaColors.border}`,
-                                      fontFamily: Fonts.body,
-                                      fontSize: 12,
-                                      color: KatanaColors.text,
-                                    }}
-                                  />
-                                  <input
-                                    type="password"
-                                    value={trackerTokens.kitsuToken ?? ''}
-                                    onChange={(e) => setTrackerTokens(saveKatanaTrackerTokens(userName, { kitsuToken: e.target.value }))}
-                                    placeholder="Kitsu OAuth token (optional)"
-                                    aria-label="Kitsu OAuth token"
-                                    style={{
-                                      height: 36,
-                                      padding: '0 10px',
-                                      borderRadius: 8,
-                                      background: KatanaColors.background,
-                                      border: `1px solid ${KatanaColors.border}`,
-                                      fontFamily: Fonts.body,
-                                      fontSize: 12,
-                                      color: KatanaColors.text,
-                                    }}
-                                  />
+                                  {(
+                                    [
+                                      ['anilistToken', 'AniList OAuth token (optional)', 'AniList OAuth token'],
+                                      ['malToken', 'MyAnimeList OAuth token (optional)', 'MyAnimeList OAuth token'],
+                                      ['kitsuToken', 'Kitsu OAuth token (optional)', 'Kitsu OAuth token'],
+                                    ] as const
+                                  ).map(([key, placeholder, ariaLabel]) => (
+                                    <input
+                                      key={key}
+                                      type="password"
+                                      value={trackerTokens[key] ?? ''}
+                                      onChange={(e) => setTrackerTokens(saveKatanaTrackerTokens(userName, { [key]: e.target.value }))}
+                                      placeholder={placeholder}
+                                      aria-label={ariaLabel}
+                                      style={trackerFieldStyle({ fontSize: 12 })}
+                                    />
+                                  ))}
                                 </div>
                               </div>
                             )}
@@ -5764,18 +5621,7 @@ export function MangaPage() {
                                 onChange={(e) => setTrackerNoteDraft(e.target.value)}
                                 placeholder="Personal note (e.g. Great arc starts at Ch. 24)..."
                                 aria-label="Personal tracker note"
-                                style={{
-                                  flex: 1,
-                                  minWidth: 200,
-                                  height: 36,
-                                  padding: '0 10px',
-                                  borderRadius: 8,
-                                  background: KatanaColors.background,
-                                  border: `1px solid ${KatanaColors.border}`,
-                                  fontFamily: Fonts.body,
-                                  fontSize: 12.5,
-                                  color: KatanaColors.text,
-                                }}
+                                style={trackerFieldStyle({ flex: 1, minWidth: 200 })}
                               />
                               <KatanaButton
                                 label="Save Tracker"
@@ -6067,18 +5913,7 @@ export function MangaPage() {
                       disabled={libraryRefreshing}
                       onClick={() => void handleRefreshLibrary()}
                       aria-label="Refresh library updates"
-                      style={{
-                        padding: '0 4px',
-                        minHeight: 38,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        fontFamily: Fonts.body,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        color: KatanaColors.textMuted,
-                        opacity: libraryRefreshing ? 0.6 : 1,
-                      }}
+                      style={toolbarActionStyle(false, { opacity: libraryRefreshing ? 0.6 : 1 })}
                     >
                       <Icon name="refresh" size={16} color={KatanaColors.accent} />
                       <span>{libraryRefreshing ? 'Checking…' : 'Refresh'}</span>
@@ -6089,17 +5924,7 @@ export function MangaPage() {
                         className="bare-button"
                         onClick={() => setLibraryStatsOpen((v) => !v)}
                         aria-expanded={libraryStatsOpen}
-                        style={{
-                          padding: '0 4px',
-                          minHeight: 38,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          fontFamily: Fonts.body,
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: libraryStatsOpen ? KatanaColors.accentSoft : KatanaColors.textMuted,
-                        }}
+                        style={toolbarActionStyle(libraryStatsOpen)}
                       >
                         <Icon name="bar_chart" size={16} color={libraryStatsOpen ? KatanaColors.accent : KatanaColors.textMuted} />
                         <span>Stats</span>
@@ -6110,17 +5935,7 @@ export function MangaPage() {
                       className="bare-button"
                       onClick={() => setBackupPanelOpen((v) => !v)}
                       aria-expanded={backupPanelOpen}
-                      style={{
-                        padding: '0 4px',
-                        minHeight: 38,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        fontFamily: Fonts.body,
-                        fontSize: 12.5,
-                        fontWeight: 600,
-                        color: backupPanelOpen ? KatanaColors.accentSoft : KatanaColors.textMuted,
-                      }}
+                      style={toolbarActionStyle(backupPanelOpen)}
                     >
                       <Icon name="backup" size={16} color={backupPanelOpen ? KatanaColors.accent : KatanaColors.textMuted} />
                       <span>Backup</span>
@@ -6134,17 +5949,7 @@ export function MangaPage() {
                           setLibrarySelectMode((v) => !v);
                           setSelectedLibrarySlugs(new Set());
                         }}
-                        style={{
-                          padding: '0 4px',
-                          minHeight: 38,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          fontFamily: Fonts.body,
-                          fontSize: 12.5,
-                          fontWeight: 600,
-                          color: librarySelectMode ? KatanaColors.accentSoft : KatanaColors.textMuted,
-                        }}
+                        style={toolbarActionStyle(librarySelectMode)}
                       >
                         <Icon name="checklist" size={16} color={librarySelectMode ? KatanaColors.accent : KatanaColors.textMuted} />
                         <span>{librarySelectMode ? 'Done' : 'Select'}</span>
@@ -6186,48 +5991,20 @@ export function MangaPage() {
 
                 {/* Phone Library Tools & Sort bottom sheet (keeps covers above the fold) */}
                 {compactCard && libraryToolsOpen && (
-                  <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Library tools and sort"
-                    style={{
-                      position: 'fixed',
-                      inset: 0,
-                      zIndex: 82,
-                      background: 'rgba(5, 7, 11, 0.72)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'flex-end',
-                      alignItems: 'center',
-                    }}
-                    onClick={(e) => {
-                      if (e.target === e.currentTarget) setLibraryToolsOpen(false);
-                    }}
-                  >
-                    <div
-                      ref={libraryToolsSheetRef}
-                      style={{
-                        width: '100%',
-                        maxWidth: 540,
-                        maxHeight: '80vh',
-                        borderRadius: '20px 20px 0 0',
-                        background: KatanaColors.surface,
-                        borderTop: `1px solid ${KatanaColors.borderStrong}`,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 10 }}>
-                        <div style={{ width: 38, height: 4, borderRadius: 99, background: KatanaColors.borderStrong }} />
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', borderBottom: `1px solid ${KatanaColors.border}` }}>
-                        <span style={{ ...KatanaType.section, fontSize: 16 }}>Library Tools & Sort</span>
-                        <button type="button" className="bare-button" aria-label="Close library tools" onClick={() => setLibraryToolsOpen(false)} style={{ width: 44, height: 44, display: 'grid', placeItems: 'center' }}>
-                          <Icon name="close" size={20} color={KatanaColors.textMuted} />
-                        </button>
-                      </div>
-                      <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <BottomSheetDialog
+                    ariaLabel="Library tools and sort"
+                    zIndex={82}
+                    maxWidth={540}
+                    maxHeight="80vh"
+                    sheetRef={libraryToolsSheetRef}
+                    onClose={closeLibraryToolsSheet}
+                    headerPadding="10px 16px"
+                    closeAriaLabel="Close library tools"
+                    closeSize={44}
+                    header={<span style={{ ...KatanaType.section, fontSize: 16 }}>Library Tools & Sort</span>}
+                    bodyStyle={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+                    body={
+                      <>
                         <div>
                           <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Sort by</div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
@@ -6303,59 +6080,34 @@ export function MangaPage() {
                         <div>
                           <div style={{ ...KatanaType.small, fontWeight: 700, marginBottom: 6 }}>Shelves & actions</div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                            <KatanaButton
-                              label={librarySelectMode ? 'Exit Select' : 'Bulk Select'}
-                              icon="checklist"
-                              size="sm"
-                              filled={false}
-                              color={KatanaColors.text}
-                              onClick={() => {
-                                setLibrarySelectMode((v) => !v);
-                                setSelectedLibrarySlugs(new Set());
-                                setLibraryToolsOpen(false);
-                              }}
-                            />
-                            <KatanaButton
-                              label={libraryStatsOpen ? 'Hide Stats' : 'Reading Stats'}
-                              icon="bar_chart"
-                              size="sm"
-                              filled={false}
-                              color={KatanaColors.text}
-                              onClick={() => {
-                                setLibraryStatsOpen((v) => !v);
-                                setLibraryToolsOpen(false);
-                              }}
-                            />
-                            <KatanaButton
-                              label={backupPanelOpen ? 'Hide Backup & Alerts' : 'Backup & Alerts'}
-                              icon="backup"
-                              size="sm"
-                              filled={false}
-                              color={KatanaColors.text}
-                              onClick={() => {
-                                setBackupPanelOpen((v) => !v);
-                                setLibraryToolsOpen(false);
-                              }}
-                            />
-                            <KatanaButton
-                              label={categoryManagerOpen ? 'Hide Categories' : 'Categories'}
-                              icon="folder"
-                              size="sm"
-                              filled={false}
-                              color={KatanaColors.text}
-                              onClick={() => {
-                                setCategoryManagerOpen((v) => !v);
-                                setLibraryToolsOpen(false);
-                              }}
-                            />
+                            {(
+                              [
+                                [librarySelectMode ? 'Exit Select' : 'Bulk Select', 'checklist', () => { setLibrarySelectMode((v) => !v); setSelectedLibrarySlugs(new Set()); }],
+                                [libraryStatsOpen ? 'Hide Stats' : 'Reading Stats', 'bar_chart', () => setLibraryStatsOpen((v) => !v)],
+                                [backupPanelOpen ? 'Hide Backup & Alerts' : 'Backup & Alerts', 'backup', () => setBackupPanelOpen((v) => !v)],
+                                [categoryManagerOpen ? 'Hide Categories' : 'Categories', 'folder', () => setCategoryManagerOpen((v) => !v)],
+                              ] as const
+                            ).map(([label, icon, act]) => (
+                              <KatanaButton
+                                key={icon}
+                                label={label}
+                                icon={icon}
+                                size="sm"
+                                filled={false}
+                                color={KatanaColors.text}
+                                onClick={() => {
+                                  act();
+                                  setLibraryToolsOpen(false);
+                                }}
+                              />
+                            ))}
                           </div>
                         </div>
-                      </div>
-                      <div style={{ padding: '10px 16px calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))', borderTop: `1px solid ${KatanaColors.border}`, background: KatanaColors.headerDark }}>
-                        <KatanaButton label="Done" icon="check" onClick={() => setLibraryToolsOpen(false)} />
-                      </div>
-                    </div>
-                  </div>
+                      </>
+                    }
+                    footerStyle={{ padding: '10px 16px calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))' }}
+                    footer={<KatanaButton label="Done" icon="check" onClick={closeLibraryToolsSheet} />}
+                  />
                 )}
 
                 {/* Bulk library management bar */}
@@ -7745,61 +7497,31 @@ export function MangaPage() {
 
                 {/* Phone & Tablet modal filter sheet (keeps results cover-first) */}
                 {filterOpen && !desktop && (catalogMode === 'directory' || catalogMode === 'genre' || catalogMode === 'search') && (
-                  <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Catalog filters"
-                    style={{
-                      position: 'fixed',
-                      inset: 0,
-                      zIndex: 80,
-                      background: 'rgba(5, 7, 11, 0.72)',
+                  <BottomSheetDialog
+                    ariaLabel="Catalog filters"
+                    zIndex={80}
+                    maxWidth={720}
+                    maxHeight="82vh"
+                    sheetRef={filterSheetRef}
+                    onClose={closeFilterSheet}
+                    headerPadding="10px 16px 12px"
+                    closeAriaLabel="Close filters"
+                    closeSize={40}
+                    header={
+                      <div>
+                        <span style={{ ...KatanaType.section, fontSize: 16 }}>Filters</span>
+                        <span style={{ ...KatanaType.small, marginLeft: 8, fontSize: 11.5 }}>Updates live</span>
+                      </div>
+                    }
+                    body={filterPanelBody}
+                    footerStyle={{
+                      padding: '12px 16px calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))',
                       display: 'flex',
-                      flexDirection: 'column',
-                      justifyContent: 'flex-end',
+                      gap: 10,
                       alignItems: 'center',
                     }}
-                    onClick={(e) => {
-                      if (e.target === e.currentTarget) setFilterOpen(false);
-                    }}
-                  >
-                    <div
-                      ref={filterSheetRef}
-                      style={{
-                        width: '100%',
-                        maxWidth: 720,
-                        maxHeight: '82vh',
-                        borderRadius: '20px 20px 0 0',
-                        background: KatanaColors.surface,
-                        borderTop: `1px solid ${KatanaColors.borderStrong}`,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 10 }}>
-                        <div style={{ width: 38, height: 4, borderRadius: 99, background: KatanaColors.borderStrong }} />
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px 12px', borderBottom: `1px solid ${KatanaColors.border}` }}>
-                        <div>
-                          <span style={{ ...KatanaType.section, fontSize: 16 }}>Filters</span>
-                          <span style={{ ...KatanaType.small, marginLeft: 8, fontSize: 11.5 }}>Updates live</span>
-                        </div>
-                        <button type="button" className="bare-button" aria-label="Close filters" onClick={() => setFilterOpen(false)} style={{ width: 40, height: 40, display: 'grid', placeItems: 'center' }}>
-                          <Icon name="close" size={20} color={KatanaColors.textMuted} />
-                        </button>
-                      </div>
-                      <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>{filterPanelBody}</div>
-                      <div
-                        style={{
-                          padding: '12px 16px calc(12px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)))',
-                          borderTop: `1px solid ${KatanaColors.border}`,
-                          background: KatanaColors.headerDark,
-                          display: 'flex',
-                          gap: 10,
-                          alignItems: 'center',
-                        }}
-                      >
+                    footer={
+                      <>
                         {activeFilterCount > 0 && (
                           <KatanaButton label="Reset" size="sm" filled={false} color={KatanaColors.textMuted} onClick={clearCatalogFilters} />
                         )}
@@ -7811,12 +7533,12 @@ export function MangaPage() {
                                 : `Done · ${catItems.length} on this page`
                             }
                             icon="check"
-                            onClick={() => setFilterOpen(false)}
+                            onClick={closeFilterSheet}
                           />
                         </div>
-                      </div>
-                    </div>
-                  </div>
+                      </>
+                    }
+                  />
                 )}
 
                 {/* Saved filter preset quick-apply row */}
@@ -7854,19 +7576,28 @@ export function MangaPage() {
                 {/* Removable active filter chips summary */}
                 {activeFilterCount > 0 && !filterOpen && (
                   <div style={{ marginTop: 10, display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                    {statusFilter !== 'all' && (
+                    {([
+                      ...(statusFilter !== 'all' ? [{ key: 'status', aria: `Remove status filter ${statusFilter}`, label: statusFilter === 'ongoing' ? 'Ongoing' : 'Completed', onClick: () => updateMangaUrl({ status: null, page: '1' }, { replace: true }) }] : []),
+                      ...(demographicFilter !== 'all' ? [{ key: 'demo', aria: `Remove demographic filter ${demographicFilter}`, label: demographicFilter, onClick: () => updateMangaUrl({ demo: null, page: '1' }, { replace: true }) }] : []),
+                      ...(languageFilter !== 'all' ? [{ key: 'lang', aria: `Remove language filter ${languageFilter}`, label: `Lang: ${languageFilter.toUpperCase()}`, onClick: () => updateMangaUrl({ lang: null, page: '1' }, { replace: true }) }] : []),
+                      ...(authorFilter.trim() ? [{ key: 'author', aria: `Remove author filter ${authorFilter.trim()}`, label: `Author: ${authorFilter.trim()}`, onClick: () => { setAuthorDraft(''); updateMangaUrl({ author: null, page: '1' }, { replace: true }); } }] : []),
+                      ...includeGenres.map((s) => ({ key: `inc-${s}`, aria: `Remove included genre ${s}`, label: `+ ${s}`, bg: withAlpha(KatanaColors.green, 0.15), border: withAlpha(KatanaColors.green, 0.4), color: KatanaColors.green, iconColor: KatanaColors.green, onClick: () => toggleIncludeGenre(s) })),
+                      ...excludeGenres.map((s) => ({ key: `exc-${s}`, aria: `Remove excluded genre ${s}`, label: `− ${s}`, bg: withAlpha(KatanaColors.crimson, 0.15), border: withAlpha(KatanaColors.crimson, 0.4), color: KatanaColors.crimson, iconColor: KatanaColors.crimson, onClick: () => toggleExcludeGenre(s) })),
+                      ...(minChapters !== '1' ? [{ key: 'minCh', aria: `Remove minimum chapters filter ${minChapters}`, label: `${minChapters}+ ch`, color: KatanaColors.textMuted, onClick: () => updateMangaUrl({ minCh: null, page: '1' }, { replace: true }) }] : []),
+                    ] as Array<{ key: string; aria: string; label: string; bg?: string; border?: string; color?: string; iconColor?: string; onClick: () => void }>).map((chip) => (
                       <button
+                        key={chip.key}
                         type="button"
                         className="bare-button"
-                        aria-label={`Remove status filter ${statusFilter}`}
-                        onClick={() => updateMangaUrl({ status: null, page: '1' }, { replace: true })}
+                        aria-label={chip.aria}
+                        onClick={chip.onClick}
                         style={{
                           minHeight: 44,
                           padding: '0 12px',
                           borderRadius: 99,
-                          background: KatanaColors.surfaceAlt,
-                          border: `1px solid ${KatanaColors.borderStrong}`,
-                          color: KatanaColors.text,
+                          background: chip.bg ?? KatanaColors.surfaceAlt,
+                          border: `1px solid ${chip.border ?? KatanaColors.borderStrong}`,
+                          color: chip.color ?? KatanaColors.text,
                           fontSize: 12,
                           fontWeight: 600,
                           display: 'inline-flex',
@@ -7874,159 +7605,10 @@ export function MangaPage() {
                           gap: 5,
                         }}
                       >
-                        <span>{statusFilter === 'ongoing' ? 'Ongoing' : 'Completed'}</span>
-                        <Icon name="close" size={14} color={KatanaColors.textMuted} />
-                      </button>
-                    )}
-                    {demographicFilter !== 'all' && (
-                      <button
-                        type="button"
-                        className="bare-button"
-                        aria-label={`Remove demographic filter ${demographicFilter}`}
-                        onClick={() => updateMangaUrl({ demo: null, page: '1' }, { replace: true })}
-                        style={{
-                          minHeight: 44,
-                          padding: '0 12px',
-                          borderRadius: 99,
-                          background: KatanaColors.surfaceAlt,
-                          border: `1px solid ${KatanaColors.borderStrong}`,
-                          color: KatanaColors.text,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
-                      >
-                        <span>{demographicFilter}</span>
-                        <Icon name="close" size={14} color={KatanaColors.textMuted} />
-                      </button>
-                    )}
-                    {languageFilter !== 'all' && (
-                      <button
-                        type="button"
-                        className="bare-button"
-                        aria-label={`Remove language filter ${languageFilter}`}
-                        onClick={() => updateMangaUrl({ lang: null, page: '1' }, { replace: true })}
-                        style={{
-                          minHeight: 44,
-                          padding: '0 12px',
-                          borderRadius: 99,
-                          background: KatanaColors.surfaceAlt,
-                          border: `1px solid ${KatanaColors.borderStrong}`,
-                          color: KatanaColors.text,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
-                      >
-                        <span>Lang: {languageFilter.toUpperCase()}</span>
-                        <Icon name="close" size={14} color={KatanaColors.textMuted} />
-                      </button>
-                    )}
-                    {authorFilter.trim() && (
-                      <button
-                        type="button"
-                        className="bare-button"
-                        aria-label={`Remove author filter ${authorFilter.trim()}`}
-                        onClick={() => {
-                          setAuthorDraft('');
-                          updateMangaUrl({ author: null, page: '1' }, { replace: true });
-                        }}
-                        style={{
-                          minHeight: 44,
-                          padding: '0 12px',
-                          borderRadius: 99,
-                          background: KatanaColors.surfaceAlt,
-                          border: `1px solid ${KatanaColors.borderStrong}`,
-                          color: KatanaColors.text,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
-                      >
-                        <span>Author: {authorFilter.trim()}</span>
-                        <Icon name="close" size={14} color={KatanaColors.textMuted} />
-                      </button>
-                    )}
-                    {includeGenres.map((s) => (
-                      <button
-                        key={`inc-${s}`}
-                        type="button"
-                        className="bare-button"
-                        aria-label={`Remove included genre ${s}`}
-                        onClick={() => toggleIncludeGenre(s)}
-                        style={{
-                          minHeight: 44,
-                          padding: '0 12px',
-                          borderRadius: 99,
-                          background: withAlpha(KatanaColors.green, 0.15),
-                          border: `1px solid ${withAlpha(KatanaColors.green, 0.4)}`,
-                          color: KatanaColors.green,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
-                      >
-                        <span>+ {s}</span>
-                        <Icon name="close" size={14} color={KatanaColors.green} />
+                        <span>{chip.label}</span>
+                        <Icon name="close" size={14} color={chip.iconColor ?? KatanaColors.textMuted} />
                       </button>
                     ))}
-                    {excludeGenres.map((s) => (
-                      <button
-                        key={`exc-${s}`}
-                        type="button"
-                        className="bare-button"
-                        aria-label={`Remove excluded genre ${s}`}
-                        onClick={() => toggleExcludeGenre(s)}
-                        style={{
-                          minHeight: 44,
-                          padding: '0 12px',
-                          borderRadius: 99,
-                          background: withAlpha(KatanaColors.crimson, 0.15),
-                          border: `1px solid ${withAlpha(KatanaColors.crimson, 0.4)}`,
-                          color: KatanaColors.crimson,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
-                      >
-                        <span>− {s}</span>
-                        <Icon name="close" size={14} color={KatanaColors.crimson} />
-                      </button>
-                    ))}
-                    {minChapters !== '1' && (
-                      <button
-                        type="button"
-                        className="bare-button"
-                        aria-label={`Remove minimum chapters filter ${minChapters}`}
-                        onClick={() => updateMangaUrl({ minCh: null, page: '1' }, { replace: true })}
-                        style={{
-                          minHeight: 44,
-                          padding: '0 12px',
-                          borderRadius: 99,
-                          background: KatanaColors.surfaceAlt,
-                          border: `1px solid ${KatanaColors.borderStrong}`,
-                          color: KatanaColors.textMuted,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                        }}
-                      >
-                        <span>{minChapters}+ ch</span>
-                        <Icon name="close" size={14} color={KatanaColors.textMuted} />
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="bare-button"

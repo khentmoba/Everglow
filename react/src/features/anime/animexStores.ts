@@ -264,29 +264,16 @@ class AnimexStoresImpl {
     this.changed();
   }
 
-  clearHistory() {
-    this.history = [];
-    this.changed();
-  }
-
-  removeHistoryEntry(key: string) {
-    this.history = this.history.filter((e) => e.key !== key);
-    this.changed();
-  }
-
-  playlistById(id: string) {
-    return this.playlists.find((p) => p.id === id);
-  }
-
-  isInAnyPlaylist(anilistId: number) {
-    return this.playlists.some((p) => p.items.some((i) => i.anilistId === anilistId));
-  }
-
   createPlaylist(name: string, emoji: string): AnimexPlaylist {
     const playlist: AnimexPlaylist = { id: `custom-${Date.now()}`, name, emoji, createdAt: new Date(), items: [] };
     this.playlists = [playlist, ...this.playlists];
     this.changed();
     return playlist;
+  }
+
+  deletePlaylist(id: string) {
+    this.playlists = this.playlists.filter((p) => p.id !== id);
+    this.changed();
   }
 
   private replacePlaylist(id: string, update: (p: AnimexPlaylist) => AnimexPlaylist | null) {
@@ -298,23 +285,10 @@ class AnimexStoresImpl {
     this.changed();
   }
 
-  updatePlaylist(id: string, { name, emoji }: { name?: string; emoji?: string }) {
-    this.replacePlaylist(id, (p) => ({ ...p, name: name ?? p.name, emoji: emoji ?? p.emoji }));
-  }
-
-  deletePlaylist(id: string) {
-    this.playlists = this.playlists.filter((p) => p.id !== id);
-    this.changed();
-  }
-
   addToPlaylist(id: string, item: AnimexPlaylistItem) {
     this.replacePlaylist(id, (p) =>
       p.items.some((i) => playlistItemKey(i) === playlistItemKey(item)) ? null : { ...p, items: [...p.items, item] },
     );
-  }
-
-  removeFromPlaylist(id: string, anilistId: number) {
-    this.replacePlaylist(id, (p) => ({ ...p, items: p.items.filter((i) => i.anilistId !== anilistId) }));
   }
 
   removePlaylistEntry(id: string, item: AnimexPlaylistItem) {
@@ -341,15 +315,6 @@ class AnimexStoresImpl {
 
   setTitleJapanese(value: boolean) {
     this.titleJapanese = value;
-    this.changed();
-  }
-
-  isAlertEnabled(key: string) {
-    return this.scheduleAlerts.get(key) ?? false;
-  }
-
-  toggleAlert(key: string) {
-    this.scheduleAlerts.set(key, !(this.scheduleAlerts.get(key) ?? false));
     this.changed();
   }
 }

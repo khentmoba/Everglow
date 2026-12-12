@@ -16,6 +16,7 @@ import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { Tooltip } from '../../shared/widgets/Tooltip';
 import { cinemaPreferences } from './cinemaPreferences';
 import { NetflixColors, TmdbImages } from './cinemaTypes';
+import { clockOf } from './NetflixUi';
 import { nextEpisodeLabel, searchTorrents, type NextEpisode, type TorrentCopy, type TorrentSearch } from './playerServices';
 import { fetchMediaDetails, fetchSeasonEpisodes, type TvEpisode } from './tmdbService';
 
@@ -176,16 +177,6 @@ export function PulsingDot() {
 }
 
 /** `_CinematicLoader`: the 2200ms ring and sliding bar over the player while it starts. */
-// "1:43:00" for a saved place, so the loader can say where it will start.
-function clockOf(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const sec = Math.floor(seconds % 60);
-  return h > 0
-    ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-    : `${m}:${String(sec).padStart(2, '0')}`;
-}
-
 export function CinematicLoader({ providerName, resumeAt }: { providerName: string; resumeAt?: number | null }) {
   const still = motionReduced();
   const v = 0.5;
@@ -312,20 +303,21 @@ function CompactChip({ label, selected, onChanged }: { label: string; selected: 
   );
 }
 
-/** episode_list_section.dart `shouldRevealEpisodeDetails`. */
-function shouldReveal(
+/** episode_list_section.dart `shouldRevealEpisodeDetails`. Shared by the player navigator and the detail drawer. */
+export function shouldRevealEpisodeDetails(
   season: number,
   episode: number,
   o: {
-    currentSeason: number;
-    currentEpisode: number;
+    currentSeason?: number;
+    currentEpisode?: number;
     position: number;
     duration: number;
     allWatched: boolean;
-    completed: boolean;
+    completed?: boolean;
   },
 ): boolean {
   if (o.allWatched) return true;
+  if (o.currentSeason == null || o.currentEpisode == null) return false;
   if (season < o.currentSeason) return true;
   if (season > o.currentSeason || episode > o.currentEpisode) return false;
   if (episode < o.currentEpisode) return true;
@@ -523,7 +515,7 @@ export function EpisodeNavigator({
                         hideSpoilers={prefs.hideSpoilers}
                         revealedByProgress={
                           prefs.hideSpoilers &&
-                          shouldReveal(selectedSeason, epNum, {
+                          shouldRevealEpisodeDetails(selectedSeason, epNum, {
                             currentSeason: selectedSeason,
                             currentEpisode: selectedEpisode,
                             position: positionSeconds,

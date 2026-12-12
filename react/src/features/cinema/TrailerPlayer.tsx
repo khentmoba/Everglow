@@ -4,16 +4,16 @@
 import { useEffect, useRef } from 'react';
 import { Logger } from '../../core/system/logger';
 
-function embedUrl(key: string, o: { autoplay: boolean; playing: boolean; muted: boolean; loop: boolean }) {
+function embedUrl(key: string, o: { playing: boolean; muted: boolean }) {
   const safeKey = encodeURIComponent(key);
   return (
     `https://www.youtube.com/embed/${safeKey}?` +
     [
-      `autoplay=${o.autoplay && o.playing ? 1 : 0}`,
+      `autoplay=${o.playing ? 1 : 0}`,
       `mute=${o.muted ? 1 : 0}`,
       'controls=0',
-      `loop=${o.loop ? 1 : 0}`,
-      ...(o.loop ? [`playlist=${safeKey}`] : []),
+      'loop=1',
+      `playlist=${safeKey}`,
       'rel=0',
       'modestbranding=1',
       'showinfo=0',
@@ -30,22 +30,18 @@ function embedUrl(key: string, o: { autoplay: boolean; playing: boolean; muted: 
 export function TrailerPlayer({
   videoKey,
   muted = true,
-  autoplay = true,
-  loop = true,
   playing = true,
   onLoaded,
 }: {
   videoKey: string;
   muted?: boolean;
-  autoplay?: boolean;
-  loop?: boolean;
   playing?: boolean;
   onLoaded?: () => void;
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loaded = useRef(false);
-  const latest = useRef({ muted, playing, autoplay, loop, onLoaded });
-  latest.current = { muted, playing, autoplay, loop, onLoaded };
+  const latest = useRef({ muted, playing, onLoaded });
+  latest.current = { muted, playing, onLoaded };
 
   const YT_ORIGIN = 'https://www.youtube.com';
 

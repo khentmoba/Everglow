@@ -7,6 +7,7 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { useVisibleInterval } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
 import { Icon } from '../../shared/widgets/Icon';
@@ -24,15 +25,57 @@ import {
 const CARD_WIDTH = 300;
 const CARD_GAP = 16;
 
-function MilestonePhoto({
-  path,
-  alt,
-  style,
+function NavChevronButton({
+  side,
+  label,
+  onClick,
+  size,
+  iconSize,
+  inset,
+  top = '50%',
+  background,
+  border,
+  zIndex,
 }: {
-  path: string;
-  alt: string;
-  style?: React.CSSProperties;
+  side: 'left' | 'right';
+  label: string;
+  onClick: (e: React.MouseEvent) => void;
+  size: number;
+  iconSize: number;
+  inset: number;
+  top?: number | string;
+  background: string;
+  border?: string;
+  zIndex?: number;
 }) {
+  return (
+    <button
+      type="button"
+      className="bare-button"
+      aria-label={label}
+      onClick={onClick}
+      style={{
+        position: 'absolute',
+        [side]: inset,
+        top,
+        transform: 'translateY(-50%)',
+        width: size,
+        height: size,
+        borderRadius: '50%',
+        background,
+        border,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex,
+      }}
+    >
+      <Icon name={side === 'left' ? 'chevron_left' : 'chevron_right'} size={iconSize} color={AppColors.petalWhite} />
+    </button>
+  );
+}
+
+function MilestonePhoto({ path, alt }: { path: string; alt: string }) {
   const [src, setSrc] = useState<string | null>(() => getCachedMilestoneImageUrl(path));
   const [failed, setFailed] = useState(false);
   const retriedRef = useRef(false);
@@ -71,7 +114,6 @@ function MilestonePhoto({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          ...style,
         }}
       >
         <Icon
@@ -102,7 +144,7 @@ function MilestonePhoto({
         }
         setFailed(true);
       }}
-      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', ...style }}
+      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
     />
   );
 }
@@ -311,34 +353,16 @@ export function TimelineView() {
   // mount — the effect must fire then), then stays stable across same-length
   // emissions, so the interval only restarts on real empty/single transitions.
   const autoplayReady = (milestones?.length ?? 0) > 1;
-  useEffect(() => {
-    if (!autoplayReady || reduceAmbient || carouselHovered || carouselTouched || selected != null || !carouselInView) return;
-    let id = 0;
-    const start = () => {
-      if (id || document.hidden) return;
-      id = window.setInterval(() => {
-        if (!carouselInViewRef.current) return;
-        const count = milestonesLenRef.current;
-        if (count <= 1) return;
-        glideToCard((activeCardRef.current + 1) % count);
-      }, 5500);
-    };
-    const stop = () => {
-      if (!id) return;
-      window.clearInterval(id);
-      id = 0;
-    };
-    const onVis = () => {
-      if (document.hidden) stop();
-      else start();
-    };
-    start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [autoplayReady, reduceAmbient, carouselHovered, carouselTouched, selected, carouselInView, glideToCard]);
+  useVisibleInterval(
+    () => {
+      if (!carouselInViewRef.current) return;
+      const count = milestonesLenRef.current;
+      if (count <= 1) return;
+      glideToCard((activeCardRef.current + 1) % count);
+    },
+    5500,
+    { enabled: autoplayReady && !reduceAmbient && !carouselHovered && !carouselTouched && selected == null && carouselInView },
+  );
 
   // A drag cancels any running glide and pauses autoplay until release, so
   // the next 5.5s tick can't start a new glide while Clair is holding a card.
@@ -513,52 +537,28 @@ export function TimelineView() {
             </div>
             {milestones.length > 1 && carouselHovered && (
               <>
-                <button
-                  type="button"
-                  className="bare-button"
-                  aria-label="Previous memory"
+                <NavChevronButton
+                  side="left"
+                  label="Previous memory"
                   onClick={() => glideToCard(activeCardRef.current - 1, 650)}
-                  style={{
-                    position: 'absolute',
-                    left: 8,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    width: 38,
-                    height: 38,
-                    borderRadius: '50%',
-                    background: withAlpha(AppColors.inkDeep, 0.78),
-                    border: `1px solid ${withAlpha(AppColors.blushGold, 0.4)}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    zIndex: 4,
-                  }}
-                >
-                  <Icon name="chevron_left" size={20} color={AppColors.petalWhite} />
-                </button>
-                <button
-                  type="button"
-                  className="bare-button"
-                  aria-label="Next memory"
+                  size={38}
+                  iconSize={20}
+                  inset={8}
+                  background={withAlpha(AppColors.inkDeep, 0.78)}
+                  border={`1px solid ${withAlpha(AppColors.blushGold, 0.4)}`}
+                  zIndex={4}
+                />
+                <NavChevronButton
+                  side="right"
+                  label="Next memory"
                   onClick={() => glideToCard(activeCardRef.current + 1, 650)}
-                  style={{
-                    position: 'absolute',
-                    right: 8,
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    width: 38,
-                    height: 38,
-                    borderRadius: '50%',
-                    background: withAlpha(AppColors.inkDeep, 0.78),
-                    border: `1px solid ${withAlpha(AppColors.blushGold, 0.4)}`,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    zIndex: 4,
-                  }}
-                >
-                  <Icon name="chevron_right" size={20} color={AppColors.petalWhite} />
-                </button>
+                  size={38}
+                  iconSize={20}
+                  inset={8}
+                  background={withAlpha(AppColors.inkDeep, 0.78)}
+                  border={`1px solid ${withAlpha(AppColors.blushGold, 0.4)}`}
+                  zIndex={4}
+                />
               </>
             )}
           </>
@@ -689,50 +689,24 @@ export function TimelineView() {
                     </div>
                     {selected.imageUrls.length > 1 && (
                       <>
-                        <button
-                          type="button"
-                          className="bare-button"
-                          aria-label="Previous photo"
-                          onClick={() =>
-                            setModalPhotoIdx((i) => (i - 1 + selected.imageUrls.length) % selected.imageUrls.length)
-                          }
-                          style={{
-                            position: 'absolute',
-                            left: 10,
-                            top: '50%',
-                            transform: 'translateY(-50%)',
-                            width: 44,
-                            height: 44,
-                            borderRadius: '50%',
-                            background: withAlpha(AppColors.inkDeep, 0.72),
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <Icon name="chevron_left" size={18} color={AppColors.petalWhite} />
-                        </button>
-                        <button
-                          type="button"
-                          className="bare-button"
-                          aria-label="Next photo"
+                        <NavChevronButton
+                          side="left"
+                          label="Previous photo"
+                          onClick={() => setModalPhotoIdx((i) => (i - 1 + selected.imageUrls.length) % selected.imageUrls.length)}
+                          size={44}
+                          iconSize={18}
+                          inset={10}
+                          background={withAlpha(AppColors.inkDeep, 0.72)}
+                        />
+                        <NavChevronButton
+                          side="right"
+                          label="Next photo"
                           onClick={() => setModalPhotoIdx((i) => (i + 1) % selected.imageUrls.length)}
-                          style={{
-                            position: 'absolute',
-                            right: 10,
-                            top: '50%',
-                            transform: 'translateY(-50%)',
-                            width: 44,
-                            height: 44,
-                            borderRadius: '50%',
-                            background: withAlpha(AppColors.inkDeep, 0.72),
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <Icon name="chevron_right" size={18} color={AppColors.petalWhite} />
-                        </button>
+                          size={44}
+                          iconSize={18}
+                          inset={10}
+                          background={withAlpha(AppColors.inkDeep, 0.72)}
+                        />
                         <div
                           style={{
                             position: 'absolute',
@@ -794,31 +768,9 @@ function MilestoneCarouselCard({
     setImgIndex(0);
   }, [milestone.id]);
 
-  useEffect(() => {
-    if (reduceAmbient || hovered || !inView || !isActive || count <= 1) return;
-    let id = 0;
-    const start = () => {
-      if (id || document.hidden) return;
-      id = window.setInterval(() => {
-        setImgIndex((i) => (i + 1) % count);
-      }, 4200);
-    };
-    const stop = () => {
-      if (!id) return;
-      window.clearInterval(id);
-      id = 0;
-    };
-    const onVis = () => {
-      if (document.hidden) stop();
-      else start();
-    };
-    start();
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [count, reduceAmbient, hovered, inView, isActive]);
+  useVisibleInterval(() => setImgIndex((i) => (i + 1) % count), 4200, {
+    enabled: !reduceAmbient && !hovered && inView && isActive && count > 1,
+  });
 
   const activePhotoIdx = count > 0 ? imgIndex % count : 0;
 
@@ -984,58 +936,36 @@ function MilestoneCarouselCard({
 
       {count > 1 && hovered && (
         <>
-          <button
-            type="button"
-            className="bare-button"
-            aria-label={`Previous photo for ${milestone.title}`}
+          <NavChevronButton
+            side="left"
+            label={`Previous photo for ${milestone.title}`}
             onClick={(e) => {
               e.stopPropagation();
               setImgIndex((i) => (i - 1 + count) % count);
             }}
-            style={{
-              position: 'absolute',
-              left: 8,
-              top: 146,
-              transform: 'translateY(-50%)',
-              width: 28,
-              height: 28,
-              borderRadius: '50%',
-              background: withAlpha(AppColors.inkDeep, 0.68),
-              border: `1px solid ${withAlpha(AppColors.moonlight, 0.24)}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 3,
-            }}
-          >
-            <Icon name="chevron_left" size={16} color={AppColors.petalWhite} />
-          </button>
-          <button
-            type="button"
-            className="bare-button"
-            aria-label={`Next photo for ${milestone.title}`}
+            size={28}
+            iconSize={16}
+            inset={8}
+            top={146}
+            background={withAlpha(AppColors.inkDeep, 0.68)}
+            border={`1px solid ${withAlpha(AppColors.moonlight, 0.24)}`}
+            zIndex={3}
+          />
+          <NavChevronButton
+            side="right"
+            label={`Next photo for ${milestone.title}`}
             onClick={(e) => {
               e.stopPropagation();
               setImgIndex((i) => (i + 1) % count);
             }}
-            style={{
-              position: 'absolute',
-              right: 8,
-              top: 146,
-              transform: 'translateY(-50%)',
-              width: 28,
-              height: 28,
-              borderRadius: '50%',
-              background: withAlpha(AppColors.inkDeep, 0.68),
-              border: `1px solid ${withAlpha(AppColors.moonlight, 0.24)}`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              zIndex: 3,
-            }}
-          >
-            <Icon name="chevron_right" size={16} color={AppColors.petalWhite} />
-          </button>
+            size={28}
+            iconSize={16}
+            inset={8}
+            top={146}
+            background={withAlpha(AppColors.inkDeep, 0.68)}
+            border={`1px solid ${withAlpha(AppColors.moonlight, 0.24)}`}
+            zIndex={3}
+          />
         </>
       )}
 

@@ -10,7 +10,7 @@ import { Curves, isLowEndDevice, motionReduced } from '../../core/theme/motion';
 import { boxShadow, letterSpacing, lineHeight, mixedLineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { readInstantSnapshot, useInstantSource, writeInstantSnapshot } from '../../core/utils/liveSource';
+import { readInstantSnapshot, startVisibleRaf, useInstantSource, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { DartRandom, dartStringHash } from '../../shared/utils/dart';
 import { isoDay } from '../../shared/utils/text';
 import { Confetti } from '../../shared/widgets/Confetti';
@@ -411,35 +411,13 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     const minFrameMs = compact ? 67 : 50;
     const start = performance.now() - idleT.current * 14000;
     let lastPaint = 0;
-    let raf = 0;
-    const tick = (now: number) => {
-      if (document.hidden) {
-        raf = 0;
-        return;
-      }
+    return startVisibleRaf((now) => {
       if (now - lastPaint >= minFrameMs) {
         lastPaint = now;
         idleT.current = ((now - start) / 14000) % 1;
         draw();
       }
-      raf = requestAnimationFrame(tick);
-    };
-    const onVisibility = () => {
-      if (document.hidden) {
-        if (raf) {
-          cancelAnimationFrame(raf);
-          raf = 0;
-        }
-      } else if (!raf) {
-        raf = requestAnimationFrame(tick);
-      }
-    };
-    if (!document.hidden) raf = requestAnimationFrame(tick);
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelAnimationFrame(raf);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
+    });
   }, [idle, compact, draw]);
 
   const busy = useRef(false);
@@ -496,43 +474,30 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     );
   };
 
-  const emptyJar = () =>
-    showSnackBar('No stars in the jar yet — drop one first!', { background: AppColors.velvet, duration: 2000 });
-
-  const onJarTap = async () => {
+  const openRandomStar = async (onPick: () => void) => {
     if (busy.current) return;
     busy.current = true;
     try {
       const note = await starlightService.getRandomStarNote(filtered.length > 0 ? filtered : notes);
       if (!note) {
-        emptyJar();
+        showSnackBar('No stars in the jar yet — drop one first!', { background: AppColors.velvet, duration: 2000 });
         return;
       }
+      onPick();
+      startFloatIn();
+      await showNote(note);
+    } finally {
+      busy.current = false;
+    }
+  };
+
+  const onJarTap = () =>
+    openRandomStar(() => {
       setTapScale(0.95);
       void trackRun(run(600, (v) => setShake(shakeAt(v)))).finally(() => setTapScale(1));
-      startFloatIn();
-      await showNote(note);
-    } finally {
-      busy.current = false;
-    }
-  };
+    });
 
-  const surprise = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    try {
-      const note = await starlightService.getRandomStarNote(filtered.length > 0 ? filtered : notes);
-      if (!note) {
-        emptyJar();
-        return;
-      }
-      setConfetti((c) => c + 1);
-      startFloatIn();
-      await showNote(note);
-    } finally {
-      busy.current = false;
-    }
-  };
+  const surprise = () => openRandomStar(() => setConfetti((c) => c + 1));
 
   const startDrop = (content: string, author: string, category: string, tags: string[], clientId?: string) => {
     const optimisticId = `optimistic_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
