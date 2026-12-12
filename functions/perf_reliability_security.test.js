@@ -185,9 +185,9 @@ test('exec_get_weather retries a transient fetch failure once, then succeeds', a
   let fetchCalls = 0;
   t.mock.method(globalThis, 'fetch', async (_url, opts) => {
     fetchCalls += 1;
-    // Honor the abort signal like real fetch: an already-aborted signal
-    // rejects immediately. This catches a shared-signal retry bug where the
-    // second attempt reuses the first attempt's fired timeout signal.
+    // Honor the abort signal like real fetch (an aborted signal rejects
+    // immediately). The distinct-signal assertion in the next test is what
+    // catches a shared-signal retry; this guard keeps the mock realistic.
     if (opts?.signal?.aborted) {
       const err = new Error('The operation was aborted due to timeout');
       err.name = 'TimeoutError';
