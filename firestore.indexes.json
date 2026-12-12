@@ -496,6 +496,14 @@
         { "fieldPath": "isRead", "order": "ASCENDING" },
         { "fieldPath": "unlockDate", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "guardian_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "category", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [

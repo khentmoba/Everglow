@@ -120,7 +120,8 @@ export async function fetchAniZipMappings(opts: { malId?: number; anilistId?: nu
     if (!resp.ok) return null;
     const json = (await resp.json()) as unknown;
     return json && typeof json === 'object' ? (json as Record<string, unknown>) : null;
-  } catch {
+  } catch (e) {
+    Logger.w(`AniZip mappings failed: ${String(e)}`);
     return null;
   }
 }

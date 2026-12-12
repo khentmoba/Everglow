@@ -200,20 +200,36 @@ class LetterboxService {
         // subscription (which would download every matching doc just to
         // count them). The wrapper's idle re-attach also rebuilds this
         // source with a fresh "now", so unlocks surface within the idle
-        // window as well. A hidden tab skips ticks (CODING_STANDARDS: pause
-        // background work when hidden) and re-counts on visibility return.
+        // window as well. A hidden tab stops the interval entirely
+        // (CODING_STANDARDS: pause background work when hidden) and
+        // re-counts on visibility return; a resubscribe while hidden
+        // starts muted and the next visibilitychange starts ticking.
         const tick = () => {
           if (document.visibilityState === 'visible') void emitCount();
         };
-        const onVisible = () => {
-          if (document.visibilityState === 'visible') void emitCount();
+        const startTicking = () => {
+          if (!timer && document.visibilityState === 'visible') {
+            timer = window.setInterval(tick, 60_000);
+          }
         };
-        timer = window.setInterval(tick, 60_000);
-        document.addEventListener('visibilitychange', onVisible);
+        const stopTicking = () => {
+          window.clearInterval(timer);
+          timer = 0;
+        };
+        const onVisibility = () => {
+          if (document.visibilityState === 'visible') {
+            void emitCount();
+            startTicking();
+          } else {
+            stopTicking();
+          }
+        };
+        startTicking();
+        document.addEventListener('visibilitychange', onVisibility);
         return () => {
           cancelled = true;
-          window.clearInterval(timer);
-          document.removeEventListener('visibilitychange', onVisible);
+          stopTicking();
+          document.removeEventListener('visibilitychange', onVisibility);
         };
       };
       return withFirestoreTimeout(raw(), { label: 'letterbox-unread-count', idleMs: 240_000, resubscribe: raw });

@@ -64,7 +64,7 @@ class GuardianService {
   private async initializeOnce(attempt: number): Promise<void> {
     try {
       const { db, fs } = await loadFirestore();
-      const q = fs.query(fs.collection(db, 'guardian_messages'), fs.limit(MAX_CACHED));
+      const q = fs.query(fs.collection(db, 'guardian_messages'), fs.orderBy('createdAt', 'desc'), fs.limit(MAX_CACHED));
       let snap = await withGetTimeout(fs.getDocs(q), 'guardian messages init');
       if (snap.empty) {
         await this.seedMessages();

@@ -495,7 +495,7 @@ export function AnimeXMotchiSidebar({
             <div style={{ display: 'flex', gap: 8, overflowX: 'auto', marginBottom: 8 }}>
               {attachedImages.map((src, i) => (
                 <div key={i} style={{ position: 'relative', width: 64, height: 64, flexShrink: 0 }}>
-                  <img src={src} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: AppRadius.md }} />
+                  <img loading="lazy" decoding="async" src={src} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: AppRadius.md }} />
                   <button
                     type="button"
                     className="bare-button"
@@ -741,7 +741,7 @@ function AnimeMsgBubble({
         {msg.imageUrls.length > 0 && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
             {msg.imageUrls.map((url, idx) => (
-              <img key={idx} src={url} alt="" style={{ width: 88, height: 88, borderRadius: 10, objectFit: 'cover' }} />
+              <img key={idx} loading="lazy" decoding="async" src={url} alt="" style={{ width: 88, height: 88, borderRadius: 10, objectFit: 'cover' }} />
             ))}
           </div>
         )}

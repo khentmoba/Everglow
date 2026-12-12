@@ -82,6 +82,8 @@ function Img({ src, fallback, placeholder }: { src?: string; fallback?: string; 
   if (!url) return <>{placeholder}</>;
   return (
     <img
+      loading="lazy"
+      decoding="async"
       src={url}
       alt=""
       onError={() => setStage((s) => s + 1)}
@@ -1201,7 +1203,7 @@ export function showSeasonPickerSheet({ seasons, onSelectSeason }: { seasons: An
                 }}
               >
                 {season.coverImageUrl ? (
-                  <img src={season.coverImageUrl} alt="" style={{ width: 42, height: 60, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
+                  <img loading="lazy" decoding="async" src={season.coverImageUrl} alt="" style={{ width: 42, height: 60, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }} />
                 ) : (
                   <div
                     style={{

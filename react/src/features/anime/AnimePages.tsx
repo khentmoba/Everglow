@@ -481,6 +481,8 @@ export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
         >
           {nextUp.media.posterPath && (
             <img
+              loading="lazy"
+              decoding="async"
               src={nextUp.media.posterPath}
               alt={nextUp.media.title}
               style={{ width: 48, height: 68, borderRadius: AnimeXTokens.radiusMd, objectFit: 'cover', flexShrink: 0 }}
@@ -646,6 +648,8 @@ export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
               >
                 {entry.media.posterPath && (
                   <img
+                    loading="lazy"
+                    decoding="async"
                     src={entry.media.posterPath}
                     alt={entry.media.title}
                     style={{ width: 54, height: 78, borderRadius: AnimeXTokens.radiusMd, objectFit: 'cover', flexShrink: 0 }}
@@ -1019,6 +1023,8 @@ export function AnimeXHistoryPage({ nav }: { nav: AnimeNavActions }) {
             >
               {e.posterUrl && (
                 <img
+                  loading="lazy"
+                  decoding="async"
                   src={e.posterUrl}
                   alt={e.title}
                   style={{ width: 56, height: 80, borderRadius: AnimeXTokens.radiusMd, objectFit: 'cover', flexShrink: 0 }}
@@ -1653,6 +1659,8 @@ export function AnimeXDownloadsPage({ nav }: { nav: AnimeNavActions }) {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, borderBottom: `1px solid ${AnimeXTokens.border}` }}>
                     {head.coverUrl && (
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={head.coverUrl}
                         alt={head.title}
                         style={{ width: 44, height: 62, borderRadius: AnimeXTokens.radiusMd, objectFit: 'cover', flexShrink: 0 }}

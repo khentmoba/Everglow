@@ -88,6 +88,8 @@ export function ContinueWatchingCard({ entry, onClick, width }: { entry: AnimexH
       <div style={{ position: 'absolute', inset: 0, background: AnimeXTokens.surfaceRaised }}>
         {entry.posterUrl && (
           <img
+            loading="lazy"
+            decoding="async"
             src={entry.posterUrl}
             alt={entry.title}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}

@@ -518,7 +518,7 @@ class ConversationRepository {
       }
       if (!stale()) await this.compressOldSessions();
     } catch (e) {
-      Logger.d(`Failed to trim sessions: ${e}`);
+      Logger.e('Failed to trim sessions', e);
     }
   }
 
@@ -622,7 +622,7 @@ class ConversationRepository {
         await withGetTimeout(deleteDoc(d.ref), 'AI sessions compress delete', 15_000, true);
       }
     } catch (e) {
-      Logger.d(`Failed to compress sessions: ${e}`);
+      Logger.e('Failed to compress sessions', e);
     }
   }
 
@@ -1048,7 +1048,7 @@ export class AIChatService {
         try {
           await this.repo.archiveSession(conv);
         } catch (e) {
-          Logger.d(`[AIService] Session archive failed: ${e}`);
+          Logger.e('[AIService] Session archive failed', e);
         }
       }
       return cleaned;

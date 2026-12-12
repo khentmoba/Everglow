@@ -1025,20 +1025,50 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
   useEffect(() => {
     setSlowStart(false);
     if (!st.ready || !url || !reportsProgress) return;
-    const startedAt = Date.now();
-    const timer = window.setInterval(() => {
-      if (document.hidden) return;
+    // Visible-only elapsed: hiding the tab pauses playback, so hidden time
+    // must not count toward the 9s budget (hide at +5s, return at +65s must
+    // not instantly report slow-start).
+    let accumulated = 0;
+    let segmentStart: number | null = null;
+    let timer = 0;
+    const stopWatching = () => {
+      window.clearInterval(timer);
+      timer = 0;
+    };
+    // Returns true once the watch is over (playing, or slow-start reported).
+    const checkProgress = (): boolean => {
       if (playerWatchRef.current > 0) {
-        window.clearInterval(timer);
+        stopWatching();
         setSlowStart(false);
-        return;
+        return true;
       }
-      if (Date.now() - startedAt >= 9000) {
-        window.clearInterval(timer);
+      segmentStart ??= Date.now();
+      if (accumulated + (Date.now() - segmentStart) >= 9000) {
+        stopWatching();
         setSlowStart(true);
+        return true;
       }
-    }, 1000);
-    return () => window.clearInterval(timer);
+      return false;
+    };
+    const startWatching = () => {
+      if (timer || document.hidden) return;
+      timer = window.setInterval(checkProgress, 1000);
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (segmentStart != null) {
+          accumulated += Date.now() - segmentStart;
+          segmentStart = null;
+        }
+        stopWatching();
+      } else if (!checkProgress()) startWatching();
+    };
+    startWatching();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopWatching();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [st.selectedEpisode, st.serverIndex, st.audio, url, reportsProgress, Boolean(st.ready)]);
   // The last stretch of an episode is the one moment a binge needs a control on
