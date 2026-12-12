@@ -178,7 +178,7 @@ export function MotchiPage() {
         if (!aiChat.lastError?.includes('couldn\'t save')) setLastSentMessage(null);
         scrollToBottom(true);
       } catch (e) {
-        Logger.d(`[Motchi] send failed: ${e}`);
+        Logger.e('[Motchi] send failed', e);
       } finally {
         setIsSending(false);
       }

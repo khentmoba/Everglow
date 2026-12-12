@@ -164,6 +164,37 @@ test('exec_get_weather passes timeout and does not cache non-OK responses', asyn
   assert.equal(ctx._cache.size, 0);
 });
 
+test('exec_get_weather returns unavailable instead of throwing when fetch rejects', async (t) => {
+  let fetchCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetchCalls += 1;
+    const err = new Error('The operation was aborted due to timeout');
+    err.name = 'TimeoutError';
+    throw err;
+  });
+  const ctx = makeCtx();
+  const out = JSON.parse(await exec_get_weather(ctx, { location: 'Manila' }));
+  assert.equal(out.location, 'Manila');
+  assert.equal(out.weather, 'Weather unavailable');
+  assert.equal(out.error, 'Weather service unavailable');
+  assert.equal(fetchCalls, 2);
+  assert.equal(ctx._cache.size, 0);
+});
+
+test('exec_get_weather retries a transient fetch failure once, then succeeds', async (t) => {
+  let fetchCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) throw new Error('fetch failed');
+    return { ok: true, status: 200, text: async () => 'Sunny +27C' };
+  });
+  const ctx = makeCtx();
+  const out = JSON.parse(await exec_get_weather(ctx, { location: 'Manila' }));
+  assert.equal(fetchCalls, 2);
+  assert.match(out.weather, /Sunny/);
+  assert.equal(out.error, undefined);
+});
+
 test('exec_plan_date_night falls back gracefully when weather fetch rejects', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => {
     throw new Error('network timeout');

@@ -1025,36 +1025,59 @@ test('subs executors roll renewals forward and guard add args', async () => {
   assert.equal(addedDocs[0].payer, 'clair');
 });
 
-test('dispatcher retries a transient throw once, then succeeds', async () => {
+test('get_weather degrades gracefully when the weather fetch times out', async () => {
   const { ctx } = makeCtx();
   const realFetch = global.fetch;
   let calls = 0;
   global.fetch = async () => {
     calls += 1;
-    if (calls === 1) throw new Error('502 Bad Gateway');
-    return { ok: true, status: 200, text: async () => 'Sunny +27C' };
+    const err = new Error('The operation was aborted due to timeout');
+    err.name = 'TimeoutError';
+    throw err;
   };
   try {
+    // exec_get_weather catches fetch failures itself (with one internal
+    // retry) and returns an "unavailable" result, so the dispatcher never
+    // sees a throw to retry.
     const out = JSON.parse(await executeToolCall(ctx, 'get_weather', { location: 'Retryville' }));
     assert.equal(calls, 2);
     assert.equal(out.location, 'Retryville');
-    assert.match(out.weather, /Sunny/);
+    assert.equal(out.weather, 'Weather unavailable');
+    assert.equal(out.error, 'Weather service unavailable');
   } finally {
     global.fetch = realFetch;
   }
 });
 
-test('dispatcher does not retry a permanent throw', async () => {
+test('dispatcher retries a transient executor throw once, then succeeds', async () => {
   const { ctx } = makeCtx();
-  const realFetch = global.fetch;
+  const realExecutor = TOOL_EXECUTORS.get_weather;
   let calls = 0;
-  global.fetch = async () => { calls += 1; throw new Error('boom'); };
+  TOOL_EXECUTORS.get_weather = async () => {
+    calls += 1;
+    if (calls === 1) throw new Error('502 Bad Gateway');
+    return JSON.stringify({ weather: 'Sunny +27C' });
+  };
+  try {
+    const out = JSON.parse(await executeToolCall(ctx, 'get_weather', { location: 'Retryville' }));
+    assert.equal(calls, 2);
+    assert.match(out.weather, /Sunny/);
+  } finally {
+    TOOL_EXECUTORS.get_weather = realExecutor;
+  }
+});
+
+test('dispatcher does not retry a permanent executor throw', async () => {
+  const { ctx } = makeCtx();
+  const realExecutor = TOOL_EXECUTORS.get_weather;
+  let calls = 0;
+  TOOL_EXECUTORS.get_weather = async () => { calls += 1; throw new Error('boom'); };
   try {
     const out = JSON.parse(await executeToolCall(ctx, 'get_weather', { location: 'Boomtown' }));
     assert.equal(calls, 1);
     assert.match(out.error, /boom/);
   } finally {
-    global.fetch = realFetch;
+    TOOL_EXECUTORS.get_weather = realExecutor;
   }
 });
 

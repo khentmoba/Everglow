@@ -247,7 +247,10 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       }, 30_000);
     };
     resetIdle();
-    const onPointer = () => resetIdle();
+    const onPointer = () => {
+      resetIdle();
+      ensureRunning();
+    };
 
     let drawTimer = 0;
     const draw = (now: number) => {

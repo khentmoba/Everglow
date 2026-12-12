@@ -309,13 +309,20 @@ async function exec_get_weather(ctx, args) {
     const wKey = `weather:${location.toLowerCase()}`;
     const cachedWeather = ctx.cacheGet(wKey, ctx.cacheTTLs.weather);
     if (cachedWeather) return JSON.stringify({ location, weather: cachedWeather });
-    const weatherRes = await fetch(
-      `https://wttr.in/${encodeURIComponent(location)}?format=%C+%t+%h+%w`,
-      {
-        headers: { 'User-Agent': 'curl/8.5.0' },
-        signal: AbortSignal.timeout(8000),
-      },
-    );
+    let weatherRes;
+    const url = `https://wttr.in/${encodeURIComponent(location)}?format=%C+%t+%h+%w`;
+    const opts = { headers: { 'User-Agent': 'curl/8.5.0' }, signal: AbortSignal.timeout(8000) };
+    try {
+      weatherRes = await fetch(url, opts);
+    } catch {
+      // One retry for flaky networks (replaces the dispatcher's transient
+      // retry, which never saw this failure once it stopped throwing).
+      try {
+        weatherRes = await fetch(url, opts);
+      } catch {
+        return JSON.stringify({ location, weather: 'Weather unavailable', error: 'Weather service unavailable' });
+      }
+    }
     if (!weatherRes.ok) {
       return JSON.stringify({ location, weather: 'Weather unavailable', error: `Weather service returned HTTP ${weatherRes.status}` });
     }

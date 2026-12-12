@@ -301,7 +301,7 @@ export const creatorService = {
 
   watchGuardianWhispers(max = 12): Source<GuardianWhisper[]> {
     if (AgentMode.demo) return just(DEMO_WHISPERS);
-    const q = query(collection(db, 'guardian_messages'), where('category', '==', 'whisper'), fbLimit(max));
+    const q = query(collection(db, 'guardian_messages'), where('category', '==', 'whisper'), orderBy('createdAt', 'desc'), fbLimit(max));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, GuardianWhisper[]>(
         (next, error) => onSnapshot(q, next, error),
