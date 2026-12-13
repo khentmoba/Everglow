@@ -34,8 +34,8 @@ test('a chunk load failure rejects and schedules one reload instead of hanging',
   }
 });
 
-test('a successful chunk load clears a stale reload marker', async () => {
-  const store = new Map([['everglow:chunk-reload', '/cinema?agent=1']]);
+test('a successful chunk load clears only its own reload marker', async () => {
+  const store = new Map([['everglow:chunk-reload:x', '1'], ['everglow:chunk-reload:y', '1']]);
   globalThis.window = {
     sessionStorage: {
       getItem: (key) => store.get(key) ?? null,
@@ -49,7 +49,8 @@ test('a successful chunk load clears a stale reload marker', async () => {
     const component = () => null;
     const loaded = await loadNamedModule(async () => ({ x: component }), 'x');
     assert.equal(loaded.default, component);
-    assert.equal(store.has('everglow:chunk-reload'), false);
+    assert.equal(store.has('everglow:chunk-reload:x'), false);
+    assert.equal(store.get('everglow:chunk-reload:y'), '1', 'another module still failing keeps its guard');
   } finally {
     delete globalThis.window;
   }

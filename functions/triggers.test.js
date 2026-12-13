@@ -97,6 +97,59 @@ test('new Motchi device gets default scheduled pushes without a preferences pare
   assert.ok(parent.motchi.lastDigests.daily_digest);
 });
 
+test('push reservations preserve sibling digest and nudge throttle entries', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-11T04:00:00Z') });
+  const previousProject = process.env.GCLOUD_PROJECT;
+  process.env.GCLOUD_PROJECT = 'demo-everglow';
+  t.after(() => {
+    if (previousProject === undefined) delete process.env.GCLOUD_PROJECT;
+    else process.env.GCLOUD_PROJECT = previousProject;
+  });
+  const oldNudge = Date.parse('2026-10-08T04:00:00Z');
+  let current = {
+    preferences: { nudges: 'daily', digests: true, quietStart: 22, quietEnd: 8 },
+    feedback: [{ title: 'Demo kept', reason: 'seen', at: 1 }],
+    lastNudgeAt: oldNudge,
+    lastNudges: { habit_streak: oldNudge, journal_nudge: oldNudge },
+    lastDigests: { night_recap: '2026-10-10' },
+  };
+  const sent = [];
+  const admin = getAdmin();
+  t.mock.method(admin, 'firestore', () => ({
+    collection: () => ({ doc: () => ({
+      collection: () => ({ limit() { return this; }, get: async () => ({ docs: [
+        { data: () => ({ token: 'demo-token' }), ref: { delete: async () => {} } },
+      ] }) }),
+    }) }),
+    runTransaction: async (work) => work({
+      get: async () => ({ exists: true, data: () => ({ motchi: current }) }),
+      set: (_ref, value) => { current = value.motchi; },
+    }),
+  }));
+  t.mock.method(admin, 'messaging', () => ({ send: async (message) => sent.push(message) }));
+
+  await triggers.sendFCMToUser('clairjassen', {
+    title: 'Demo digest', body: 'Demo only', motchi: true,
+    data: { type: 'daily_digest' },
+  });
+  assert.ok(current.lastDigests.daily_digest, 'digest reservation recorded');
+  assert.equal(current.lastDigests.night_recap, '2026-10-10', 'sibling digest entry survives');
+  assert.equal(current.lastNudges.habit_streak, oldNudge, 'nudge entries survive a digest reservation');
+  assert.equal(current.lastNudges.journal_nudge, oldNudge, 'sibling nudge entry survives a digest reservation');
+  assert.deepEqual(current.preferences, { nudges: 'daily', digests: true, quietStart: 22, quietEnd: 8 });
+  assert.equal(current.feedback.length, 1, 'feedback survives a digest reservation');
+
+  await triggers.sendFCMToUser('clairjassen', {
+    title: 'Demo nudge', body: 'Demo only', motchi: true,
+    data: { type: 'habit_streak' },
+  });
+  assert.equal(current.lastNudges.habit_streak, Date.parse('2026-10-11T04:00:00Z'), 'nudge reservation recorded');
+  assert.equal(current.lastNudges.journal_nudge, oldNudge, 'sibling nudge entry survives a nudge reservation');
+  assert.ok(current.lastDigests.daily_digest, 'digest entries survive a nudge reservation');
+  assert.equal(current.lastDigests.night_recap, '2026-10-10');
+  assert.equal(sent.length, 2);
+});
+
 test('push goes to every registered device, ignores legacy tokens, and removes dead registrations', async (t) => {
   const previousProject = process.env.GCLOUD_PROJECT;
   process.env.GCLOUD_PROJECT = 'demo-everglow';

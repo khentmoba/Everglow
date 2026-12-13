@@ -18,11 +18,14 @@ export async function loadNamedModule<T extends Record<string, unknown>, K exten
   loader: ModuleLoader<T>,
   exportName: K,
 ): Promise<{ default: ComponentType<any> }> {
+  // Scope the reload-once guard to this module: another chunk loading fine
+  // (the always-mounted shell) must not clear a guard waiting on a retry.
+  const guardKey = `${CHUNK_RELOAD_KEY}:${String(exportName)}`;
   try {
     const module = await loader();
     if (typeof window !== 'undefined') {
       try {
-        window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+        window.sessionStorage.removeItem(guardKey);
       } catch {
         // sessionStorage unavailable
       }
@@ -30,10 +33,9 @@ export async function loadNamedModule<T extends Record<string, unknown>, K exten
     return { default: module[exportName] as ComponentType<any> };
   } catch (err: unknown) {
     if (typeof window !== 'undefined' && isChunkLoadError(err)) {
-      const target = `${window.location.pathname}${window.location.search}`;
       try {
-        if (window.sessionStorage.getItem(CHUNK_RELOAD_KEY) !== target) {
-          window.sessionStorage.setItem(CHUNK_RELOAD_KEY, target);
+        if (window.sessionStorage.getItem(guardKey) !== '1') {
+          window.sessionStorage.setItem(guardKey, '1');
           globalThis.setTimeout(() => window.location.reload(), 0);
         }
       } catch {

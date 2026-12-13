@@ -975,7 +975,7 @@ ${HTML_GAME_GUIDE}
               durationMs: Date.now() - requestStartedAt,
               error: lastFetchError || `Provider HTTP ${streamResp?.status}`,
               temporary: Boolean(temporary),
-            }).catch(() => {})]);
+            }).catch((e) => console.warn('[motchi] turn record failed', e?.message || e))]);
             sendEvent({ tool_status: 'done' });
             sendEvent('[DONE]');
             stopKeepalive(); stopHeartbeat();
@@ -1261,7 +1261,7 @@ ${HTML_GAME_GUIDE}
         error: null,
         imageCount: (messages.filter((m) => m && m.role === 'user').pop()?.imageUrls || []).length,
         temporary: Boolean(temporary),
-      }).catch(() => {}));
+      }).catch((e) => console.warn('[motchi] turn record failed', e?.message || e)));
       await withPostReplyDeadline(postReplyTasks);
     } catch (e) {
       console.warn('proxyAI streaming error:', e.message);
@@ -1285,7 +1285,7 @@ ${HTML_GAME_GUIDE}
         error: e.message,
         imageCount: (messages.filter((m) => m && m.role === 'user').pop()?.imageUrls || []).length,
         temporary: Boolean(temporary),
-      }).catch(() => {})]);
+      }).catch((e) => console.warn('[motchi] turn record failed', e?.message || e))]);
     } finally {
       stopKeepalive();
       stopHeartbeat();
@@ -1415,7 +1415,7 @@ ${HTML_GAME_GUIDE}
     error: null,
     imageCount: (messages.filter((m) => m && m.role === 'user').pop()?.imageUrls || []).length,
     temporary: Boolean(temporary),
-  }).catch(() => {})];
+  }).catch((e) => console.warn('[motchi] turn record failed', e?.message || e))];
   if (reply) {
     const checkText = stripArtifactsForChecks(reply);
     const canSaveMemories = !temporary && !workSignal.aborted;
