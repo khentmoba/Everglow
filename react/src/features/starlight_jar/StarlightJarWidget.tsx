@@ -384,8 +384,10 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     }
   }, []);
 
-  fieldNotes.current = filtered;
   useEffect(() => {
+    // Ref sync in the effect (not render): a discarded concurrent render
+    // must not leave the ref ahead of the committed UI.
+    fieldNotes.current = filtered;
     draw();
   }, [draw, filtered]);
 

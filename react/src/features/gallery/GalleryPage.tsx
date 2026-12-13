@@ -512,21 +512,30 @@ function FloatingAddButton({ onPressed }: { onPressed: () => void }) {
   );
 }
 
-const PhotoCard = memo(function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; featured?: boolean; onClick: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  // Only cards whose image actually failed re-render on token rotation: the
-  // service worker canonicalizes ?t=, so a healthy <img> keeps working with
-  // its cached bytes. Subscribing in every card repainted the whole grid
-  // (DOM/decode churn) on each hourly rotation.
-  const [imgFailed, setImgFailed] = useState(false);
+// Token-tracking image: subscribes to media-token rotation only after its
+// image failed, so healthy cards never re-render on hourly rotation (the
+// service worker canonicalizes ?t=, keeping healthy <img> on cached bytes).
+function TokenTrackedPhotoImg({ photo, featured, onRecovered }: { photo: MemoryPhoto; featured: boolean; onRecovered: () => void }) {
   const mediaToken = useMediaToken();
-  const tokenRef = useRef(mediaToken);
+  const firstToken = useRef(mediaToken);
   useEffect(() => {
-    if (tokenRef.current === mediaToken) return;
-    tokenRef.current = mediaToken;
-    if (imgFailed) setImgFailed(false);
+    if (mediaToken !== firstToken.current) onRecovered();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaToken]);
+  return (
+    <img
+      key={mediaToken ?? 'failed'}
+      src={gridPhotoUrl(photo)}
+      alt={photo.caption || 'Memory photo'}
+      loading="lazy"
+      style={{ position: featured ? 'absolute' : undefined, inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+    />
+  );
+}
+
+const PhotoCard = memo(function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; featured?: boolean; onClick: () => void }) {
+  const [hovered, setHovered] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
   return (
     <button
       type="button"
@@ -555,14 +564,18 @@ const PhotoCard = memo(function PhotoCard({ photo, featured = false, onClick }: 
         width: '100%',
       }}
     >
-      <img
-        key={imgFailed ? mediaToken ?? 'failed' : photo.id}
-        src={gridPhotoUrl(photo)}
-        alt={photo.caption || 'Memory photo'}
-        loading="lazy"
-        onError={() => setImgFailed(true)}
-        style={{ position: featured ? 'absolute' : undefined, inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-      />
+      {imgFailed ? (
+        <TokenTrackedPhotoImg photo={photo} featured={featured} onRecovered={() => setImgFailed(false)} />
+      ) : (
+        <img
+          key={photo.id}
+          src={gridPhotoUrl(photo)}
+          alt={photo.caption || 'Memory photo'}
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+          style={{ position: featured ? 'absolute' : undefined, inset: 0, width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+        />
+      )}
       <div
         style={{
           position: 'absolute',

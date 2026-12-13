@@ -1,4 +1,4 @@
-import type { DocumentData, DocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
+import type { DocumentData, DocumentSnapshot, QueryDocumentSnapshot, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
@@ -783,38 +783,103 @@ export async function saveCoupleGoal(goal: number): Promise<void> {
   }
 }
 
-/** Recent reading states, newest first — feeds Home's Continue Reading. */
+/** Recent reading states, newest first — feeds Home's Continue Reading.
+ * Bounded paging: fetch pages newest-first until `limitCount` book
+ * progresses are collected (or 3 pages), so manga docs sharing this
+ * collection cannot crowd book progress out of the list; then keep the
+ * merged window live with one listener on the first page. */
 export function watchAllReaderProgress(limitCount = 20, userName?: string): Source<ReaderProgress[]> {
   if (AgentMode.demo) return just([]);
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
     // Manga reader docs share this collection but carry no book `progress`
-    // (no progress.title/workKey), so the shape filter below already drops
-    // them — intentionally NOT coupled to manga's internal `kind` strings
+    // (no progress.title/workKey), so the shape filter already drops them —
+    // intentionally NOT coupled to manga's internal `kind` strings
     // (kind: 'manga_reader_*'): a manga rename would silently break book
-    // filtering here. Over-fetch a bounded page so filtered manga docs
-    // can't crowd book progress out of Continue Reading before slicing.
-    const fetchLimit = limitCount * 5;
-    const q = userName
-      ? fs.query(fs.collection(db, READER_STATE_COL), fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'), fs.limit(fetchLimit))
-      : fs.query(fs.collection(db, READER_STATE_COL), fs.orderBy('updatedAt', 'desc'), fs.limit(fetchLimit));
+    // filtering here.
+    const PAGE_SIZE = Math.max(10, limitCount * 2);
+    const MAX_PAGES = 3;
+    const baseQuery = () => {
+      const col = fs.collection(db, READER_STATE_COL);
+      return userName
+        ? fs.query(col, fs.where('userName', '==', userName), fs.orderBy('updatedAt', 'desc'))
+        : fs.query(col, fs.orderBy('updatedAt', 'desc'));
+    };
+    const toProgress = (d: DocumentData): { docUpdatedAt: number; progress: ReaderProgress } | null => {
+      const raw = d.data().progress as ReaderProgress | undefined;
+      if (!raw) return null;
+      const progress = { ...raw, updatedAt: timestampMillis(raw.updatedAt) };
+      if (!progress.title || !progress.workKey) return null;
+      return { docUpdatedAt: timestampMillis(d.data().updatedAt), progress };
+    };
+    const sortProgress = (items: { docUpdatedAt: number; progress: ReaderProgress }[]): ReaderProgress[] =>
+      items
+        .slice()
+        .sort((a, b) => b.docUpdatedAt - a.docUpdatedAt)
+        .map((x) => x.progress)
+        .slice(0, limitCount);
     return withFirestoreTimeout(
-      snapshots<QuerySnapshot<DocumentData>, ReaderProgress[]>(
-        (next, err) => fs.onSnapshot(q, next, err),
-        (s) =>
-          s.docs
-            .map((d) => {
-              const rawProgress = d.data().progress as ReaderProgress | undefined;
-              return {
-                updatedAt: timestampMillis(d.data().updatedAt),
-                progress: rawProgress ? { ...rawProgress, updatedAt: timestampMillis(rawProgress.updatedAt) } : undefined,
-              };
-            })
-            .sort((a, b) => b.updatedAt - a.updatedAt)
-            .map((x) => x.progress)
-            .filter((p): p is ReaderProgress => Boolean(p?.title && p?.workKey))
-            .slice(0, limitCount),
-      ),
+      (listener) => {
+        let cancelled = false;
+        let unsubLive: (() => void) | null = null;
+        let extraPages: { docUpdatedAt: number; progress: ReaderProgress }[] = [];
+        const start = async (): Promise<void> => {
+          const collected: { docUpdatedAt: number; progress: ReaderProgress }[] = [];
+          let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+          let page = 0;
+          while (page < MAX_PAGES) {
+            const pageQuery = cursor
+              ? fs.query(baseQuery(), fs.startAfter(cursor), fs.limit(PAGE_SIZE))
+              : fs.query(baseQuery(), fs.limit(PAGE_SIZE));
+            let snap: QuerySnapshot<DocumentData>;
+            try {
+              snap = await withGetTimeout(fs.getDocs(pageQuery), 'reader-state page', 15_000, true);
+            } catch (e) {
+              if (!cancelled) listener.error?.(e);
+              return;
+            }
+            if (cancelled) return;
+            for (const d of snap.docs) {
+              const item = toProgress(d);
+              if (item) collected.push(item);
+            }
+            page++;
+            if (collected.length >= limitCount || snap.docs.length < PAGE_SIZE) break;
+            cursor = snap.docs[snap.docs.length - 1] ?? null;
+            if (!cursor) break;
+          }
+          if (cancelled) return;
+          // Everything past page one is static within this subscription;
+          // the live listener below refreshes the newest page. Merging the
+          // static tail only fills gaps while the window is short.
+          extraPages = collected.slice(PAGE_SIZE);
+          listener.data?.(sortProgress(collected));
+          const liveQuery = fs.query(baseQuery(), fs.limit(PAGE_SIZE));
+          unsubLive = fs.onSnapshot(
+            liveQuery,
+            (live) => {
+              if (cancelled) return;
+              const fresh = live.docs
+                .map(toProgress)
+                .filter((x): x is { docUpdatedAt: number; progress: ReaderProgress } => x != null);
+              try {
+                listener.data?.(sortProgress([...fresh, ...extraPages]));
+              } catch (e) {
+                Logger.e('watchAllReaderProgress mapper threw', e);
+                listener.error?.(e);
+              }
+            },
+            (e) => {
+              if (!cancelled) listener.error?.(e);
+            },
+          );
+        };
+        void start();
+        return () => {
+          cancelled = true;
+          unsubLive?.();
+        };
+      },
       { label: userName ? `reader-state-${userName}` : 'all-reader-state' },
     );
   });
