@@ -1529,3 +1529,167 @@ test('Seamless trim with native anchoring on never double-corrects the reading l
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
+
+// Regression for the iPhone 15 Pro Max PWA webtoon teleport ("on the last page
+// of chapter N, automatically teleports to chapter N+1 on the same page"):
+// On iOS WebKit, UIScrollView momentum/touch-drag ignores or overwrites JS
+// scrollTop mutations. Deleting an older chapter from the top of the DOM
+// during appendNextChapterSegment shifts everything up by ~1 chapter; if
+// UIScrollView keeps the pre-eviction scrollTop, the reader lands ~1 chapter
+// forward at the same page number of the next chapter. Collapsing old chapters
+// in-place to their exact measured height frees all <img>/page nodes with 0px
+// shift above the viewport and zero scrollTop writes.
+test('Webtoon append-trim collapses old chapter in place with zero scrollTop shift (iOS UIScrollView safe) and uncollapses on scroll-up', async (t) => {
+  const chrome = findChrome();
+  if (!chrome || !existsSync(join(DIST, 'index.html'))) {
+    t.skip('No Chromium/Chrome executable or react/dist found');
+    return;
+  }
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  try {
+    // Use 412x520 so c42 page 4 is above the 1.4-viewport append trigger
+    const page = await browser.newPage({ viewport: { width: 412, height: 520 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/manga/reader?agent=1&hud=0`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('img[alt="Page 1"]', { timeout: 10000 });
+    await page.waitForTimeout(300);
+
+    const readState = () =>
+      page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        const cRect = scroller?.getBoundingClientRect();
+        const probeY = cRect ? cRect.top + cRect.height * 0.35 : 0;
+        let gt = null;
+        for (const el of document.querySelectorAll('[data-chapter-id][data-page-idx]')) {
+          const r = el.getBoundingClientRect();
+          if (probeY >= r.top && probeY <= r.bottom) {
+            gt = `${el.dataset.chapterId}:${Number(el.dataset.pageIdx) + 1}`;
+            break;
+          }
+        }
+        const mounted = Array.from(
+          new Set(Array.from(document.querySelectorAll('[data-chapter-id]')).map((el) => el.dataset.chapterId)),
+        );
+        return {
+          live: document.querySelector('div[aria-live="polite"]')?.textContent ?? '',
+          gt,
+          scrollTop: scroller ? Math.round(scroller.scrollTop) : -1,
+          mounted,
+        };
+      });
+
+    // Mount [c40, c41, c42] by prepending c41 then c40
+    for (let round = 0; round < 2; round++) {
+      await page.evaluate(() => {
+        const scroller = Array.from(document.querySelectorAll('div')).find(
+          (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+        );
+        if (scroller) scroller.scrollTop = 0;
+      });
+      await page.mouse.wheel(0, -400);
+      await page.waitForTimeout(1200);
+    }
+    const mounted3 = await readState();
+    assert.ok(
+      mounted3.mounted.includes('c40') && mounted3.mounted.includes('c41') && mounted3.mounted.includes('c42'),
+      `Expected [c40, c41, c42] mounted before trim, got: ${JSON.stringify(mounted3.mounted)}`,
+    );
+
+    // Seat in c42 page 4 (before c43 append triggers)
+    await page.evaluate(() => {
+      document.querySelector('[data-chapter-id="c42"][data-page-idx="3"]')?.scrollIntoView({ block: 'center' });
+    });
+    let seated = await readState();
+    for (let i = 0; i < 40 && !(/Chapter 42/.test(seated.live) && seated.gt && seated.gt.startsWith('c42:')); i++) {
+      await page.waitForTimeout(250);
+      seated = await readState();
+    }
+    assert.match(seated.live, /Chapter 42/, `Expected seated in Chapter 42, got: ${seated.live} (probe ${seated.gt})`);
+
+    // Simulate iOS WebKit UIScrollView active momentum/drag lock: ignore large
+    // backward JS scrollTop writes (>500px) and record every JS scrollTop write.
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      window.__iosBlockedWrites = [];
+      window.__iosAllWrites = [];
+      if (!scroller) return;
+      const proto = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+      if (!proto?.get || !proto?.set) return;
+      Object.defineProperty(scroller, 'scrollTop', {
+        configurable: true,
+        get() {
+          return proto.get.call(this);
+        },
+        set(v) {
+          const cur = proto.get.call(this);
+          window.__iosAllWrites.push({ cur: Math.round(cur), next: Math.round(v) });
+          if (v < cur - 500) {
+            // iOS UIScrollView ignores/overwrites backward JS scrollTop jumps during active scroll
+            window.__iosBlockedWrites.push({ cur: Math.round(cur), next: Math.round(v) });
+            return;
+          }
+          proto.set.call(this, v);
+        },
+      });
+    });
+
+    // Gently wheel toward the last page of c42 until c43 appends & c40 trims
+    let appended = false;
+    for (let i = 0; i < 40 && !appended; i++) {
+      await page.mouse.wheel(0, 60);
+      await page.waitForTimeout(120);
+      const s = await readState();
+      appended = s.mounted.includes('c43');
+    }
+    assert.ok(appended, 'Expected c43 to append while scrolling to end of c42');
+    await page.waitForTimeout(600);
+
+    const afterAppend = await readState();
+    const iosTelemetry = await page.evaluate(() => ({
+      blocked: window.__iosBlockedWrites ?? [],
+      all: window.__iosAllWrites ?? [],
+    }));
+
+    // c40's page DOM must be unmounted (memory bounded), and zero large backward
+    // scrollTop jump should have been attempted (0px shift above viewport).
+    assert.ok(
+      !afterAppend.mounted.includes('c40'),
+      `Expected c40 page nodes to be unmounted after trim, got: ${JSON.stringify(afterAppend.mounted)}`,
+    );
+    assert.equal(
+      iosTelemetry.blocked.length,
+      0,
+      `Append-trim attempted large backward scrollTop jump(s) that iOS UIScrollView fights: ${JSON.stringify(iosTelemetry.blocked)}`,
+    );
+    // Must stay in Chapter 42 (not teleported to Chapter 43 page 5/6!)
+    assert.ok(
+      afterAppend.gt && afterAppend.gt.startsWith('c42:'),
+      `Teleported out of c42 under iOS scrollTop lock! probe=${afterAppend.gt}, live=${afterAppend.live}, blocked=${JSON.stringify(iosTelemetry.blocked)}`,
+    );
+
+    // Restore real scrollTop setter and verify scrolling back up into c41 uncollapses c40
+    await page.evaluate(() => {
+      const scroller = Array.from(document.querySelectorAll('div')).find(
+        (d) => d.scrollHeight > d.clientHeight + 200 && getComputedStyle(d).overflowY === 'auto',
+      );
+      if (scroller) delete scroller.scrollTop;
+      document.querySelector('[data-chapter-id="c41"][data-page-idx="0"]')?.scrollIntoView({ block: 'start' });
+    });
+    await page.mouse.wheel(0, -120);
+    let uncollapsed = false;
+    for (let i = 0; i < 25 && !uncollapsed; i++) {
+      await page.waitForTimeout(150);
+      const s = await readState();
+      uncollapsed = s.mounted.includes('c40');
+    }
+    assert.ok(uncollapsed, 'Expected c40 to uncollapse when scrolling back up to the top of c41');
+    assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
