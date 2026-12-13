@@ -51,6 +51,86 @@ test('EPUB proxy supports binary responses and older JSON clients', async (t) =>
   }
 });
 
+test('book text proxy survives a slow-dripping body past the headers timeout', async (t) => {
+  t.mock.method(getAdmin().auth(), 'verifyIdToken', async () => ({
+    uid: 'synthetic-books-slow', username: 'clairjassen', firebase: { sign_in_provider: 'custom' },
+  }));
+  t.mock.method(dns, 'lookup', async () => [{ address: '8.8.8.8', family: 4 }]);
+  // Fake clock: headers are instant; the body drips 1 chunk per virtual
+  // second for 14 virtual seconds (past the old 12s absolute timer, but
+  // every gap is well under the 15s idle deadline). Before the fix the
+  // headers timer stayed armed through the body read and aborted it;
+  // after the fix the timer clears on headers and the body completes.
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  let now = 0;
+  let seq = 0;
+  const timers = new Map();
+  globalThis.setTimeout = (fn, ms = 0, ...args) => {
+    const id = ++seq;
+    timers.set(id, { at: now + ms, fn, args });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => { timers.delete(id); };
+  const tickTo = (target) => {
+    for (;;) {
+      let nextId = null;
+      let nextAt = Infinity;
+      for (const [id, t] of timers) {
+        if (t.at < nextAt) { nextAt = t.at; nextId = id; }
+      }
+      if (nextId == null || nextAt > target) break;
+      const t = timers.get(nextId);
+      timers.delete(nextId);
+      now = t.at;
+      t.fn(...t.args);
+    }
+    now = target;
+  };
+  const text = 'slow drip book text ';
+  t.mock.method(https, 'request', (_url, opts, cb) => {
+    const req = new EventEmitter();
+    req.end = () => {
+      const stream = new Readable({ read() {} });
+      stream.statusCode = 200;
+      stream.headers = { 'content-type': 'text/plain; charset=utf-8' };
+      cb(stream);
+      // The proxy attaches its reader synchronously-ish after headers; drip
+      // chunks on the virtual clock (later ticks are driven below).
+      for (let i = 1; i <= 14; i++) {
+        timers.set(1000 + i, { at: i * 1000, fn: () => stream.push(Buffer.from(text)), args: [] });
+      }
+      timers.set(2000, { at: 15000, fn: () => stream.push(null), args: [] });
+      if (opts && opts.signal) {
+        const onAbort = () => stream.destroy(new Error('aborted'));
+        if (opts.signal.aborted) onAbort();
+        else opts.signal.addEventListener('abort', onAbort, { once: true });
+      }
+    };
+    return req;
+  });
+  const url = 'https://www.gutenberg.org/ebooks/slow';
+  const response = { headers: {}, set(k, v) { this.headers[k] = v; return this; },
+    status(code) { this.code = code; return this; },
+    send(body) { this.body = body; }, json(body) { this.body = body; },
+  };
+  let settled = false;
+  const run = proxyBookText({
+    method: 'POST', body: { urls: [url] }, headers: {},
+    get(name) { return name === 'Authorization' ? 'Bearer synthetic' : ''; },
+  }, response).then(() => { settled = true; });
+  // Advance virtual time in steps, letting real microtasks flush between.
+  for (let step = 0; step < 20 && !settled; step++) {
+    tickTo(now + 2000);
+    await new Promise((r) => realSetTimeout(r, 0));
+  }
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
+  await run;
+  assert.equal(response.body.text, text.repeat(14));
+  assert.equal(response.body.usedUrl, url);
+});
+
 test('book proxies block redirects to private IPs and cap candidate urls at 10', async (t) => {
   t.mock.method(getAdmin().auth(), 'verifyIdToken', async () => ({
     uid: 'synthetic-books-ssrf', username: 'clairjassen', firebase: { sign_in_provider: 'custom' },

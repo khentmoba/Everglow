@@ -126,6 +126,57 @@ test('parseZipEntries handles truncated Central Directory without throwing and e
   );
 });
 
+test('deleteDownload enumerates the cache and removes every part beyond any probe range', async () => {
+  const origCaches = globalThis.caches;
+  const origFetch = globalThis.fetch;
+  // Completed items lose resumeBytes, so the old fixed probe (8 parts) left
+  // parts 8..N orphaned forever. Register a real item via a tiny download,
+  // seed 20 parts + a neighbour's part, delete, and assert enumeration
+  // removed all 20 while the neighbour survives.
+  const stores = new Map();
+  const open = async (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    const store = stores.get(name);
+    return {
+      match: async (k) => store.get(typeof k === 'string' ? k : k.url),
+      put: async (k, resp) => { store.set(typeof k === 'string' ? k : k.url, resp); },
+      // Real Cache.delete accepts string | Request; mirror that here.
+      delete: async (k) => store.delete(typeof k === 'string' ? k : k.url),
+      keys: async () => [...store.keys()].map((url) => ({ url })),
+    };
+  };
+  globalThis.caches = { open, delete: async () => true };
+  globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]), {
+    status: 200,
+    headers: { 'Content-Type': 'video/mp4', 'content-length': '3' },
+  });
+  try {
+    const itemId = 'film-abc';
+    await offlineMedia.startDownloadMedia({
+      id: itemId, type: 'movie', mediaId: 'm1', title: 'Film',
+      sourceUrl: 'https://cdn.example/film.mp4', estimatedBytes: 3,
+    });
+    const origin = 'https://everglow-1c6db.web.app';
+    const media = await open('everglow-offline-media-v1');
+    for (let i = 0; i < 20; i++) {
+      await media.put(`${origin}/offline-media/${encodeURIComponent(`${itemId}_part_${i}`)}`, new Response('x'));
+    }
+    await media.put(`${origin}/offline-media/${encodeURIComponent('film-other_part_0')}`, new Response('x'));
+    const afterDl = offlineMedia.getItem(itemId);
+    assert.ok(afterDl, `download must register the item (status=${afterDl?.status})`);
+    await offlineMedia.deleteDownload(itemId);
+    const remaining = [...stores.get('everglow-offline-media-v1').keys()];
+    assert.ok(remaining.some((k) => k.includes('film-other_part_0')), 'neighbour parts must survive');
+    assert.ok(
+      !remaining.some((k) => k.includes(encodeURIComponent(`${itemId}_part_`))),
+      `all seeded parts must be gone, got ${remaining.filter((k) => k.includes(itemId)).length} leftover keys`,
+    );
+  } finally {
+    globalThis.caches = origCaches;
+    globalThis.fetch = origFetch;
+  }
+});
+
 test('startDownloadMangaChapter fails and aborts immediately when Cache Storage put fails', async () => {
   const origCaches = globalThis.caches;
   const origFetch = globalThis.fetch;

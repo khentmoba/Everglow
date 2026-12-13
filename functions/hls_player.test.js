@@ -1,0 +1,56 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { hlsPlayerHtml } = require('./hls_player');
+
+function playerScript(html) {
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(scripts.length >= 1, 'player page must embed a script');
+  return scripts.join('\n');
+}
+
+test('generated player script parses (vm compile, no execution)', () => {
+  const html = hlsPlayerHtml({
+    src: 'https://cdn.example/movie.m3u8',
+    title: 'Test Title',
+    tracks: [{ file: 'https://cdn.example/subs.vtt', label: 'English' }],
+    token: 'test-token',
+    kind: 'cinema',
+    servers: [{ id: 's1', label: 'Server One', url: 'https://cdn.example/pick' }],
+    current: 's1',
+  });
+  // Compile only: the script needs a DOM to run, which is covered by the
+  // live slow-body proof. This guards the generated-string syntax.
+  new vm.Script(playerScript(html));
+  assert.ok(html.length > 5000, 'player page renders a full document');
+});
+
+test('picker and VTT fetches bound headers separately from the body', () => {
+  const html = hlsPlayerHtml({
+    src: 'https://cdn.example/movie.m3u8',
+    title: 'Test Title',
+    tracks: [{ file: 'https://cdn.example/subs.vtt', label: 'English' }],
+    token: 'test-token',
+    kind: 'cinema',
+    servers: [{ id: 's1', label: 'Server One', url: 'https://cdn.example/pick' }],
+    current: 's1',
+  });
+  const src = playerScript(html);
+  // Headers timer (ft) clears when fetch resolves, before the body read.
+  assert.match(src, /fetch\(s\.url,fo\)\.then\(function\(r\)\{if\(ft&&typeof clearTimeout==="function"\)clearTimeout\(ft\);/);
+  // Picker body is read with a per-chunk idle deadline via a stream reader.
+  assert.match(src, /function readBodyIdle\(r\)\{/);
+  assert.match(src, /"body idle timeout"/);
+  // VTT headers timer (vft) clears on resolve; body uses the idle reader too.
+  assert.match(src, /if\(vft&&typeof clearTimeout==="function"\)clearTimeout\(vft\);return r&&r\.ok\?readTextIdle\(r\)/);
+  assert.match(src, /function readTextIdle\(r\)\{/);
+  // The old body-spanning patterns must be gone: the picker fetch chain must
+  // route through the idle reader (the r.json() inside readBodyIdle is only
+  // the no-reader fallback), and so must the VTT chain.
+  assert.ok(!src.includes('return r.json();}).then(function(d)'), 'picker must not read the body with a bare r.json() in the fetch chain');
+  assert.ok(!src.includes('return r&&r.ok?r.text():""'), 'VTT must not read the body with a bare r.text()');
+  assert.match(src, /return readBodyIdle\(r\);/);
+  assert.match(src, /return r&&r\.ok\?readTextIdle\(r\)/);
+});

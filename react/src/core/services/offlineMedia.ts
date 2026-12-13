@@ -594,23 +594,55 @@ function forceReleaseObjectUrl(url: string): void {
   if (dedupeKey != null && objectUrlByKey.get(dedupeKey) === url) objectUrlByKey.delete(dedupeKey);
 }
 
+/** Delete every Cache Storage entry whose key belongs to one download item. */
+async function deleteItemCacheKeys(cacheName: string, itemId: string): Promise<void> {
+  const cache = await caches.open(cacheName).catch((e) => {
+    Logger.e(`OfflineMediaStorage: could not open ${cacheName} to delete ${itemId} parts`, e);
+    return null;
+  });
+  if (!cache) return;
+  const keys = await cache.keys().catch((e) => {
+    Logger.e(`OfflineMediaStorage: could not list ${cacheName} keys to delete ${itemId} parts`, e);
+    return [] as Request[];
+  });
+  // `_tmp_p_` covers CBZ staging keys from a crash-killed import (the
+  // quota-failure path cleans its own tmp keys; a dead tab cannot).
+  const needles = [
+    `/${itemId}_part_`,
+    `/${itemId}_p_`,
+    `/${itemId}_tmp_p_`,
+    `/${encodeURIComponent(itemId)}_part_`,
+    `/${encodeURIComponent(itemId)}_p_`,
+    `/${encodeURIComponent(itemId)}_tmp_p_`,
+  ];
+  for (const req of keys) {
+    // Cache keys are `${origin}/offline-{media,manga}/${encodeURIComponent(key)}`:
+    // match on the decoded key tail too, so part/page indexes above any probed
+    // range are removed (completed items lose resumeBytes, so probing by
+    // stored size or a fixed count orphans parts beyond the probe range).
+    let tail = req.url;
+    try {
+      tail = decodeURIComponent(req.url);
+    } catch {
+      /* malformed escapes: fall back to the raw URL */
+    }
+    if (needles.some((n) => tail.includes(n) || req.url.includes(n))) {
+      await cache.delete(req).catch((e) => {
+        Logger.e(`OfflineMediaStorage: could not delete cache entry for ${itemId} part`, e);
+      });
+    }
+  }
+}
+
 async function deleteItemBlobs(item: OfflineMediaItem) {
   await deleteBlob(item.id, item.type === 'manga');
   if (item.blobKey && item.blobKey !== item.id) await deleteBlob(item.blobKey, item.type === 'manga');
-  // Resumable partials: count from the stored size when known, and always
-  // probe the low part indexes for completed items whose parts may linger
-  // (assembly deletes them, but older installs may still hold them).
-  const cache = await caches.open(MEDIA_CACHE).catch(() => null);
-  if (cache) {
-    const knownParts = Math.ceil((item.resumeBytes ?? 0) / PART_SIZE);
-    const probeParts = Math.max(knownParts, item.status === 'completed' ? 8 : 0);
-    for (let i = 0; i < probeParts; i++) {
-      await cache.delete(cacheKey(partKey(item.id, i), false)).catch(() => {});
-    }
-  }
-  if (item.type === 'manga') {
-    for (let i = 1; i <= item.pageUrls.length; i++) await deleteBlob(`${item.id}_p_${i}`, true);
-  }
+  // Resumable partials + manga pages: enumerate the cache instead of probing
+  // low indexes. Completed items no longer carry resumeBytes, and older
+  // installs may hold dozens of 16 MB parts (or pages beyond a shrunk
+  // pageUrls list) that a fixed probe would orphan in Cache Storage forever.
+  await deleteItemCacheKeys(MEDIA_CACHE, item.id);
+  if (item.type === 'manga') await deleteItemCacheKeys(MANGA_CACHE, item.id);
 }
 
 // --- Service ------------------------------------------------------------------

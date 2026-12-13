@@ -9,15 +9,32 @@ const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 const MAX_EPUB_BYTES = 7 * 1024 * 1024;
 const OVERALL_BUDGET_MS = 45_000;
 
-async function readStreamCapped(body, maxBytes) {
+async function readStreamCapped(body, maxBytes, idleTimeoutMs = 15000) {
   if (!body || typeof body.getReader !== 'function') return null;
   const reader = body.getReader();
   const chunks = [];
   let total = 0;
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      // Idle deadline re-armed per chunk: a slow-dripping but valid download
+      // must not be aborted mid-body by the headers timer, while a stalled
+      // body still fails fast instead of hanging (mirrors common.readLimitedText).
+      const { value, done } = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleTimeoutMs);
+        if (typeof timer.unref === 'function') timer.unref();
+        reader.read().then(
+          (result) => {
+            clearTimeout(timer);
+            resolve(result);
+          },
+          (error) => {
+            clearTimeout(timer);
+            reject(error);
+          },
+        );
+      });
       if (done) break;
+      if (!value) continue;
       total += value.length;
       if (total > maxBytes) return null;
       chunks.push(Buffer.from(value));
@@ -57,6 +74,11 @@ function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse,
           continue;
         }
         const controller = new AbortController();
+        // Bounds time-to-headers only: clear as soon as fetch resolves so a
+        // slow-but-valid body is governed by the per-chunk idle deadline in
+        // readStreamCapped instead of being aborted mid-body by this timer.
+        // (The 45s budget is only checked between candidates below; a single
+        // slow body is bounded by the idle deadline + platform timeout.)
         const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, remaining));
         try {
           const response = await common.fetchPublicUrl(url, {
@@ -65,6 +87,7 @@ function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse,
             httpsOnly: true,
             isAllowedUrl: (u) => isAllowedBookTextUrl(u.toString()),
           });
+          clearTimeout(timer);
           if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1))) return;
         } catch (e) {
           console.warn(`${endpoint} attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
