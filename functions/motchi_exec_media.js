@@ -492,12 +492,24 @@ async function exec_update_book_progress(ctx, args) {
     const title = (args.title || '').trim();
     const progress = Math.min(Math.max(Number(args.progress) || 0, 0), 100);
     if (!title) return JSON.stringify({ error: 'No title provided' });
-    const snapshot = await ctx.db.collection('our_books').limit(200).get();
+    // Page the whole collection instead of one arbitrary limit(200) page:
+    // without an orderBy the old query could return any 200 docs, so a book
+    // outside that page read as "No book found". Early-exit once the caller
+    // has matched the batch cap (3) so a common title stays a one-read call.
     const titleLower = title.toLowerCase();
-    const matches = snapshot.docs.filter(d => {
-      const t = (d.data().title || '').trim().toLowerCase();
-      return t.length > 0 && (t.includes(titleLower) || titleLower.includes(t));
-    });
+    const matches = [];
+    let pageQuery = ctx.db.collection('our_books').orderBy('__name__').limit(200);
+    while (matches.length < 3) {
+      const snapshot = await pageQuery.get();
+      if (!snapshot.docs.length) break;
+      for (const d of snapshot.docs) {
+        const t = (d.data().title || '').trim().toLowerCase();
+        if (t.length > 0 && (t.includes(titleLower) || titleLower.includes(t))) matches.push(d);
+        if (matches.length >= 3) break;
+      }
+      if (snapshot.docs.length < 200) break;
+      pageQuery = ctx.db.collection('our_books').orderBy('__name__').startAfter(snapshot.docs[snapshot.docs.length - 1]).limit(200);
+    }
     if (matches.length === 0) {
       return JSON.stringify({ error: `No book found for "${title}"` });
     }
