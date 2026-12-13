@@ -27,6 +27,18 @@ const _REGISTER_WINDOW_MS = 60_000;
 const _REGISTER_MAX_ATTEMPTS = 8;
 const _REGISTER_LOCK_MS = 60_000;
 
+// Username-keyed library collections (firestore.rules authorizes by the
+// userName field matching the token username). Reject/delete must wipe these
+// or a later same-username account inherits the previous person's library.
+const USERNAME_LIBRARY_COLLECTIONS = [
+  'watch_list',
+  'read_list',
+  'reader_state',
+  'book_favorites',
+  'book_download_history',
+  'katana_bookmarks',
+];
+
 function _registerAttemptsRef(db, ip) {
   return db.collection('auth_attempts').doc(`register_${_sha256Hex(ip)}`);
 }
@@ -468,7 +480,13 @@ const manageAccounts = httpRoute(
       const nextStatus = isDelete ? 'deleted' : (action === 'reject' ? 'rejected' : 'pending');
       const failures = [];
       if (data.uid) {
-        try { await db.collection('users').doc(data.uid).delete(); }
+        // Revoke is a suspension: plain doc delete only, so the member's
+        // users/{uid} subcollections survive until/unless the account ends.
+        // Delete/reject recurse (doc delete alone leaves orphans behind).
+        try {
+          if (isDelete || action === 'reject') await db.recursiveDelete(db.collection('users').doc(data.uid));
+          else await db.collection('users').doc(data.uid).delete();
+        }
         catch (e) { failures.push('users doc'); console.error('[manageAccounts] users doc delete failed:', e.code || e.message); }
         try {
           await (isDelete ? getAdmin().auth().deleteUser(data.uid) : getAdmin().auth().revokeRefreshTokens(data.uid));
@@ -479,8 +497,31 @@ const manageAccounts = httpRoute(
           }
         }
       }
+      if (isDelete || action === 'reject') {
+        // Revoke is a suspension (member may return with their library);
+        // delete/reject ends the account, so wipe the username-keyed data.
+        // Reject joins here: it nulls uid and lets the username re-register,
+        // so without this the next account inherits the old library.
+        const wipeName = String(data.username || username);
+        for (const colName of USERNAME_LIBRARY_COLLECTIONS) {
+          try {
+            const snap = await db.collection(colName).where('userName', '==', wipeName).get();
+            for (let i = 0; i < snap.docs.length; i += 450) {
+              const batch = db.batch();
+              for (const doc of snap.docs.slice(i, i + 450)) batch.delete(doc.ref);
+              await batch.commit();
+            }
+            if (snap.docs.length > 0) {
+              console.warn(`[manageAccounts] wiped ${snap.docs.length} ${colName} doc(s) for ${wipeName}`);
+            }
+          } catch (e) {
+            failures.push(`${colName} wipe`);
+            console.error(`[manageAccounts] ${colName} wipe failed:`, e.code || e.message);
+          }
+        }
+      }
       if (failures.length > 0) {
-        const prefix = isDelete ? 'Account delete incomplete' : 'Sign-in revocation failed';
+        const prefix = isDelete ? 'Account delete incomplete' : (action === 'reject' ? 'Account reject incomplete' : 'Sign-in revocation failed');
         res.status(500).json({ error: `${prefix} (${failures.join(', ')}); retry to finish`, partial: true });
         return;
       }

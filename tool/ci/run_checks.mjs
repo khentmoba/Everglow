@@ -352,6 +352,11 @@ export function getDocsCallIsBounded(cleanSrc, idx, limitNames) {
   return false;
 }
 
+/** Pin the stream files this guard actually covers, so the count in the OK line stays honest when a file drops out of scope. */
+export function streamGuardCoveredFiles(files) {
+  return files.filter((f) => blankComments(f.content).includes('onSnapshot(')).map((f) => f.path);
+}
+
 /** Every one-off getDocs() must be bounded by limit() (startAfter alone reads the whole tail; 'in' needs a slice cap), matching the onSnapshot guard. */
 export function findUnboundedGetDocs(src) {
   const clean = blankComments(src);
@@ -372,6 +377,9 @@ export function findUnboundedGetDocs(src) {
       }
     }
     const arg = clean.slice(i, end);
+    // A waiver only counts on the call line or the line directly above it:
+    // an old comment must not vouch for an unrelated call added later.
+    if (waivedNearLine(src, lineOfIndex(clean, m.index), 'ci:unbounded-getdocs', 1)) continue;
     // Indirect reads (getDocs(q), getDocs(mod.query(...))): resolve via
     // getDocsCallIsBounded, which also accepts identifier definitions.
     // A bare collection (getDocs(collection(...))) without query() is
@@ -383,6 +391,124 @@ export function findUnboundedGetDocs(src) {
     }
     if (!getDocsCallIsBounded(clean, m.index, names)) {
       violations.push(lineOfIndex(clean, m.index) + 1);
+    }
+  }
+  return violations;
+}
+
+/**
+ * Every live onSnapshot() stream must be bounded, including files that
+ * receive their query via injection (no collection() call in the same file).
+ * An injected dep (`deps.datedPage2Query(cursor)`) resolves one hop: the
+ * caller's construction site must build the query with limit().
+ */
+export function findUnboundedStreamsInFiles(files) {
+  // files: [{ path, content }] with content still carrying comments (waivers
+  // live in comments). Tests pass inline fixtures; the repo scan passes every
+  // react/src .ts/.tsx file so injected queries resolve across files.
+  const violations = [];
+  const allFiles = files.map((f) => ({ path: f.path, clean: blankComments(f.content), src: f.content }));
+  const defSlice = (clean, name, beforeIdx = Infinity) => {
+    const re = new RegExp(`(?:function\\s+${name}\\b|(?:const|let|var)\\s+${name}\\b|\\b${name}\\s*=|\\b${name}\\s*\\([^)]*\\)\\s*\\{)`, 'g');
+    let chosen = null;
+    for (const m of clean.matchAll(re)) {
+      if (m.index <= beforeIdx) chosen = m;
+      else break;
+    }
+    if (!chosen) return '';
+    let depth = 0;
+    let sawBrace = false;
+    let end = chosen.index;
+    for (let i = chosen.index; i < clean.length; i++) {
+      const c = clean[i];
+      if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth--;
+      else if (c === '{') {
+        if (!sawBrace && depth === 0) { sawBrace = true; depth = 1; } else depth++;
+      } else if (c === '}') {
+        if (sawBrace && depth === 1) { end = i + 1; break; }
+        depth--;
+      } else if (c === ';' && depth === 0 && !sawBrace) { end = i + 1; break; }
+      end = i + 1;
+    }
+    return clean.slice(chosen.index, end);
+  };
+  const isDocBounded = (expr, clean, names) => {
+    const def = defSlice(clean, expr, Infinity);
+    if (/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) return true;
+    return hasLimitCall(def, names);
+  };
+  const injectedQueryBounded = (depName) => {
+    // One hop: find `<depName>:` or `<depName>,` passed into a deps object in
+    // any scanned file; the definition in that file must call limit().
+    for (const cand of allFiles) {
+      const names = firestoreLimitNames(cand.clean);
+      const re = new RegExp(`\\b${depName}\\s*[,}]`);
+      const hit = cand.clean.match(re);
+      if (!hit) continue;
+      if (isDocBounded(depName, cand.clean, names)) return true;
+      const d = defSlice(cand.clean, depName, Infinity);
+      if (hasLimitCall(d, names)) return true;
+    }
+    return false;
+  };
+  for (const f of allFiles) {
+    const { clean, src, path } = f;
+    if (!clean.includes('onSnapshot(')) continue;
+    const names = firestoreLimitNames(clean);
+    const firstArgOf = (callIdx) => {
+      let i = clean.indexOf('(', callIdx);
+      if (i < 0) return '';
+      const start = i + 1;
+      i++;
+      let depth = 0;
+      for (; i < clean.length; i++) {
+        const c = clean[i];
+        if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth--; }
+        else if (c === ',' && depth === 0) break;
+      }
+      return clean.slice(start, i).trim();
+    };
+    for (const m of clean.matchAll(/onSnapshot\s*\(/g)) {
+      const lineIdx = lineOfIndex(src, m.index);
+      if (waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 1)) continue;
+      const argExpr = firstArgOf(m.index);
+      let ok = hasLimitCall(argExpr, names) || /^(?:[\w$]+\.)*doc\s*\(/.test(argExpr);
+      if (!ok) {
+        const arg = argExpr;
+        if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
+          const def = defSlice(clean, arg, m.index);
+          if (/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) ok = true;
+          else if (hasLimitCall(def, names)) ok = true;
+          else if (/\bwhere\s*\(\s*(?:[\w$.]+\s*(?:\([^)]*\))?\s*,\s*)?['"]in['"]/.test(def) && /\.slice\s*\(\s*0\s*,/.test(def)) ok = true;
+          else {
+            const callee = def.match(/=\s*(?:[\w$.]+\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/);
+            if (callee && !/^(query|collection|collectionGroup)$/.test(callee[1])) {
+              const inner = defSlice(clean, callee[1], m.index);
+              if ((/\bdoc\s*\(/.test(inner) && !/\bcollection(?:Group)?\s*\(/.test(inner)) || hasLimitCall(inner, names)) ok = true;
+            }
+          }
+        } else if (/^[A-Za-z_$][\w$]*\s*\(/.test(arg) && !/^(query|collection|collectionGroup|doc)\s*\(/.test(arg)) {
+          const fn = arg.match(/^([A-Za-z_$][\w$]*)/)[1];
+          const def = defSlice(clean, fn, m.index);
+          if ((/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) || hasLimitCall(def, names)) ok = true;
+        } else if (/^(?:this|[A-Za-z_$][\w$]*)\.[A-Za-z_$][\w$]*\s*\(/.test(arg)) {
+          const callee = arg.match(/\.([A-Za-z_$][\w$]*)\s*\(/)?.[1];
+          if (callee) {
+            const def = defSlice(clean, callee, m.index);
+            if ((/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) || hasLimitCall(def, names)) ok = true;
+            else if (injectedQueryBounded(callee)) ok = true;
+          }
+        }
+        // Injected dep call: `deps.datedPage2Query(cursor)` — no local def;
+        // the construction site in the caller file must be bounded.
+        if (!ok) {
+          const dep = argExpr.match(/\.([A-Za-z_$][\w$]*)\s*\(/)?.[1];
+          if (dep && injectedQueryBounded(dep)) ok = true;
+        }
+      }
+      if (!ok) violations.push(`${path}:${lineIdx + 1}: live collection onSnapshot() without limit() nearby`);
     }
   }
   return violations;
@@ -497,13 +623,13 @@ function checkFirestoreCollectionsAndLimits() {
     // scope, so it must never pass the bounded check (0 uses today).
     for (const m of clean.matchAll(/collectionGroup\s*\(/g)) {
       const lineIdx = lineOfIndex(src, m.index);
-      if (!waivedNearLine(src, lineIdx, 'ci:collection-group', 8)) {
+      if (!waivedNearLine(src, lineIdx, 'ci:collection-group', 1)) {
         assert.fail(`${file}:${lineIdx + 1}: collectionGroup() is banned (fails closed — add // ci:collection-group with an explicit limit() in the same query only if a cross-collection read is ever truly needed).`);
       }
     }
     for (const m of clean.matchAll(/\bgetDocs\s*\(/g)) {
       const lineIdx = lineOfIndex(src, m.index);
-      if (waivedNearLine(src, lineIdx, 'ci:unbounded-getdocs', 8)) continue;
+      if (waivedNearLine(src, lineIdx, 'ci:unbounded-getdocs', 1)) continue;
       let gi = clean.indexOf('(', m.index);
       if (gi < 0) continue;
       gi++;
@@ -576,7 +702,7 @@ function checkFirestoreCollectionsAndLimits() {
       };
       for (const m of clean.matchAll(/onSnapshot\s*\(/g)) {
         const lineIdx = lineOfIndex(src, m.index);
-        const waived = waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 8);
+        const waived = waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 1);
         // Resolve the actual first argument expression instead of a fixed
         // ±800-char window: a neighbour query's limit() must not vouch for
         // this stream. Only the query expression itself (and its definition,
@@ -627,6 +753,13 @@ function checkFirestoreCollectionsAndLimits() {
       }
     }
   }
+  // Cross-file pass: every file with onSnapshot is checked, including ones
+  // whose query arrives via injection (no collection() in the same file).
+  // Injected deps resolve to their construction site's limit().
+  const allFiles = srcFiles.map((f) => ({ path: f, content: readFileSync(f, 'utf8') }));
+  const streamViolations = findUnboundedStreamsInFiles(allFiles);
+  for (const v of streamViolations) assert.fail(v);
+  streamFiles = streamGuardCoveredFiles(allFiles).length;
   console.log(`[firestore] OK: ${collRefs} collection refs match rules; ${streamFiles} live collection stream files bounded.`);
 }
 

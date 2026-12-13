@@ -192,9 +192,11 @@ class GalleryService {
           if (live) l.data(ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])));
         };
         for (const chunk of chunks) {
-          // ci:unbounded-stream — bounded by the documentId 'in' chunk (max 20 ids).
+          // Bounded by the documentId 'in' chunk (max 20 ids).
+          // ci:unbounded-stream
           const q = fs.query(fs.collection(db, COLLECTION), fs.where(fs.documentId(), 'in', chunk));
           unsubs.push(
+            // ci:unbounded-stream
             fs.onSnapshot(
               q,
               (snap) => {

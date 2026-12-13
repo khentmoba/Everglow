@@ -53,6 +53,23 @@ async function verifyDiscordSignature({ publicKeyHex, signatureHex, timestamp, b
   );
 }
 
+// A posted watch message whose id was never captured (body unreadable past
+// the timeout) can never be edited by id; ending it means posting a fresh
+// short notice instead, so the channel does not stay "Now hosting…" forever.
+async function postEndedNotice({ webhookUrl, payload, fetchImpl }) {
+  const useFetch = fetchImpl || fetch;
+  const sep = webhookUrl.includes('?') ? '&' : '?';
+  const resp = await useFetch(`${webhookUrl}${sep}wait=true`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(12000),
+  });
+  await resp.body?.cancel?.().catch(() => {});
+  if (!resp.ok) throw new Error(`Discord notice failed: ${resp.status}`);
+  return true;
+}
+
 async function postToWebhook({ webhookUrl, payload, fetchImpl }) {
   const useFetch = fetchImpl || fetch;
   const sep = webhookUrl.includes('?') ? '&' : '?';
@@ -138,6 +155,10 @@ const notifyDiscordWatch = httpRoute(
       try {
         await patchWebhookMessage({ webhookUrl, messageId: prev.data().messageId, payload: { content: `Replaced by new pick: ${title}`, components: [] } });
       } catch (e) { console.warn('[notifyDiscordWatch] supersede edit failed:', e.message); }
+    } else if (prev.exists && prev.data().active) {
+      try {
+        await postEndedNotice({ webhookUrl, payload: { content: `Replaced by new pick: ${title}`, embeds: [], components: [] } });
+      } catch (e) { console.warn('[notifyDiscordWatch] supersede notice failed:', e.message); }
     }
     const payload = buildWatchPost({ title, posterPath: posterPath || '', mediaType, season: season ?? null, episode: episode ?? null, voiceUrl, hostDisplay, partnerMention });
     let messageId;
@@ -195,6 +216,10 @@ const discordInteractions = onRequest({ invoker: 'public', maxInstances: 10 }, a
           payload: buildEndedPost({ title: s.title, hostDisplay }),
         });
       } catch (e) { console.warn('[discordInteractions] edit failed:', e.message); }
+    } else if (webhookUrl) {
+      try {
+        await postEndedNotice({ webhookUrl, payload: buildEndedPost({ title: s.title, hostDisplay }) });
+      } catch (e) { console.warn('[discordInteractions] ended notice failed:', e.message); }
     }
     await ref.set({ active: false, status: 'ended' }, { merge: true });
     res.status(200).json({ type: 4, data: { content: `Ended: ${s.title}`, flags: 64 } });
@@ -217,6 +242,10 @@ const sweepStaleDiscordWatch = onSchedule({ schedule: 'every 60 minutes' }, asyn
           payload: { content: `Expired: ${snap.data().title}`, components: [] },
         });
       } catch (e) { console.warn('[sweepStaleDiscordWatch] edit failed:', e.message); }
+    } else if (webhookUrl) {
+      try {
+        await postEndedNotice({ webhookUrl, payload: { content: `Expired: ${snap.data().title}`, embeds: [], components: [] } });
+      } catch (e) { console.warn('[sweepStaleDiscordWatch] expiry notice failed:', e.message); }
     }
     await ref.set({ active: false, status: 'expired' }, { merge: true });
   } catch (e) { console.warn('[sweepStaleDiscordWatch] failed:', e.message); }
@@ -229,6 +258,7 @@ module.exports = {
   buildWatchPost,
   buildEndedPost,
   postToWebhook,
+  postEndedNotice,
   patchWebhookMessage,
   isAllowedDiscordUser,
   safeHttpsPosterUrl,

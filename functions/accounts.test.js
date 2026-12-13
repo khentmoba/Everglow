@@ -69,9 +69,36 @@ function makeFakeFirestore(initial = {}) {
 
   return {
     store,
+    recursiveDelete(ref) {
+      for (const k of [...store.keys()]) {
+        if (k === ref._key || k.startsWith(`${ref._key}/`)) store.delete(k);
+      }
+      return Promise.resolve();
+    },
+    batch() {
+      const ops = [];
+      return {
+        delete(ref) { ops.push(ref); },
+        async commit() { for (const ref of ops) store.delete(ref._key); },
+      };
+    },
     collection(col) {
       return {
         doc: (id) => docRef(col, id),
+        where(field, op, val) {
+          return {
+            async get() {
+              const docs = [];
+              for (const [k, v] of store.entries()) {
+                if (k.startsWith(`${col}/`) && v[field] === val) {
+                  const id = k.slice(col.length + 1);
+                  docs.push({ id, ref: docRef(col, id), data: () => v });
+                }
+              }
+              return { docs };
+            },
+          };
+        },
         orderBy() {
           return {
             limit() {
@@ -438,6 +465,106 @@ test('manageAccounts deletes users/{uid} on revoke and delete to cut off Firesto
   assert.equal(deletedUid, 'uid_kai');
   assert.equal(db.store.has('users/uid_kai'), false);
   assert.equal(db.store.has('member_accounts/kai'), false);
+});
+
+test('manageAccounts delete wipes username-keyed libraries and users subcollections; revoke keeps them', async (t) => {
+  const admin = require('./common').getAdmin();
+  const db = makeFakeFirestore({
+    'member_accounts/sora': { username: 'sora', status: 'approved', uid: 'uid_sora' },
+    'users/uid_sora': { username: 'sora', partnerUsername: null },
+    'users/uid_sora/progress/p1': { x: 1 },
+    'watch_list/w1': { userName: 'sora', title: 'Old pick' },
+    'watch_list/w2': { userName: 'other', title: 'Someone else' },
+    'katana_bookmarks/k1': { userName: 'sora' },
+    'member_accounts/ren': { username: 'ren', status: 'approved', uid: 'uid_ren' },
+    'users/uid_ren': { username: 'ren', partnerUsername: null },
+    'users/uid_ren/progress/p1': { x: 1 },
+    'watch_list/w3': { userName: 'ren', title: 'Keep me' },
+  });
+  t.mock.method(admin, 'firestore', () => db);
+  t.mock.method(admin.auth(), 'verifyIdToken', async () => ({
+    uid: 'uid_khent',
+    username: 'khentsgdz',
+    firebase: { sign_in_provider: 'custom' },
+  }));
+  t.mock.method(admin.auth(), 'revokeRefreshTokens', async () => {});
+  t.mock.method(admin.auth(), 'deleteUser', async () => {});
+
+  const resDelete = makeRes();
+  await manageAccounts(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok' },
+      get: (h) => (h === 'Authorization' ? 'Bearer tok' : ''),
+      body: { action: 'delete', username: 'sora' },
+    },
+    resDelete,
+  );
+  assert.equal(resDelete.code, 200);
+  assert.equal(db.store.has('watch_list/w1'), false);
+  assert.equal(db.store.has('katana_bookmarks/k1'), false);
+  assert.equal(db.store.has('watch_list/w2'), true); // other users untouched
+  assert.equal(db.store.has('users/uid_sora/progress/p1'), false);
+  assert.equal(db.store.has('users/uid_sora'), false);
+
+  const resRevoke = makeRes();
+  await manageAccounts(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok' },
+      get: (h) => (h === 'Authorization' ? 'Bearer tok' : ''),
+      body: { action: 'revoke', username: 'ren' },
+    },
+    resRevoke,
+  );
+  assert.equal(resRevoke.code, 200);
+  assert.equal(db.store.has('watch_list/w3'), true); // suspension keeps the library
+  assert.equal(db.store.has('users/uid_ren/progress/p1'), true); // and subcollections
+});
+
+test('manageAccounts reject wipes the username library so a re-registered account starts empty', async (t) => {
+  const admin = require('./common').getAdmin();
+  const db = makeFakeFirestore({
+    'member_accounts/mika': { username: 'mika', status: 'approved', uid: 'uid_mika' },
+    'users/uid_mika': { username: 'mika', partnerUsername: null },
+    'watch_list/w9': { userName: 'mika', title: 'Stale pick' },
+    'reader_state/r1': { userName: 'mika', bookId: 'b1' },
+  });
+  t.mock.method(admin, 'firestore', () => db);
+  t.mock.method(admin.auth(), 'verifyIdToken', async () => ({
+    uid: 'uid_khent',
+    username: 'khentsgdz',
+    firebase: { sign_in_provider: 'custom' },
+  }));
+  t.mock.method(admin.auth(), 'revokeRefreshTokens', async () => {});
+
+  const resReject = makeRes();
+  await manageAccounts(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok' },
+      get: (h) => (h === 'Authorization' ? 'Bearer tok' : ''),
+      body: { action: 'reject', username: 'mika' },
+    },
+    resReject,
+  );
+  assert.equal(resReject.code, 200);
+  assert.equal(db.store.has('watch_list/w9'), false);
+  assert.equal(db.store.has('reader_state/r1'), false);
+
+  const resReregister = makeRes();
+  await registerAccount(
+    {
+      method: 'POST',
+      ip: '10.0.9.1',
+      headers: {},
+      get: () => '',
+      body: { username: 'mika', password: 'password123', confirmPassword: 'password123' },
+    },
+    resReregister,
+  );
+  assert.equal(resReregister.code, 201);
+  assert.equal([...db.store.keys()].filter((k) => k.startsWith('watch_list/')).length, 0);
 });
 
 test('account and watch-party endpoints set private cache and vary headers', async () => {
