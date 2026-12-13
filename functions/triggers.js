@@ -22,7 +22,7 @@ async function sendFCMToUser(uid, payload) {
         if (!allowsPush(doc.exists ? doc.data()?.motchi : undefined, type)) return false;
         const next = pushReservation(type);
         reservation = doc.exists ? (doc.data()?.motchi || {}) : {};
-        tx.set(ref, { motchi: next }, { merge: true });
+        tx.set(ref, { motchi: { ...reservation, ...next } }, { merge: true });
         return true;
       });
       if (!allowed) return true;

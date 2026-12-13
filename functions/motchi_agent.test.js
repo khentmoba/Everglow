@@ -10,10 +10,8 @@ function demoStorage() {
   const records = new Map();
   const counts = { reads: 0, writes: 0 };
   function merge(a, b) {
-    const out = { ...a };
-    for (const [k, v] of Object.entries(b)) out[k] = v && typeof v === 'object' && !Array.isArray(v) &&
-      !(v instanceof Date) ? merge(a?.[k] || {}, v) : v;
-    return out;
+    // Firestore merge:true replaces nested maps wholesale; only top-level fields merge.
+    return { ...a, ...b };
   }
   const db = { collection: (collection) => ({ doc: (id) => {
     const key = `${collection}/${id}`;
@@ -44,7 +42,7 @@ test('companion reads coalesce, feedback stays bounded, saves preserve push toke
   await Promise.all([loadCompanion(db, 'clairjassen'), loadCompanion(db, 'clairjassen')]);
   assert.equal(counts.reads, 1);
   await updateCompanion(db, 'clairjassen', 'preferences', { nudges: 'weekly', quietStart: 20 });
-  assert.equal(counts.reads, 1, 'saving settings needs no pre-read');
+  assert.equal(counts.reads, 2, 'saving settings reads once to preserve sibling motchi keys');
   for (let i = 0; i < 23; i++) {
     await updateCompanion(db, 'clairjassen', 'feedback', { title: `Demo movie ${i}`, reason: 'seen' });
   }
@@ -52,10 +50,31 @@ test('companion reads coalesce, feedback stays bounded, saves preserve push toke
   assert.equal(data.token, 'fake-token');
   assert.equal(data.motchi.preferences.nudges, 'weekly');
   assert.equal(data.motchi.feedback.length, 20);
-  assert.equal(counts.reads, 24);
+  assert.equal(counts.reads, 25);
   assert.equal(counts.writes, 24);
   await assert.rejects(updateCompanion(db, 'clairjassen', 'feedback', { title: 'Demo', reason: 'invalid' }));
-  assert.equal(counts.reads, 24, 'bad feedback never touches storage');
+  assert.equal(counts.reads, 25, 'bad feedback never touches storage');
+
+  // Firestore merge replaces the whole motchi map, so sibling keys must survive
+  // every writer by spreading the previous map (regression: preferences were wiped).
+  records.set('fcm_tokens/clairjassen', { token: 'fake-token', motchi: {
+    preferences: { nudges: 'off', digests: true, quietStart: 20, quietEnd: 10 },
+    feedback: [{ title: 'Demo kept', reason: 'seen', at: 1 }],
+    lastNudgeAt: 1700000000000,
+    lastNudges: { nudge: 1700000000000 },
+    lastDigests: { daily_digest: '2026-10-10' },
+  } });
+  await updateCompanion(db, 'clairjassen', 'feedback', { title: 'Demo new', reason: 'not_tonight' });
+  let kept = records.get('fcm_tokens/clairjassen');
+  assert.deepEqual(kept.motchi.preferences, { nudges: 'off', digests: true, quietStart: 20, quietEnd: 10 });
+  assert.equal(kept.motchi.lastNudgeAt, 1700000000000);
+  assert.deepEqual(kept.motchi.lastDigests, { daily_digest: '2026-10-10' });
+  assert.equal(kept.motchi.feedback.length, 2);
+  await updateCompanion(db, 'clairjassen', 'preferences', { nudges: 'daily' });
+  kept = records.get('fcm_tokens/clairjassen');
+  assert.equal(kept.motchi.preferences.nudges, 'daily');
+  assert.equal(kept.motchi.feedback.length, 2, 'saving preferences keeps feedback');
+  assert.equal(kept.motchi.lastNudgeAt, 1700000000000, 'saving preferences keeps nudge throttle');
 });
 
 test('recommendation feedback keeps owners separate and expires tonight-only reactions', () => {

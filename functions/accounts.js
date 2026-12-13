@@ -485,6 +485,7 @@ const manageAccounts = httpRoute(
         return;
       }
       if (isDelete) await ref.delete();
+      else if (action === 'reject') await ref.update({ status: nextStatus, uid: null, updatedAt: now });
       else await ref.update({ status: nextStatus, updatedAt: now });
       res.json({ ok: true, username: data.username || username, status: nextStatus });
       return;

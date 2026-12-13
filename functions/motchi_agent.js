@@ -39,17 +39,22 @@ async function updateCompanion(db, caller, operation, value) {
   const ref = db.collection('fcm_tokens').doc(caller);
   if (operation === 'preferences') {
     const preferences = normalizePreferences(value);
-    await ref.set({ motchi: { preferences } }, { merge: true });
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const previous = snap.exists ? snap.data()?.motchi || {} : {};
+      tx.set(ref, { motchi: { ...previous, preferences } }, { merge: true });
+    });
   } else if (operation === 'feedback') {
     const title = String(value?.title || '').trim().slice(0, 120);
     if (!title || !FEEDBACK_REASONS.includes(value?.reason)) throw new Error('Choose a title and a feedback reason.');
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
-      const previous = normalizeFeedback(snap.exists ? snap.data()?.motchi?.feedback : []);
+      const previousMotchi = snap.exists ? snap.data()?.motchi || {} : {};
+      const previous = normalizeFeedback(previousMotchi.feedback);
       const feedback = previous.filter((f) =>
         !(f.title.toLowerCase() === title.toLowerCase() && f.reason === value.reason));
       feedback.push({ title, reason: value.reason, at: Date.now() });
-      tx.set(ref, { motchi: { feedback: feedback.slice(-20) } }, { merge: true });
+      tx.set(ref, { motchi: { ...previousMotchi, feedback: feedback.slice(-20) } }, { merge: true });
     });
   } else throw new Error('Unknown companion operation.');
   cache.delete(caller);
