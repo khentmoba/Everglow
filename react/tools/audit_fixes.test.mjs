@@ -124,7 +124,10 @@ test('auth user-doc sync discards stale completions after every await', () => {
 
 test('gallery stamped exhaustion falls through to the fallback scan', () => {
   const src = read('src/features/gallery/galleryService.ts');
-  assert.match(src, /if \(located\.length >= max \|\| galleryStampsBackfilled\(\)\) return located\.slice\(0, max\);/, 'a full Map or converged stamps short-circuit');
+  // Short-circuit requires a full Map OR an exhausted stamped query with
+  // converged stamps; a deadline/page-error partial must fall through.
+  assert.match(src, /if \(located\.length >= max \|\| \(stampedExhausted && galleryStampsBackfilled\(\)\)\) return located\.slice\(0, max\);/, 'a full Map or exhausted+converged stamps short-circuit');
+  assert.match(src, /stampedExhausted = true;\s+break;/, 'exhaustion only on a short final stamped page');
   assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan before stamps converge');
   assert.match(src, /const byId = new Map/, 'scan results merged with stamped pins, deduped by id');
   assert.ok(!src.includes('docSnap'), 'caption edits do not gate on an unguarded pre-read');
