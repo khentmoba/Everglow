@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { loadNamedModule } from '../../core/router/routeChunks';
@@ -46,6 +46,21 @@ const MangaCatalogFilterPanel = lazy(() =>
 const MangaLibraryCollectionView = lazy(() =>
   loadNamedModule(() => import('./MangaLibraryView'), 'MangaLibraryCollectionView'),
 );
+const MangaTrackerPanel = lazy(() =>
+  loadNamedModule(() => import('./MangaTrackerPanel'), 'MangaTrackerPanel'),
+);
+import {
+  BottomSheetDialog,
+  loadPendingDownloadQueue,
+  loadWifiOnlyDownloads,
+  overflowItemStyle,
+  parseCsv,
+  savePendingDownloadQueue,
+  toolbarActionStyle,
+  useSheetFocusTrap,
+  WIFI_ONLY_DL_KEY,
+  type PersistedQueueEntry,
+} from './MangaSheetDialog';
 import {
   computeTruthfulReadingStats,
   detectSeriesMissingChapters,
@@ -130,7 +145,6 @@ import {
   saveKatanaHiddenCategories,
   saveKatanaTrackerData,
   getKatanaBookmark,
-  saveKatanaTrackerTokens,
   saveKatanaUserPrefs,
   searchBatoCatalog,
   searchComickCatalog,
@@ -167,244 +181,9 @@ import {
 } from './katanaTokens';
 import { clearResumeAnchor } from './readerSettings';
 
-const WIFI_ONLY_DL_KEY = 'katana.downloadWifiOnly.v1';
-
-function loadWifiOnlyDownloads(): boolean {
-  try {
-    return localStorage.getItem(WIFI_ONLY_DL_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-const PENDING_DL_QUEUE_KEY = 'katana_pending_dl_queue_v1';
-
-interface PersistedQueueEntry {
-  manga: KatanaManga;
-  chapter: KatanaChapter;
-}
-
-function loadPendingDownloadQueue(): PersistedQueueEntry[] {
-  try {
-    const raw = localStorage.getItem(PENDING_DL_QUEUE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (x): x is PersistedQueueEntry =>
-        Boolean(x && x.manga && typeof x.manga.slug === 'string' && x.chapter && typeof x.chapter.id === 'string'),
-    );
-  } catch {
-    return [];
-  }
-}
-
-function savePendingDownloadQueue(items: PersistedQueueEntry[]): void {
-  try {
-    if (items.length === 0) localStorage.removeItem(PENDING_DL_QUEUE_KEY);
-    else localStorage.setItem(PENDING_DL_QUEUE_KEY, JSON.stringify(items.slice(0, 60)));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-function extractTrackerId(input: string, kind: 'anilist' | 'mal' | 'kitsu'): string {
-  const trimmed = input.trim();
-  if (!trimmed) return '';
-  if (/^\d+$/.test(trimmed)) return trimmed;
-  const re =
-    kind === 'anilist'
-      ? /anilist\.co\/manga\/(\d+)/i
-      : kind === 'kitsu'
-        ? /kitsu\.(?:io|app)\/manga\/(\d+)/i
-        : /myanimelist\.net\/manga\/(\d+)/i;
-  const m = re.exec(trimmed);
-  return m ? m[1] : trimmed.replace(/[^0-9]/g, '');
-}
-
 const VALID_TABS = new Set<KatanaNavKey>(['home', 'latest', 'directory', 'newManga', 'genres', 'reading', 'history', 'downloads', 'bookmarks']);
 const VALID_TYPES = new Set<MangaType>(['all', 'manga', 'manhwa', 'manhua']);
 const VALID_SOURCES = new Set<KatanaCatalogSource>(['all', 'mangakatana', 'mangadex', 'comick', 'bato']);
-
-function parseCsv(raw: string | null): string[] {
-  if (!raw) return [];
-  return raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-const overflowItemStyle = (extra?: CSSProperties): CSSProperties => ({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  padding: '8px 10px',
-  borderRadius: 7,
-  color: KatanaColors.text,
-  fontFamily: Fonts.body,
-  fontSize: 12.5,
-  fontWeight: 600,
-  textAlign: 'left',
-  ...extra,
-});
-
-const toolbarActionStyle = (active: boolean, extra?: CSSProperties): CSSProperties => ({
-  padding: '0 4px',
-  minHeight: 38,
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 5,
-  fontFamily: Fonts.body,
-  fontSize: 12.5,
-  fontWeight: 600,
-  color: active ? KatanaColors.accentSoft : KatanaColors.textMuted,
-  ...extra,
-});
-
-function useSheetFocusTrap(
-  open: boolean,
-  sheetRef: React.RefObject<HTMLDivElement | null>,
-  onClose: () => void,
-) {
-  useEffect(() => {
-    if (!open) return;
-    const prevFocused = document.activeElement as HTMLElement | null;
-    const sheet = sheetRef.current;
-    const focusables = () =>
-      Array.from(
-        sheet?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ) ?? [],
-      );
-    focusables()[0]?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-      if (e.key !== 'Tab') return;
-      const nodes = focusables();
-      if (nodes.length === 0) return;
-      const first = nodes[0];
-      const last = nodes[nodes.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      prevFocused?.focus?.();
-    };
-  }, [open, sheetRef, onClose]);
-}
-
-function trackerFieldStyle(extra?: CSSProperties): CSSProperties {
-  return {
-    height: 36,
-    padding: '0 10px',
-    borderRadius: 8,
-    background: KatanaColors.background,
-    border: `1px solid ${KatanaColors.border}`,
-    fontFamily: Fonts.body,
-    fontSize: 12.5,
-    color: KatanaColors.text,
-    ...extra,
-  };
-}
-
-function BottomSheetDialog({
-  ariaLabel,
-  zIndex,
-  maxWidth,
-  maxHeight,
-  sheetRef,
-  onClose,
-  header,
-  closeAriaLabel,
-  closeSize,
-  headerPadding,
-  body,
-  bodyStyle,
-  footer,
-  footerStyle,
-}: {
-  ariaLabel: string;
-  zIndex: number;
-  maxWidth: number;
-  maxHeight: string;
-  sheetRef: React.RefObject<HTMLDivElement | null>;
-  onClose: () => void;
-  header: React.ReactNode;
-  closeAriaLabel: string;
-  closeSize: number;
-  headerPadding: string;
-  body: React.ReactNode;
-  bodyStyle?: CSSProperties;
-  footer: React.ReactNode;
-  footerStyle?: CSSProperties;
-}) {
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={ariaLabel}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex,
-        background: 'rgba(5, 7, 11, 0.72)',
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'flex-end',
-        alignItems: 'center',
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        ref={sheetRef}
-        style={{
-          width: '100%',
-          maxWidth,
-          maxHeight,
-          borderRadius: '20px 20px 0 0',
-          background: KatanaColors.surface,
-          borderTop: `1px solid ${KatanaColors.borderStrong}`,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 10 }}>
-          <div style={{ width: 38, height: 4, borderRadius: 99, background: KatanaColors.borderStrong }} />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: headerPadding, borderBottom: `1px solid ${KatanaColors.border}` }}>
-          {header}
-          <button type="button" className="bare-button" aria-label={closeAriaLabel} onClick={onClose} style={{ width: closeSize, height: closeSize, display: 'grid', placeItems: 'center' }}>
-            <Icon name="close" size={20} color={KatanaColors.textMuted} />
-          </button>
-        </div>
-        <div style={{ flex: 1, overflowY: 'auto', padding: 16, ...bodyStyle }}>{body}</div>
-        <div
-          style={{
-            borderTop: `1px solid ${KatanaColors.border}`,
-            background: KatanaColors.headerDark,
-            ...footerStyle,
-          }}
-        >
-          {footer}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export function MangaPage() {
   const { width } = useViewport();
@@ -5253,396 +5032,35 @@ export function MangaPage() {
                         )}
 
                         {trackerOpen && userName && (
-                          <div
-                            style={{
-                              marginTop: 16,
-                              paddingTop: 14,
-                              borderTop: `1px solid ${KatanaColors.border}`,
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: 12,
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                  <Icon name="star" size={18} color={KatanaColors.accent} />
-                                  <span style={{ ...KatanaType.title, fontSize: 14.5 }}>Personal Tracker & External IDs</span>
-                                </div>
-                                <span style={{ ...KatanaType.small, fontSize: 12 }}>
-                                  Saved across your Everglow devices · Progress, status & rating sync with AniList, MyAnimeList & Kitsu via Everglow server proxy.
-                                </span>
-                              </div>
-                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                                <span style={KatanaType.small}>Rereads:</span>
-                                <button
-                                  type="button"
-                                  className="bare-button"
-                                  aria-label="Decrease reread count"
-                                  onClick={() => {
-                                    const next = Math.max(0, (detailBm?.rereadCount ?? 0) - 1);
-                                    void saveKatanaTrackerData(detail, userName, { rereadCount: next });
-                                  }}
-                                  style={{ width: 40, height: 40, borderRadius: 8, background: KatanaColors.surfaceAlt, border: `1px solid ${KatanaColors.border}`, display: 'grid', placeItems: 'center' }}
-                                >
-                                  <Icon name="remove" size={16} color={KatanaColors.textMuted} />
-                                </button>
-                                <span style={{ ...KatanaType.small, color: KatanaColors.text, fontWeight: 700, minWidth: 16, textAlign: 'center' }}>
-                                  {detailBm?.rereadCount ?? 0}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="bare-button"
-                                  aria-label="Increase reread count"
-                                  onClick={() => {
-                                    const next = (detailBm?.rereadCount ?? 0) + 1;
-                                    void saveKatanaTrackerData(detail, userName, { rereadCount: next });
-                                  }}
-                                  style={{ width: 40, height: 40, borderRadius: 8, background: KatanaColors.surfaceAlt, border: `1px solid ${KatanaColors.border}`, display: 'grid', placeItems: 'center' }}
-                                >
-                                  <Icon name="add" size={16} color={KatanaColors.textMuted} />
-                                </button>
-                              </div>
-                            </div>
-
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                              <span style={{ ...KatanaType.small, marginRight: 4 }}>Score:</span>
-                              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => {
-                                const active = detailBm?.userScore === n;
-                                return (
-                                  <button
-                                    key={n}
-                                    type="button"
-                                    className="bare-button"
-                                    onClick={() => {
-                                      const nextScore = active ? null : n;
-                                      void saveKatanaTrackerData(detail, userName, { userScore: nextScore })
-                                        .then(() => {
-                                          if ((detailBm?.anilistId || detailBm?.malId || detailBm?.kitsuId) && trackerTokens.autoPushTrackers !== false) {
-                                            void pushKatanaTrackerProgress(detail, userName, { userScore: nextScore });
-                                          }
-                                        })
-                                        .catch((e) => Logger.e('Manga: tracker score save failed', e));
-                                    }}
-                                    style={{
-                                      minWidth: 40,
-                                      height: 40,
-                                      borderRadius: 8,
-                                      background: active ? KatanaColors.accent : KatanaColors.surfaceAlt,
-                                      border: `1px solid ${active ? KatanaColors.accent : KatanaColors.border}`,
-                                      fontFamily: Fonts.body,
-                                      fontSize: 13,
-                                      fontWeight: 700,
-                                      color: active ? KatanaColors.accentInk : KatanaColors.textMuted,
-                                    }}
-                                  >
-                                    {n}
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            <div style={{ display: 'grid', gridTemplateColumns: tablet ? '1fr 1fr' : '1fr', gap: 8 }}>
-                              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                <input
-                                  value={trackerAnilistDraft}
-                                  onChange={(e) => setTrackerAnilistDraft(e.target.value)}
-                                  placeholder="AniList ID or link (e.g. 105398)"
-                                  aria-label="AniList ID or link"
-                                  style={trackerFieldStyle({ flex: 1, minWidth: 0, height: 40 })}
-                                />
-                                {detailBm?.anilistId && (
-                                  <a
-                                    href={`https://anilist.co/manga/${encodeURIComponent(detailBm.anilistId)}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    aria-label="Open on AniList"
-                                    title="Open on AniList"
-                                    style={{
-                                      height: 40,
-                                      padding: '0 10px',
-                                      borderRadius: 8,
-                                      background: KatanaColors.surfaceAlt,
-                                      border: `1px solid ${KatanaColors.borderStrong}`,
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 4,
-                                      fontFamily: Fonts.body,
-                                      fontSize: 11.5,
-                                      fontWeight: 700,
-                                      color: KatanaColors.link,
-                                      textDecoration: 'none',
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    <span>AniList</span>
-                                    <Icon name="open_in_new" size={13} color={KatanaColors.link} />
-                                  </a>
-                                )}
-                              </div>
-                              <input
-                                value={trackerMalDraft}
-                                onChange={(e) => setTrackerMalDraft(e.target.value)}
-                                placeholder="MyAnimeList ID or URL (auto-syncs)"
-                                aria-label="MyAnimeList ID or URL"
-                                style={trackerFieldStyle()}
+                          <LazyTabBoundary label="Personal Tracker">
+                            <Suspense fallback={null}>
+                              <MangaTrackerPanel
+                                detail={detail}
+                                detailBm={detailBm}
+                                userName={userName}
+                                tablet={tablet}
+                                readCount={readCount}
+                                trackerSyncing={trackerSyncing}
+                                trackerTokensOpen={trackerTokensOpen}
+                                setTrackerTokensOpen={setTrackerTokensOpen}
+                                trackerTokens={trackerTokens}
+                                setTrackerTokens={setTrackerTokens}
+                                trackerAnilistDraft={trackerAnilistDraft}
+                                setTrackerAnilistDraft={setTrackerAnilistDraft}
+                                trackerMalDraft={trackerMalDraft}
+                                setTrackerMalDraft={setTrackerMalDraft}
+                                trackerKitsuDraft={trackerKitsuDraft}
+                                setTrackerKitsuDraft={setTrackerKitsuDraft}
+                                trackerNoteDraft={trackerNoteDraft}
+                                setTrackerNoteDraft={setTrackerNoteDraft}
+                                onAutoMatchAllTrackers={handleAutoMatchAllTrackers}
+                                onSyncAniList={syncSeriesWithAniList}
+                                onSyncMal={syncSeriesWithMal}
+                                onSyncKitsu={syncSeriesWithKitsu}
+                                onPushAllLinkedTrackers={pushAllLinkedTrackers}
                               />
-                              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                                <input
-                                  value={trackerKitsuDraft}
-                                  onChange={(e) => setTrackerKitsuDraft(e.target.value)}
-                                  placeholder="Kitsu ID or URL (auto-syncs)"
-                                  aria-label="Kitsu ID or URL"
-                                  style={trackerFieldStyle({ flex: 1 })}
-                                />
-                                {detailBm?.kitsuId && (
-                                  <a
-                                    href={`https://kitsu.app/manga/${encodeURIComponent(detailBm.kitsuId)}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    aria-label="Open on Kitsu"
-                                    style={{
-                                      height: 36,
-                                      padding: '0 10px',
-                                      borderRadius: 8,
-                                      background: KatanaColors.surfaceAlt,
-                                      border: `1px solid ${KatanaColors.borderStrong}`,
-                                      display: 'inline-flex',
-                                      alignItems: 'center',
-                                      gap: 4,
-                                      fontFamily: Fonts.body,
-                                      fontSize: 11.5,
-                                      fontWeight: 700,
-                                      color: KatanaColors.accentSoft,
-                                      textDecoration: 'none',
-                                      flexShrink: 0,
-                                    }}
-                                  >
-                                    <span>Kitsu</span>
-                                    <Icon name="open_in_new" size={13} color={KatanaColors.accentSoft} />
-                                  </a>
-                                )}
-                              </div>
-                            </div>
-
-                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                <KatanaButton
-                                  label={trackerSyncing ? 'Matching…' : 'Auto-Match All 7 Trackers'}
-                                  icon="auto_fix_high"
-                                  size="sm"
-                                  color={KatanaColors.accent}
-                                  disabled={trackerSyncing}
-                                  onClick={() => void handleAutoMatchAllTrackers(detail)}
-                                />
-                                <KatanaButton
-                                  label={trackerSyncing ? 'Syncing…' : detailBm?.anilistId ? 'Sync AniList' : 'Link & Sync AniList'}
-                                  icon="sync"
-                                  size="sm"
-                                  filled={false}
-                                  color={KatanaColors.link}
-                                  disabled={trackerSyncing}
-                                  onClick={() => void syncSeriesWithAniList(detail, extractTrackerId(trackerAnilistDraft, 'anilist') || detailBm?.anilistId)}
-                                />
-                                <KatanaButton
-                                  label={trackerSyncing ? 'Syncing…' : detailBm?.malId ? 'Sync MAL' : 'Link & Sync MAL'}
-                                  icon="sync"
-                                  size="sm"
-                                  filled={false}
-                                  color={KatanaColors.link}
-                                  disabled={trackerSyncing}
-                                  onClick={() => void syncSeriesWithMal(detail, extractTrackerId(trackerMalDraft, 'mal') || detailBm?.malId)}
-                                />
-                                <KatanaButton
-                                  label={trackerSyncing ? 'Syncing…' : detailBm?.kitsuId ? 'Sync Kitsu' : 'Link & Sync Kitsu'}
-                                  icon="sync"
-                                  size="sm"
-                                  filled={false}
-                                  color={KatanaColors.accentSoft}
-                                  disabled={trackerSyncing}
-                                  onClick={() => void syncSeriesWithKitsu(detail, extractTrackerId(trackerKitsuDraft, 'kitsu') || detailBm?.kitsuId)}
-                                />
-                                {(detailBm?.anilistId || detailBm?.malId || detailBm?.kitsuId || detailBm?.mangaUpdatesId || detailBm?.shikimoriId || detailBm?.bangumiId || detailBm?.comickId) && (
-                                  <KatanaButton
-                                    label={trackerSyncing ? 'Pushing…' : 'Push Progress Now'}
-                                    icon="cloud_upload"
-                                    size="sm"
-                                    filled={false}
-                                    color={KatanaColors.green}
-                                    disabled={trackerSyncing}
-                                    onClick={() => void pushAllLinkedTrackers(detail)}
-                                  />
-                                )}
-                                <button
-                                  type="button"
-                                  className="bare-button"
-                                  aria-pressed={Boolean(detailBm?.ignoreUpdates)}
-                                  onClick={() => {
-                                    const nextIgnore = !detailBm?.ignoreUpdates;
-                                    void saveKatanaTrackerData(detail, userName, { ignoreUpdates: nextIgnore });
-                                    showSnackBar(
-                                      nextIgnore
-                                        ? `Automatic update checks paused for ${detail.title}`
-                                        : `Automatic update checks resumed for ${detail.title}`,
-                                    );
-                                  }}
-                                  style={{
-                                    minHeight: 36,
-                                    padding: '4px 10px',
-                                    borderRadius: 99,
-                                    background: detailBm?.ignoreUpdates ? withAlpha(KatanaColors.orange, 0.16) : KatanaColors.surfaceAlt,
-                                    border: `1px solid ${detailBm?.ignoreUpdates ? KatanaColors.orange : KatanaColors.border}`,
-                                    fontFamily: Fonts.body,
-                                    fontSize: 11.5,
-                                    fontWeight: 700,
-                                    color: detailBm?.ignoreUpdates ? KatanaColors.orange : KatanaColors.textMuted,
-                                  }}
-                                >
-                                  {detailBm?.ignoreUpdates ? 'Updates Paused' : 'Auto-Updates On'}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="bare-button"
-                                  onClick={() => setTrackerTokensOpen((v) => !v)}
-                                  style={{
-                                    minHeight: 34,
-                                    padding: '0 10px',
-                                    borderRadius: 8,
-                                    background: trackerTokensOpen ? KatanaColors.chipSelectedBg : KatanaColors.surfaceAlt,
-                                    border: `1px solid ${trackerTokensOpen ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                                    fontFamily: Fonts.body,
-                                    fontSize: 11.5,
-                                    fontWeight: 600,
-                                    color: KatanaColors.textMuted,
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: 4,
-                                  }}
-                                >
-                                  <Icon name="key" size={13} color={KatanaColors.accent} />
-                                  <span>Tracker OAuth Tokens</span>
-                                </button>
-                                {detailBm?.anilistScore != null && (
-                                  <span style={{ ...KatanaType.small, color: KatanaColors.text, fontWeight: 700 }}>
-                                    AniList {detailBm.anilistScore}%
-                                  </span>
-                                )}
-                                {detailBm?.malScore != null && (
-                                  <span style={{ ...KatanaType.small, color: KatanaColors.text, fontWeight: 700 }}>
-                                    MAL ★ {detailBm.malScore.toFixed(2)}
-                                    {detailBm.malRank ? ` · #${detailBm.malRank}` : ''}
-                                    {detailBm.malTotalChapters ? ` · ${detailBm.malTotalChapters} ch` : ''}
-                                  </span>
-                                )}
-                                {detailBm?.kitsuScore != null && (
-                                  <span style={{ ...KatanaType.small, color: KatanaColors.text, fontWeight: 700 }}>
-                                    Kitsu {detailBm.kitsuScore.toFixed(1)}%
-                                  </span>
-                                )}
-                              </div>
-                              {detailBm?.lastSyncedAt && (
-                                <span style={{ ...KatanaType.small, fontSize: 12, color: KatanaColors.green }}>
-                                  Synced {formatKatanaTime(detailBm.lastSyncedAt)}
-                                  {detailBm.lastPushedChapter != null
-                                    ? ` · Pushed Ch. ${detailBm.lastPushedChapter}`
-                                    : detailBm.malTotalChapters != null && readCount > 0
-                                      ? ` · Local ${readCount}/${detailBm.malTotalChapters} ch`
-                                      : ''}
-                                </span>
-                              )}
-                            </div>
-
-                            {trackerTokensOpen && (
-                              <div
-                                style={{
-                                  padding: 10,
-                                  borderRadius: 10,
-                                  background: KatanaColors.surfaceAlt,
-                                  border: `1px solid ${KatanaColors.borderStrong}`,
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: 8,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-                                  <span style={{ ...KatanaType.small, fontWeight: 700, color: KatanaColors.text }}>
-                                    Bidirectional Tracker Push (via Server Proxy)
-                                  </span>
-                                  <button
-                                    type="button"
-                                    className="bare-button"
-                                    role="switch"
-                                    aria-checked={trackerTokens.autoPushTrackers !== false}
-                                    onClick={() => {
-                                      const next = saveKatanaTrackerTokens(userName, {
-                                        autoPushTrackers: trackerTokens.autoPushTrackers === false,
-                                      });
-                                      setTrackerTokens(next);
-                                    }}
-                                    style={{
-                                      padding: '3px 9px',
-                                      borderRadius: 99,
-                                      background: trackerTokens.autoPushTrackers !== false ? KatanaColors.chipSelectedBg : KatanaColors.background,
-                                      border: `1px solid ${trackerTokens.autoPushTrackers !== false ? KatanaColors.chipSelectedBorder : KatanaColors.border}`,
-                                      fontFamily: Fonts.body,
-                                      fontSize: 11.5,
-                                      fontWeight: 700,
-                                      color: trackerTokens.autoPushTrackers !== false ? KatanaColors.chipSelectedText : KatanaColors.textMuted,
-                                    }}
-                                  >
-                                    Auto-push on chapter/status/score change: {trackerTokens.autoPushTrackers !== false ? 'On' : 'Off'}
-                                  </button>
-                                </div>
-                                <div style={{ display: 'grid', gridTemplateColumns: tablet ? 'repeat(3, 1fr)' : '1fr', gap: 6 }}>
-                                  {(
-                                    [
-                                      ['anilistToken', 'AniList OAuth token (optional)', 'AniList OAuth token'],
-                                      ['malToken', 'MyAnimeList OAuth token (optional)', 'MyAnimeList OAuth token'],
-                                      ['kitsuToken', 'Kitsu OAuth token (optional)', 'Kitsu OAuth token'],
-                                    ] as const
-                                  ).map(([key, placeholder, ariaLabel]) => (
-                                    <input
-                                      key={key}
-                                      type="password"
-                                      value={trackerTokens[key] ?? ''}
-                                      onChange={(e) => setTrackerTokens(saveKatanaTrackerTokens(userName, { [key]: e.target.value }))}
-                                      placeholder={placeholder}
-                                      aria-label={ariaLabel}
-                                      style={trackerFieldStyle({ fontSize: 12 })}
-                                    />
-                                  ))}
-                                </div>
-                              </div>
-                            )}
-
-                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                              <input
-                                value={trackerNoteDraft}
-                                onChange={(e) => setTrackerNoteDraft(e.target.value)}
-                                placeholder="Personal note (e.g. Great arc starts at Ch. 24)..."
-                                aria-label="Personal tracker note"
-                                style={trackerFieldStyle({ flex: 1, minWidth: 200 })}
-                              />
-                              <KatanaButton
-                                label="Save Tracker"
-                                icon="check"
-                                size="sm"
-                                onClick={() => {
-                                  const al = extractTrackerId(trackerAnilistDraft, 'anilist');
-                                  const kt = extractTrackerId(trackerKitsuDraft, 'kitsu');
-                                  const mal = extractTrackerId(trackerMalDraft, 'mal');
-                                  void saveKatanaTrackerData(detail, userName, {
-                                    anilistId: al || null,
-                                    kitsuId: kt || null,
-                                    malId: mal || null,
-                                    trackerNote: trackerNoteDraft.trim() || null,
-                                    lastSyncedAt: new Date(),
-                                  });
-                                  showSnackBar('Tracker saved');
-                                }}
-                              />
-                            </div>
-                          </div>
+                            </Suspense>
+                          </LazyTabBoundary>
                         )}
                       </div>
 

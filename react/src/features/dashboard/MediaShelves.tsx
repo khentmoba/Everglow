@@ -20,9 +20,11 @@ import {
   katanaCdnFallback,
   katanaChapterNumFromId,
   proxyKatanaImageUrl,
+} from '../manga/katanaImageUrls';
+import {
   watchKatanaBookmarks,
   type KatanaBookmark,
-} from '../manga/katanaService';
+} from '../manga/katanaBookmarks';
 import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { SHELF_ACCENTS, ShelfCard, ShelfHeader, type ShelfAccentKey, type ShelfOwner } from './ShelfWidgets';
 

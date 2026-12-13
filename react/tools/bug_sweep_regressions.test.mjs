@@ -326,17 +326,18 @@ test('Manga reading list backfills addedAt before the ordered stream, and bookma
   // The stream now orders server-side only after
   // migrateKatanaBookmarkAddedAt() backfills missing addedAt (epoch fallback),
   // and undated docs sort last via the epoch fallback in bookmarkFromDoc.
+  const bookmarksSrc = read('src/features/manga/katanaBookmarks.ts');
   const src = read('src/features/manga/katanaService.ts');
-  const slice = (startMarker, endMarker) => {
-    const start = src.indexOf(startMarker);
+  const slice = (startMarker, endMarker, source = src) => {
+    const start = source.indexOf(startMarker);
     assert.ok(start >= 0, `${startMarker} should exist`);
-    let end = endMarker ? src.indexOf(endMarker, start + startMarker.length) : src.length;
-    if (endMarker === '\nexport ' && end < 0) end = src.length; // last export in the file
+    let end = endMarker ? source.indexOf(endMarker, start + startMarker.length) : source.length;
+    if (endMarker === '\nexport ' && end < 0) end = source.length; // last export in the file
     assert.ok(end > start, `${endMarker} should follow ${startMarker}`);
-    return src.slice(start, end);
+    return source.slice(start, end);
   };
 
-  const watch = slice('export function watchKatanaBookmarks', 'async function getKatanaBookmark');
+  const watch = slice('export function watchKatanaBookmarks', '', bookmarksSrc);
   assert.match(watch, /migrateKatanaBookmarkAddedAt\(userName\)/);
   assert.match(watch, /orderBy\('addedAt', 'desc'\)/);
   assert.match(watch, /where\('userName', '==', userName\)/);
@@ -346,7 +347,10 @@ test('Manga reading list backfills addedAt before the ordered stream, and bookma
   assert.doesNotMatch(watch, /\.sort\(\(a, b\) => b\.addedAt\.getTime\(\) - a\.addedAt\.getTime\(\)\)/);
   // The migration must backfill from lastReadAt, else epoch (sorts last),
   // scoped to the signed-in user's own docs (cinema rules deny other users').
-  const migration = src.slice(src.indexOf('async function migrateKatanaBookmarkAddedAt'), src.indexOf('export function watchKatanaBookmarks'));
+  const migration = bookmarksSrc.slice(
+    bookmarksSrc.indexOf('async function migrateKatanaBookmarkAddedAt'),
+    bookmarksSrc.indexOf('export function watchKatanaBookmarks'),
+  );
   assert.match(migration, /where\('userName', '==', userName\)/);
   assert.match(migration, /lastReadAt/);
   assert.match(migration, /katana_bookmarks/);
