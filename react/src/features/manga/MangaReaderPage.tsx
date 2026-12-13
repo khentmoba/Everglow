@@ -3259,6 +3259,7 @@ export function MangaReaderView({
           reloadToken={pageReloadTokens[key] ?? 0}
           sampleEdgeColor={settings.background === 'auto' && isActiveSeg && idx === pageIdx}
           onEdgeColor={setAdaptiveBgColor}
+          colorFilter={stageFilter}
           onDimensions={(w, h) => handlePageDimensions(seg.chapter.id, idx, w, h)}
           onCdnStepResolved={(s) => { workingCdnStepRef.current = s; }}
           onErrorChange={(err) => handlePageErrorChange(key, err)}
@@ -3288,7 +3289,10 @@ export function MangaReaderView({
     return settings.maxWidth === 0 ? viewportWidth : Math.min(viewportWidth, settings.maxWidth);
   }, [settings.widthUnit, settings.maxWidthPct, settings.maxWidth, viewportWidth]);
 
-  // Lightweight color filter applied ONLY when user enables tint/contrast/grayscale/invert;
+  // Lightweight color filter applied per page image (ReaderPageImage imgStyle),
+  // never on the scrolling containers, where a GPU filter over many full-page
+  // images repaints every scroll frame. Brightness dimming stays on the
+  // separate GPU-friendly overlay so True Black stays pure #000000.
   // brightness dimming uses a separate GPU-friendly overlay so True Black stays pure #000000.
   const stageFilter = useMemo(() => {
     const parts: string[] = [];
@@ -3568,7 +3572,6 @@ export function MangaReaderView({
                     display: 'flex',
                     flexDirection: 'column',
                     gap: settings.pageGap,
-                    filter: collapsed ? undefined : stageFilter,
                     ...(collapsed ? { height: seg.collapsedHeight, flexShrink: 0 } : {}),
                   }}
                 >
@@ -3672,7 +3675,6 @@ export function MangaReaderView({
               padding: '0 12px',
               flexShrink: 0,
               width: 'max-content',
-              filter: stageFilter,
               transform: zoom > 1 ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` : undefined,
               transformOrigin: 'center center',
               transition: isPinching || motionReduced() ? 'none' : 'transform 140ms ease-out',
@@ -3734,7 +3736,6 @@ export function MangaReaderView({
                 settings.fitMode === 'fit-height' || settings.fitMode === 'fit-screen' || settings.fitMode === 'smart-fit' || settings.fitMode === 'stretch'
                   ? '0 4px'
                   : '12px 0 80px',
-              filter: stageFilter,
               transform: zoom > 1 ? `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` : undefined,
               transformOrigin: 'center center',
               transition: isPinching || motionReduced() ? 'none' : 'transform 140ms ease-out',
@@ -3755,6 +3756,7 @@ export function MangaReaderView({
                   rotateWide={settings.rotateWidePages}
                   eager
                   cropBorders={settings.cropBorders}
+                  colorFilter={stageFilter}
                   detectPanels={settings.guidedPanelZoom}
                   knownAspect={aspectMapRef.current.get(rawKey)}
                   reloadToken={pageReloadTokens[rawKey] ?? 0}

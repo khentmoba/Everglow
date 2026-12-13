@@ -170,6 +170,7 @@ async function streamSse(
   let settle: { resolve: (v: string) => void; reject: (e: unknown) => void } | null = null;
   const done = new Promise<string>((resolve, reject) => (settle = { resolve, reject }));
   let finished = false;
+  let lastChunkAtMs = Date.now();
   const cleanupDrain = () => {
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
@@ -265,6 +266,7 @@ async function streamSse(
   }
   document.addEventListener('visibilitychange', onVisible);
   const processText = (text: string) => {
+    lastChunkAtMs = Date.now();
     lineBuffer += text;
     const lines = lineBuffer.split('\n');
     lineBuffer = lines.pop()!;
@@ -288,10 +290,27 @@ async function streamSse(
   };
 
   const startedAtMs = Date.now();
-  const timer = setTimeout(() => {
-    fail(new TimeoutError('AI request timed out'));
-    signal.abort();
-  }, timeoutMs);
+  // Deadline is an idle budget, not a hard wall-clock cap: a long agentic
+  // reply that keeps streaming tokens must not be aborted mid-answer just
+  // because it outlived the initial budget. The timer re-arms off the last
+  // chunk (same pattern as fetchBounded / offline downloads); a generous
+  // absolute cap still bounds a stream that never finishes.
+  const absoluteCapMs = Math.max(timeoutMs * 4, timeoutMs + 300_000);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const armTimer = () => {
+    timer = undefined;
+    const now = Date.now();
+    if (now - startedAtMs >= absoluteCapMs || now - lastChunkAtMs >= timeoutMs) {
+      fail(new TimeoutError('AI request timed out'));
+      signal.abort();
+      return;
+    }
+    // Wake at the sooner deadline; chunks arriving in between just update
+    // lastChunkAtMs, and the wake re-checks against real elapsed time.
+    const wakeAt = Math.min(lastChunkAtMs + timeoutMs, startedAtMs + absoluteCapMs);
+    timer = setTimeout(armTimer, Math.max(1, wakeAt - now));
+  };
+  armTimer();
   const onAbort = () => {
     fail(new Error('Reply stopped'));
   };
@@ -351,7 +370,7 @@ async function streamSse(
   try {
     return await done;
   } finally {
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
     signal.signal.removeEventListener('abort', onAbort);
   }
 }
@@ -1008,7 +1027,7 @@ export class AIChatService {
         if (!isCurrent()) throw e;
         const text = String(e);
         const transient = e instanceof TimeoutError || e instanceof TypeError || /50[23]|429/.test(text);
-        if (attempt < maxRetries && transient && !receivedEvent && feature !== 'assistant') {
+        if (attempt < maxRetries && transient && !receivedEvent) {
           await new Promise((r) => setTimeout(r, 1000 << attempt));
           if (!isCurrent()) throw new Error('Reply stopped');
           continue;

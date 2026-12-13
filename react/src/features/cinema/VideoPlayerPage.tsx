@@ -6,8 +6,10 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import { authService } from '../../core/services/auth';
 import { OfflineIds, offlineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
 import { Logger } from '../../core/system/logger';
+import { AgentMode } from '../../core/agent/agentMode';
 import { useValue, ValueNotifier } from '../../core/system/store';
 import { useViewport } from '../../core/system/viewport';
+import { cachedMediaToken, subscribeMediaToken } from '../../core/utils/mediaToken';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
@@ -191,6 +193,7 @@ class PlayerController {
   resolvedStartSeconds: number | undefined;
   private restoreDone: Promise<void> = Promise.resolve();
   private failover: FailoverState<string> = createFailoverState<string>([], null);
+  private mediaTokenWaiting = false;
 
   isFullscreen = false;
   hostHidden = false;
@@ -278,6 +281,44 @@ class PlayerController {
     return PlayerMemoryService.cinemaKey({ id: this.externalId, mediaType: this.p.mediaType, isAnime: this.p.isAnime });
   }
 
+  private needsMediaToken(provider: VideoSourceConfig): boolean {
+    // Demo/agent sessions have no real Firebase token and never reach the
+    // Worker; gating there would hang the (stubbed) embed forever.
+    if (AgentMode.demo) return false;
+    return provider.id === 'everglow-embed' && !this.isOfflinePlayback;
+  }
+
+  private navigateToProvider(provider: VideoSourceConfig) {
+    if (this.needsMediaToken(provider) && !cachedMediaToken()) {
+      // No load timer while waiting: a slow cold-start token refresh must not
+      // trip the 20s failover and hide the embed behind the error card.
+      this.mediaTokenWaiting = true;
+      this.clearLoadTimer();
+      this.setState(() => (this.isLoading = true));
+      return;
+    }
+    this.mediaTokenWaiting = false;
+    this.iframe.src = this.buildPlayerUrl(provider);
+  }
+
+  private onMediaTokenChanged() {
+    if (!this.mounted || this.isOfflinePlayback || AgentMode.demo) return;
+    if (this.selectedProvider.id !== 'everglow-embed') return;
+    if (this.mediaTokenWaiting && cachedMediaToken()) {
+      // Recover from a possible earlier failover so the freshly navigated
+      // embed is visible, then arm the load timer for the real navigation.
+      this.setState(() => {
+        this.iframeFailed = false;
+        this.isLoading = true;
+      });
+      this.navigateToProvider(this.selectedProvider);
+      this.restartLoadTimer();
+    } else if (!this.mediaTokenWaiting && this.iframe.src && this.iframe.src !== 'about:blank' && this.iframe.src !== '') {
+      // Token rotated while the embed is up: rebuild so ?t= stays fresh.
+      this.navigateToProvider(this.selectedProvider);
+    }
+  }
+
   buildPlayerUrl(provider: VideoSourceConfig) {
     const id = this.p.isAnime ? (this.activeTmdbId ?? this.externalId) : this.externalId;
     return buildVideoSourceUrl(provider, {
@@ -324,6 +365,7 @@ class PlayerController {
       () => document.removeEventListener('keydown', onKey),
       cinemaPreferences.subscribe(() => this.onPreferencesChanged()),
       videoSourcesRevision.subscribe(() => this.onProvidersUpdated()),
+      subscribeMediaToken(() => this.onMediaTokenChanged()),
     );
     const onHide = () => {
       if (document.visibilityState !== 'hidden') return;
@@ -341,7 +383,7 @@ class PlayerController {
         void this.bootstrapCinema();
       } else {
         void this.resolveExpectedRuntime();
-        this.iframe.src = this.buildPlayerUrl(this.selectedProvider);
+        this.navigateToProvider(this.selectedProvider);
       }
     } else {
       void this.resolveExpectedRuntime();
@@ -616,7 +658,7 @@ class PlayerController {
     if (!this.p.isAnime && !this.originalLanguage && this.p.tmdbId > 0 && provider.id === 'everglow-embed') {
       void this.bootstrapCinema();
     } else {
-      this.iframe.src = this.buildPlayerUrl(provider);
+      this.navigateToProvider(provider);
     }
   }
 
@@ -666,11 +708,11 @@ class PlayerController {
         this.resolvedStartSeconds = this.positionSeconds || this.resolvedStartSeconds;
         this.setState(() => (this.isLoading = true));
         this.restartLoadTimer();
-        this.iframe.src = this.buildPlayerUrl(this.selectedProvider);
+        this.navigateToProvider(this.selectedProvider);
       });
     }
     this.restartLoadTimer();
-    this.iframe.src = this.buildPlayerUrl(this.selectedProvider);
+    this.navigateToProvider(this.selectedProvider);
   }
 
   private async bootstrapAnime() {
@@ -683,7 +725,7 @@ class PlayerController {
     }
     this.externalTmdbId = tmdbId;
     this.restartLoadTimer();
-    this.iframe.src = this.buildPlayerUrl(this.selectedProvider);
+    this.navigateToProvider(this.selectedProvider);
     void this.resolveNext();
   }
 

@@ -140,11 +140,20 @@ test('timed-out callStream classifies as TimeoutError and retries once', { timeo
   const oldDocument = globalThis.document;
   const oldSetTimeout = globalThis.setTimeout;
   const oldClearTimeout = globalThis.clearTimeout;
+  const oldNow = Date.now;
   let requests = 0;
+  // Fake clock: long deadline waits (the stream idle budget is 95s, its
+  // absolute cap 380s) fire after 15ms real time, with Date.now jumped by the
+  // full requested delay so the idle/absolute checks see elapsed time.
+  let fakeNow = oldNow();
+  Date.now = () => fakeNow;
   globalThis.document = { hidden: true, addEventListener() {}, removeEventListener() {} };
   globalThis.setTimeout = (callback, delay, ...args) => {
     if (delay >= 30_000) {
-      return oldSetTimeout(callback, 15, ...args);
+      return oldSetTimeout(() => {
+        fakeNow += delay;
+        callback(...args);
+      }, 15);
     }
     if (delay === 1000) {
       return oldSetTimeout(callback, 5, ...args);
@@ -187,6 +196,7 @@ test('timed-out callStream classifies as TimeoutError and retries once', { timeo
     globalThis.document = oldDocument;
     globalThis.setTimeout = oldSetTimeout;
     globalThis.clearTimeout = oldClearTimeout;
+    Date.now = oldNow;
     aiChat.resetForAuthChange();
   }
 });

@@ -407,8 +407,8 @@ test('failHtml notifies only when asked, and stays marker-clean for Anime', () =
   assert.ok(plain.includes(NO_SOURCE_MARKER));
 
   const cinema = failHtml('Episode unavailable', 'No stream found', { notify: true });
-  assert.ok(cinema.includes('animex-content-error'));
-  assert.ok(cinema.includes('"*"'), 'default notify target stays "*"');
+  assert.ok(!cinema.includes('animex-content-error'), 'notify without a parentOrigin renders no script');
+  assert.ok(!cinema.includes('"*"'), 'no wildcard postMessage fallback');
   for (const code of [...cinema.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) {
     new vm.Script(code);
   }
