@@ -130,6 +130,23 @@ export function boxShadow(shadows: BoxShadow[]): string {
     .join(', ');
 }
 
+// Cached cramped flag: shadowLayer runs on dozens of card renders; reading
+// window size each call is wasteful, and a single resize listener keeps it
+// correct across rotate/resize (callers still snapshot it at render time).
+let crampedCache: boolean | null = null;
+function isCramped(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (crampedCache == null) {
+    crampedCache = Math.min(window.innerWidth, window.innerHeight) < 600;
+    const invalidate = () => {
+      crampedCache = Math.min(window.innerWidth, window.innerHeight) < 600;
+    };
+    window.addEventListener('resize', invalidate);
+    window.addEventListener('orientationchange', invalidate);
+  }
+  return crampedCache;
+}
+
 /**
  * Styles for one Flutter shadow drawn as its own layer, for boxes that are
  * see-through (Flutter shows the shadow under them). Place it absolutely
@@ -143,8 +160,7 @@ export function shadowLayer(
 ): CSSProperties {
   const spread = s.spread ?? 0;
   const [x, y] = s.offset ?? [0, 0];
-  const cramped =
-    typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) < 600;
+  const cramped = isCramped();
   return {
     position: 'absolute',
     left: x - spread,

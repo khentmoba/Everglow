@@ -355,7 +355,11 @@ export function withFirestoreTimeout<T>(
   const budget = 25_000;
   const maxAttempts = Math.max(3, opts.maxAttempts ?? 2);
   const retryDelay = opts.retryDelay ?? 2000;
-  const idleMs = opts.idleMs ?? 90_000;
+  // 240s default matches the explicit overrides on chat/gallery/presence:
+  // quiet collections (books reader-state, couple goal) have no snapshot for
+  // minutes at a time, and a 90s watchdog re-attached forever (a healthy
+  // re-attach resets the counter below), churning battery and log spam.
+  const idleMs = opts.idleMs ?? 240_000;
   const name = opts.label ?? 'stream';
   const resubscribe = opts.resubscribe ?? (() => first);
   return (l) => {
@@ -394,7 +398,9 @@ export function withFirestoreTimeout<T>(
           finishError(new TimeoutError(`${name} stalled 8 times with no data`));
           return;
         }
-        Logger.w(`[Firestore] ${name} idle ${idleMs / 1000}s with no data — re-attaching…`);
+        // Debug, not warn: a quiet stream re-attaching every idle window is
+        // normal operation. Repeated stalls still surface via the 8-stall cap.
+        Logger.d(`[Firestore] ${name} idle ${idleMs / 1000}s with no data — re-attaching…`);
         cancelSub();
         noteFailure();
         receivedFirst = false;

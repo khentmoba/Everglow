@@ -272,11 +272,13 @@ export const presenceService = {
 
   async markDoodling(uid: string): Promise<void> {
     if (uid === '' || AgentMode.demo) return;
-    doodlingUid = uid;
     const gen = sessionGen;
     try {
       const { db, fs } = await loadFirestore();
       if (gen !== sessionGen || currentUid !== uid) return;
+      // Record ownership only after the generation check passes, so a stale
+      // call cannot make clearDoodling write to the previous user's doc.
+      doodlingUid = uid;
       await fs.setDoc(
         fs.doc(db, 'presence', uid),
         {
@@ -298,7 +300,9 @@ export const presenceService = {
   async clearDoodling(uid: string): Promise<void> {
     if (uid === '' || AgentMode.demo) return;
     clearTimeout(doodleIdleTimer);
-    if (doodlingUid !== uid) return;
+    // Same ownership guard as markDoodling, plus the live session check:
+    // a timer from a previous account must not write to its presence doc.
+    if (doodlingUid !== uid || currentUid !== uid) return;
     doodlingUid = null;
     try {
       const { db, fs } = await loadFirestore();
