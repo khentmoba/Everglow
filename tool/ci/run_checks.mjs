@@ -652,106 +652,6 @@ function checkFirestoreCollectionsAndLimits() {
         `${file}:${lineIdx + 1}: one-off getDocs() without limit()/startAfter bounds the whole collection`,
       );
     }
-    if (clean.includes('onSnapshot(') && (clean.includes('collection(') || clean.includes('collectionGroup('))) {
-      streamFiles++;
-      const firstArgOf = (callIdx) => {
-        let i = clean.indexOf('(', callIdx);
-        if (i < 0) return '';
-        const start = i + 1;
-        i++;
-        let depth = 0;
-        for (; i < clean.length; i++) {
-          const c = clean[i];
-          if (c === '(' || c === '[' || c === '{') depth++;
-          else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth--; }
-          else if (c === ',' && depth === 0) break;
-        }
-        return clean.slice(start, i).trim();
-      };
-      const defSliceOf = (name, beforeIdx = Infinity) => {
-        const re = new RegExp(`(?:function\\s+${name}\\b|(?:const|let|var)\\s+${name}\\b|\\b${name}\\s*=|\\b${name}\\s*\\([^)]*\\)\\s*\\{)`, 'g');
-        let chosen = null;
-        for (const m of clean.matchAll(re)) {
-          if (m.index <= beforeIdx) chosen = m;
-          else break;
-        }
-        if (!chosen) return '';
-        // Bound the slice to the single definition: stop at the matching
-        // close of the first body '{' (fn/method/object-arrow), else at the
-        // first top-level ';'. A neighbour's limit() defined after this one
-        // must not vouch for it.
-        let depth = 0;
-        let sawBrace = false;
-        let end = chosen.index;
-        for (let i = chosen.index; i < clean.length; i++) {
-          const c = clean[i];
-          if (c === '(' || c === '[') depth++;
-          else if (c === ')' || c === ']') depth--;
-          else if (c === '{') {
-            if (!sawBrace && depth === 0) {
-              sawBrace = true;
-              depth = 1;
-            } else depth++;
-          } else if (c === '}') {
-            if (sawBrace && depth === 1) { end = i + 1; break; }
-            depth--;
-          } else if (c === ';' && depth === 0 && !sawBrace) { end = i + 1; break; }
-          end = i + 1;
-        }
-        return clean.slice(chosen.index, end);
-      };
-      for (const m of clean.matchAll(/onSnapshot\s*\(/g)) {
-        const lineIdx = lineOfIndex(src, m.index);
-        const waived = waivedNearLine(src, lineIdx, 'ci:unbounded-stream', 1);
-        // Resolve the actual first argument expression instead of a fixed
-        // ±800-char window: a neighbour query's limit() must not vouch for
-        // this stream. Only the query expression itself (and its definition,
-        // when indirect) counts as bounded.
-        const argExpr = firstArgOf(m.index);
-        // A doc() stream is a single document: bounded by definition, no
-        // limit() needed. Anchored to the outermost call so doc() nested
-        // inside collection(doc(...), 'sub') does not vouch for a stream.
-        let ok =
-          waived ||
-          hasLimitCall(argExpr, names) ||
-          /^(?:[\w$]+\.)*doc\s*\(/.test(argExpr);
-        if (!ok) {
-          const arg = argExpr;
-          if (/^[A-Za-z_$][\w$]*$/.test(arg)) {
-            const def = defSliceOf(arg, m.index);
-            if (/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) ok = true;
-            else if (hasLimitCall(def, names)) ok = true;
-            // A where(documentId(), 'in', ids.slice(0, N)) query is bounded by
-            // the id cap (Firestore caps `in` at 30), even without limit().
-            // \bwhere covers both the bare-import comma form and fs.where.
-            else if (/\bwhere\s*\(\s*(?:[\w$.]+\s*(?:\([^)]*\))?\s*,\s*)?['"]in['"]/.test(def) && /\.slice\s*\(\s*0\s*,/.test(def)) ok = true;
-            else {
-              // One hop: `const ref = roomDoc(id)` where roomDoc is a doc()
-              // factory. Resolve the callee's own single definition.
-              const callee = def.match(/=\s*(?:[\w$.]+\s*\.\s*)?([A-Za-z_$][\w$]*)\s*\(/);
-              if (callee && !/^(query|collection|collectionGroup)$/.test(callee[1])) {
-                const inner = defSliceOf(callee[1], m.index);
-                if ((/\bdoc\s*\(/.test(inner) && !/\bcollection(?:Group)?\s*\(/.test(inner)) || hasLimitCall(inner, names)) ok = true;
-              }
-            }
-          } else if (/^[A-Za-z_$][\w$]*\s*\(/.test(arg) && !/^(query|collection|collectionGroup|doc)\s*\(/.test(arg)) {
-            const fn = arg.match(/^([A-Za-z_$][\w$]*)/)[1];
-            const def = defSliceOf(fn, m.index);
-            if ((/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) || hasLimitCall(def, names)) ok = true;
-          } else if (/^(?:this|[A-Za-z_$][\w$]*)\.[A-Za-z_$][\w$]*\s*\(/.test(arg)) {
-            // Method-call query, e.g. onSnapshot(this.sessionsQuery(max), …):
-            // resolve the method definition instead of bailing.
-            const fn = arg.match(/\.([A-Za-z_$][\w$]*)\s*\(/)[1];
-            const def = defSliceOf(fn, m.index);
-            if ((/\bdoc\s*\(/.test(def) && !/\bcollection(?:Group)?\s*\(/.test(def)) || hasLimitCall(def, names)) ok = true;
-          }
-        }
-        assert.ok(
-          ok,
-          `${file}:${lineIdx + 1}: live collection onSnapshot() without limit() nearby`,
-        );
-      }
-    }
   }
   // Cross-file pass: every file with onSnapshot is checked, including ones
   // whose query arrives via injection (no collection() in the same file).
@@ -969,6 +869,9 @@ export function findMechanicalViolations({
         break;
       }
     }
+    // Client-only ban (old iOS Safari lacks AbortSignal.any). Server code
+    // (functions/, cloudflare/src/) runs on runtimes that support it, so it
+    // is intentionally not scanned here.
     if (/\bAbortSignal\.any\b/.test(content)) {
       errors.push(`${path}: banned AbortSignal.any() (unsupported on older iOS Safari).`);
     }
