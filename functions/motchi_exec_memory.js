@@ -1,7 +1,7 @@
 'use strict';
 
 const { isSafeDocId } = require('./common.js');
-const { parseFactStructure, rankMemories, findContradiction, simpleEmbedding, tokenize, monthDayOf } = require('./motchi_core.js');
+const { parseFactStructure, rankMemories, findContradiction, simpleEmbedding, tokenize, monthDayOf, phtDateString, toDate } = require('./motchi_core.js');
 const { loadMemoryFacts, invalidateMemoryCache } = require('./motchi_memory.js');
 const { _lookupByIdOrTitle } = require('./motchi_exec_planning.js');
 
@@ -353,7 +353,9 @@ async function exec_search_journal_entries(ctx, args) {
       const tags = !v.isLocked && Array.isArray(v.tags) ? v.tags.map((t) => String(t).toLowerCase()) : [];
       const category = String(v.category || 'daily');
       const mood = v.mood || null;
-      const createdAt = v.createdAt?.toDate?.()?.toISOString()?.slice(0, 10) || null;
+      const createdAtDate = toDate(v.createdAt);
+      const createdAtMs = createdAtDate ? createdAtDate.getTime() : NaN;
+      const createdAt = Number.isNaN(createdAtMs) ? null : phtDateString(createdAtMs);
 
       if (author && !entryAuthor.includes(author)) return null;
       if (tag && !tags.some((t) => t.includes(tag))) return null;
