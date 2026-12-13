@@ -5,6 +5,7 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
+import { useAuth } from '../../core/services/auth';
 import { useMediaToken } from '../../core/utils/mediaToken';
 import { displayGalleryUrl, galleryService, type MemoryPhoto } from '../gallery/galleryService';
 import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
@@ -15,8 +16,9 @@ export function GalleryPreview() {
   const navigate = useNavigate();
   // Re-render on token rotation so <img> URLs pick up a fresh ?t= token.
   useMediaToken();
+  const me = useAuth().currentUser ?? 'none';
   const { data: photos, phase, retry } = useDashboardSection<MemoryPhoto[] | null>(
-    DASHBOARD_SNAPSHOT_KEYS.gallery,
+    DASHBOARD_SNAPSHOT_KEYS.gallery(me),
     () => galleryService.getRecentPhotos(6),
     null,
   );

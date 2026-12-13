@@ -21,7 +21,7 @@ const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 export const isoDay = (d: Date) => `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 // Per-day in-module cache for the memories union: the stamped (<10 docs)
-// fast path otherwise re-downloads the newest 300 facts (may carry embedding
+// fast path otherwise re-downloads the newest 100 facts (may carry embedding
 // vectors) on almost every Today-page open. Keyed by local day; a new day or
 // logout misses naturally. Cached docs are the union snapshot; each entry is
 // replaced wholesale on refresh.
@@ -71,7 +71,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
     );
     // The legacy scan stays as the union's second leg, but only when the
     // stamped leg did not fill its limit: a full stamped page means every
-    // today-fact was found by stamp, so the 300-doc scan is pure cost.
+    // today-fact was found by stamp, so the 100-doc scan is pure cost.
     // A partial stamped page still needs the scan — unstamped legacy facts
     // (nightly sweep backfills embeddings only, never monthDay) whose
     // occurredAt is today are only reachable through it, and the recap
@@ -81,7 +81,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
       stamped.docs.length >= 10
         ? { docs: [] }
         : await withGetTimeout(
-            getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(300))),
+            getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(100))),
             'today recap memories legacy scan',
           );
     const seen = new Set<string>();

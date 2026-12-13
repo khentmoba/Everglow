@@ -231,6 +231,7 @@ async function verifyFirebaseIdToken(token) {
         false,
         ['verify'],
       );
+      pruneMap(_cryptoKeyCache, 32, () => false);
       _cryptoKeyCache.set(header.kid, cryptoKey);
     }
     const signatureValid = await crypto.subtle.verify(

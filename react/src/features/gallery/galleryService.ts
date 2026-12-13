@@ -281,7 +281,7 @@ class GalleryService {
   // Partner deletes stay searchable until the index expires or a local mutation.
   private searchIndex: Promise<{ photos: MemoryPhoto[]; complete: boolean }> | null = null;
   // When the fallback scan index was built: zero-hit searches reuse it
-  // briefly instead of re-reading up to 2,000 docs per term.
+  // briefly instead of re-reading up to 800 docs per term.
   private searchIndexAt = 0;
   // Compat alias for the mutation sites that already clear the stamp.
   private get partialIndexAt(): number { return this.searchIndexAt; }
@@ -323,9 +323,9 @@ class GalleryService {
   // Fallback scan used only when the server-side prefix/tag search finds nothing.
   private async readAllPhotos(): Promise<{ photos: MemoryPhoto[]; complete: boolean }> {
     const { db, fs } = await loadFirestore();
-    const pageSize = 250;
+    const pageSize = 200;
     // Fallback only: cap the scan (server prefix/tag search is the common path).
-    const maxPages = 8;
+    const maxPages = 4;
     const photos: MemoryPhoto[] = [];
     let complete = true;
     let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
@@ -507,7 +507,7 @@ class GalleryService {
     // deduped by id, newest first — exactly the Map's old ordering.
     const scanLocated = all.filter((p) => p.latitude != null && p.longitude != null);
     // Backfill the hasLocation stamp on legacy located docs (bounded: first
-    // 100 per open) so the stamped query above converges and the 2,000-doc
+    // 100 per open) so the stamped query above converges and the 800-doc
     // scan stops firing once every located photo is stamped. Gallery
     // updates are couple-only in firestore.rules, so no rule change needed.
     // A failed backfill must never fail the Map open — log and move on.

@@ -6,6 +6,7 @@ import { Align, letterSpacing, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
+import { useAuth } from '../../core/services/auth';
 import { calendarService, type CalendarEvent } from '../calendar/calendarService';
 import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { FeatureSection, SectionPillLink } from './FeatureSection';
@@ -14,8 +15,9 @@ const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
 
 export function CalendarPreview() {
   const navigate = useNavigate();
+  const me = useAuth().currentUser ?? 'none';
   const { data: events, phase, retry } = useDashboardSection<CalendarEvent[] | null>(
-    DASHBOARD_SNAPSHOT_KEYS.calendar,
+    DASHBOARD_SNAPSHOT_KEYS.calendar(me),
     () => calendarService.getUpcomingEvents(60),
     calendarService.cachedUpcoming,
   );

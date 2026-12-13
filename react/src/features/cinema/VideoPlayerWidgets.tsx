@@ -673,7 +673,7 @@ function EpisodeTile({
           boxSizing: 'border-box',
           background: withAlpha(AppColors.shimmerBase, pressed ? 0.8 : 0.5),
           borderRadius: 16,
-          border: `${selected ? 1.4 : 1}px solid ${selected ? withAlpha(AppColors.deepRose, 0.65) : withAlpha(AppColors.roseQuartz, 0.08)}`,
+          border: `${selected ? 1.4 : 1}px solid ${selected ? withAlpha(NetflixColors.accent, 0.65) : withAlpha(NetflixColors.textPrimary, 0.08)}`,
           transition: 'background-color 140ms',
           overflow: 'hidden',
           display: 'flex',
@@ -709,7 +709,7 @@ function EpisodeTile({
               style={{
                 width: 64,
                 height: 80,
-                background: withAlpha(AppColors.deepRose, pressed ? 0.2 : 0.12),
+                background: withAlpha(NetflixColors.accent, pressed ? 0.2 : 0.12),
                 borderRadius: '15px 0 0 15px',
                 display: 'flex',
                 alignItems: 'center',
@@ -717,7 +717,7 @@ function EpisodeTile({
                 ...AppTypography.cormorantBlack,
                 fontSize: 28,
                 lineHeight: '28px',
-                color: AppColors.deepRose,
+                color: NetflixColors.accent,
               }}
             >
               {String(epNum).padStart(2, '0')}
@@ -763,7 +763,7 @@ function EpisodeTile({
                   cursor: 'pointer',
                   ...AppTypography.labelLarge,
                   lineHeight: lineHeight(14),
-                  color: AppColors.deepRose,
+                  color: NetflixColors.accent,
                 }}
               >
                 Reveal details
@@ -790,7 +790,7 @@ function EpisodeTile({
                   }}
                   style={{
                     paddingTop: 6,
-                    ...text(10.5, AppTypography.outfitWhite, { color: AppColors.deepRose, fontWeight: 600 }),
+                    ...text(10.5, AppTypography.outfitWhite, { color: NetflixColors.accent, fontWeight: 600 }),
                   }}
                 >
                   Hide details
@@ -813,14 +813,14 @@ function EpisodeTile({
               height: 32,
               boxSizing: 'border-box',
               borderRadius: '50%',
-              background: selected ? AppColors.deepRose : withAlpha(AppColors.deepRose, 0.15),
-              border: `1.2px solid ${withAlpha(AppColors.deepRose, 0.5)}`,
+              background: selected ? NetflixColors.accent : withAlpha(NetflixColors.accent, 0.15),
+              border: `1.2px solid ${withAlpha(NetflixColors.accent, 0.5)}`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Icon name={selected ? 'pause' : 'play_arrow'} size={18} color={selected ? '#fff' : AppColors.deepRose} />
+            <Icon name={selected ? 'pause' : 'play_arrow'} size={18} color={selected ? '#fff' : NetflixColors.accent} />
           </div>
         </div>
       </div>
@@ -1079,7 +1079,7 @@ export function TorrentDownloadSheet({
         <div style={{ alignSelf: 'stretch', flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
           {search == null ? (
             <div style={{ padding: '42px 0', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-              <CircularProgress size={22} strokeWidth={2} color={AppColors.deepRose} />
+              <CircularProgress size={22} strokeWidth={2} color={NetflixColors.accent} />
               <div style={{ height: 14 }} />
               <div style={text(12, AppTypography.outfitMuted, { color: NetflixColors.textMuted })}>Looking for copies…</div>
             </div>
@@ -1100,7 +1100,7 @@ export function TorrentDownloadSheet({
                   padding: '0 12px',
                   ...AppTypography.labelLarge,
                   lineHeight: lineHeight(14),
-                  color: AppColors.deepRose,
+                  color: NetflixColors.accent,
                   cursor: 'pointer',
                 }}
               >

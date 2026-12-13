@@ -49,7 +49,7 @@ export function StudyPage() {
   const ai = useAIChat();
   const { width } = useViewport();
   const isDesktop = width >= 1024;
-  const draftResponse = useValue(ai.draftRevision);
+  const draftResponse = useValue(ai.draftFlushRevision);
   void draftResponse;
 
   const [inputText, setInputText] = useState('');

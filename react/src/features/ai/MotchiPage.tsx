@@ -65,7 +65,7 @@ export function MotchiPage() {
   const ai = useAIChat();
   const { width } = useViewport();
   const isDesktop = width >= 1024;
-  const draftRevision = useValue(ai.draftRevision);
+  const draftRevision = useValue(ai.draftFlushRevision);
   const toolResults = useValue(ai.toolResultsNotifier);
 
   const [inputText, setInputText] = useState(() => (typeof location.state === 'string' ? location.state : ''));
