@@ -1294,6 +1294,7 @@ if (typeof window !== 'undefined') {
   window.addEventListener('everglow:logout', () => {
     homeMemoryCache = null;
     homeInFlight = null;
+    demoHistoryStore.clear();
     for (const store of [
       typeof localStorage !== 'undefined' ? localStorage : null,
       typeof sessionStorage !== 'undefined' ? sessionStorage : null,

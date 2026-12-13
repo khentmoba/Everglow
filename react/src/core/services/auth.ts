@@ -988,6 +988,37 @@ class AuthService {
         Logger.e('Logout: could not clear firestore cache', e);
       }
     }
+    // Raw localStorage keys (no `flutter.` prefix) holding per-profile manga
+    // state, swept last so no write during the async cleanup above can
+    // re-create them: history, alert prefs, tracker tokens, custom/hidden
+    // categories, the manga home cache, and the pending download queue.
+    // Without this the signed-out profile's history stays readable on this
+    // device, and history deleted server-side resurrects from the local
+    // copy on next sign-in.
+    try {
+      const katanaPrefixes = [
+        'katana_history_v1_',
+        'katana_history_paused_v1_',
+        'katana_notified_alerts_v1_',
+        'katana_last_digest_v1_',
+        'katana_alert_prefs_v1_',
+        'katana_user_prefs_v1_',
+        'katana_tracker_tokens_v1_',
+        'katana.customCategories.v1.',
+        'katana_hidden_cats_v1_',
+      ];
+      const katanaExactKeys = ['katana_pending_dl_queue_v1', 'everglow_katana_home_cache_v1'];
+      const katanaKeys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && (katanaExactKeys.includes(key) || katanaPrefixes.some((p) => key.startsWith(p)))) {
+          katanaKeys.push(key);
+        }
+      }
+      for (const key of katanaKeys) localStorage.removeItem(key);
+    } catch {
+      // Storage blocked.
+    }
     this.notify();
     if (!wasAgent && typeof window !== 'undefined') {
       window.location.replace('/');
