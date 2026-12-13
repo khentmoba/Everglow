@@ -822,9 +822,21 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
       (listener) => {
         let cancelled = false;
         let unsubLive: (() => void) | null = null;
+        // Static tail: filtered items from pages 2..N. Sliced by the
+        // FILTERED count page one contributed (not the raw page size) —
+        // slicing by PAGE_SIZE here dropped page-2 head items whenever
+        // page one contained manga docs that were filtered out.
         let extraPages: { docUpdatedAt: number; progress: ReaderProgress }[] = [];
+        const mergeFresh = (
+          fresh: { docUpdatedAt: number; progress: ReaderProgress }[],
+        ): ReaderProgress[] => {
+          const seen = new Set(fresh.map((x) => x.progress.workKey));
+          const tail = extraPages.filter((x) => !seen.has(x.progress.workKey));
+          return sortProgress([...fresh, ...tail]);
+        };
         const start = async (): Promise<void> => {
           const collected: { docUpdatedAt: number; progress: ReaderProgress }[] = [];
+          let pageOneFiltered = 0;
           let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
           let page = 0;
           while (page < MAX_PAGES) {
@@ -839,9 +851,20 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
               return;
             }
             if (cancelled) return;
+            let pageFiltered = 0;
             for (const d of snap.docs) {
               const item = toProgress(d);
-              if (item) collected.push(item);
+              if (item) {
+                collected.push(item);
+                pageFiltered++;
+              }
+            }
+            if (page === 0) {
+              pageOneFiltered = pageFiltered;
+              // Emit after page 1: three sequential pages can exceed
+              // withFirestoreTimeout's 25s first-event budget, which would
+              // cancel and restart the whole paging from scratch.
+              listener.data?.(sortProgress(collected));
             }
             page++;
             if (collected.length >= limitCount || snap.docs.length < PAGE_SIZE) break;
@@ -850,9 +873,9 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
           }
           if (cancelled) return;
           // Everything past page one is static within this subscription;
-          // the live listener below refreshes the newest page. Merging the
-          // static tail only fills gaps while the window is short.
-          extraPages = collected.slice(PAGE_SIZE);
+          // the live listener below refreshes the newest page and the
+          // deduped tail only fills gaps while the window is short.
+          extraPages = collected.slice(pageOneFiltered);
           listener.data?.(sortProgress(collected));
           const liveQuery = fs.query(baseQuery(), fs.limit(PAGE_SIZE));
           unsubLive = fs.onSnapshot(
@@ -863,7 +886,7 @@ export function watchAllReaderProgress(limitCount = 20, userName?: string): Sour
                 .map(toProgress)
                 .filter((x): x is { docUpdatedAt: number; progress: ReaderProgress } => x != null);
               try {
-                listener.data?.(sortProgress([...fresh, ...extraPages]));
+                listener.data?.(mergeFresh(fresh));
               } catch (e) {
                 Logger.e('watchAllReaderProgress mapper threw', e);
                 listener.error?.(e);

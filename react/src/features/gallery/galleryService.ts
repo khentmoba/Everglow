@@ -479,6 +479,10 @@ class GalleryService {
     // each page otherwise gets the 25s withGetTimeout floor, so 4 slow
     // pages could spin the Map tab for ~100s on flaky mobile data.
     const deadline = Date.now() + 12_000;
+    // True only when the stamped query ran to a short final page: a deadline
+    // or page-error break leaves the stamped set partial, and treating it
+    // as authoritative (below) would silently truncate Map pins.
+    let stampedExhausted = false;
     try {
       const { db, fs } = await loadFirestore();
       const col = fs.collection(db, COLLECTION);
@@ -486,7 +490,7 @@ class GalleryService {
       for (let page = 0; page < 4 && located.length < max; page++) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) {
-          Logger.w('Gallery located photos: deadline reached, returning partial pins');
+          Logger.w('Gallery located photos: deadline reached, falling through to scan for partial pins');
           break;
         }
         const base = fs.query(col, fs.where('hasLocation', '==', true), fs.orderBy('uploadedAt', 'desc'));
@@ -498,7 +502,7 @@ class GalleryService {
           snap = await withGetTimeout(fs.getDocs(pageQuery), 'gallery located photos page', remaining, true);
         } catch (e) {
           if (located.length === 0) throw e;
-          Logger.e('Gallery located photos page failed, returning partial pins', e);
+          Logger.e('Gallery located photos page failed, falling through to scan for partial pins', e);
           break;
         }
         const mapped = snap.docs.map(mapDoc);
@@ -506,16 +510,20 @@ class GalleryService {
           stampedIds.add(photo.id);
           if (photo.latitude != null && photo.longitude != null) located.push(photo);
         }
-        cursor = snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] ?? null;
+        if (snap.docs.length < max) {
+          stampedExhausted = true;
+          break;
+        }
+        cursor = snap.docs[snap.docs.length - 1] ?? null;
         if (!cursor) break;
       }
       // Legacy located photos have no stamp, so an exhausted stamped set
       // with fewer than `max` pins is not proof the Map is full: fall
       // through to the scan below, which also reaches unstamped located
       // photos. Only a full Map short-circuits the scan — unless stamps
-      // have converged, where the stamped set is authoritative and the
-      // 800-doc scan would only re-bill reads.
-      if (located.length >= max || galleryStampsBackfilled()) return located.slice(0, max);
+      // have converged AND the stamped query actually exhausted (a partial
+      // stamped set must still merge with the scan, never return truncated).
+      if (located.length >= max || (stampedExhausted && galleryStampsBackfilled())) return located.slice(0, max);
     } catch (e) {
       Logger.e('Gallery server location query failed, falling back to scan', e);
     }

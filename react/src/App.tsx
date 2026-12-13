@@ -207,10 +207,11 @@ function RouteFallback() {
   );
 }
 
-/** Computes a synchronous redirect for the current location. Pure: agent
- * session activation is reported back as `activateProfile` and performed
- * in an effect (enableAgentSession notifies subscribers; calling it during
- * render updates components mid-render). */
+/** Computes a synchronous redirect for the current location. Agent-session
+ * activation is reported back as `activateProfile` and performed in an
+ * effect (enableAgentSession notifies subscribers; calling it during
+ * render updates components mid-render). AgentMode.enable/RouteMemory.clear
+ * still run here — idempotent and agent/demo-only. */
 function computeGuardSync(
   pathname: string,
   search: string,

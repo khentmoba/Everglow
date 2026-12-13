@@ -194,10 +194,6 @@
     ],
     "rewrites": [
       {
-        "source": "/api/proxyAI",
-        "function": "proxyAI"
-      },
-      {
         "source": "/api/health",
         "function": "health"
       },

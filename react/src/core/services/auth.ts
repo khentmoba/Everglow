@@ -716,7 +716,11 @@ class AuthService {
     // front meant a hung token read/write wedged user-doc sync for the whole
     // session, and a missing users doc can trip the rules' existence rule.
     try {
-      const identity = await withGetTimeout(me.getIdTokenResult(), 'auth user-doc token read', 15_000, true);
+      // Force-refresh on retries: getIdTokenResult() alone returns the
+      // cached decoded token, whose claims can still be stale after a
+      // fresh sign-in — the retry would fail identically forever.
+      const force = this.userDocSyncRetries > 0;
+      const identity = await withGetTimeout(me.getIdTokenResult(force), 'auth user-doc token read', 15_000, true);
       if (isStale()) return;
       if (identity.signInProvider === 'password' && !COUPLE.has(username)) {
         this.currentUser = null;

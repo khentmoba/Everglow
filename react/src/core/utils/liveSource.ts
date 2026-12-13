@@ -461,14 +461,15 @@ export function withFirestoreTimeout<T>(
           if (!receivedFirst) {
             // First snapshot of a re-attach (receivedEver from a previous
             // attachment): the stream is alive, just quiet. A document that
-            // changes less often than the 90s idle window (presence heartbeat
-            // every 180s, a paused watch-party room) can never reach the 30s
-            // sustained check below because the watchdog re-attaches first, so
-            // reset the stall counter here or healthy quiet streams die after
-            // 8 idle cycles. A stream whose re-attaches stop delivering is
-            // still capped via consecutiveFailures on the budget/error paths;
-            // a dead-but-cached (offline) stream re-attaching every 90s is
-            // harmless and recovers on the browser `online` event.
+            // changes less often than the idle window (default 240s;
+            // presence heartbeat every 180s, a paused watch-party room) can
+            // never reach the 30s sustained check below because the watchdog
+            // re-attaches first, so reset the stall counter here or healthy
+            // quiet streams die after 8 idle cycles. A stream whose
+            // re-attaches stop delivering is still capped via
+            // consecutiveFailures on the budget/error paths; a
+            // dead-but-cached (offline) stream re-attaching every idle
+            // window is harmless and recovers on the browser `online` event.
             if (receivedEver) idleStalls = 0;
             receivedFirst = true;
             receivedEver = true;
