@@ -1085,9 +1085,21 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'var seq=++pickSeq;picking=true;' +
     'if(btnSv)btnSv.textContent="Loading\u2026";' +
     'var ac=typeof AbortController==="function"?new AbortController():null;' +
+    // ft bounds time-to-headers only: it clears as soon as fetch resolves, so
+    // a slow-dripping picker body is governed by the per-chunk idle deadline
+    // in readBodyIdle below instead of being aborted mid-body at 16 s.
     'var ft=ac&&typeof setTimeout==="function"?setTimeout(function(){try{ac.abort();}catch(e){}},16000):null;' +
     'var fo=ac?{credentials:"omit",signal:ac.signal}:{credentials:"omit"};' +
-    'fetch(s.url,fo).then(function(r){if(!r||r.ok===false)throw new Error("bad status");return r.json();}).then(function(d){if(ft&&typeof clearTimeout==="function")clearTimeout(ft);' +
+    'function readBodyIdle(r){if(!r.body||typeof r.body.getReader!=="function")return r.json();' +
+    'var reader=r.body.getReader(),parts=[],total=0;' +
+    'function readNext(){return new Promise(function(res,rej){var it=setTimeout(function(){try{reader.cancel();}catch(e){}rej(new Error("body idle timeout"));},16000);' +
+    // Decode/parse must reject on throw: a malformed or empty body previously
+    // threw inside this handler and left the promise unsettled (picker hung).
+    'reader.read().then(function(x){clearTimeout(it);if(x.done){try{res(JSON.parse(new TextDecoder().decode(concat(parts,total))));}catch(e){rej(e);}return;}' +
+    'if(x.value){parts.push(x.value);total+=x.value.length;}readNext().then(res,rej);},function(e){clearTimeout(it);rej(e);});});}' +
+    'return readNext();}' +
+    'function concat(parts,total){var out=new Uint8Array(total||0),off=0;for(var i=0;i<parts.length;i++){out.set(parts[i],off);off+=parts[i].length;}return out;}' +
+    'fetch(s.url,fo).then(function(r){if(ft&&typeof clearTimeout==="function")clearTimeout(ft);if(!r||r.ok===false)throw new Error("bad status");return readBodyIdle(r);}).then(function(d){' +
     'if(seq!==pickSeq)return;' +
     'if(!d||!d.src)throw new Error("no src");' +
     'currentServer=typeof d.current==="string"&&d.current?d.current:s.id;' +
@@ -1255,13 +1267,23 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'var el=trackEls()[pick];var src=el&&(el.src||(el.getAttribute&&el.getAttribute("src")));' +
     'if(!src||cueFetching===pick)return;cueFetching=pick;var seq=++cueFetchSeq;' +
     'var vac=typeof AbortController==="function"?new AbortController():null;' +
+    // vft bounds time-to-headers only (cleared when fetch resolves); the VTT
+    // body then gets a per-chunk idle deadline in readTextIdle so a slow
+    // subtitle body past 15 s still renders cues instead of failing.
     'var vft=vac&&typeof setTimeout==="function"?setTimeout(function(){try{vac.abort();}catch(e){}},15000):null;' +
+    'function readTextIdle(r){if(!r.body||typeof r.body.getReader!=="function")return r.text();' +
+    'var reader=r.body.getReader(),parts=[],total=0;' +
+    'function readNext(){return new Promise(function(res,rej){var it=setTimeout(function(){try{reader.cancel();}catch(e){}rej(new Error("body idle timeout"));},15000);' +
+    'reader.read().then(function(x){clearTimeout(it);if(x.done){res(new TextDecoder().decode(concatText(parts,total)));return;}' +
+    'if(x.value){parts.push(x.value);total+=x.value.length;}readNext().then(res,rej);},function(e){clearTimeout(it);rej(e);});});}' +
+    'return readNext();}' +
+    'function concatText(parts,total){var out=new Uint8Array(total||0),off=0;for(var i=0;i<parts.length;i++){out.set(parts[i],off);off+=parts[i].length;}return out;}' +
     (token
       ? 'var opts={};try{if(new URL(src,location.href).origin===location.origin){opts.headers={Authorization:"Bearer "+' + safeScriptJson(String(token)) + '};}}catch(e){}' +
         'if(vac)opts.signal=vac.signal;' +
         'fetch(src,opts)'
       : 'fetch(src,{signal:vac?vac.signal:null})') +
-    '.then(function(r){return r&&r.ok?r.text():"";}).then(function(txt){if(vft&&typeof clearTimeout==="function")clearTimeout(vft);' +
+    '.then(function(r){if(vft&&typeof clearTimeout==="function")clearTimeout(vft);return r&&r.ok?readTextIdle(r):"";}).then(function(txt){' +
     'if(seq!==cueFetchSeq||subPick!==pick){if(cueFetching===pick)cueFetching=-1;return;}' +
     'var parsed=parseVtt(txt);if(parsed.length){cueFails[pick]=0;cueList=parsed;cueTrack=pick;renderCues();}else{cueFails[pick]=(cueFails[pick]||0)+1;cueFetching=-1;}' +
     '}).catch(function(){if(vft&&typeof clearTimeout==="function")clearTimeout(vft);if(seq===cueFetchSeq){cueFails[pick]=(cueFails[pick]||0)+1;}if(cueFetching===pick)cueFetching=-1;});}' +

@@ -699,16 +699,28 @@ class AuthService {
     if (!me || !this.currentUser) return;
     const username = this.currentUser;
     const partnerUsername = this.partnerUsername;
+    // Mirror resolvePartnerInfo: capture identity up front and discard stale
+    // completions after every await, so an account switch mid-flight cannot
+    // mark the new session synced (which would suppress its own sync) or
+    // fire side effects for the old identity.
+    const capturedUid = me.uid;
+    const isStale = () => this.user?.uid !== capturedUid || this.currentUser !== username;
     // Claim the sync only after it succeeds (set just below): claiming it up
     // front meant a hung token read/write wedged user-doc sync for the whole
     // session, and a missing users doc can trip the rules' existence rule.
     try {
       const identity = await withGetTimeout(me.getIdTokenResult(), 'auth user-doc token read', 15_000, true);
+      if (isStale()) return;
       if (identity.signInProvider === 'password' && !COUPLE.has(username)) {
         this.currentUser = null;
         this.user = null;
         this.hasSyncedUserDoc = false;
         await this.saveSession(null, null);
+        // Guard on the Firebase session rather than isStale(): the nulling
+        // above makes isStale() unconditionally true, which would skip the
+        // ejection entirely. Only sign out if the captured user still holds
+        // the session — never end whoever succeeded them mid-switch.
+        if (auth.currentUser?.uid !== capturedUid) return;
         await signOut(auth);
         this.notify();
         return;
@@ -740,6 +752,7 @@ class AuthService {
         15_000,
         true,
       );
+      if (isStale()) return;
       this.hasSyncedUserDoc = true;
       Logger.i(`[AuthService] users doc synced for ${username} (${me.uid})`);
       void Promise.all([
@@ -759,12 +772,16 @@ class AuthService {
           : []),
       ]);
     } catch (e) {
+      // Stale completion: never repair for the old identity or clobber the
+      // new session's sync flag — the new session syncs under its own call.
+      if (isStale()) return;
       let repaired = false;
       try {
         repaired = await this.repairStaleUserDoc(me.uid, username, partnerUsername);
       } catch (e2) {
         Logger.e(`[AuthService] users doc repair failed for ${username} (${me.uid})`, e2);
       }
+      if (isStale()) return;
       if (!repaired) {
         this.hasSyncedUserDoc = false;
         Logger.e(`[AuthService] _syncUserDoc failed for ${username} (${me.uid})`, e);

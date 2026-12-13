@@ -94,6 +94,34 @@ test('Motchi Today only scans legacy facts when the stamped leg is not full', ()
   assert.match(src, /stamped\.docs\.length >= 10/, 'legacy 300-doc scan gated on a full stamped page');
 });
 
+test('gallery this-week and on-this-day keep the newest matches (orderBy before limit)', () => {
+  const src = read('src/features/gallery/galleryService.ts');
+  assert.match(
+    src,
+    /where\('monthDay', 'in', windowMonthDays\), fs\.orderBy\('uploadedAt', 'desc'\), fs\.limit\(200\)/,
+    'this-week window query orders newest-first before limiting',
+  );
+  assert.match(
+    src,
+    /where\('monthDay', '==', monthDay\(now\)\), fs\.orderBy\('uploadedAt', 'desc'\), fs\.limit\(100\)/,
+    'on-this-day query orders newest-first before limiting',
+  );
+});
+
+test('auth user-doc sync discards stale completions after every await', () => {
+  const src = read('src/core/services/auth.ts');
+  assert.match(src, /const capturedUid = me\.uid;/, 'syncUserDoc captures identity like resolvePartnerInfo');
+  assert.match(src, /const isStale = \(\) => this\.user\?\.\uid !== capturedUid \|\| this\.currentUser !== username;/);
+  const afterToken = src.indexOf("if (isStale()) return;\n      if (identity.signInProvider");
+  assert.ok(afterToken >= 0, 'stale check runs right after the token read');
+  const afterWrite = src.indexOf("if (isStale()) return;\n      this.hasSyncedUserDoc = true;");
+  assert.ok(afterWrite >= 0, 'stale check runs before the sync flag is set');
+  const beforeSignOut = src.indexOf("if (auth.currentUser?.uid !== capturedUid) return;\n        await signOut(auth);");
+  assert.ok(beforeSignOut >= 0, 'password-reject branch guards signOut on the captured Firebase uid (isStale() would be dead after the branch nulls identity)');
+  const inCatch = src.indexOf("if (isStale()) return;\n      let repaired = false;");
+  assert.ok(inCatch >= 0, 'catch path discards stale completions before old-identity repair');
+});
+
 test('gallery stamped exhaustion falls through to the fallback scan', () => {
   const src = read('src/features/gallery/galleryService.ts');
   assert.match(src, /if \(located\.length >= max \|\| galleryStampsBackfilled\(\)\) return located\.slice\(0, max\);/, 'a full Map or converged stamps short-circuit');

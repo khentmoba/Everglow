@@ -555,7 +555,10 @@ class GalleryService {
     });
     const col = fs.collection(db, COLLECTION);
     let snap = await withGetTimeout(
-      fs.getDocs(fs.query(col, fs.where('monthDay', 'in', windowMonthDays), fs.limit(200))),
+      // monthDay + uploadedAt has a composite index (firestore.indexes.json);
+      // ordering keeps the newest 200 when the 7-day window matches >200 docs
+      // across years instead of an arbitrary doc-ID subset.
+      fs.getDocs(fs.query(col, fs.where('monthDay', 'in', windowMonthDays), fs.orderBy('uploadedAt', 'desc'), fs.limit(200))),
       'gallery this-week',
     );
     if (snap.empty) {
@@ -791,7 +794,7 @@ export async function getPhotosFromThisDay(): Promise<MemoryPhoto[]> {
     const { db, fs } = await loadFirestore();
     const col = fs.collection(db, COLLECTION);
     let snap = await withGetTimeout(
-      fs.getDocs(fs.query(col, fs.where('monthDay', '==', monthDay(now)), fs.limit(100))),
+      fs.getDocs(fs.query(col, fs.where('monthDay', '==', monthDay(now)), fs.orderBy('uploadedAt', 'desc'), fs.limit(100))),
       'gallery on-this-day',
     );
     if (snap.empty) {
