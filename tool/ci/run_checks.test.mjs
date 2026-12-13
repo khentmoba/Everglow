@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findMechanicalViolations, findUnboundedGetDocs, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
+import { findMechanicalViolations, findUnboundedGetDocs, findUnboundedStreamsInFiles, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
 
 test('functions APP_VERSION must carry the app version', () => {
   assert.equal(functionsVersionMatches("const APP_VERSION = '6.3.0+1';", '6.3.0'), true);
@@ -303,6 +303,33 @@ test('stream limit ignores comments and non-Firestore Limiter names', () => {
   assert.equal(hasStreamLimit('// TODO use limit(50) later\nquery(col, orderBy("t"))'), false);
   assert.equal(hasStreamLimit('query(col, myPaginationLimit(10))'), false);
   assert.equal(hasStreamLimit("import { limit as fbLimit } from 'firebase/firestore';\nquery(col, fbLimit(50))"), true);
+});
+
+test('unbounded-read waivers must sit on the call line or directly above it', () => {
+  // A waiver 8 lines above an unrelated getDocs must not cover it.
+  const filler = Array(8).fill('// filler').join('\n');
+  assert.deepEqual(findUnboundedGetDocs(`// ci:unbounded-getdocs\n${filler}\nawait getDocs(query(collection(db, 'x')));`), [10]);
+  // Directly above the call (the legitimate placement) still waives it.
+  assert.deepEqual(findUnboundedGetDocs(`// ci:unbounded-getdocs\nawait getDocs(query(collection(db, 'x')));`), []);
+});
+
+test('stream guard checks injected-query files and resolves the construction site', () => {
+  const page2 = {
+    path: 'react/src/features/calendar/calendarPage2.ts',
+    content: "export function createCalendarPage2(deps: any) {\n  fs.onSnapshot(deps.datedPage2Query(cursor), () => {});\n}",
+  };
+  const boundedCaller = {
+    path: 'react/src/features/calendar/calendarService.ts',
+    content: "const datedPage2Query = (cursor: any) => fs.query(fs.collection(db, 'calendar_events'), fs.startAfter(cursor), fs.limit(100));\ncreateCalendarPage2({ datedPage2Query });",
+  };
+  const unboundedCaller = {
+    path: 'react/src/features/calendar/calendarService.ts',
+    content: "const datedPage2Query = (cursor: any) => fs.query(fs.collection(db, 'calendar_events'), fs.startAfter(cursor));\ncreateCalendarPage2({ datedPage2Query });",
+  };
+  assert.deepEqual(findUnboundedStreamsInFiles([page2, boundedCaller]), []);
+  const flagged = findUnboundedStreamsInFiles([page2, unboundedCaller]);
+  assert.equal(flagged.length, 1);
+  assert.match(flagged[0], /calendarPage2\.ts:2/);
 });
 
 test('waivers cover nearby calls only, not the whole file', () => {

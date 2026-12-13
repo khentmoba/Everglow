@@ -48,6 +48,31 @@ test('postToWebhook and patchWebhookMessage drain response bodies', async () => 
   assert.equal(patchCancelled, true);
 });
 
+test('postEndedNotice posts a fresh notice when no message id was captured', async () => {
+  const calls = [];
+  const ok = await discordFunctions.postEndedNotice({
+    webhookUrl: 'https://discord.com/api/webhooks/1/tok',
+    payload: { content: 'Movie night ended: X (hosted by Khent)', embeds: [], components: [] },
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200, body: { cancel: async () => {} } };
+    },
+  });
+  assert.equal(ok, true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /wait=true/);
+  assert.equal(JSON.parse(calls[0].init.body).content, 'Movie night ended: X (hosted by Khent)');
+
+  await assert.rejects(
+    discordFunctions.postEndedNotice({
+      webhookUrl: 'https://discord.com/api/webhooks/1/tok',
+      payload: { content: 'x' },
+      fetchImpl: async () => ({ ok: false, status: 429, body: { cancel: async () => {} } }),
+    }),
+    /Discord notice failed: 429/,
+  );
+});
+
 test('safeHttpsPosterUrl allows only credential-free https URLs', () => {
   assert.equal(
     discordFunctions.safeHttpsPosterUrl('https://image.tmdb.org/t/p/w500/abc.jpg'),
