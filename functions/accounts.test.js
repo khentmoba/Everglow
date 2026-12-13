@@ -360,6 +360,35 @@ test('manageAccounts restricts access to khentsgdz and supports list/approve/rej
   );
   assert.equal(resApprove.code, 200);
   assert.equal(db.store.get('member_accounts/kenji').status, 'approved');
+
+  // Reject clears uid so the same username can register again (gate at accounts.js:249).
+  const resReject = makeRes();
+  await manageAccounts(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok' },
+      get: (h) => (h === 'Authorization' ? 'Bearer tok' : ''),
+      body: { action: 'reject', username: 'kenji' },
+    },
+    resReject,
+  );
+  assert.equal(resReject.code, 200);
+  assert.equal(db.store.get('member_accounts/kenji').status, 'rejected');
+  assert.equal(db.store.get('member_accounts/kenji').uid, null);
+
+  const resReregister = makeRes();
+  await registerAccount(
+    {
+      method: 'POST',
+      ip: '10.0.3.9',
+      headers: {},
+      get: () => '',
+      body: { username: 'kenji', password: 'password123', confirmPassword: 'password123' },
+    },
+    resReregister,
+  );
+  assert.equal(resReregister.code, 201);
+  assert.equal(db.store.get('member_accounts/kenji').status, 'pending');
 });
 
 test('manageAccounts deletes users/{uid} on revoke and delete to cut off Firestore access immediately', async (t) => {

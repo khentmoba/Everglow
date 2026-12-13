@@ -22,7 +22,14 @@ async function sendFCMToUser(uid, payload) {
         if (!allowsPush(doc.exists ? doc.data()?.motchi : undefined, type)) return false;
         const next = pushReservation(type);
         reservation = doc.exists ? (doc.data()?.motchi || {}) : {};
-        tx.set(ref, { motchi: { ...reservation, ...next } }, { merge: true });
+        // Merge sub-maps too: merge:true replaces nested maps wholesale, so a
+        // single-entry reservation must not drop other types' throttle entries.
+        tx.set(ref, { motchi: {
+          ...reservation,
+          ...next,
+          ...(next.lastDigests ? { lastDigests: { ...(reservation.lastDigests || {}), ...next.lastDigests } } : {}),
+          ...(next.lastNudges ? { lastNudges: { ...(reservation.lastNudges || {}), ...next.lastNudges } } : {}),
+        } }, { merge: true });
         return true;
       });
       if (!allowed) return true;
