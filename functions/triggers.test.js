@@ -110,7 +110,7 @@ test('push reservations preserve sibling digest and nudge throttle entries', asy
     preferences: { nudges: 'daily', digests: true, quietStart: 22, quietEnd: 8 },
     feedback: [{ title: 'Demo kept', reason: 'seen', at: 1 }],
     lastNudgeAt: oldNudge,
-    lastNudges: { habit_streak: oldNudge },
+    lastNudges: { habit_streak: oldNudge, journal_nudge: oldNudge },
     lastDigests: { night_recap: '2026-10-10' },
   };
   const sent = [];
@@ -135,6 +135,7 @@ test('push reservations preserve sibling digest and nudge throttle entries', asy
   assert.ok(current.lastDigests.daily_digest, 'digest reservation recorded');
   assert.equal(current.lastDigests.night_recap, '2026-10-10', 'sibling digest entry survives');
   assert.equal(current.lastNudges.habit_streak, oldNudge, 'nudge entries survive a digest reservation');
+  assert.equal(current.lastNudges.journal_nudge, oldNudge, 'sibling nudge entry survives a digest reservation');
   assert.deepEqual(current.preferences, { nudges: 'daily', digests: true, quietStart: 22, quietEnd: 8 });
   assert.equal(current.feedback.length, 1, 'feedback survives a digest reservation');
 
@@ -143,6 +144,7 @@ test('push reservations preserve sibling digest and nudge throttle entries', asy
     data: { type: 'habit_streak' },
   });
   assert.equal(current.lastNudges.habit_streak, Date.parse('2026-10-11T04:00:00Z'), 'nudge reservation recorded');
+  assert.equal(current.lastNudges.journal_nudge, oldNudge, 'sibling nudge entry survives a nudge reservation');
   assert.ok(current.lastDigests.daily_digest, 'digest entries survive a nudge reservation');
   assert.equal(current.lastDigests.night_recap, '2026-10-10');
   assert.equal(sent.length, 2);
