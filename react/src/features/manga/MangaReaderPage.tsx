@@ -100,6 +100,7 @@ export interface MangaReaderParams {
 interface ChapterSegment {
   chapter: KatanaChapter;
   pages: string[];
+  collapsedHeight?: number;
 }
 
 const MAX_PREFETCH_CACHE = 36;
@@ -417,6 +418,7 @@ export function MangaReaderView({
   const offlineBlobUrlsRef = useRef<Map<string, number>>(new Map());
   const appendingNextRef = useRef(false);
   const prependingPrevRef = useRef(false);
+  const uncollapsingRef = useRef(false);
   const latestProgressRef = useRef({
     chapterId: params.chapterId,
     page: Math.max(1, params.initialPage ?? 1),
@@ -451,6 +453,7 @@ export function MangaReaderView({
   useEffect(() => {
     const rendered = new Set<string>();
     for (const seg of segments) {
+      if (seg.collapsedHeight != null) continue;
       for (const url of seg.pages) rendered.add(url);
     }
     const stale: string[] = [];
@@ -483,7 +486,10 @@ export function MangaReaderView({
 
   const activeChapter = useMemo(() => chapterById(chapterId), [chapterById, chapterId]);
   const activeSegment = useMemo(
-    () => segments.find((s) => s.chapter.id === chapterId) ?? segments[0],
+    () =>
+      segments.find((s) => s.chapter.id === chapterId && s.collapsedHeight == null) ??
+      segments.find((s) => s.collapsedHeight == null) ??
+      segments[0],
     [segments, chapterId],
   );
   const pages = useMemo(() => activeSegment?.pages ?? [], [activeSegment]);
@@ -737,10 +743,13 @@ export function MangaReaderView({
         if (patch.readingMode === 'webtoon') {
           pendingResumeRef.current = { chapterId, pageIdx, offsetRatio: 0 };
           userScrolledRef.current = false;
-        } else if (!hasSeenReaderHint()) {
-          setShowTapHint(true);
-          markReaderHintSeen();
-          window.setTimeout(() => setShowTapHint(false), 2800);
+        } else {
+          setSegments((prev) => (prev.some((s) => s.collapsedHeight != null) ? prev.filter((s) => s.collapsedHeight == null) : prev));
+          if (!hasSeenReaderHint()) {
+            setShowTapHint(true);
+            markReaderHintSeen();
+            window.setTimeout(() => setShowTapHint(false), 2800);
+          }
         }
       }
     },
@@ -1021,6 +1030,7 @@ export function MangaReaderView({
       }
       appendingNextRef.current = false;
       prependingPrevRef.current = false;
+      uncollapsingRef.current = false;
       setAppendingNext(false);
       setAutoScrolling(false);
       setZoom(1);
@@ -1028,7 +1038,7 @@ export function MangaReaderView({
       setWidePages(new Set());
       setFailedPageKeys([]);
       const startPage = options?.startAtEnd ? -1 : (options?.targetPageIdx ?? 0);
-      const existing = segmentsRef.current.find((s) => s.chapter.id === targetId);
+      const existing = segmentsRef.current.find((s) => s.chapter.id === targetId && s.collapsedHeight == null);
       const resolvedStart =
         existing != null
           ? startPage === -1
@@ -1090,7 +1100,7 @@ export function MangaReaderView({
       if (ratio >= WIDE_ASPECT_THRESHOLD) seededWide.add(idx);
     }
 
-    const existing = segmentsRef.current.find((s) => s.chapter.id === chapterId);
+    const existing = segmentsRef.current.find((s) => s.chapter.id === chapterId && s.collapsedHeight == null);
     if (existing) {
       for (let idx = 0; idx < existing.pages.length; idx++) {
         const measured = aspectMapRef.current.get(`${chapterId}:${idx}`);
@@ -1156,6 +1166,7 @@ export function MangaReaderView({
       navEpochRef.current += 1;
       appendingNextRef.current = false;
       prependingPrevRef.current = false;
+      uncollapsingRef.current = false;
       setAppendingNext(false);
     }
 
@@ -1302,10 +1313,12 @@ export function MangaReaderView({
     if (!programmaticScrollRef.current) {
       const deltaTop = container.scrollTop - lastScrollTopRef.current;
       const deltaLeft = container.scrollLeft - lastScrollLeftRef.current;
-      if (horizontal) {
-        anchor.beforeLeft = (anchor.beforeLeft ?? 0) - deltaLeft;
-      } else if (deltaTop !== 0) {
-        anchor.beforeTop -= deltaTop;
+      if (!anchor.trim) {
+        if (horizontal) {
+          anchor.beforeLeft = (anchor.beforeLeft ?? 0) - deltaLeft;
+        } else if (deltaTop !== 0) {
+          anchor.beforeTop -= deltaTop;
+        }
       }
       lastScrollTopRef.current = container.scrollTop;
       lastScrollLeftRef.current = container.scrollLeft;
@@ -1621,6 +1634,7 @@ export function MangaReaderView({
     pageObserverRef.current = observer;
 
     for (const seg of segments) {
+      if (seg.collapsedHeight != null) continue;
       for (let i = 0; i < seg.pages.length; i++) {
         const node = pageElMapRef.current.get(`${seg.chapter.id}:${i}`);
         if (node) observer.observe(node);
@@ -1875,17 +1889,22 @@ export function MangaReaderView({
         const currentSegs = segmentsRef.current;
         const activeChapterNow = chapterIdRef.current;
         const activePosNow = currentSegs.findIndex((s) => s.chapter.id === activeChapterNow);
-        if (activePosNow > 1 && !segmentsRef.current.some((s) => s.chapter.id === following.id)) {
-          // Earliest anchor wins, same as the settle capture site: if a
-          // settle anchor (with its settleDelta prediction) is already
-          // pending, keep it. Its pre-trim baseline already measures the
-          // trim plus any later growth as drift, and burst settles fold
-          // into it. Overwriting here would drop the prediction and lose
-          // growth that lands after the trim anchor's confirming pass.
-          // BUT the pending anchor now spans this eviction too: mark it as a
-          // trim anchor so neither rebase mistakes the browser's native
-          // compensation for the user's hand (the settle-then-trim double
-          // correction — the reader is thrown ~one chapter either way).
+        const measuredHeights = new Map<string, number>();
+        if (isWebtoon && activePosNow > 1) {
+          // Vertical webtoon: collapse earlier chapters in-place to their exact
+          // measured height instead of deleting them from the top of the DOM.
+          // That frees all <img> nodes and blob URLs with 0px shift above the
+          // viewport, so we never write scrollTop during append and iOS Safari's
+          // UIScrollView touch/momentum compositor cannot teleport the reader
+          // forward by ~1 chapter to the same page of the next chapter.
+          for (let i = 0; i < activePosNow - 1; i++) {
+            const seg = currentSegs[i];
+            if (seg.collapsedHeight == null) {
+              const h = segmentElMapRef.current.get(seg.chapter.id)?.offsetHeight ?? 0;
+              if (h > 0) measuredHeights.set(seg.chapter.id, h);
+            }
+          }
+        } else if (!isWebtoon && activePosNow > 1 && !segmentsRef.current.some((s) => s.chapter.id === following.id)) {
           if (pendingScrollAnchorRef.current) {
             pendingScrollAnchorRef.current.trim = true;
           } else {
@@ -1907,6 +1926,7 @@ export function MangaReaderView({
                 foldedSettleKeys: new Set(),
                 navEpoch: myEpoch,
                 corrections: 0,
+                trim: true,
               };
             }
           }
@@ -1916,7 +1936,15 @@ export function MangaReaderView({
           if (prev.some((s) => s.chapter.id === following.id)) return prev;
           const next = [...prev, { chapter: following, pages: nextPages }];
           const activePos = next.findIndex((s) => s.chapter.id === chapterIdRef.current);
-          return activePos > 1 ? next.slice(activePos - 1) : next;
+          if (activePos <= 1) return next;
+          if (isWebtoon) {
+            return next.map((seg, idx) => {
+              if (idx >= activePos - 1 || seg.collapsedHeight != null) return seg;
+              const h = measuredHeights.get(seg.chapter.id) ?? segmentElMapRef.current.get(seg.chapter.id)?.offsetHeight ?? 0;
+              return h > 0 ? { ...seg, collapsedHeight: h } : seg;
+            });
+          }
+          return next.slice(activePos - 1);
         });
       }
     } catch (e) {
@@ -2057,6 +2085,7 @@ export function MangaReaderView({
                 foldedSettleKeys: new Set(),
                 navEpoch: myEpoch,
                 corrections: 0,
+                trim: true,
               };
             }
           }
@@ -2085,6 +2114,57 @@ export function MangaReaderView({
     server,
   ]);
 
+  const uncollapseSegment = useCallback(
+    async (targetChapterId: string) => {
+      if (uncollapsingRef.current || !isWebtoon) return;
+      const target = segmentsRef.current.find((s) => s.chapter.id === targetChapterId && s.collapsedHeight != null);
+      if (!target) return;
+      const myEpoch = navEpochRef.current;
+      uncollapsingRef.current = true;
+      try {
+        const freshPages = await loadChapterPages(targetChapterId, server);
+        if (navEpochRef.current !== myEpoch || freshPages.length === 0) return;
+        const stillCollapsed = segmentsRef.current.some(
+          (s) => s.chapter.id === targetChapterId && s.collapsedHeight != null,
+        );
+        if (!stillCollapsed) return;
+        if (pendingScrollAnchorRef.current) {
+          pendingScrollAnchorRef.current.trim = true;
+        } else {
+          const anchorEl = pageElMapRef.current.get(activeKeyRef.current);
+          if (anchorEl) {
+            const rect = anchorEl.getBoundingClientRect();
+            const containerRect = scrollRef.current?.getBoundingClientRect();
+            const probeY = containerRect ? containerRect.top + containerRect.height * 0.35 : rect.top;
+            pendingScrollAnchorRef.current = {
+              key: activeKeyRef.current,
+              beforeTop: rect.top,
+              beforeHeight: anchorEl.offsetHeight,
+              beforeRatio: rect.height > 0 ? Math.min(1, Math.max(0, (probeY - rect.top) / rect.height)) : 0,
+              settleDelta: 0,
+              foldedSettleKeys: new Set(),
+              navEpoch: myEpoch,
+              corrections: 0,
+              trim: true,
+            };
+          }
+        }
+        setSegments((prev) =>
+          prev.map((seg) =>
+            seg.chapter.id === targetChapterId && seg.collapsedHeight != null
+              ? { chapter: seg.chapter, pages: freshPages }
+              : seg,
+          ),
+        );
+      } finally {
+        if (navEpochRef.current === myEpoch) {
+          uncollapsingRef.current = false;
+        }
+      }
+    },
+    [isWebtoon, loadChapterPages, server],
+  );
+
   // rAF-throttled O(1) webtoon & horizontal-strip scroll handler (measures ONLY the single active page!)
   const handleWebtoonScroll = useCallback(() => {
     if ((!isWebtoon && !isHorizontalStrip) || !scrollRef.current || segmentsRef.current.length === 0) return;
@@ -2107,7 +2187,7 @@ export function MangaReaderView({
         // moves viewport rects backward by delta, so subtract (same sign
         // in RTL here: scrollLeft grows as content moves left).
         const anchorX = pendingScrollAnchorRef.current;
-        if (anchorX && anchorX.beforeLeft != null && !programmaticScrollRef.current && deltaLeft !== 0) {
+        if (anchorX && !anchorX.trim && anchorX.beforeLeft != null && !programmaticScrollRef.current && deltaLeft !== 0) {
           anchorX.beforeLeft -= deltaLeft;
         }
         // Identity tracks the probe page from the scroll frame itself, so
@@ -2155,7 +2235,7 @@ export function MangaReaderView({
       // the anchor corrects layout shift, never the user's own scrolling.
       // Scrolling down by delta moves viewport rects up by delta, so subtract.
       const anchorY = pendingScrollAnchorRef.current;
-      if (anchorY && !programmaticScrollRef.current && delta !== 0) {
+      if (anchorY && !anchorY.trim && !programmaticScrollRef.current && delta !== 0) {
         anchorY.beforeTop -= delta;
       }
 
@@ -2193,12 +2273,24 @@ export function MangaReaderView({
         }
       }
 
-      // Near bottom -> seamlessly append next chapter; near top on upward scroll -> prepend prev chapter
+      // Near bottom -> seamlessly append next chapter; near top on upward scroll -> uncollapse or prepend prev chapter
       const remaining = container.scrollHeight - (container.scrollTop + container.clientHeight);
       if (remaining < container.clientHeight * 1.4) {
         void appendNextChapterSegment();
-      } else if (delta < 0 && curTop < 140 && userScrolledRef.current) {
-        void prependPrevChapterSegment();
+      } else if (delta < 0 && userScrolledRef.current) {
+        const segs = segmentsRef.current;
+        const firstMountedIdx = segs.findIndex((s) => s.collapsedHeight == null);
+        if (firstMountedIdx > 0) {
+          const firstMountedEl = segmentElMapRef.current.get(segs[firstMountedIdx].chapter.id);
+          if (firstMountedEl) {
+            const distFromTop = firstMountedEl.getBoundingClientRect().top - container.getBoundingClientRect().top;
+            if (distFromTop > -container.clientHeight * 1.4) {
+              void uncollapseSegment(segs[firstMountedIdx - 1].chapter.id);
+            }
+          }
+        } else if (curTop < 140) {
+          void prependPrevChapterSegment();
+        }
       }
     });
   }, [
@@ -2212,6 +2304,7 @@ export function MangaReaderView({
     persistProgress,
     appendNextChapterSegment,
     prependPrevChapterSegment,
+    uncollapseSegment,
     resolveProbePage,
     stampActiveIdentity,
   ]);
@@ -3462,44 +3555,57 @@ export function MangaReaderView({
               paddingBottom: 'max(36px, env(safe-area-inset-bottom))',
             }}
           >
-            {segments.map((seg, segIdx) => (
-              <div
-                key={seg.chapter.id}
-                ref={(node) => {
-                  if (node) segmentElMapRef.current.set(seg.chapter.id, node);
-                  else segmentElMapRef.current.delete(seg.chapter.id);
-                }}
-                style={{ display: 'flex', flexDirection: 'column', gap: settings.pageGap, filter: stageFilter }}
-              >
-                {segIdx > 0 && settings.alwaysShowChapterDivider && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      padding: '8px 14px',
-                      opacity: 0.85,
-                    }}
-                  >
-                    <div style={{ flex: 1, height: 1, background: KatanaColors.border }} />
-                    <span
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        letterSpacing: 0.3,
-                        color: KatanaColors.accentSoft,
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {chapterDisplayTitle(seg.chapter)}
-                    </span>
-                    <div style={{ flex: 1, height: 1, background: KatanaColors.border }} />
-                  </div>
-                )}
-                {seg.pages.map((url, idx) => renderStripPage(seg, segIdx, url, idx, false))}
-              </div>
-            ))}
+            {segments.map((seg, segIdx) => {
+              const collapsed = seg.collapsedHeight != null;
+              return (
+                <div
+                  key={seg.chapter.id}
+                  ref={(node) => {
+                    if (node) segmentElMapRef.current.set(seg.chapter.id, node);
+                    else segmentElMapRef.current.delete(seg.chapter.id);
+                  }}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: settings.pageGap,
+                    filter: collapsed ? undefined : stageFilter,
+                    ...(collapsed ? { height: seg.collapsedHeight, flexShrink: 0 } : {}),
+                  }}
+                >
+                  {!collapsed && (
+                    <>
+                      {segIdx > 0 && settings.alwaysShowChapterDivider && (
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
+                            padding: '8px 14px',
+                            opacity: 0.85,
+                          }}
+                        >
+                          <div style={{ flex: 1, height: 1, background: KatanaColors.border }} />
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              letterSpacing: 0.3,
+                              color: KatanaColors.accentSoft,
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {chapterDisplayTitle(seg.chapter)}
+                          </span>
+                          <div style={{ flex: 1, height: 1, background: KatanaColors.border }} />
+                        </div>
+                      )}
+                      {seg.pages.map((url, idx) => renderStripPage(seg, segIdx, url, idx, false))}
+                    </>
+                  )}
+                </div>
+              );
+            })}
 
             {/* End-of-chapter footer */}
             <div
