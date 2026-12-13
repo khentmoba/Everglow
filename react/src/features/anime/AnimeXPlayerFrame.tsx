@@ -72,30 +72,31 @@ function hasMediaTokenParam(url: string): boolean {
 export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   const { url: rawUrl, referrerPolicy = 'no-referrer', sandbox = true } = props;
   const mediaToken = useMediaToken();
-  const tokenAtMountRef = useRef<string | null>(null);
-  if (tokenAtMountRef.current == null && mediaToken) tokenAtMountRef.current = mediaToken;
-  // Freeze the token once the frame has one: hourly rotations must not change
-  // the iframe URL and restart playback; the embed's sealed segment URLs
-  // carry it. A null→token transition (cold link) still re-renders with the
-  // token before the first load.
+  // Freeze the first token we ever see into state. Hourly rotations must not
+  // change the iframe URL and restart playback; the embed's sealed segment
+  // URLs carry it. A null-to-token transition (cold link) re-renders with
+  // the token before the first load, so the frame mounts with ?t= attached.
+  const [frozenToken, setFrozenToken] = useState<string | null>(null);
+  useEffect(() => {
+    if (mediaToken && !frozenToken) setFrozenToken(mediaToken);
+  }, [mediaToken, frozenToken]);
   const url = useMemo(() => {
-    if (!tokenAtMountRef.current || !isAnimeXProxyPlayerUrl(rawUrl)) return rawUrl;
+    if (!frozenToken || !isAnimeXProxyPlayerUrl(rawUrl)) return rawUrl;
     try {
       const u = new URL(rawUrl);
-      u.searchParams.set('t', tokenAtMountRef.current);
+      u.searchParams.set('t', frozenToken);
       return u.toString();
     } catch {
       return rawUrl;
     }
-  }, [rawUrl, tokenAtMountRef.current]);
+  }, [rawUrl, frozenToken]);
   // Worker proxy URLs need the Firebase ID token in ?t=. On a cold deep link
-  // the token may not be cached yet; render the spinner until it lands
+  // the token may not be cached yet; render only the spinner until it lands
   // instead of loading the Worker unauthenticated (401 page, permanent
-  // failover). Once a token existed at mount, later rotations do not
-  // remount the frame — the embed keeps playing on its sealed URLs.
+  // failover). Once a token exists, rotations do not remount the frame.
   const awaitingToken =
     !AgentMode.demo &&
-    !tokenAtMountRef.current &&
+    !frozenToken &&
     !cachedMediaToken() &&
     isAnimeXProxyPlayerUrl(url) &&
     !url.startsWith('blob:') &&
@@ -111,7 +112,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   const loadedRef = useRef(false);
   const lastAppliedSeekRef = useRef<string | null>(null);
 
-  const isDirectVideo = awaitingToken || url.endsWith('.mp4') || url.endsWith('.webm') || url.startsWith('blob:') || url.startsWith('offline:');
+  const isDirectVideo = url.endsWith('.mp4') || url.endsWith('.webm') || url.startsWith('blob:') || url.startsWith('offline:');
   const sandboxed = sandbox && EmbedPolicy.sandboxAllowed(url);
   const referrer = EmbedPolicy.referrerFor(url, referrerPolicy);
 
@@ -311,7 +312,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
         overflow: 'hidden',
       }}
     >
-      {isDirectVideo ? (
+      {awaitingToken ? null : isDirectVideo ? (
         <video
           ref={(el) => {
             videoRef.current = el;

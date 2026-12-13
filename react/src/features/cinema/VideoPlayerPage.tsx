@@ -290,9 +290,11 @@ class PlayerController {
 
   private navigateToProvider(provider: VideoSourceConfig) {
     if (this.needsMediaToken(provider) && !cachedMediaToken()) {
+      // No load timer while waiting: a slow cold-start token refresh must not
+      // trip the 20s failover and hide the embed behind the error card.
       this.mediaTokenWaiting = true;
+      this.clearLoadTimer();
       this.setState(() => (this.isLoading = true));
-      this.restartLoadTimer();
       return;
     }
     this.mediaTokenWaiting = false;
@@ -303,7 +305,14 @@ class PlayerController {
     if (!this.mounted || this.isOfflinePlayback || AgentMode.demo) return;
     if (this.selectedProvider.id !== 'everglow-embed') return;
     if (this.mediaTokenWaiting && cachedMediaToken()) {
+      // Recover from a possible earlier failover so the freshly navigated
+      // embed is visible, then arm the load timer for the real navigation.
+      this.setState(() => {
+        this.iframeFailed = false;
+        this.isLoading = true;
+      });
       this.navigateToProvider(this.selectedProvider);
+      this.restartLoadTimer();
     } else if (!this.mediaTokenWaiting && this.iframe.src && this.iframe.src !== 'about:blank' && this.iframe.src !== '') {
       // Token rotated while the embed is up: rebuild so ?t= stays fresh.
       this.navigateToProvider(this.selectedProvider);

@@ -654,6 +654,13 @@ export function snapshots<S, T>(
         l.error?.(e);
       },
     );
+    // A listener that emits synchronously during subscription can tear down
+    // before `unsub` is assigned; close the real handle now.
+    if (tornDown) {
+      const u = unsub;
+      unsub = null;
+      u?.();
+    }
     return () => {
       teardown();
     };
