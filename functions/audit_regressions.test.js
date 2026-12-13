@@ -115,6 +115,22 @@ test('sealed journal body and tags stay out of context, lists and search until c
   assert.equal(opened.content, 'SECRET_BODY');
 });
 
+test('journal search reports the Philippine date, not the UTC date', async () => {
+  db = fakeDb({ 'journal_entries/early': { title: 'Early morning entry', content: 'demo body',
+    createdAt: { toDate: () => new Date('2026-01-01T20:00:00Z') } } });
+  const result = JSON.parse(await memory.exec_search_journal_entries(ctx(), { query: 'Early' }));
+  assert.equal(result.count, 1);
+  assert.equal(result.entries[0].date, '2026-01-02');
+});
+
+test('journal search degrades a malformed timestamp to null instead of throwing', async () => {
+  db = fakeDb({ 'journal_entries/bad': { title: 'Malformed demo entry', content: 'demo body',
+    createdAt: { toDate: () => new Date(NaN) } } });
+  const result = JSON.parse(await memory.exec_search_journal_entries(ctx(), { query: 'Malformed' }));
+  assert.equal(result.count, 1);
+  assert.equal(result.entries[0].date, null);
+});
+
 test('book creation shares the client SHA-256 id and preserves reading flags', async () => {
   db = fakeDb();
   await Promise.all([exec_add_book_to_our_books(ctx(), { query: 'Demo book' }),

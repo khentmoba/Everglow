@@ -725,5 +725,6 @@ module.exports = {
   phtDayBounds,
   PHT_OFFSET_MS,
   parseReminderDate,
+  toDate,
   LLM_INPUT_TOKEN_BUDGET,
 };

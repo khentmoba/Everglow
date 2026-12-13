@@ -407,7 +407,7 @@ function DashboardHeader({ width, isWide }: { width: number; isWide: boolean }) 
               src="/images/logo.webp"
               alt="Everglow"
               fetchPriority="high"
-              decoding="sync"
+              decoding="async"
               style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover', display: 'block' }}
             />
           </div>
