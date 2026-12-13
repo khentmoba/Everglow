@@ -383,7 +383,17 @@ export async function updateCommunityWatchPartyRoom(
   if (AgentMode.demo) {
     const cur = demoCommunityRooms.get(roomId);
     if (cur) {
-      demoCommunityRooms.set(roomId, { ...cur, ...safePatch, updatedAt: new Date() } as CommunityWatchPartyRoom);
+      const now = new Date();
+      // Mirror the real branch below (and the couple demo branch): a patch
+      // carrying state/currentTime must refresh positionAt too, or demo
+      // community rooms stay permanently stale and never re-anchor.
+      const updatesPosition = safePatch.state != null || safePatch.currentTime != null;
+      demoCommunityRooms.set(roomId, {
+        ...cur,
+        ...safePatch,
+        updatedAt: now,
+        ...(updatesPosition ? { positionAt: now } : {}),
+      } as CommunityWatchPartyRoom);
       demoCommunityChanges.emit();
     }
     return;

@@ -1,5 +1,5 @@
 // Evening planner card for the Alive Today zone.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
@@ -25,16 +25,40 @@ export function TonightCard() {
   // onError + retryKey: a dead stream must not silently read as "no decision yet" —
   // the ready state would look exactly like a healthy empty evening (finding 3).
   const decision = useInstantSource('dash:tonight:current', () => tonightService.watchActiveDecision(), [retryKey], null, () => setStreamFailed(true));
+  // Clear the failure flag when a fresh decision lands; until then the
+  // stale banner below keeps the saved decision from reading as live.
+  useEffect(() => {
+    if (decision != null) setStreamFailed(false);
+  }, [decision]);
 
   return (
     <FeatureSection
       icon="bedtime"
       hue={AppColors.roseQuartz}
       title="Tonight"
-      subtitle="a little time for us"
+      subtitle={streamFailed && decision != null ? 'showing saved picks · could not refresh' : 'a little time for us'}
       onTap={() => navigate('/tonight')}
       trailing={<SectionPillLink label="Plan" hue={AppColors.roseQuartz} onTap={() => navigate('/tonight')} />}
     >
+      {streamFailed && decision != null && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', marginBottom: 10 }}>
+          <span style={{ ...AppTypography.bodyMedium, lineHeight: 1.45, flex: '1 1 200px', color: withAlpha(AppColors.petalWhite, 0.8) }}>
+            Showing saved picks — couldn’t refresh.
+          </span>
+          <span onClick={(e) => e.stopPropagation()} style={{ display: 'inline-flex' }}>
+            <EverglowButton
+              label="Retry"
+              icon="refresh"
+              backgroundColor={AppColors.roseQuartz}
+              foregroundColor={AppColors.inkDeep}
+              onPressed={() => {
+                setStreamFailed(false);
+                setRetryKey((k) => k + 1);
+              }}
+            />
+          </span>
+        </div>
+      )}
       {streamFailed && decision == null ? (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
           <span style={{ ...AppTypography.bodyMedium, lineHeight: 1.45, flex: '1 1 200px', color: withAlpha(AppColors.petalWhite, 0.8) }}>

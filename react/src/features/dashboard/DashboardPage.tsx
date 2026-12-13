@@ -473,14 +473,23 @@ function QuickActionsSection({ width }: { width: number }) {
   const bp = AppBreakpoint.of(width);
   const columns = bp === 'mobile' ? 4 : 8;
   const [showMore, setShowMore] = useState(false);
+  const [unreadRetryKey, setUnreadRetryKey] = useState(0);
+  const [unreadStreamFailed, setUnreadStreamFailed] = useState(false);
   // Badge from the dedicated unread query, not the 10-note preview: the
   // preview is oldest-first, so it undercounts once >10 letters are unread.
+  // onError + retryKey: a dead stream must not silently leave a stale badge
+  // on screen forever (finding 5) — surface "couldn't refresh" and retry.
   const unreadLetters = useInstantSource(
     DASHBOARD_SNAPSHOT_KEYS.letterboxUnread(me),
     () => sharedDashboardSource(DASHBOARD_SNAPSHOT_KEYS.letterboxUnread(me), () => letterboxService.unreadCount()),
-    [],
+    [unreadRetryKey],
     0,
+    () => setUnreadStreamFailed(true),
   );
+  // Clear the failure flag when a fresh count lands.
+  useEffect(() => {
+    setUnreadStreamFailed(false);
+  }, [unreadLetters]);
   const visibleActions = showMore ? [...PRIMARY_QUICK_ACTIONS, ...MORE_QUICK_ACTIONS] : PRIMARY_QUICK_ACTIONS;
 
   return (
@@ -511,6 +520,22 @@ function QuickActionsSection({ width }: { width: number }) {
         </button>
       </div>
 
+      {unreadStreamFailed && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <span style={{ fontSize: 12, color: withAlpha(AppColors.petalWhite, 0.8), flex: 1 }}>Couldn't refresh unread letters.</span>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={() => {
+              setUnreadStreamFailed(false);
+              setUnreadRetryKey((k) => k + 1);
+            }}
+            style={{ minHeight: 44, padding: '6px 14px', borderRadius: 999, background: withAlpha(AppColors.blushGold, 0.16), color: AppColors.petalWhite, ...AppTypography.outfitBold, fontSize: 12 }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <div
         style={{
           display: 'grid',

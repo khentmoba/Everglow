@@ -42,8 +42,12 @@ async function remove(game: MiniGame) {
     />
   ));
   if (confirmed !== true) return;
-  await motchiMinisService.deleteMini(game.id);
-  showSnackBar('Removed from the shelf', { background: AppColors.velvet, duration: 2000 });
+  try {
+    await motchiMinisService.deleteMini(game.id);
+    showSnackBar('Removed from the shelf', { background: AppColors.velvet, duration: 2000 });
+  } catch {
+    showSnackBar("Couldn't remove that game — please try again.", { background: AppColors.velvet, duration: 3000 });
+  }
 }
 
 export function MotchiMinisPage() {

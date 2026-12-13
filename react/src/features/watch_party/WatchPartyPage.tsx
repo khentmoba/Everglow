@@ -1073,6 +1073,7 @@ function WatchPartyRoomView({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const suppressEmbedEventsUntil = useRef(0);
   const lastEmbedTimeRef = useRef<number | null>(null);
+  const hlsVideoRef = useRef<HTMLVideoElement | null>(null);
   const roomRef = useRef(room);
   roomRef.current = room;
   const [chatOpen, setChatOpen] = useState(false);
@@ -1178,12 +1179,26 @@ function WatchPartyRoomView({
     const tick = () => {
       const currentRoom = roomRef.current;
       if (!currentRoom || currentRoom.state !== 'playing') return;
-      if (clock.isAnchorStale(currentRoom)) return;
+      let position: number;
+      if (clock.isAnchorStale(currentRoom)) {
+        // Re-anchor instead of staying silent forever: the host is the one
+        // writer that knows its true position. Use the real media clock
+        // (HLS element / latest embed timeupdate) rather than the capped
+        // expectation, which stops advancing once the anchor goes stale.
+        const v = hlsVideoRef.current;
+        // A tap-to-sync/buffering host is paused with readyState >= 2 — its
+        // element position is still the true clock, so don't require !paused.
+        const real = v && v.readyState >= 2 ? v.currentTime : lastEmbedTimeRef.current;
+        if (real == null || !Number.isFinite(real)) return;
+        position = real;
+      } else {
+        position = clock.expectedPosition(currentRoom);
+      }
       void (isHub ? updateCommunityWatchPartyRoom(roomId, {
-        currentTime: clock.expectedPosition(currentRoom),
+        currentTime: position,
         updatedBy: myUid,
       }) : updateWatchPartyRoom(roomId, {
-        currentTime: clock.expectedPosition(currentRoom),
+        currentTime: position,
         updatedBy: myUid,
       })).catch((e) => {
         Logger.e('WatchParty room patch failed', e);
@@ -1286,6 +1301,8 @@ function WatchPartyRoomView({
         syncPatch({ state: 'paused', currentTime: ev.currentTime ?? clock.expectedPosition(currentRoom), updatedBy: myUid });
       } else if ((ev.name === 'seeked' || ev.name === 'timeupdate') && ev.currentTime != null) {
         lastEmbedTimeRef.current = ev.currentTime;
+        // Stale anchor: only the host re-anchors (10s tick above). Guests
+        // keep just tracking their own clock for the next fresh anchor.
         if (clock.isAnchorStale(currentRoom)) return;
         if (isUserSeek(clock.expectedPosition(currentRoom), ev.currentTime, 2.5)) {
           syncPatch({ currentTime: ev.currentTime, updatedBy: myUid });
@@ -1727,6 +1744,7 @@ function WatchPartyRoomView({
                     onUserPlay={(sec) => { if (canControlRoom) void patchRoomQuiet({ state: 'playing', currentTime: sec, updatedBy: myUid }); }}
                     onUserPause={(sec) => { if (canControlRoom) void patchRoomQuiet({ state: 'paused', currentTime: sec, updatedBy: myUid }); }}
                     onUserSeek={(sec) => { if (canControlRoom) void patchRoomQuiet({ currentTime: sec, updatedBy: myUid }); }}
+                    externalVideoRef={hlsVideoRef}
                     onFallbackToEmbed={() => {
                       if (!canControlRoom) return;
                       void patchRoomQuiet({
