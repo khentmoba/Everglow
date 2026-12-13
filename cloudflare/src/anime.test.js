@@ -4,6 +4,7 @@ import vm from 'node:vm';
 
 import {
   assertPlayableHead,
+  readLimitedTextCf,
   cinemaHeaders,
   cinemaProxyUrl,
   stampParts,
@@ -1624,6 +1625,84 @@ test('resolveEverglow fails inside its budget instead of walking forever', async
       /no playable stream/,
     );
     assert.ok(Date.now() - started < 1000);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('readLimitedTextCf completes a body that trickles past one idle window, and still cuts a stalled one', async () => {
+  const encoder = new TextEncoder();
+  const trickle = (gapsMs) => {
+    const parts = ['{"a":"', 'one",', '"b":"two"}'].map((s) => encoder.encode(s));
+    const stream = new ReadableStream({
+      async start(controller) {
+        for (let i = 0; i < parts.length; i++) {
+          controller.enqueue(parts[i]);
+          if (i < gapsMs.length) await new Promise((resolve) => setTimeout(resolve, gapsMs[i]));
+        }
+        controller.close();
+      },
+    });
+    return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  // 60ms gaps with a 100ms idle deadline: total 120ms, past one absolute
+  // window. The bug (deadline armed once, never re-armed) cuts any body
+  // whose total time passes 100ms; re-arming per chunk lets a steady
+  // trickle complete. Gaps sit at ~60% of the deadline for CI slack.
+  const out = await readLimitedTextCf(trickle([60, 60]), 1024 * 1024, 100);
+  assert.equal(out, '{"a":"one","b":"two"}');
+
+  // A stall longer than the idle window still fails fast.
+  await assert.rejects(readLimitedTextCf(trickle([500]), 1024 * 1024, 100), /Upstream read timed out/);
+});
+
+test('the Worker serves format=json for a playlist that trickles in slower than one read deadline span', async () => {
+  const realFetch = globalThis.fetch;
+  const encoder = new TextEncoder();
+  // resolveSerialized / format=json reads the playlist through
+  // readLimitedTextCf. Three chunks arrive 350ms apart (total body ~700ms):
+  // an absolute deadline (old bug) cuts mid-body; the re-armed idle deadline
+  // must let the steady trickle complete. Upstream shape mirrors mockMegavid.
+  const segs = Array.from({ length: 25 }, (_, i) => `#EXTINF:6,\nseg-${i}.ts`).join('\n');
+  const full = `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${segs}\n`;
+  const third = Math.ceil(full.length / 3);
+  const parts = [full.slice(0, third), full.slice(third, third * 2), full.slice(third * 2)];
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/source')) {
+      return new Response(
+        JSON.stringify({ status: 'ok', source: 'https://megavid.buzz/stream/master.m3u8?token=t', tracks: [] }),
+        { status: 200 },
+      );
+    }
+    if (u.includes('master.m3u8')) {
+      return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n', { status: 200 });
+    }
+    if (u.includes('v.m3u8')) {
+      const stream = new ReadableStream({
+        async start(controller) {
+          for (const chunk of parts) {
+            controller.enqueue(encoder.encode(chunk));
+            await new Promise((resolve) => setTimeout(resolve, 350));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'application/vnd.apple.mpegurl' } });
+    }
+    return new Response(new Uint8Array([0x47, 1, 2, 3]), { status: 200 });
+  };
+  try {
+    const u = new URL(`${HOST}/proxyAnime`);
+    u.searchParams.set('source', 'megavid');
+    u.searchParams.set('anilistId', '21');
+    u.searchParams.set('ep', '1');
+    u.searchParams.set('audio', 'sub');
+    u.searchParams.set('format', 'json');
+    const res = await handleProxyAnime(new Request(u, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY });
+    assert.equal(res.status, 200, 'a slow-but-steady playlist must resolve, not fail as a read timeout');
+    const out = await res.json();
+    assert.ok(out.available !== false, 'playlist body completed past one deadline span');
   } finally {
     globalThis.fetch = realFetch;
   }
