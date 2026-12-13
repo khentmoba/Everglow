@@ -505,14 +505,20 @@ const manageAccounts = httpRoute(
         const wipeName = String(data.username || username);
         for (const colName of USERNAME_LIBRARY_COLLECTIONS) {
           try {
-            const snap = await db.collection(colName).where('userName', '==', wipeName).get();
-            for (let i = 0; i < snap.docs.length; i += 450) {
+            // Page the delete (one batch-sized read at a time) instead of
+            // loading every doc snapshot into memory first.
+            let wiped = 0;
+            for (;;) {
+              const snap = await db.collection(colName).where('userName', '==', wipeName).limit(450).get();
+              if (!snap.docs.length) break;
               const batch = db.batch();
-              for (const doc of snap.docs.slice(i, i + 450)) batch.delete(doc.ref);
+              for (const doc of snap.docs) batch.delete(doc.ref);
               await batch.commit();
+              wiped += snap.docs.length;
+              if (snap.docs.length < 450) break;
             }
-            if (snap.docs.length > 0) {
-              console.warn(`[manageAccounts] wiped ${snap.docs.length} ${colName} doc(s) for ${wipeName}`);
+            if (wiped > 0) {
+              console.warn(`[manageAccounts] wiped ${wiped} ${colName} doc(s) for ${wipeName}`);
             }
           } catch (e) {
             failures.push(`${colName} wipe`);
