@@ -293,8 +293,16 @@ class AuthService {
    * profile on a shared device briefly sees the previous profile's cached
    * previews (and a stale media token the refresh path deliberately keeps).
    */
-  private clearPreviousProfileCaches(prevUid: string | null, nextUid: string | null | undefined) {
-    if (!prevUid || !nextUid || prevUid === nextUid) return;
+  private clearPreviousProfileCaches(
+    prevUid: string | null,
+    nextUid: string | null | undefined,
+    nextUsername?: string | null,
+  ) {
+    const storedUserName = Prefs.getString('current_user_name');
+    const profileChanged =
+      (prevUid != null && nextUid != null && prevUid !== nextUid) ||
+      (storedUserName != null && nextUsername != null && storedUserName !== nextUsername);
+    if (!profileChanged) return;
     clearInstantSnapshots();
     setCachedMediaToken(null);
   }
@@ -588,7 +596,7 @@ class AuthService {
     } catch (e) {
       throw opts.wrapSignInError ? opts.wrapSignInError(e) : e;
     }
-    this.clearPreviousProfileCaches(prevUid, auth.currentUser?.uid);
+    this.clearPreviousProfileCaches(prevUid, auth.currentUser?.uid, username);
     this.user = auth.currentUser;
     this.hasResolvedAuthState = true;
     this.currentUser = username;

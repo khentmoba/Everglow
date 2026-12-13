@@ -230,7 +230,7 @@ class GalleryService {
       return this.demoChanges.source;
     }
     return withInstantCache(
-      `gallery:photos:${max}`,
+      `gallery:photos:${auth.currentUser?.uid ?? 'none'}:${max}`,
       lazySource(async () => {
         const { db, fs } = await loadFirestore();
         const q = fs.query(fs.collection(db, COLLECTION), fs.orderBy('uploadedAt', 'desc'), fs.limit(max));
@@ -478,8 +478,10 @@ class GalleryService {
       // Legacy located photos have no stamp, so an exhausted stamped set
       // with fewer than `max` pins is not proof the Map is full: fall
       // through to the scan below, which also reaches unstamped located
-      // photos. Only a full Map short-circuits the scan.
-      if (located.length >= max) return located.slice(0, max);
+      // photos. Only a full Map short-circuits the scan — unless stamps
+      // have converged, where the stamped set is authoritative and the
+      // 800-doc scan would only re-bill reads.
+      if (located.length >= max || galleryStampsBackfilled()) return located.slice(0, max);
     } catch (e) {
       Logger.e('Gallery server location query failed, falling back to scan', e);
     }

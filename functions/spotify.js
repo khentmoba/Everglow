@@ -15,6 +15,66 @@ function _getSpotifyCreds() {
   return { id, secret };
 }
 
+const SPOTIFY_TOKENS = 'spotify_tokens';
+const SPOTIFY_REFRESH_TOKENS = 'spotify_refresh_tokens';
+
+function _tokenRefs(uid) {
+  const fs = getAdmin().firestore();
+  return {
+    tokens: fs.collection(SPOTIFY_TOKENS).doc(uid),
+    refresh: fs.collection(SPOTIFY_REFRESH_TOKENS).doc(uid),
+  };
+}
+
+async function _readRefreshToken(uid) {
+  const { refresh, tokens } = _tokenRefs(uid);
+  const secretSnap = await refresh.get();
+  if (secretSnap.exists) {
+    const rt = secretSnap.data().refresh_token;
+    if (typeof rt === 'string' && rt) return rt;
+  }
+  const legacy = await tokens.get();
+  const rt = legacy.exists ? legacy.data().refresh_token : null;
+  if (typeof rt === 'string' && rt) {
+    // Best-effort migration: the token is already in hand and usable, so a
+    // write failure must not abort the refresh that needs it.
+    await _writeRefreshToken(uid, rt).catch((e) => {
+      console.warn('[spotify] legacy refresh-token migration failed:', e.message);
+    });
+    return rt;
+  }
+  return null;
+}
+
+async function _writeRefreshToken(uid, refreshToken) {
+  if (typeof refreshToken !== 'string' || !refreshToken) return;
+  const { refresh, tokens } = _tokenRefs(uid);
+  await refresh.set({
+    refresh_token: refreshToken,
+    updatedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  await _purgeLegacyRefreshToken(tokens);
+}
+
+async function _purgeLegacyRefreshToken(tokensRef) {
+  const snap = await tokensRef.get().catch((e) => {
+    console.warn('[spotify] legacy refresh-token purge read failed:', e.message);
+    return null;
+  });
+  if (snap && snap.exists && snap.data().refresh_token) {
+    await tokensRef.update({
+      refresh_token: getAdmin().firestore.FieldValue.delete(),
+    }).catch((e) => {
+      console.warn('[spotify] legacy refresh-token purge failed:', e.message);
+    });
+  }
+}
+
+async function _deleteRefreshToken(uid) {
+  const { refresh } = _tokenRefs(uid);
+  await refresh.delete();
+}
+
 async function _fetchWithTtfb(url, opts, ms = 10000) {
   const ttfb = ttfbSignal(ms);
   try {
@@ -217,19 +277,15 @@ const spotifyExchange = _spotifyRoute(
       } catch (_) {}
       const doc = {
         access_token: data.access_token,
-        refresh_token: refreshToken,
         expires_at: Date.now() + (expiresInSec * 1000),
         scope,
         spotify_user_id: profile ? profile.id : null,
         spotify_display_name: profile ? profile.display_name : null,
         updatedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
       };
-      const ref = getAdmin().firestore().collection('spotify_tokens').doc(decoded.uid);
-      const existing = await ref.get();
-      if (existing.exists && !refreshToken && existing.data().refresh_token) {
-        doc.refresh_token = existing.data().refresh_token;
-      }
-      await ref.set(doc, { merge: true });
+      const { tokens } = _tokenRefs(decoded.uid);
+      await tokens.set(doc, { merge: true });
+      await _writeRefreshToken(decoded.uid, refreshToken);
       res.json({ ok: true, expires_in: expiresInSec, spotify_user_id: doc.spotify_user_id });
     } catch (e) {
       console.warn('[spotifyExchange]', e.message);
@@ -244,26 +300,26 @@ const spotifyRefresh = _spotifyRoute(
     const { id } = _getSpotifyCreds();
     if (!id) { res.status(503).json({ error: 'Spotify not configured' }); return; }
     try {
-      const ref = getAdmin().firestore().collection('spotify_tokens').doc(decoded.uid);
-      const snap = await ref.get();
-      if (!snap.exists || !snap.data().refresh_token) { res.status(404).json({ error: 'No refresh token' }); return; }
+      const { tokens } = _tokenRefs(decoded.uid);
+      const existingRefresh = await _readRefreshToken(decoded.uid);
+      if (!existingRefresh) { res.status(404).json({ error: 'No refresh token' }); return; }
       const params = new URLSearchParams({
         grant_type: 'refresh_token',
-        refresh_token: snap.data().refresh_token,
+        refresh_token: existingRefresh,
         client_id: id,
       });
       const data = await _postSpotifyToken(params, 'spotifyRefresh', 'Spotify token refresh failed', res);
       if (!data) return;
       const expiresInSec = _normExpiresIn(data);
       const refreshToken = typeof data.refresh_token === 'string' && data.refresh_token ? data.refresh_token : null;
-      const scope = typeof data.scope === 'string' && data.scope ? data.scope : (snap.data().scope || '');
-      await ref.set({
+      const scope = typeof data.scope === 'string' && data.scope ? data.scope : '';
+      await tokens.set({
         access_token: data.access_token,
         expires_at: Date.now() + (expiresInSec * 1000),
-        scope,
+        ...(scope ? { scope } : {}),
         updatedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
-        ...(refreshToken ? { refresh_token: refreshToken } : {}),
       }, { merge: true });
+      if (refreshToken) await _writeRefreshToken(decoded.uid, refreshToken);
       res.json({ ok: true, expires_in: expiresInSec, access_token: data.access_token });
     } catch (e) {
       console.warn('[spotifyRefresh]', e.message);
@@ -319,14 +375,14 @@ const spotifyCurrentlyPlaying = _spotifyRoute(
   async (req, res, { auth: decoded }) => {
     const includeRecent = req.query.includeRecent === '1' || req.query.includeRecent === 'true';
     try {
-      const ref = getAdmin().firestore().collection('spotify_tokens').doc(decoded.uid);
+      const { tokens: ref } = _tokenRefs(decoded.uid);
       const snap = await ref.get();
       if (!snap.exists || !snap.data().access_token) { res.json({ connected: false }); return; }
       let token = snap.data().access_token;
       let expiresAt = snap.data().expires_at || 0;
       if (Date.now() > expiresAt - 60000) {
         const { id } = _getSpotifyCreds();
-        const rt = snap.data().refresh_token;
+        const rt = await _readRefreshToken(decoded.uid);
         if (rt && id) {
           let refreshed = false;
           try {
@@ -348,10 +404,10 @@ const spotifyCurrentlyPlaying = _spotifyRoute(
                     access_token: token,
                     expires_at: expiresAt,
                     updatedAt: getAdmin().firestore.FieldValue.serverTimestamp(),
-                    ...(refreshToken ? { refresh_token: refreshToken } : {}),
                   },
                   { merge: true },
                 );
+                if (refreshToken) await _writeRefreshToken(decoded.uid, refreshToken);
                 refreshed = true;
               } else {
                 console.warn('[spotifyCurrentlyPlaying] invalid refresh payload');
@@ -414,12 +470,30 @@ const spotifyCurrentlyPlaying = _spotifyRoute(
   },
 );
 
+const spotifyDisconnect = _spotifyRoute(
+  { maxInstances: 10, methods: ['POST'], endpoint: 'spotifyDisconnect', limit: 30 },
+  async (req, res, { auth: decoded }) => {
+    try {
+      const { tokens } = _tokenRefs(decoded.uid);
+      // Refresh doc first: if this delete fails, the client fallback can
+      // still delete the access doc; the reverse order orphans the secret.
+      await _deleteRefreshToken(decoded.uid);
+      await tokens.delete();
+      res.json({ ok: true });
+    } catch (e) {
+      console.warn('[spotifyDisconnect]', e.message);
+      res.status(502).json({ error: 'Spotify disconnect failed' });
+    }
+  },
+);
+
 module.exports = {
   getSpotifyAppToken: _getSpotifyAppToken,
   proxySpotifySearch,
   spotifyExchange,
   spotifyRefresh,
   spotifyCurrentlyPlaying,
+  spotifyDisconnect,
   _mapSpotifyRecentItems,
 };
 

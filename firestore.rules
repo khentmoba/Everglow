@@ -488,6 +488,10 @@ service cloud.firestore {
 
     // ---------- Shared app data for all four profiles ----------
 
+    // Questions (incl. correctOptionIndex) are readable by all app users:
+    // match clients need the answer to score locally, and solo study needs
+    // offline checking. Competitive fairness is therefore client-enforced
+    // only — accepted for this family app (audit finding, 2026-12).
     match /academy_questions/{docId} {
       allow read: if isAppUser();
       allow create: if isAppUser() && isValidAcademyQuestionShape(request.resource.data);
@@ -677,6 +681,9 @@ service cloud.firestore {
     match /spotify_tokens/{userId} {
       allow read, delete: if isCouple() && ownerOf(userId);
       allow create, update: if false;
+    }
+    match /spotify_refresh_tokens/{userId} {
+      allow read, write: if false;
     }
 
     // Server-only collections

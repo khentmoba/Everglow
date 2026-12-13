@@ -96,8 +96,8 @@ test('Motchi Today only scans legacy facts when the stamped leg is not full', ()
 
 test('gallery stamped exhaustion falls through to the fallback scan', () => {
   const src = read('src/features/gallery/galleryService.ts');
-  assert.match(src, /if \(located\.length >= max\) return located\.slice\(0, max\);/, 'only a full Map short-circuits');
-  assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan');
+  assert.match(src, /if \(located\.length >= max \|\| galleryStampsBackfilled\(\)\) return located\.slice\(0, max\);/, 'a full Map or converged stamps short-circuit');
+  assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan before stamps converge');
   assert.match(src, /const byId = new Map/, 'scan results merged with stamped pins, deduped by id');
   assert.ok(!src.includes('docSnap'), 'caption edits do not gate on an unguarded pre-read');
 });
