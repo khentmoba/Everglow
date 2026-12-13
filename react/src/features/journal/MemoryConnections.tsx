@@ -287,7 +287,7 @@ function OutlinedArea({
 
 function MemoryPhotoPicker({ selected: initial, close }: { selected: string[]; close: (v: string[] | null) => void }) {
   const [selected, setSelected] = useState(() => new Set(initial));
-  const s = useStream(() => galleryService.getPhotosStream(100), []);
+  const s = useStream(() => galleryService.getPhotosStream(20), []);
   const center = (child: ReactNode) => (
     <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{child}</div>
   );
@@ -333,7 +333,7 @@ function MemoryPhotoPicker({ selected: initial, close }: { selected: string[]; c
                   cursor: 'pointer',
                 }}
               >
-                <img src={gridPhotoUrl(p)} alt="" style={{ width: 48, height: 48, objectFit: 'cover' }} />
+                <img src={gridPhotoUrl(p)} alt="" loading="lazy" decoding="async" style={{ width: 48, height: 48, objectFit: 'cover' }} />
                 <span style={{ flex: 1, ...AppTypography.titleMedium, lineHeight: lineHeight(16, 1.5) }}>
                   {p.caption === '' ? 'A photo together' : p.caption}
                 </span>

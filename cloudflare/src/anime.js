@@ -2286,11 +2286,10 @@ function failHtml(title, detail, { notify = false, parentOrigin = '' } = {}) {
     '<div><p style="font-size:15px;color:#e2e2ea">' + escHtml(title) + '</p>' +
     '<p style="font-size:12px">' + escHtml(detail) + '</p>' +
     '<p style="font-size:12px">' + NO_SOURCE_MARKER + ' — try another server.</p></div>' +
-    (notify
+    (notify && parentOrigin
       ? '<script>(function(){try{if(window.parent&&window.parent!==window){' +
-        // ci:postmessage-wildcard — '*' only when no parentOrigin is passed; worker.js passes a validated origin
         'window.parent.postMessage("animex-content-error",' +
-        JSON.stringify(parentOrigin || '*') +
+        JSON.stringify(parentOrigin) +
         ');}}catch(e){}' +
         'try{if(window.EverglowPlayer&&window.EverglowPlayer.postMessage){' +
         'window.EverglowPlayer.postMessage("animex-content-error");}}catch(e){}})();</script>'

@@ -624,21 +624,40 @@ export function snapshots<S, T>(
   // Guard the mapper: it runs inside the Firestore callback, so a throw there
   // would otherwise escape on every emission with no error callback, freezing
   // the stream silently instead of letting withFirestoreTimeout retry.
-  return (l) =>
-    listen(
+  return (l) => {
+    let unsub: (() => void) | null = null;
+    let tornDown = false;
+    const teardown = () => {
+      if (tornDown) return;
+      tornDown = true;
+      const u = unsub;
+      unsub = null;
+      u?.();
+    };
+    unsub = listen(
       (s) => {
+        if (tornDown) return;
         let v: T;
         try {
           v = map(s);
         } catch (e) {
           Logger.e('snapshots: mapper threw', e);
+          teardown();
           l.error?.(e);
           return;
         }
         l.data(v);
       },
-      (e) => l.error?.(e),
+      (e) => {
+        if (tornDown) return;
+        teardown();
+        l.error?.(e);
+      },
     );
+    return () => {
+      teardown();
+    };
+  };
 }
 
 /** withGetTimeout: a one-off read gets at least 25s on the web, then fails. Pass `respectMs` for a caller deadline that must beat the 25s floor. */

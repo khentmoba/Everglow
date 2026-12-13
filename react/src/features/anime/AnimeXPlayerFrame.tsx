@@ -1,7 +1,9 @@
 // Faithful port of animex_player_web.dart: the sandboxed embed frame, its
 // postMessage bridge (progress, actions, content errors, wheel scroll), the
 // direct-video fallback, and the YouTube trailer modal.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AgentMode } from '../../core/agent/agentMode';
+import { cachedMediaToken, useMediaToken } from '../../core/utils/mediaToken';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { showDialog } from '../../shared/widgets/Dialogs';
 import { isEditableTarget, resolveEverglowPlayerKey } from '../../shared/widgets/everglowPlayerKeys';
@@ -59,8 +61,45 @@ export interface AnimeXPlayerFrameProps {
   onAutoNextChanged?: (autoNext: boolean) => void;
 }
 
+function hasMediaTokenParam(url: string): boolean {
+  try {
+    return new URL(url).searchParams.has('t');
+  } catch {
+    return false;
+  }
+}
+
 export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
-  const { url, referrerPolicy = 'no-referrer', sandbox = true } = props;
+  const { url: rawUrl, referrerPolicy = 'no-referrer', sandbox = true } = props;
+  const mediaToken = useMediaToken();
+  const tokenAtMountRef = useRef<string | null>(null);
+  if (tokenAtMountRef.current == null && mediaToken) tokenAtMountRef.current = mediaToken;
+  // Freeze the token once the frame has one: hourly rotations must not change
+  // the iframe URL and restart playback; the embed's sealed segment URLs
+  // carry it. A null→token transition (cold link) still re-renders with the
+  // token before the first load.
+  const url = useMemo(() => {
+    if (!tokenAtMountRef.current || !isAnimeXProxyPlayerUrl(rawUrl)) return rawUrl;
+    try {
+      const u = new URL(rawUrl);
+      u.searchParams.set('t', tokenAtMountRef.current);
+      return u.toString();
+    } catch {
+      return rawUrl;
+    }
+  }, [rawUrl, tokenAtMountRef.current]);
+  // Worker proxy URLs need the Firebase ID token in ?t=. On a cold deep link
+  // the token may not be cached yet; render the spinner until it lands
+  // instead of loading the Worker unauthenticated (401 page, permanent
+  // failover). Once a token existed at mount, later rotations do not
+  // remount the frame — the embed keeps playing on its sealed URLs.
+  const awaitingToken =
+    !AgentMode.demo &&
+    !tokenAtMountRef.current &&
+    !cachedMediaToken() &&
+    isAnimeXProxyPlayerUrl(url) &&
+    !url.startsWith('blob:') &&
+    !hasMediaTokenParam(url);
   const hostRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -72,7 +111,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   const loadedRef = useRef(false);
   const lastAppliedSeekRef = useRef<string | null>(null);
 
-  const isDirectVideo = url.endsWith('.mp4') || url.endsWith('.webm') || url.startsWith('blob:') || url.startsWith('offline:');
+  const isDirectVideo = awaitingToken || url.endsWith('.mp4') || url.endsWith('.webm') || url.startsWith('blob:') || url.startsWith('offline:');
   const sandboxed = sandbox && EmbedPolicy.sandboxAllowed(url);
   const referrer = EmbedPolicy.referrerFor(url, referrerPolicy);
 

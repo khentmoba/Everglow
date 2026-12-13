@@ -227,6 +227,7 @@ export interface ReaderPageImageProps {
   reloadToken?: number;
   sampleEdgeColor?: boolean;
   detectPanels?: boolean;
+  colorFilter?: string;
   onDimensions?: (naturalWidth: number, naturalHeight: number) => void;
   onEdgeColor?: (cssColor: string) => void;
   onPanelsDetected?: (panels: GuidedPanelRect[]) => void;
@@ -252,6 +253,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
   reloadToken = 0,
   sampleEdgeColor = false,
   detectPanels = false,
+  colorFilter,
   onDimensions,
   onEdgeColor,
   onPanelsDetected,
@@ -537,6 +539,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
       WebkitUserSelect: 'none',
       opacity: status === 'loaded' ? 1 : 0,
       transition: 'opacity 160ms ease',
+      ...(colorFilter ? { filter: colorFilter } : {}),
       ...cropStyle,
     };
 
