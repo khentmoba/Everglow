@@ -61,7 +61,9 @@ export function AcademyHubPage() {
 
   useEffect(() => {
     mounted.current = true;
-    if (!AgentMode.demo) {
+    // Seed only as a couple user: rules allow create for isCouple() only, so
+    // a member opening an empty pool must not attempt (and fail) seeding.
+    if (!AgentMode.demo && auth.isCoupleUser) {
       void (async () => {
         try {
           const snap = await withGetTimeout(getDocs(query(collection(db, 'academy_questions'), limit(1))), 'academy seed check', 10_000, true);

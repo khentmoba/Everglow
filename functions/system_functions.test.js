@@ -81,7 +81,7 @@ test('deploy surface still includes core + system functions', () => {
     'sweepStalePresence',
     'proxyTmdb',
     'proxyLastfm',
-    'proxyAI',
+    'proxyAIv2',
     'verifyPasscode',
   ]) {
     assert.ok(names.includes(expected), `missing export: ${expected}`);

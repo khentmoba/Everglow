@@ -71,7 +71,9 @@ exports.motchiSpecialDayNudge = motchiSpecialDayNudge;
 exports.motchiReminderChecker = motchiReminderChecker;
 exports.motchiMemorySweep = motchiMemorySweep;
 const { handleProxyAI } = require('./motchi_chat.js');
-exports.proxyAI = cappedHttps(10, handleProxyAI, { timeoutSeconds: 300, memory: '512MB' });
+// Single endpoint: v1 proxyAI was superseded by v2 (client calls
+// AI_PROXY_URL = proxyaiv2 only). Keeping v1 deployed doubled the surface
+// for no caller.
 exports.proxyAIv2 = onRequest({ invoker: 'public', minInstances: 0, maxInstances: 10, timeoutSeconds: 300, memory: '512MiB' }, handleProxyAI);
 
 const { handleGenerateStudySet } = require('./motchi_study.js');

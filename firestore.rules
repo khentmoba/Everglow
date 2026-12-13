@@ -494,7 +494,10 @@ service cloud.firestore {
     // only — accepted for this family app (audit finding, 2026-12).
     match /academy_questions/{docId} {
       allow read: if isAppUser();
-      allow create: if isAppUser() && isValidAcademyQuestionShape(request.resource.data);
+      // Couple-only create: members read the shared pool but cannot inject
+      // junk/duplicate questions into everyone's solo/match pools. The hub
+      // seeds only for couple users; members get the pool as-is.
+      allow create: if isCouple() && isValidAcademyQuestionShape(request.resource.data);
       allow update: if isCouple() &&
         isValidAcademyQuestionShape(request.resource.data);
       allow delete: if false;

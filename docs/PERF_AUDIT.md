@@ -1,5 +1,11 @@
 # Phone optimization audit — PR #494
 
+> **Flutter-era (superseded).** This audit describes the old Flutter app
+> (`ListView.builder`, `main.dart.js`). The live app is React + Vite
+> (`react/src/**`, `react/vite.config.ts`) — where this doc disagrees with
+> code, trust the code. Its conclusions (chat limit 50, gallery cap 40 /
+> preview 6) still match; the evidence column does not.
+
 This audit follows Khent's choice of automatic lighter effects for phones.
 The policy uses the viewport's shortest side below 600 logical pixels, also
 covering landscape phones, and respects reduced motion. Tablets retain their
