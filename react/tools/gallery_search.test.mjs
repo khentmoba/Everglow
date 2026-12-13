@@ -110,7 +110,7 @@ globalThis.__galleryFs = {
 
 const { galleryService } = await import('../src/features/gallery/galleryService.ts');
 
-test('readAllPhotos paginates past the first 250-doc page', async () => {
+test('readAllPhotos paginates past the first 200-doc page', async () => {
   const { photos, complete } = await galleryService.readAllPhotos();
   assert.equal(photos.length, 260);
   assert.equal(photos[0].id, 'p0');
@@ -120,12 +120,12 @@ test('readAllPhotos paginates past the first 250-doc page', async () => {
 });
 
 test('readAllPhotos is complete when the scan ends exactly on the last allowed page', async () => {
-  // 2000 photos = exactly 8 pages x 250. The last page comes back short of a
+  // 800 photos = exactly 4 pages x 200. The last page comes back short of a
   // full page only when the collection ends there; either way the scan must
   // report complete (cursor exhausted), not incomplete.
   const savedDocs = liveDocs;
   try {
-    liveDocs = Array.from({ length: 2000 }, (_, i) => ({
+    liveDocs = Array.from({ length: 800 }, (_, i) => ({
       id: `q${i}`,
       data: () => ({
         caption: `cap ${i}`,
@@ -135,7 +135,7 @@ test('readAllPhotos is complete when the scan ends exactly on the last allowed p
       }),
     }));
     const { photos, complete } = await galleryService.readAllPhotos();
-    assert.equal(photos.length, 2000);
+    assert.equal(photos.length, 800);
     assert.equal(complete, true);
   } finally {
     liveDocs = savedDocs;
