@@ -24,6 +24,15 @@ import { journalCategoryColor, journalDayKey, journalMonthLabel, journalNumberFo
 
 const FIRST_PAGE_SIZE = 100;
 
+// content-visibility:auto rows unlock at their real height when scrolled
+// near; without CSS scroll anchoring that expansion shifts the reading
+// position, so browsers lacking overflow-anchor (e.g. iOS Safari) skip the
+// guard entirely. Same feature check as chat/gallery (SanctuaryPage.tsx).
+const supportsOverflowAnchor =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('overflow-anchor', 'auto');
+
 function showAddDialog() {
   void showAddJournalEntryDialog(authService.currentUser ?? 'unknown');
 }
@@ -839,7 +848,7 @@ function SearchResults({
   return (
     <div ref={scrollRef} className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 16px 96px' }}>
       {entries.map((e, i) => (
-        <div key={e.id} className="cv-auto" style={{ paddingTop: i === 0 ? 0 : 14 }}>
+        <div key={e.id} className={supportsOverflowAnchor ? 'cv-auto' : undefined} style={{ paddingTop: i === 0 ? 0 : 14 }}>
           <JournalEntryCard entry={e} onTapId={handleCardTap} />
         </div>
       ))}
@@ -914,7 +923,20 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
           : await journalService.fetchPage(cursor, 20);
       if (filterKeyRef.current !== requestFilterKey) return;
       const seen = new Set([...firstPage, ...older].map((e) => e.id));
-      setOlder([...older, ...page.items.filter((e) => !seen.has(e.id))]);
+      const fresh = page.items.filter((e) => !seen.has(e.id));
+      // Bound retained history like chat/gallery: every loaded row stays a
+      // live DOM node on iOS Safari, so unbounded paging gets jankier with
+      // each tap. When over the cap, drop from the seam (newest end of
+      // `older`, where the live window overlaps) — never the just-fetched
+      // page — so backward paging still progresses and the cursor stays
+      // reachable. `older` is newest-first at <= MAX_OLDER here, so keeping
+      // its oldest tail plus the fresh page is exactly the seam drop.
+      const MAX_OLDER = supportsOverflowAnchor ? 300 : 150;
+      setOlder((o) =>
+        o.length + fresh.length <= MAX_OLDER
+          ? [...o, ...fresh]
+          : [...o.slice(Math.max(0, o.length - (MAX_OLDER - fresh.length))), ...fresh],
+      );
       setCursor(page.nextCursor);
       setExhausted(page.nextCursor == null);
     } catch (e) {
@@ -942,7 +964,7 @@ function PaginatedJournalList({ firstPage, isFiltered }: { firstPage: JournalEnt
       {entries.map((e, i) => {
         const header = headerFor(i);
         return (
-          <div key={e.id} className="cv-auto" style={{ paddingTop: i === 0 ? 0 : 14, display: 'flex', flexDirection: 'column' }}>
+          <div key={e.id} className={supportsOverflowAnchor ? 'cv-auto' : undefined} style={{ paddingTop: i === 0 ? 0 : 14, display: 'flex', flexDirection: 'column' }}>
             {header != null && (
               <>
                 {header === 'pinned' ? <PinnedHeader /> : <MonthHeader date={e.createdAt} />}

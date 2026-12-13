@@ -3,9 +3,10 @@
 import type { DocumentData, DocumentSnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type GardenStatsFixture } from '../../core/agent/fixtures';
-import { loadFirestore } from '../../core/services/firebaseApp';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { ValueNotifier } from '../../core/system/store';
 import { Logger } from '../../core/system/logger';
+import { logoutEpochNow } from '../../core/utils/boundedCache';
 import { lazySource, parseTimestamp, readInstantSnapshot, snapshots, withFirestoreTimeout, writeInstantSnapshot } from '../../core/utils/liveSource';
 import { awardDaily, type XpAward } from '../xp/xpService';
 
@@ -230,6 +231,13 @@ class GardenStore {
   async recordInteraction() {
     const uid = this.uid;
     if (!uid) return;
+    // Owner guard (tmdbService.watchGuard pattern): capture the logout epoch
+    // + signed-in UID before the transaction, re-check after every await
+    // before touching this.stats or awarding XP — a sign-out / account
+    // switch mid-transaction must not merge the previous user's totals onto
+    // the next user's stats object.
+    const epoch = logoutEpochNow();
+    const stillOwner = () => epoch === logoutEpochNow() && (auth.currentUser?.uid ?? '') === uid;
     const previous = this.stats.value;
     // One counted visit per day: remounts and letter opens the same day must
     // not advance the plant, matching the "count today's visit" intent.
@@ -240,6 +248,7 @@ class GardenStore {
     if (AgentMode.demo) return;
     try {
       const { db, fs } = await loadFirestore();
+      if (!stillOwner()) return;
       await fs.runTransaction(db, async (txn) => {
         const ref = fs.doc(db, 'users', uid, 'garden_stats', 'stats');
         const snap = await txn.get(ref);
@@ -262,12 +271,17 @@ class GardenStore {
           totalInteractions: total,
         });
       });
+      if (!stillOwner()) return;
       try {
         await awardDaily(uid, 'garden', gardenAward);
       } catch (e) {
         Logger.e('Garden: XP award failed', e);
       }
     } catch (e) {
+      // A sign-out / account switch during the awaits must not let the
+      // rollback below merge the previous user's totals onto the new
+      // user's stats object.
+      if (!stillOwner()) return;
       Logger.e('Optimistic action failed', e);
       // Merge only the optimistic fields back onto the current value: a
       // listener snapshot may have landed during the transaction, and
@@ -292,11 +306,15 @@ class GardenStore {
   async setPlantType(typeId: string) {
     const uid = this.uid;
     if (!uid) return;
+    // Same owner guard as recordInteraction (see note there).
+    const epoch = logoutEpochNow();
+    const stillOwner = () => epoch === logoutEpochNow() && (auth.currentUser?.uid ?? '') === uid;
     const previous = this.stats.value;
     if (previous) this.stats.value = { ...previous, plantType: typeId };
     if (AgentMode.demo) return;
     try {
       const { db, fs } = await loadFirestore();
+      if (!stillOwner()) return;
       await fs.runTransaction(db, async (txn) => {
         const ref = fs.doc(db, 'users', uid, 'garden_stats', 'stats');
         const snap = await txn.get(ref);
@@ -305,6 +323,7 @@ class GardenStore {
       });
       Logger.i(`Plant type set to ${typeId} for user ${uid}`);
     } catch (e) {
+      if (!stillOwner()) return;
       Logger.e('Optimistic action failed', e);
       const current = this.stats.value;
       if (current && previous) {

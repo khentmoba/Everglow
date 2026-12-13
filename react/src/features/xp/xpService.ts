@@ -4,7 +4,8 @@ import { playSfx, Sfx } from '../../core/audio/audioService';
 import { Logger } from '../../core/system/logger';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures } from '../../core/agent/fixtures';
-import { loadFirestore } from '../../core/services/firebaseApp';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
+import { logoutEpochNow } from '../../core/utils/boundedCache';
 import { just, lazySource, snapshots, withFirestoreTimeout, type Source } from '../../core/utils/liveSource';
 import { computeDailyAward, type XpAward } from './xpPure';
 
@@ -53,13 +54,30 @@ const todayKey = (now = new Date()) =>
 
 let lastOp: Promise<unknown> = Promise.resolve();
 
+// On logout, drop the queue tail: awards queued pre-logout must not execute
+// after the next sign-in (they also captured a stale epoch/UID — see
+// awardDaily's owner guard). In-flight transactions still settle on their
+// own; only the chained queue is reset.
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    lastOp = Promise.resolve();
+  });
+}
+
 /** XPService.awardDaily: one transaction per award, queued so awards never race each other. */
 export function awardDaily(uid: string, action: string, award: XpAward): Promise<boolean> {
   if (AgentMode.demo) return Promise.resolve(false);
+  // Owner guard (tmdbService.watchGuard pattern): capture the logout epoch +
+  // signed-in UID at enqueue time; a queued award that only starts after a
+  // sign-out / account switch must not write under the new session.
+  const epoch = logoutEpochNow();
+  const staleOwner = () => epoch !== logoutEpochNow() || (auth.currentUser?.uid ?? '') !== uid;
   let txnPromise: Promise<Awaited<ReturnType<typeof computeDailyAward>>> | null = null;
   const run = async (): Promise<boolean> => {
+    if (staleOwner()) return false;
     try {
       const { db, fs } = await loadFirestore();
+      if (staleOwner()) return false;
       const ref = fs.doc(db, 'users', uid, 'progress', 'main');
       txnPromise = fs.runTransaction(db, async (txn) => {
         const snap = await txn.get(ref);

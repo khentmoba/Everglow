@@ -1,5 +1,5 @@
 // Our Journal preview card for the Places & Keepsakes zone.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -20,6 +20,12 @@ export function JournalPreview() {
   // onError + retryKey: a dead stream must surface as an error with retry,
   // not sit on "Loading…" forever (finding 3).
   const entries = useInstantSource<JournalEntry[] | null>(DASHBOARD_SNAPSHOT_KEYS.journal(me), () => journalService.watchPreview(12), [retryKey], null, () => setStreamFailed(true));
+  // A stream that died after a snapshot landed must not read as fresh:
+  // clear the failure flag when real data arrives, otherwise the card
+  // shows a "couldn't refresh" hint over the saved entries (Letterbox pattern).
+  useEffect(() => {
+    if (entries != null) setStreamFailed(false);
+  }, [entries]);
 
   const count = entries?.length ?? 0;
   const pinned = entries?.filter((e) => e.isPinned).length ?? 0;
@@ -28,11 +34,13 @@ export function JournalPreview() {
 
   const subtitle = streamFailed && entries == null
     ? 'couldn’t load reflections'
-    : !entries
-      ? 'loading reflections…'
-      : count === 0
-        ? 'write your first memory'
-        : `${count} ${count === 1 ? 'entry' : 'entries'}${pinned > 0 ? ` · ${pinned} pinned` : ''} · ${totalWords.toLocaleString()} words`;
+    : streamFailed
+      ? 'showing saved reflections · could not refresh'
+      : !entries
+        ? 'loading reflections…'
+        : count === 0
+          ? 'write your first memory'
+          : `${count} ${count === 1 ? 'entry' : 'entries'}${pinned > 0 ? ` · ${pinned} pinned` : ''} · ${totalWords.toLocaleString()} words`;
 
   return (
     <FeatureSection
@@ -43,6 +51,23 @@ export function JournalPreview() {
       trailing={<SectionPillLink label="Read" hue={HUE} onTap={() => navigate('/journal')} />}
       onTap={() => navigate('/journal')}
     >
+      {streamFailed && entries != null && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <span style={{ ...AppTypography.outfitMuted, fontSize: 12, flex: 1 }}>Showing saved entries — couldn’t refresh.</span>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setStreamFailed(false);
+              setRetryKey((k) => k + 1);
+            }}
+            style={{ minHeight: 44, padding: '6px 14px', borderRadius: 999, background: withAlpha(HUE, 0.16), color: AppColors.petalWhite, ...AppTypography.outfitBold, fontSize: 12 }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {streamFailed && entries == null ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ ...AppTypography.outfitMuted, fontSize: 12, flex: 1 }}>Couldn’t load your journal.</span>

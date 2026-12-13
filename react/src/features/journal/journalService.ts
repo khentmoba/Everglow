@@ -27,7 +27,7 @@ import { AgentFixtures } from '../../core/agent/fixtures';
 import { db } from '../../core/services/firebase';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { just, parseTimestamp as parseTs, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, parseTimestamp as parseTs, snapshots, TimeoutError, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { monthDay } from '../../shared/utils/text';
 
 export type JournalCategory = 'daily' | 'gratitude' | 'memory' | 'letter' | 'dream' | 'idea';
@@ -442,12 +442,18 @@ class JournalService {
     return { items: snap.docs.map(fromDoc), nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] };
   }
 
-  async fetchPage(cursor: QueryDocumentSnapshot<DocumentData> | null, max = 20): Promise<JournalPage> {
+  async fetchPage(cursor: QueryDocumentSnapshot<DocumentData> | null, max = 20, deadlineMs?: number): Promise<JournalPage> {
     if (isDemo()) return { items: demoEntries().slice(0, max), nextCursor: null };
     const base = query(collection(db, COLLECTION), orderBy('createdAt', 'desc'));
+    // deadlineMs (absolute wall-clock) bounds the in-flight read too: pass
+    // respectMs so a caller deadline beats withGetTimeout's 25s floor
+    // instead of only being re-checked after the page returns.
+    const timeoutOpts = deadlineMs != null ? { ms: Math.max(250, deadlineMs - Date.now()), respectMs: true } : {};
     const snap = await withGetTimeout(
       getDocs(cursor ? query(base, startAfter(cursor), limit(max)) : query(base, limit(max))),
       'firestore page',
+      timeoutOpts.ms,
+      timeoutOpts.respectMs,
     );
     return { items: snap.docs.map(fromDoc), nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] };
   }
@@ -501,7 +507,18 @@ class JournalService {
     const deadline = Date.now() + 8_000;
     for (let pageCount = 0; pageCount < 10; pageCount++) {
       if (opts?.isStale?.() || Date.now() > deadline) return out;
-      const page: JournalPage = await this.fetchPage(cursor, 80);
+      let page: JournalPage;
+      try {
+        // Pass the remaining deadline so the read itself is bounded —
+        // otherwise the between-pages check runs only after a page that
+        // can hang for the full 25s floor.
+        page = await this.fetchPage(cursor, 80, deadline);
+      } catch (e) {
+        // Deadline hit mid-flight: keep whatever matched so far instead of
+        // failing the whole search.
+        if (e instanceof TimeoutError || Date.now() > deadline) return out;
+        throw e;
+      }
       if (opts?.isStale?.()) return [];
       out.push(...page.items.filter(this.matches(q)));
       cursor = page.nextCursor;

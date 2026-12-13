@@ -73,6 +73,10 @@ export const motchiMinisService = {
       await withGetTimeout(deleteDoc(doc(db, 'motchi_games', id)), 'mini delete', 15_000, true);
     } catch (e) {
       Logger.e('Error deleting mini game', e);
+      // Rethrow like every sibling delete: the shelf page must not claim
+      // success (and the game reappears on the next emission) when the
+      // delete actually failed.
+      throw e;
     }
   },
 };

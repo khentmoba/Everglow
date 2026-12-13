@@ -1,5 +1,5 @@
 // Bucket List preview card for the Places & Keepsakes zone.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -19,6 +19,11 @@ export function BucketListPreview() {
   // onError + retryKey: a dead stream must surface as an error with retry,
   // not sit on "Loading…" forever (finding 3).
   const items = useInstantSource<BucketItem[] | null>('dash:bucket:12', () => bucketListService.watchPreview(12), [retryKey], null, () => setStreamFailed(true));
+  // Clear the failure flag when a fresh preview lands; until then the
+  // stale banner below keeps saved wishes from reading as live.
+  useEffect(() => {
+    if (items != null) setStreamFailed(false);
+  }, [items]);
 
   const completed = items ? items.filter((i) => i.status === 'completed').length : 0;
   const total = items ? items.length : 0;
@@ -27,13 +32,15 @@ export function BucketListPreview() {
 
   const subtitle = streamFailed && items == null
     ? 'couldn’t load dreams'
-    : !items
-      ? 'loading dreams…'
-      : total === 0
-        ? 'plant your first star together'
-        : completed > 0
-          ? `${completed} of ${total} fulfilled · ${Math.round(progress * 100)}%`
-          : `${total} ${total === 1 ? 'dream' : 'dreams'} wishing to come true`;
+    : streamFailed
+      ? 'showing saved dreams · could not refresh'
+      : !items
+        ? 'loading dreams…'
+        : total === 0
+          ? 'plant your first star together'
+          : completed > 0
+            ? `${completed} of ${total} fulfilled · ${Math.round(progress * 100)}%`
+            : `${total} ${total === 1 ? 'dream' : 'dreams'} wishing to come true`;
 
   return (
     <FeatureSection
@@ -55,6 +62,23 @@ export function BucketListPreview() {
         />
       </div>
 
+      {streamFailed && items != null && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+          <span style={{ ...AppTypography.outfitMuted, fontSize: 12, flex: 1 }}>Showing saved dreams — couldn’t refresh.</span>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setStreamFailed(false);
+              setRetryKey((k) => k + 1);
+            }}
+            style={{ minHeight: 44, padding: '6px 14px', borderRadius: 999, background: withAlpha(HUE, 0.16), color: AppColors.petalWhite, ...AppTypography.outfitBold, fontSize: 12 }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {streamFailed && items == null ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ ...AppTypography.outfitMuted, fontSize: 12, flex: 1 }}>Couldn’t load your bucket list.</span>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
@@ -14,6 +14,7 @@ export function HlsServerPlayer({
   onUserPause,
   onUserSeek,
   onFallbackToEmbed,
+  externalVideoRef,
 }: {
   room: WatchPartyRoom;
   clock: WatchPartyClock;
@@ -22,6 +23,8 @@ export function HlsServerPlayer({
   onUserPause: (seconds: number) => void;
   onUserSeek: (seconds: number) => void;
   onFallbackToEmbed: () => void;
+  /** Lets the party page read the host's real playback clock to re-anchor a stale room. */
+  externalVideoRef?: RefObject<HTMLVideoElement | null>;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const roomRef = useRef(room);
@@ -116,6 +119,10 @@ export function HlsServerPlayer({
     let fatalCount = 0;
     const resetFatal = () => {
       fatalCount = 0;
+      // A healthy stream playing behind a stale error card (e.g. a teardown
+      // error fired while switching servers) must clear the card, or the
+      // party stays wedged on "unavailable" until the media changes.
+      setError(null);
     };
     video.addEventListener('playing', resetFatal);
 
@@ -218,6 +225,8 @@ export function HlsServerPlayer({
       const v = videoRef.current;
       const cur = roomRef.current;
       if (!v || cur.state !== 'playing' || v.paused || v.seeking || v.readyState < 2) return;
+      // Stale anchor: stay put. Only the host re-anchors (page-level 10s
+      // tick); chasing a capped expectation would just drift the guest.
       if (clock.isAnchorStale(cur)) return;
       if (Date.now() < suppressEventsUntil.current) return;
       const expected = clock.expectedPosition(cur);
@@ -272,7 +281,7 @@ export function HlsServerPlayer({
     );
   }
 
-  if (error || !stream) {
+  if (!stream) {
     return (
       <div
         style={{
@@ -319,7 +328,10 @@ export function HlsServerPlayer({
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       <video
-        ref={videoRef}
+        ref={(el) => {
+          videoRef.current = el;
+          if (externalVideoRef) externalVideoRef.current = el;
+        }}
         controls={canControlRoom || undefined}
         playsInline
         crossOrigin="anonymous"
@@ -363,7 +375,17 @@ export function HlsServerPlayer({
           if (now < suppressEventsUntil.current) return;
           onUserSeek(e.currentTarget.currentTime);
         }}
-        onError={() => setError('Video playback failed on this browser — try Embed Sync.')}
+        onError={(e) => {
+          const v = e.currentTarget;
+          // MEDIA_ERR_ABORTED (1) fires during teardown/seek churn — src
+          // swaps and removeAttribute + load() on switch drop readyState to
+          // 0, and an autoplay-blocked guest never fires `playing` to clear
+          // the card. While a stream is attached, aborts are churn, not
+          // failure: real network/decode errors arrive as codes 2–4 or fatal
+          // HLS errors and still surface the card.
+          if (v.error?.code === 1 && stream) return;
+          setError('Video playback failed on this browser — try Embed Sync.');
+        }}
         style={{
           width: '100%',
           height: '100%',
@@ -376,6 +398,47 @@ export function HlsServerPlayer({
           <track key={sub.url} kind="subtitles" src={sub.url} label={sub.label} default={i === 0} />
         ))}
       </video>
+      {error && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 6,
+            background: withAlpha(AppColors.inkDeep, 0.92),
+            padding: 20,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 10,
+            textAlign: 'center',
+          }}
+        >
+          <Icon name="error_outline" size={28} color={AppColors.warmAmber} />
+          <div style={{ ...AppTypography.outfitBold, fontSize: 14, color: AppColors.petalWhite }}>
+            Direct HLS stream unavailable
+          </div>
+          <div style={{ fontSize: 12, color: Derived.textMuted, maxWidth: 340 }}>{error}</div>
+          {canControlRoom && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={onFallbackToEmbed}
+              style={{
+                marginTop: 4,
+                padding: '8px 16px',
+                borderRadius: 999,
+                background: AppColors.deepRose,
+                color: AppColors.petalWhite,
+                ...AppTypography.outfitBold,
+                fontSize: 12.5,
+              }}
+            >
+              Switch to Embed Sync
+            </button>
+          )}
+        </div>
+      )}
       {needsTapToSync && room.state === 'playing' && (
         <button
           type="button"
