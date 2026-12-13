@@ -469,14 +469,15 @@ function DashboardHeader({ width, isWide }: { width: number; isWide: boolean }) 
 }
 
 function QuickActionsSection({ width }: { width: number }) {
+  const me = useAuth().currentUser ?? 'none';
   const bp = AppBreakpoint.of(width);
   const columns = bp === 'mobile' ? 4 : 8;
   const [showMore, setShowMore] = useState(false);
   // Badge from the dedicated unread query, not the 10-note preview: the
   // preview is oldest-first, so it undercounts once >10 letters are unread.
   const unreadLetters = useInstantSource(
-    DASHBOARD_SNAPSHOT_KEYS.letterboxUnread,
-    () => sharedDashboardSource(DASHBOARD_SNAPSHOT_KEYS.letterboxUnread, () => letterboxService.unreadCount()),
+    DASHBOARD_SNAPSHOT_KEYS.letterboxUnread(me),
+    () => sharedDashboardSource(DASHBOARD_SNAPSHOT_KEYS.letterboxUnread(me), () => letterboxService.unreadCount()),
     [],
     0,
   );

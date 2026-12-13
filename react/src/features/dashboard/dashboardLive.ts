@@ -10,13 +10,13 @@ import {
 } from '../../core/utils/liveSource';
 
 export const DASHBOARD_SNAPSHOT_KEYS = {
-  calendar: 'dash:calendar:60',
-  letterbox: 'dash:letterbox:10',
-  letterboxUnread: 'dash:letterbox-unread:count',
-  gallery: 'dash:gallery:6',
-  milestones: 'dash:milestones:12',
-  journal: 'dash:journal:12',
-  ourBooks: 'dash:our-books:24',
+  calendar: (userName: string) => `dash:calendar:60:${userName}`,
+  letterbox: (userName: string) => `dash:letterbox:10:${userName}`,
+  letterboxUnread: (userName: string) => `dash:letterbox-unread:count:${userName}`,
+  gallery: (userName: string) => `dash:gallery:6:${userName}`,
+  milestones: (userName: string) => `dash:milestones:12:${userName}`,
+  journal: (userName: string) => `dash:journal:12:${userName}`,
+  ourBooks: (userName: string) => `dash:our-books:24:${userName}`,
   watchlist: (userName: string, max: number) => `dash:wl:${userName}:${max}`,
   manga: (userName: string, max: number) => `dash:manga:${userName}:${max}`,
 } as const;

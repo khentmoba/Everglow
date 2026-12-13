@@ -180,7 +180,7 @@ export function SanctuaryPage() {
               // Same DOM bound as manual paging (see loadOlderMessages):
               // drop from the seam (newest end), never the freshly retained
               // rows at the oldest end, so backward paging still progresses.
-              const MAX_OLDER = 300;
+              const MAX_OLDER = supportsOverflowAnchor ? 300 : 150;
               if (merged.length <= MAX_OLDER) return merged;
               const excess = merged.length - MAX_OLDER;
               const freshIds = new Set(fresh.map((m) => m.id));
@@ -316,7 +316,7 @@ export function SanctuaryPage() {
         // seam (newest end of the older set, where the live window overlaps)
         // instead of the oldest end — backward paging must always progress,
         // and dropping the fresh page here looped the same refetch forever.
-        const MAX_OLDER = 300;
+        const MAX_OLDER = supportsOverflowAnchor ? 300 : 150;
         if (merged.length <= MAX_OLDER) return merged;
         const excess = merged.length - MAX_OLDER;
         const addIds = new Set(add.map((m) => m.id));

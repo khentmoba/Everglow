@@ -14,6 +14,7 @@ import {
   calendarService,
   type CalendarEvent,
 } from '../calendar/calendarService';
+import { useAuth } from '../../core/services/auth';
 import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { FeatureSection, SectionChevron, SectionPillLink } from './FeatureSection';
 
@@ -23,8 +24,9 @@ const formatEventDate = (d: Date) => `${DAYS_SHORT[d.getDay()]}, ${MONTHS_SHORT[
 
 export function UpcomingCountdowns() {
   const navigate = useNavigate();
+  const me = useAuth().currentUser ?? 'none';
   const { data: events, phase, retry } = useDashboardSection<CalendarEvent[] | null>(
-    DASHBOARD_SNAPSHOT_KEYS.calendar,
+    DASHBOARD_SNAPSHOT_KEYS.calendar(me),
     () => calendarService.getUpcomingEvents(60),
     calendarService.cachedUpcoming,
   );

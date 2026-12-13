@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
+import { useAuth } from '../../core/services/auth';
 import { useInstantSource } from '../../core/utils/liveSource';
 import { journalService, type JournalEntry } from '../journal/journalService';
 import { DASHBOARD_SNAPSHOT_KEYS } from './dashboardLive';
@@ -12,12 +13,13 @@ import { FeatureSection, SectionPillLink } from './FeatureSection';
 const HUE = AppColors.softLavender;
 
 export function JournalPreview() {
+  const me = useAuth().currentUser ?? 'none';
   const navigate = useNavigate();
   const [retryKey, setRetryKey] = useState(0);
   const [streamFailed, setStreamFailed] = useState(false);
   // onError + retryKey: a dead stream must surface as an error with retry,
   // not sit on "Loading…" forever (finding 3).
-  const entries = useInstantSource<JournalEntry[] | null>(DASHBOARD_SNAPSHOT_KEYS.journal, () => journalService.watchPreview(12), [retryKey], null, () => setStreamFailed(true));
+  const entries = useInstantSource<JournalEntry[] | null>(DASHBOARD_SNAPSHOT_KEYS.journal(me), () => journalService.watchPreview(12), [retryKey], null, () => setStreamFailed(true));
 
   const count = entries?.length ?? 0;
   const pinned = entries?.filter((e) => e.isPinned).length ?? 0;

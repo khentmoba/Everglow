@@ -544,11 +544,11 @@ export function ThinkingIndicator() {
 }
 
 /**
- * Memoized: MotchiPage re-renders on every streamed-token drain (draftRevision
- * bumps per chunk). A completed message's props — text, timestamp, imageUrls
- * (stable per message object), keepFullText — are unchanged across drains,
- * so memo skips reconciling up to 50 finished bubbles (some with images/
- * artifacts) per animation frame; only the live draft bubble updates.
+ * Memoized: MotchiPage re-renders on each coalesced draft flush
+ * (draftFlushRevision, ~150ms while streaming). A completed message's props
+ * — text, timestamp, imageUrls (stable per message object), keepFullText —
+ * are unchanged across flushes, so memo skips reconciling up to 50 finished
+ * bubbles (some with images/artifacts); only the live draft bubble updates.
  * `onUseAsDraft` presence gates the edit-as-draft button (the parent passes
  * undefined while busy), so presence joins the comparison; identity comes
  * from the latest-callback ref below.

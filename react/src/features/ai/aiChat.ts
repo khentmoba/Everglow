@@ -50,6 +50,7 @@ import { motchiWantsArtifact } from './studyArtifact';
 
 const HISTORY_LIMIT = 20;
 const GUARDIAN_HISTORY_LIMIT = 12;
+const DRAFT_FLUSH_MS = 150;
 
 const uid = () => auth.currentUser?.uid ?? '';
 const idToken = async () => (await auth.currentUser?.getIdToken()) ?? '';
@@ -839,6 +840,10 @@ export class AIChatService {
   toolResults: Json[] = [];
 
   readonly draftRevision = new ValueNotifier(0);
+  readonly draftFlushRevision = new ValueNotifier(0);
+  private draftDirty = false;
+  private lastDraftFlushAt = 0;
+  private draftFlushTimer: number | null = null;
   readonly toolResultsNotifier = new ValueNotifier<Json[]>([]);
 
   get assistantConversation(): AIConversation | null {
@@ -857,11 +862,47 @@ export class AIChatService {
   };
   getVersion = () => this.version;
   private notify() {
+    this.flushDraftNow();
     this.version++;
     for (const l of this.listeners) l();
   }
   private bumpDraft() {
     this.draftRevision.value = this.draftRevision.value + 1;
+    this.draftDirty = true;
+    const now = Date.now();
+    if (this.draftFlushTimer != null || now - this.lastDraftFlushAt < DRAFT_FLUSH_MS) {
+      if (this.draftFlushTimer == null) {
+        this.draftFlushTimer = window.setTimeout(() => {
+          this.draftFlushTimer = null;
+          if (this.draftDirty) this.flushDraft();
+        }, DRAFT_FLUSH_MS - (now - this.lastDraftFlushAt));
+      }
+      return;
+    }
+    this.flushDraft();
+  }
+
+  private flushDraft() {
+    this.lastDraftFlushAt = Date.now();
+    this.draftDirty = false;
+    if (this.draftFlushTimer != null) {
+      window.clearTimeout(this.draftFlushTimer);
+      this.draftFlushTimer = null;
+    }
+    this.draftFlushRevision.value = this.draftRevision.value;
+  }
+
+  private cancelPendingDraftFlush() {
+    if (this.draftFlushTimer != null) {
+      window.clearTimeout(this.draftFlushTimer);
+      this.draftFlushTimer = null;
+    }
+    this.draftDirty = false;
+  }
+
+  private flushDraftNow() {
+    this.cancelPendingDraftFlush();
+    if (this.draftFlushRevision.value !== this.draftRevision.value) this.flushDraft();
   }
 
   private trackToolStarted(status: string) {
@@ -882,7 +923,9 @@ export class AIChatService {
     this.activeTools = [];
     this.toolResults = [];
     this.toolResultsNotifier.value = [];
-    this.bumpDraft();
+    this.cancelPendingDraftFlush();
+    this.draftRevision.value = this.draftRevision.value + 1;
+    this.flushDraft();
   }
 
   private streamHandlers(isCurrent: () => boolean): SseHandlers {

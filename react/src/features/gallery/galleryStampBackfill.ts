@@ -57,7 +57,7 @@ export function stampFlags(data: DocumentData): { captionLower: boolean; tagsLow
 /**
  * Backfills `captionLower` / `tagsLower` / `hasLocation` on legacy docs the
  * fallback scan just read, so the bounded server prefix/tag search starts
- * hitting and the 2,000-doc scan stops firing once stamps converge.
+ * hitting and the 800-doc scan stops firing once stamps converge.
  * Bounded to the first 100 unstamped docs per session; a failed backfill
  * never fails the search that triggered it.
  */

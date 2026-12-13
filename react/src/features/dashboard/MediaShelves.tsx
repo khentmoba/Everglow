@@ -416,7 +416,7 @@ function AnimePreviewInner({ data }: { data: WatchListsValue }) {
 export function BooksPreview() {
   const navigate = useNavigate();
   const { me, partner } = useCouple();
-  const { data: items, phase, retry } = useDashboardSection<OurBooksItem[]>(DASHBOARD_SNAPSHOT_KEYS.ourBooks, () => watchOurBooks(24), []);
+  const { data: items, phase, retry } = useDashboardSection<OurBooksItem[]>(DASHBOARD_SNAPSHOT_KEYS.ourBooks(me || 'none'), () => watchOurBooks(24), []);
   const shelf = mergeByOwner(
     [
       { user: me, items: items.filter((b) => b.addedBy === me) },

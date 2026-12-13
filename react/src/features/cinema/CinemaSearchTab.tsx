@@ -1,6 +1,5 @@
 // Port of lib/features/cinema/presentation/widgets/tabs/cinema_search_tab.dart.
 import { useEffect, useRef, useState } from 'react';
-import { AppColors } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
@@ -207,7 +206,7 @@ export function CinemaSearchTab({
               fontSize: 16,
               lineHeight: '23px',
               color: NetflixColors.textPrimary,
-              caretColor: AppColors.deepRose,
+              caretColor: NetflixColors.accent,
             }}
           />
           {query && (

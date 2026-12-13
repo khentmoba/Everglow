@@ -7,6 +7,7 @@ import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
+import { useAuth } from '../../core/services/auth';
 import { useVisibleInterval } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowSectionHeader } from '../../shared/widgets/EverglowSectionHeader';
@@ -150,8 +151,9 @@ function MilestonePhoto({ path, alt }: { path: string; alt: string }) {
 }
 
 export function TimelineView() {
+  const me = useAuth().currentUser ?? 'none';
   const { data: milestones, phase, retry } = useDashboardSection<Milestone[] | null>(
-    DASHBOARD_SNAPSHOT_KEYS.milestones,
+    DASHBOARD_SNAPSHOT_KEYS.milestones(me),
     () => milestoneService.milestonesPreview(12),
     null,
   );

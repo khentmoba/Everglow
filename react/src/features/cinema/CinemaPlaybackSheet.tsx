@@ -88,9 +88,9 @@ export function showCinemaPlaybackSheet(item: MediaItem): Promise<CinemaPlayback
       </button>
 
       <button type="button" className="bare-button" onClick={() => close('remove')} style={rowStyle}>
-        <Icon name="remove_circle_outline" size={20} color={AppColors.roseQuartz} />
+        <Icon name="remove_circle_outline" size={20} color={NetflixColors.accent} />
         <div style={{ flex: 1 }}>
-          <div style={{ ...AppTypography.outfitBold, fontSize: 14, color: AppColors.roseQuartz }}>
+          <div style={{ ...AppTypography.outfitBold, fontSize: 14, color: NetflixColors.accent }}>
             Remove from Continue Watching
           </div>
           <div style={{ fontSize: 11.5, color: Derived.textMuted }}>

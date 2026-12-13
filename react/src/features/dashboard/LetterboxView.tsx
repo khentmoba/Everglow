@@ -1,6 +1,7 @@
 // Letterbox preview card for the Alive Today zone.
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useAuth } from '../../core/services/auth';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { Align, letterSpacing, lineHeight, linear } from '../../core/theme/paint';
@@ -17,8 +18,9 @@ import { showNoteDialog } from './NoteDialog';
 
 export function LetterboxView() {
   const navigate = useNavigate();
+  const me = useAuth().currentUser ?? 'none';
   const { data: notes, phase, retry } = useDashboardSection<HiddenNote[]>(
-    DASHBOARD_SNAPSHOT_KEYS.letterbox,
+    DASHBOARD_SNAPSHOT_KEYS.letterbox(me),
     () => letterboxService.notesPreview(10),
     letterboxService.cachedNotes.slice(0, 10),
   );
