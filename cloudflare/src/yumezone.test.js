@@ -124,6 +124,39 @@ test('yumeSources sends the signed body and decrypts the answer', async () => {
   }
 });
 
+test('yumeSources finishes a streaming body slower than the header timeout', async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_url, init) => {
+      const enc = new TextEncoder();
+      const payload = enc.encode(JSON.stringify({ available: true, hls_sources: [{ url: 'https://a/b/master.m3u8' }] }));
+      const third = Math.ceil(payload.length / 3);
+      const parts = [payload.subarray(0, third), payload.subarray(third, third * 2), payload.subarray(third * 2)];
+      let step = 0;
+      const stream = new ReadableStream({
+        async pull(controller) {
+          if (init?.signal?.aborted) {
+            controller.error(new Error('body aborted'));
+            return;
+          }
+          if (step >= parts.length) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(parts[step++]);
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const out = await yumeSources({ animeId: 21, episode: 1, language: 'sub', provider: 'Goku', timeoutMs: 25 });
+    assert.equal(out.available, true);
+    assert.equal(out.hls_sources[0].url, 'https://a/b/master.m3u8');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('yumeSources passes an unencrypted body through and throws on a bad status', async () => {
   const realFetch = globalThis.fetch;
   try {
@@ -147,6 +180,7 @@ test('yumeSources passes an unencrypted body through and throws on a bad status'
 test('yumeSources keeps timeout active while reading the JSON body', async () => {
   const realFetch = globalThis.fetch;
   try {
+    // Stalled body, no body reader: the header-timeout fallback path.
     globalThis.fetch = async (_url, init) => ({
       ok: true,
       status: 200,

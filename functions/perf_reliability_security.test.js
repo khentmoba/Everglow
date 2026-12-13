@@ -932,6 +932,13 @@ test('Motchi title-lookup tools never match untitled documents and bound our_boo
     },
   };
   let ourBooksLimit = null;
+  const bookQuery = (n) => {
+    if (n != null) ourBooksLimit = n;
+    return {
+      startAfter: () => bookQuery(n),
+      get: async () => ({ docs: [untitledDoc] }),
+    };
+  };
   const ctx = makeCtx({
     db: {
       batch: () => ({
@@ -943,10 +950,8 @@ test('Motchi title-lookup tools never match untitled documents and bound our_boo
         where: () => ({
           limit: () => ({ get: async () => ({ docs: [untitledDoc] }) }),
         }),
-        limit: (n) => {
-          if (name === 'our_books') ourBooksLimit = n;
-          return { get: async () => ({ docs: [untitledDoc] }) };
-        },
+        orderBy: () => ({ limit: (n) => bookQuery(n) }),
+        limit: (n) => bookQuery(n),
         get: async () => {
           if (name === 'our_books') throw new Error('our_books query must be bounded with limit()');
           return { docs: [untitledDoc] };
@@ -958,6 +963,50 @@ test('Motchi title-lookup tools never match untitled documents and bound our_boo
   const bookRes = JSON.parse(await exec_update_book_progress(ctx, { title: 'Dune', progress: 50 }));
   assert.match(bookRes.error, /No book found/);
   assert.equal(ourBooksLimit, 200);
+
+  // Paged path proven past page 1: 201 books, the only "Dune" match sits at
+  // the end of page 2. The cursor fake returns docs strictly after the given
+  // doc id, so a non-advancing startAfter would never reach it.
+  const duneDoc = {
+    id: 'book-201',
+    data: () => ({ title: 'Dune' }),
+    ref: { update: async () => {} },
+  };
+  const bookDocs = [
+    ...Array.from({ length: 200 }, (_, i) => ({
+      id: `book-${i + 1}`,
+      data: () => ({ title: `Other ${i + 1}` }),
+      ref: { update: async () => {} },
+    })),
+    duneDoc,
+  ];
+  const pageQuery = (afterId = null) => ({
+    startAfter: (doc) => pageQuery(doc.id),
+    limit: (n) => ({
+      get: async () => {
+        const start = afterId ? bookDocs.findIndex((d) => d.id === afterId) + 1 : 0;
+        return { docs: bookDocs.slice(start, start + n) };
+      },
+    }),
+  });
+  const updated = [];
+  const pagedCtx = makeCtx({
+    db: {
+      batch: () => ({
+        update: (ref, fields) => updated.push({ ref, fields }),
+        commit: async () => {},
+      }),
+      collection: (name) => {
+        assert.equal(name, 'our_books');
+        return { orderBy: () => pageQuery() };
+      },
+    },
+  });
+  const pagedRes = JSON.parse(await exec_update_book_progress(pagedCtx, { title: 'Dune', progress: 75 }));
+  assert.equal(pagedRes.success, true);
+  assert.equal(pagedRes.title, 'Dune');
+  assert.equal(updated.length, 1);
+  assert.equal(updated[0].fields.progress, 75);
 
   const watchRes = JSON.parse(await exec_mark_watchlist_item_watched(ctx, { title: 'Dune' }));
   assert.match(watchRes.error, /No watchlist item found/);

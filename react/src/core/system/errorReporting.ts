@@ -134,6 +134,11 @@ async function drainQueue(): Promise<void> {
       } catch {
         item.attempts++;
         if (item.attempts >= MAX_ATTEMPTS) {
+          // Last trace before the report is gone: log the source only. Never
+          // throw into the crash path, and never let logging break draining.
+          try {
+            console.warn('[everglow] error report dropped after retries:', item.source);
+          } catch {}
           queue.shift();
         } else {
           // Network blip: stop draining, retry the head in a few seconds

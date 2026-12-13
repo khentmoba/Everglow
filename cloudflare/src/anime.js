@@ -134,7 +134,16 @@ async function readLimitedTextCf(res, maxBytes, idleDeadlineMs = 25_000) {
   const chunks = [];
   let total = 0;
   let timedOut = false;
-  const deadline = setTimeout(() => {
+  // Re-arm on every chunk: the deadline is an idle deadline, not a total
+  // budget, so a steady slow download over idleDeadlineMs still completes.
+  const armDeadline = () => {
+    clearTimeout(deadline);
+    deadline = setTimeout(() => {
+      timedOut = true;
+      reader.cancel().catch(() => {});
+    }, idleDeadlineMs);
+  };
+  let deadline = setTimeout(() => {
     timedOut = true;
     reader.cancel().catch(() => {});
   }, idleDeadlineMs);
@@ -142,6 +151,7 @@ async function readLimitedTextCf(res, maxBytes, idleDeadlineMs = 25_000) {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      armDeadline();
       if (timedOut) break;
       if (!value) continue;
       total += value.byteLength;
@@ -2421,4 +2431,5 @@ export {
   resolveMegaPlay,
   resolveYumeZone,
   resolveCinema,
+  readLimitedTextCf,
 };

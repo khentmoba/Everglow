@@ -96,15 +96,33 @@ function yumeDecrypt(ct, sig) {
   }
 }
 
-async function readLimitedJsonYume(res, maxBytes = 1024 * 1024) {
+async function readLimitedJsonYume(res, maxBytes = 1024 * 1024, idleDeadlineMs = 9000) {
   if (!res.body || typeof res.body.getReader !== 'function') return res.json();
   const reader = res.body.getReader();
   const chunks = [];
   let total = 0;
+  let timedOut = false;
+  // Idle deadline (re-armed on every chunk): a body that keeps arriving
+  // finishes however long it takes; only a stall longer than idleDeadlineMs
+  // fails. Mirrors readLimitedTextCf so a slow-but-valid body is not cut by
+  // the header timer.
+  const armDeadline = () => {
+    clearTimeout(deadline);
+    deadline = setTimeout(() => {
+      timedOut = true;
+      reader.cancel().catch(() => {});
+    }, idleDeadlineMs);
+  };
+  let deadline = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => {});
+  }, idleDeadlineMs);
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      armDeadline();
+      if (timedOut) break;
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
@@ -114,8 +132,10 @@ async function readLimitedJsonYume(res, maxBytes = 1024 * 1024) {
       chunks.push(value);
     }
   } finally {
+    clearTimeout(deadline);
     try { reader.releaseLock(); } catch {}
   }
+  if (timedOut) throw new Error('Upstream read timed out');
   const all = new Uint8Array(total);
   let offset = 0;
   for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.byteLength; }
@@ -148,11 +168,15 @@ async function yumeSources({ animeId, episode, language, provider, signal, timeo
       }),
       signal: ctrl.signal,
     });
+    // Headers arrived. The streaming body read owns its own idle deadline,
+    // so stop the TTFB timer for it; the res.json() fallback has no reader
+    // and no deadline of its own, so keep the timer armed to bound it.
+    if (res.body && typeof res.body.getReader === 'function') clearTimeout(timer);
     if (!res.ok) {
       await res.body?.cancel?.().catch(() => {});
       throw new Error(`yumezone ${provider} ${res.status}`);
     }
-    body = await readLimitedJsonYume(res);
+    body = await readLimitedJsonYume(res, 1024 * 1024, timeoutMs);
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onAbort);

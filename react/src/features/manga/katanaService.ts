@@ -1535,7 +1535,10 @@ export function getCachedKatanaDetail(slug: string): KatanaManga | null {
 export function prefetchKatanaDetail(slug: string): void {
   if (!slug || AgentMode.demo || !ConnectivityService.isOnline) return;
   if (getCachedKatanaDetail(slug) || detailInFlight.has(slug)) return;
-  void fetchKatanaDetail(slug).catch(() => null);
+  void fetchKatanaDetail(slug).catch((e) => {
+    Logger.w(`KatanaService: detail prefetch failed for "${slug}": ${String(e)}`);
+    return null;
+  });
 }
 
 const warmedPrefetchUrls = new Set<string>();
@@ -1571,7 +1574,10 @@ export function prefetchKatanaChapterPages(slug: string, chapterId: string, pref
   if (chapterPagesInFlight.has(cacheKey)) return;
   void fetchKatanaChapterPages(slug, chapterId, preferredServer)
     .then((pages) => warmChapterLeadImages(pages, 3))
-    .catch(() => []);
+    .catch((e) => {
+      Logger.w(`KatanaService: chapter pages prefetch failed for "${slug}": ${String(e)}`);
+      return [];
+    });
 }
 
 /**
@@ -2008,7 +2014,10 @@ export async function fetchKatanaByType(type: string, page = 1): Promise<KatanaP
         orderBy: 'latest',
         page,
         ...(type === 'manhwa' ? { include: ['manhwa'] } : type === 'manhua' ? { include: ['manhua'] } : type === 'manga' ? { exclude: ['manhwa', 'manhua'] } : {}),
-      }).catch(() => null);
+      }).catch((e) => {
+        Logger.w(`KatanaService: MangaDex catalog fallback failed (page ${page}): ${String(e)}`);
+        return null;
+      });
       if (mdRes && mdRes.items.length > 0) {
         res = mdRes;
       }

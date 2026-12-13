@@ -86,16 +86,22 @@ function makeFakeFirestore(initial = {}) {
       return {
         doc: (id) => docRef(col, id),
         where(field, op, val) {
-          return {
-            async get() {
-              const docs = [];
-              for (const [k, v] of store.entries()) {
-                if (k.startsWith(`${col}/`) && v[field] === val) {
-                  const id = k.slice(col.length + 1);
-                  docs.push({ id, ref: docRef(col, id), data: () => v });
-                }
+          const matched = () => {
+            const docs = [];
+            for (const [k, v] of store.entries()) {
+              if (k.startsWith(`${col}/`) && v[field] === val) {
+                const id = k.slice(col.length + 1);
+                docs.push({ id, ref: docRef(col, id), data: () => v });
               }
-              return { docs };
+            }
+            return docs;
+          };
+          return {
+            limit(n) {
+              return { get: async () => ({ docs: matched().slice(0, n) }) };
+            },
+            async get() {
+              return { docs: matched() };
             },
           };
         },
@@ -520,6 +526,41 @@ test('manageAccounts delete wipes username-keyed libraries and users subcollecti
   assert.equal(resRevoke.code, 200);
   assert.equal(db.store.has('watch_list/w3'), true); // suspension keeps the library
   assert.equal(db.store.has('users/uid_ren/progress/p1'), true); // and subcollections
+});
+
+test('manageAccounts delete wipes a username library larger than one delete batch', async (t) => {
+  const admin = require('./common').getAdmin();
+  const seed = {
+    'member_accounts/sora': { username: 'sora', status: 'approved', uid: 'uid_sora' },
+    'users/uid_sora': { username: 'sora', partnerUsername: null },
+  };
+  for (let i = 1; i <= 451; i++) seed[`watch_list/big${i}`] = { userName: 'sora', title: `Big ${i}` };
+  seed['watch_list/keep'] = { userName: 'other', title: 'Keep me' };
+  const db = makeFakeFirestore(seed);
+  t.mock.method(admin, 'firestore', () => db);
+  t.mock.method(admin.auth(), 'verifyIdToken', async () => ({
+    uid: 'uid_khent',
+    username: 'khentsgdz',
+    firebase: { sign_in_provider: 'custom' },
+  }));
+  t.mock.method(admin.auth(), 'revokeRefreshTokens', async () => {});
+  t.mock.method(admin.auth(), 'deleteUser', async () => {});
+
+  const res = makeRes();
+  await manageAccounts(
+    {
+      method: 'POST',
+      headers: { authorization: 'Bearer tok' },
+      get: (h) => (h === 'Authorization' ? 'Bearer tok' : ''),
+      body: { action: 'delete', username: 'sora' },
+    },
+    res,
+  );
+  assert.equal(res.code, 200);
+  // 451 docs need two paged batches; a one-page wipe would leave the 451st.
+  const remaining = [...db.store.keys()].filter((k) => k.startsWith('watch_list/') && db.store.get(k).userName === 'sora');
+  assert.deepEqual(remaining, []);
+  assert.equal(db.store.has('watch_list/keep'), true);
 });
 
 test('manageAccounts reject wipes the username library so a re-registered account starts empty', async (t) => {
