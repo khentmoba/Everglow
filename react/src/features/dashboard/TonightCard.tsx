@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { AppTypography } from '../../core/theme/typography';
+import { useAuth } from '../../core/services/auth';
 import { useInstantSource } from '../../core/utils/liveSource';
 import { EverglowButton } from '../../shared/widgets/EverglowButton';
 import { Icon } from '../../shared/widgets/Icon';
@@ -19,12 +20,13 @@ import { FeatureSection, SectionPillLink } from './FeatureSection';
 
 export function TonightCard() {
   const navigate = useNavigate();
+  const me = useAuth().currentUser ?? 'none';
   const [retryKey, setRetryKey] = useState(0);
   const [streamFailed, setStreamFailed] = useState(false);
   // Fixed snapshot key: keying by doc id orphaned one localStorage + memory entry per decision.
   // onError + retryKey: a dead stream must not silently read as "no decision yet" —
   // the ready state would look exactly like a healthy empty evening (finding 3).
-  const decision = useInstantSource('dash:tonight:current', () => tonightService.watchActiveDecision(), [retryKey], null, () => setStreamFailed(true));
+  const decision = useInstantSource(`dash:tonight:current:${me}`, () => tonightService.watchActiveDecision(), [retryKey], null, () => setStreamFailed(true));
   // Clear the failure flag when a fresh decision lands; until then the
   // stale banner below keeps the saved decision from reading as live.
   useEffect(() => {

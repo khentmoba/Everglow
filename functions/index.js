@@ -34,7 +34,7 @@ const {
   onNewMilestone,
 } = require('./triggers.js');
 
-const { proxySpotifySearch, spotifyExchange, spotifyRefresh, spotifyCurrentlyPlaying } = require('./spotify.js');
+const { proxySpotifySearch, spotifyExchange, spotifyRefresh, spotifyCurrentlyPlaying, spotifyDisconnect } = require('./spotify.js');
 const { verifyPasscode } = require('./passcode.js');
 const { registerAccount, loginAccount, manageAccounts, communityWatchPartyAccess } = require('./accounts.js');
 const { health, sweepStalePresence, pruneCanvasStrokes } = require('./system_functions.js');
@@ -98,6 +98,7 @@ module.exports = Object.assign({}, module.exports, {
   spotifyExchange,
   spotifyRefresh,
   spotifyCurrentlyPlaying,
+  spotifyDisconnect,
   verifyPasscode,
   registerAccount,
   loginAccount,

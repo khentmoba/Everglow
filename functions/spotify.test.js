@@ -185,19 +185,29 @@ test('spotifyRefresh uses PKCE client_id in body without conflicting Authorizati
   t.mock.method(admin, 'auth', () => ({
     verifyIdToken: async () => ({ uid: 'uid-clair', username: 'clairjassen', firebase: { sign_in_provider: 'custom' } }),
   }));
-  t.mock.method(admin, 'firestore', () => ({
+  let legacyDeleteCalls = 0;
+  const firestoreMock = () => ({
+    FieldValue: { delete: () => ({ __delete: true }), serverTimestamp: () => 'ts' },
     collection: (name) => ({
       doc: () => ({
         get: async () => {
+          if (name === 'spotify_refresh_tokens') {
+            return { exists: false, data: () => ({}) };
+          }
           if (name === 'spotify_tokens') {
-            return { exists: true, data: () => ({ refresh_token: 'rt-123', scope: 'user-read-currently-playing' }) };
+            return { exists: true, data: () => ({ refresh_token: 'legacy-rt', scope: 'user-read-currently-playing' }) };
           }
           return { exists: true, data: () => ({ username: 'clairjassen' }) };
         },
         set: async () => {},
+        update: async (patch) => {
+          if (name === 'spotify_tokens' && patch?.refresh_token?.__delete) legacyDeleteCalls += 1;
+        },
       }),
     }),
-  }));
+  });
+  t.mock.method(admin, 'firestore', firestoreMock);
+  admin.firestore.FieldValue = { delete: () => ({ __delete: true }), serverTimestamp: () => 'ts' };
   let capturedInit;
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
     capturedInit = init;
@@ -218,4 +228,5 @@ test('spotifyRefresh uses PKCE client_id in body without conflicting Authorizati
   assert.equal(body.access_token, 'new-tok');
   assert.equal(capturedInit.headers.Authorization, undefined);
   assert.match(String(capturedInit.body), /client_id=fake-public-id/);
+  assert.equal(legacyDeleteCalls, 1, 'legacy refresh_token purged from client-readable doc');
 });

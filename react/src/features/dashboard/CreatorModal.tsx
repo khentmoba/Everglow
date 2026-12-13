@@ -267,7 +267,8 @@ export function CreatorModal({ onClose }: { onClose: () => void }) {
 }
 
 function CreatorLettersTab() {
-  const notes = useInstantSource('dash:creator:notes', () => creatorService.watchHiddenNotes(50), [], []);
+  const me = useAuth().currentUser ?? 'none';
+  const notes = useInstantSource(`dash:creator:notes:${me}`, () => creatorService.watchHiddenNotes(50), [], []);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [unlockDate, setUnlockDate] = useState(() => {
@@ -392,7 +393,7 @@ function CreatorLettersTab() {
 
 function CreatorMemoriesTab() {
   const auth = useAuth();
-  const milestones = useInstantSource('dash:creator:milestones', () => creatorService.watchMilestones(40), [], []);
+  const milestones = useInstantSource(`dash:creator:milestones:${auth.currentUser ?? 'none'}`, () => creatorService.watchMilestones(40), [], []);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [dateStr, setDateStr] = useState(() => toDateInputValue(new Date()));
@@ -591,8 +592,8 @@ function CreatorMemoriesTab() {
 
 function CreatorSurprisesTab() {
   const auth = useAuth();
-  const whispers = useInstantSource('dash:creator:whispers', () => creatorService.watchGuardianWhispers(12), [], []);
-  const tonight = useInstantSource('dash:creator:tonight', () => creatorService.watchTonightFeature(), [], null);
+  const whispers = useInstantSource(`dash:creator:whispers:${auth.currentUser ?? 'none'}`, () => creatorService.watchGuardianWhispers(12), [], []);
+  const tonight = useInstantSource(`dash:creator:tonight:${auth.currentUser ?? 'none'}`, () => creatorService.watchTonightFeature(), [], null);
   const [whisper, setWhisper] = useState('');
   const [burst, setBurst] = useState('');
   const [teaserTitle, setTeaserTitle] = useState('');

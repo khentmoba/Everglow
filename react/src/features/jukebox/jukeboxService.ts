@@ -301,11 +301,33 @@ export function spotifyTokenSource(uid: string | null): Source<SpotifyLinkState>
   );
 }
 
-/** Unlinks Spotify by deleting this user's own token doc, as spotify_auth_service.dart does. Also tears down the live Connect player, or it stays registered on the account with a refresh timer that can only fail. Teardown runs in `finally`: an offline delete can pend until reconnect, and the player must not outlive the tap. */
+/** Unlinks Spotify via the server route (deletes both the client-readable
+ * access-token doc and the server-only refresh-token doc), falling back to a
+ * direct delete of the access-token doc if the function is unreachable.
+ * Also tears down the live Connect player, or it stays registered on the
+ * account with a refresh timer that can only fail. Teardown runs in
+ * `finally`: an offline delete can pend until reconnect, and the player must
+ * not outlive the tap. */
 export async function disconnectSpotify(): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   try {
+    const token = await getIdTokenBounded(auth.currentUser!, 10_000).catch(() => null);
+    if (token) {
+      const post = (url: string) =>
+        fetchBounded(url, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }, 12_000);
+      const primaryUrl = functionEndpointUrl('spotifyDisconnect');
+      const fallbackUrl =
+        primaryUrl.startsWith('/api/') ? `${FUNCTIONS_BASE_URL}/spotifyDisconnect` : '/api/spotifyDisconnect';
+      let resp: Response | null = null;
+      try {
+        resp = await post(primaryUrl);
+        if (resp.status === 404) throw new Error('404');
+      } catch {
+        resp = await post(fallbackUrl).catch(() => null);
+      }
+      if (resp?.ok) return;
+    }
     // Bounded so the teardown in `finally` always runs promptly; an
     // unbounded delete can pend offline until reconnect. Logged, not
     // rethrown: the sole caller fire-and-forgets, and a timeout rejection
