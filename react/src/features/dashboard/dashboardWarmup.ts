@@ -5,6 +5,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout } from '../../core/utils/boundedCache';
+import { stripMediaToken } from '../../core/utils/mediaToken';
 
 const PRELOAD_MAX = 16;
 // Loaded-URL set (strings only, no retained <img>/bitmap): remembers which
@@ -23,17 +24,23 @@ function isCorsMangaProxyUrl(url: string): boolean {
 }
 
 export function preloadImage(url: string | null | undefined): void {
-  if (typeof window === 'undefined' || !url || preloadedUrls.has(url)) return;
-  // Reserve the URL synchronously (strings only): a snapshot-identity change
+  if (typeof window === 'undefined' || !url) return;
+  // Dedupe on the token-stripped URL: the ?t= media token rotates, so keying
+  // on the raw URL treated every rotation as a fresh image and re-requested
+  // the same photos. Same safety as before — the actual load still uses the
+  // token-carrying URL.
+  const key = stripMediaToken(url);
+  if (preloadedUrls.has(key)) return;
+  // Reserve the key synchronously (strings only): a snapshot-identity change
   // while this load is still in flight must not start a duplicate request.
   // Evicted on error below so a transient failure retries next time.
-  preloadedUrls.add(url);
+  preloadedUrls.add(key);
   while (preloadedUrls.size > PRELOAD_MAX) {
     const oldest = preloadedUrls.values().next().value;
-    // Never evict the URL just reserved (its load is in flight): evicting it
+    // Never evict the key just reserved (its load is in flight): evicting it
     // would let a duplicate request start, and its later error cleanup
     // could delete a re-reserved entry from a second call.
-    if (oldest === undefined || oldest === url) break;
+    if (oldest === undefined || oldest === key) break;
     preloadedUrls.delete(oldest);
   }
   const img = new Image();
@@ -56,7 +63,7 @@ export function preloadImage(url: string | null | undefined): void {
     // A failed preload must not poison the set: forget it so a later call
     // retries (transient network blip) instead of serving a broken entry.
     release();
-    preloadedUrls.delete(url);
+    preloadedUrls.delete(key);
   };
   img.src = url;
 }
