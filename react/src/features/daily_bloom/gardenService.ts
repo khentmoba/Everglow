@@ -131,7 +131,8 @@ function watchStats(uid: string, label: string) {
         (next, error) => fs.onSnapshot(ref, next, error),
         (s) => (s.exists() ? fromMap(s.data()) : initialStats()),
       ),
-      { label },
+      // Stats change rarely; a 90s idle window would guaranteed re-attach churn.
+      { label, idleMs: 240_000 },
     );
   });
 }

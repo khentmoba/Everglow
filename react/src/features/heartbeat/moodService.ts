@@ -161,7 +161,8 @@ class MoodService {
           (next, error) => fs.onSnapshot(q, next, error),
           (s) => (s.empty ? null : fromFirestore(s.docs[0].data(), s.docs[0].id)),
         ),
-        { label: `mood-${username}` },
+        // Partner mood changes rarely; a 90s idle window would guaranteed re-attach churn.
+        { label: `mood-${username}`, idleMs: 240_000 },
       );
     });
   }

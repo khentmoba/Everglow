@@ -209,7 +209,10 @@ class LetterboxService {
         };
         const startTicking = () => {
           if (!timer && document.visibilityState === 'visible') {
-            timer = window.setInterval(tick, 60_000);
+            // 5 min cadence: a 60s aggregation poll bills ~1,440 count reads
+            // per open-tab-day for a badge that only moves on unlock/read;
+            // visibility-return refresh is immediate, so nothing feels stale.
+            timer = window.setInterval(tick, 300_000);
           }
         };
         const stopTicking = () => {

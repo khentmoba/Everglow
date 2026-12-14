@@ -482,7 +482,8 @@ class JournalService {
         unsub();
       };
     };
-    return withFirestoreTimeout(cachedFirst, { resubscribe: subscribe, label: 'journal-preview', maxAttempts: 3 });
+    // Preview changes rarely; a 90s idle window would guaranteed re-attach churn.
+    return withFirestoreTimeout(cachedFirst, { resubscribe: subscribe, label: 'journal-preview', maxAttempts: 3, idleMs: 240_000 });
   }
 
   private matches(q: string) {

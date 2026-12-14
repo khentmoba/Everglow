@@ -90,7 +90,8 @@ class BucketListService {
       const q = fs.query(fs.collection(db, 'bucket_list'), fs.orderBy('createdAt', 'desc'), fs.limit(max));
       return withFirestoreTimeout(
         snapshots<QuerySnapshot<DocumentData>, BucketItem[]>((next, error) => fs.onSnapshot(q, next, error), mapDocs),
-        { label: 'bucket-list-preview' },
+        // Rarely changes; a 90s idle window would guaranteed re-attach churn.
+        { label: 'bucket-list-preview', idleMs: 240_000 },
       );
     });
   }
@@ -102,7 +103,7 @@ class BucketListService {
       const q = fs.query(fs.collection(db, 'bucket_list'), fs.orderBy('createdAt', 'desc'), fs.limit(100));
       return withFirestoreTimeout(
         snapshots<QuerySnapshot<DocumentData>, BucketItem[]>((next, error) => fs.onSnapshot(q, next, error), mapDocs),
-        { label: 'bucket-list-all' },
+        { label: 'bucket-list-all', idleMs: 240_000 },
       );
     });
   }
