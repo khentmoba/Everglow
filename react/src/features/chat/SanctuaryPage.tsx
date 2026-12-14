@@ -1,6 +1,6 @@
 // Port of lib/features/chat/presentation/screens/sanctuary_chat_screen.dart,
 // widgets/chat_bubble.dart and widgets/pulsing_heart_loader.dart.
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -240,14 +240,21 @@ export function SanctuaryPage() {
   useEffect(() => () => cancelAnimationFrame(scrollAnim.current), []);
 
   // Older pages fetched on demand sit before the live newest-50 window.
-  const seenServerIds = new Set<string>();
-  const serverAll = [...olderMessages, ...(stream.data ?? [])].filter((m) => {
-    if (seenServerIds.has(m.id)) return false;
-    seenServerIds.add(m.id);
-    return true;
-  });
-  const { merged, remaining } = mergeMessages(serverAll, optimistic);
-  const messages = merged.filter((m) => !(m.sender === 'System' && m.text === 'DIAGNOSTIC_CHECK'));
+  // Memoized so typing in the composer (per-keystroke re-renders) does not
+  // redo the O(n·m) merge + sort over the loaded history each time.
+  const { merged, remaining } = useMemo(() => {
+    const seenServerIds = new Set<string>();
+    const serverAll = [...olderMessages, ...(stream.data ?? [])].filter((m) => {
+      if (seenServerIds.has(m.id)) return false;
+      seenServerIds.add(m.id);
+      return true;
+    });
+    return mergeMessages(serverAll, optimistic);
+  }, [olderMessages, stream.data, optimistic]);
+  const messages = useMemo(
+    () => merged.filter((m) => !(m.sender === 'System' && m.text === 'DIAGNOSTIC_CHECK')),
+    [merged],
+  );
   useEffect(() => {
     if (remaining !== optimistic) setOptimistic(remaining);
   }, [remaining, optimistic]);

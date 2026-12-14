@@ -26,6 +26,18 @@ import {
 const CARD_WIDTH = 300;
 const CARD_GAP = 16;
 
+/** Card width clamped to the viewport so narrow phones (≤360px, split
+ *  screen) never get a card wider than their column. Recomputed on resize. */
+function useTimelineCardWidth(): number {
+  const [w, setW] = useState(() => (typeof window !== 'undefined' ? Math.min(CARD_WIDTH, window.innerWidth - 32) : CARD_WIDTH));
+  useEffect(() => {
+    const onResize = () => setW(Math.min(CARD_WIDTH, window.innerWidth - 32));
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return w;
+}
+
 function NavChevronButton({
   side,
   label,
@@ -181,6 +193,7 @@ export function TimelineView() {
   const focusRafRef = useRef<number | null>(null);
   const isGlidingRef = useRef(false);
   const reduceAmbient = motionReduced();
+  const cardWidth = useTimelineCardWidth();
 
   // Latest milestones length for callbacks/effects that must not re-run on
   // every Firestore emission (fresh array identity each snapshot). Only the
@@ -223,7 +236,7 @@ export function TimelineView() {
         nearestIdx = i;
       }
       if (!reduceAmbient) {
-        const norm = Math.min(1, dist / (CARD_WIDTH + CARD_GAP));
+        const norm = Math.min(1, dist / (cardWidth + CARD_GAP));
         const scale = 1 - norm * 0.1;
         const opacity = 1 - norm * 0.34;
         slot.style.transform = `scale(${scale.toFixed(4)})`;
@@ -240,7 +253,7 @@ export function TimelineView() {
     }
     // While gliding, updateCardFocus runs every frame: DOM transforms above
     // are the per-frame work; React state syncs once at glide end below.
-  }, [measureSlotCenters, reduceAmbient]);
+  }, [cardWidth, measureSlotCenters, reduceAmbient]);
 
   const cancelGlide = useCallback(() => {
     if (glideRafRef.current != null) {
@@ -514,7 +527,7 @@ export function TimelineView() {
                 width: '100%',
                 overflowX: 'auto',
                 paddingBlock: 8,
-                paddingInline: `max(16px, calc(50% - ${CARD_WIDTH / 2}px))`,
+                paddingInline: `max(16px, calc(50% - ${cardWidth / 2}px))`,
                 boxSizing: 'border-box',
                 scrollSnapType: 'x mandatory',
               }}
@@ -534,6 +547,7 @@ export function TimelineView() {
                   >
                     <MilestoneCarouselCard
                       milestone={m}
+                      cardWidth={cardWidth}
                       reduceAmbient={reduceAmbient}
                       inView={carouselInView}
                       isActive={idx === activeCardIdx}
@@ -756,12 +770,14 @@ export function TimelineView() {
 
 const MilestoneCarouselCard = memo(function MilestoneCarouselCard({
   milestone,
+  cardWidth,
   reduceAmbient,
   inView,
   isActive,
   onTap,
 }: {
   milestone: Milestone;
+  cardWidth: number;
   reduceAmbient: boolean;
   inView: boolean;
   isActive: boolean;
@@ -792,7 +808,7 @@ const MilestoneCarouselCard = memo(function MilestoneCarouselCard({
       }}
       style={{
         position: 'relative',
-        width: CARD_WIDTH,
+        width: cardWidth,
         height: 432,
         borderRadius: AppRadius.x2,
         overflow: 'hidden',

@@ -50,7 +50,7 @@ export async function load(url, context, nextLoad) {
     return {
       format: 'module',
       shortCircuit: true,
-      source: 'export async function fetchBounded(url, init) { return fetch(url, init); } export async function getIdTokenBounded() { return null; }',
+      source: "export async function fetchBounded(url, init, timeoutMs) { return new Promise((resolve, reject) => { const controller = new AbortController(); const onCallerAbort = () => controller.abort(init?.signal?.reason); if (init?.signal) { if (init.signal.aborted) controller.abort(init.signal.reason); else init.signal.addEventListener('abort', onCallerAbort, { once: true }); } const st = globalThis.window?.setTimeout ?? setTimeout; const ct = globalThis.window?.clearTimeout ?? clearTimeout; const timer = st(() => controller.abort(new DOMException('TimeoutError', 'TimeoutError')), timeoutMs); fetch(url, { ...init, signal: controller.signal }).then(resolve, reject).finally(() => ct(timer)); }); } export async function getIdTokenBounded() { return null; }",
     };
   }
   if (url === 'mock:boundedCache') {
@@ -361,7 +361,7 @@ test('startDownloadMedia marks timed-out downloads as failed instead of stuck do
   window.clearTimeout = () => {};
   globalThis.fetch = (_url, init) =>
     new Promise((_resolve, reject) => {
-      init.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      init.signal.addEventListener('abort', () => reject(new DOMException('TimeoutError', 'TimeoutError')), { once: true });
       queueMicrotask(() => triggerTimeout?.());
     });
 
@@ -378,6 +378,9 @@ test('startDownloadMedia marks timed-out downloads as failed instead of stuck do
     const item = offlineMedia.getItem(id);
     assert.ok(item);
     assert.equal(item.status, 'failed');
+    // The second fetch (Range-restart retry at line ~1070) must also time out
+    // on its own budget; a single trigger firing alone would leave the second
+    // fetch pending forever, so the test fires it twice.
   } finally {
     globalThis.fetch = origFetch;
     window.setTimeout = origSetTimeout;

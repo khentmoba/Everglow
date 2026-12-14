@@ -75,6 +75,7 @@ function TouchPreviewDialog({
           <img
             src={backdrop}
             alt={item.title}
+            decoding="async"
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}

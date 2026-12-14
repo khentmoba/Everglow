@@ -890,6 +890,8 @@ function openMapPhoto(p: MemoryPhoto) {
       <img
         src={thumbOf(p)}
         alt=""
+        loading="lazy"
+        decoding="async"
         style={{ width: '100%', display: 'block', objectFit: 'cover', minHeight: 200, background: AppColors.twilight }}
       />
       <div style={{ padding: 14 }}>
@@ -1178,12 +1180,13 @@ function ZoomableImage({ photo, active = true }: { photo: MemoryPhoto; active?: 
     >
       <div style={{ position: 'absolute', inset: 0, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}>
         {active && thumb && !fullLoaded && (
-          <img src={thumb} alt="" aria-hidden onError={(e) => (e.currentTarget.style.display = 'none')} style={fill} />
+          <img src={thumb} alt="" aria-hidden decoding="async" onError={(e) => (e.currentTarget.style.display = 'none')} style={fill} />
         )}
         {active && !fullFailed && (
           <img
             src={displayGalleryUrl(photo.imageUrl)}
             alt={photo.caption}
+            decoding="async"
             onLoad={() => setFullLoaded(true)}
             onError={() => setFullFailed(true)}
             style={{ ...fill, opacity: fullLoaded ? 1 : 0 }}
@@ -1675,7 +1678,7 @@ export function AddPhotoDialog({ onClose }: { onClose: (photo?: MemoryPhoto) => 
             }}
           >
             {image ? (
-              <img src={image.url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 16 }} />
+              <img src={image.url} alt="" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 16 }} />
             ) : (
               <>
                 <Icon name="add_photo_alternate" variant="outlined" size={48} color={withAlpha(AppColors.blushGold, 0.65)} />

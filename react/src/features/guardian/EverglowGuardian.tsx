@@ -199,6 +199,7 @@ export function EverglowGuardian() {
             <img
               src="/images/guardian_cat.webp"
               alt="Everglow Guardian Cat"
+              decoding="async"
               width={80}
               height={80}
               style={{ display: 'block' }}

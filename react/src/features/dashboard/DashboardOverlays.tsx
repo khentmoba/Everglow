@@ -90,6 +90,7 @@ export function DashboardOverlays() {
             <img
               src="/images/logo.webp"
               alt=""
+              decoding="async"
               aria-hidden
               width={26}
               height={26}
@@ -191,6 +192,7 @@ export function DashboardOverlays() {
             <img
               src="/images/motchi_avatar.webp"
               alt="Motchi"
+              decoding="async"
               width={42}
               height={42}
               style={{ width: 42, height: 42, borderRadius: '50%', objectFit: 'cover', display: 'block' }}

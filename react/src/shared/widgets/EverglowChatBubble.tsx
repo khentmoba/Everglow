@@ -52,6 +52,7 @@ export function MotchiAvatar() {
         <img
           src="/images/motchi_avatar.webp"
           alt=""
+          decoding="async"
           width={36}
           height={36}
           style={{ display: 'block', width: 36, height: 36, objectFit: 'cover', borderRadius: 11 }}

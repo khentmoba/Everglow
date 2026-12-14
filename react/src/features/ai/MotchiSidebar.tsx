@@ -229,6 +229,7 @@ export function MotchiSidebar({
         <img
           src="/images/motchi_avatar.webp"
           alt=""
+          decoding="async"
           width={24}
           height={24}
           style={{ width: 24, height: 24, borderRadius: AppRadius.xs, objectFit: 'cover', flexShrink: 0 }}

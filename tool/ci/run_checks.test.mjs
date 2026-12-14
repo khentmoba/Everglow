@@ -110,6 +110,64 @@ test('mechanical guards flag banned rules, proxy, React, and Playwright patterns
     }).length,
     1,
   );
+  // Raw fetch(): bare call flagged; managed patterns in abortTimeout.ts and
+  // waiver lines stay clean (each call is checked independently).
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/x.ts', content: 'const r = await fetch(url);' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/core/utils/abortTimeout.ts', content: 'const resp = await fetch(url, init);' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [
+        {
+          path: 'react/src/x.ts',
+          content:
+            '// ci:raw-fetch-allow managed stream\nconst a = await fetch(url);\n\n\n\n\nconst b = await fetch(url2);',
+        },
+      ],
+    }).length,
+    1,
+  );
+  // <img> hints: plain lazy or decoding passes; bare img flags; comment
+  // mentions (no real tag after comment blanking) never flag.
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/x.tsx', content: '<img src={u} loading="lazy" />' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/x.tsx', content: '<img src={u} decoding="async" />' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/x.tsx', content: '<img src={u} />' }],
+    }).length,
+    1,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/x.ts', content: '// <img> mentions in comments are not tags' }],
+    }).length,
+    0,
+  );
+  assert.equal(
+    findMechanicalViolations({
+      reactFiles: [{ path: 'react/src/x.ts', content: 'const re = /<img[^>]*src="(https?:\\/\\/[^"]+)"/;' }],
+    }).length,
+    0,
+  );
   assert.equal(
     findMechanicalViolations({
       testToolFiles: [{ path: 'react/tools/a.test.mjs', content: 'await page.waitForFunction(() => true, { timeout: 5000 });' }],
@@ -233,7 +291,7 @@ test('mechanical guards flag banned rules, proxy, React, and Playwright patterns
         { path: 'react/src/features/books/booksService.ts', content: "fetch('https://openlibrary.org/search.json?q=a');" },
       ],
     }).length,
-    2,
+    4,
   );
   assert.equal(
     findMechanicalViolations({
@@ -358,7 +416,7 @@ test('guards catch split hosts, variable postMessage targets, and exported cache
     findMechanicalViolations({
       reactFiles: [{ path: 'react/src/features/cinema/tmdb.ts', content: "fetch('https://api.themoviedb' + '.org/3/x');" }],
     }).length,
-    1,
+    2,
   );
   assert.equal(
     findMechanicalViolations({

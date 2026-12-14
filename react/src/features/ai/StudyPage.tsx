@@ -292,6 +292,7 @@ export function StudyPage() {
                   <img
                     src="/images/motchi_avatar.webp"
                     alt=""
+                    decoding="async"
                     style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: 22 }}
                   />
                 </div>
@@ -843,6 +844,7 @@ function StreamingStudyBubble({ draft }: { draft: string }) {
           <img
             src="/images/motchi_avatar.webp"
             alt=""
+            decoding="async"
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: 11 }}
           />
         </div>

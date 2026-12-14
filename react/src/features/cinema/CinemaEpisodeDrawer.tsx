@@ -1086,6 +1086,8 @@ function Hero({
           <img
             src={backdropUrl}
             alt=""
+            fetchPriority="high"
+            decoding="async"
             onLoad={() => setImgState('ok')}
             onError={() => setImgState('error')}
             style={{

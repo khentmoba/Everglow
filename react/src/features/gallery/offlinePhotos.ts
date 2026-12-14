@@ -105,6 +105,7 @@ export const OfflinePhotos = {
         const timer = setTimeout(() => controller.abort(), 15_000);
         let res: Response;
         try {
+          // ci:raw-fetch-allow managed split budget: header timer above, body idle deadline in boundedBody()
           res = await fetch(url, { signal: controller.signal });
         } finally {
           clearTimeout(timer);

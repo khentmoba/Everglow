@@ -488,6 +488,7 @@ function MotchiHeaderAvatar({ size, open, glow }: { size: number; open: boolean;
       <img
         src="/images/motchi_avatar.webp"
         alt=""
+        decoding="async"
         style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
       />
     </div>
@@ -1189,6 +1190,8 @@ function SlideLayer({ item, leaving }: { item: MediaItem; leaving: boolean }) {
           <img
             src={url}
             alt=""
+            fetchPriority="high"
+            decoding="async"
             onError={() => setFailed(true)}
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />

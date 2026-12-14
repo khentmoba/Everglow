@@ -42,6 +42,7 @@ export async function catalogProxyGet(
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(new DOMException('TimeoutError', 'TimeoutError')), timeout);
   try {
+    // ci:raw-fetch-allow header-only budget here; body idle deadline via wrapIdleTimeoutBody() below
     const resp = await fetch(url, { headers, signal: controller.signal });
     // Bound the body too: a slow-drip body could hang a caller awaiting resp.json().
     return wrapIdleTimeoutBody(resp, controller, timeout, {
