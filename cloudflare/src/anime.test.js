@@ -3724,13 +3724,24 @@ test('edge cache serves warm /proxyAnime hits, pre-warms playlists, and bypasses
     const body1 = await r1.json();
     const afterFirst = upstreamCount;
 
-    const r2 = await handleProxyAnime(
+    // Localhost Origins are dev-only: a production worker origin rejects
+    // them (isAllowedOriginUrl requires the worker's own origin local too).
+    const rDenied = await handleProxyAnime(
       new Request(u, { headers: { Origin: 'http://localhost:5173', ...AUTH_HEADERS } }),
       { CDN_STAMP_KEY: KEY },
       ctx,
     );
+    assert.equal(rDenied.status, 403);
+    // Denied Origins fall back to the prod site CORS header, never echo.
+    assert.equal(rDenied.headers.get('access-control-allow-origin'), 'https://everglow-1c6db.web.app');
+
+    const r2 = await handleProxyAnime(
+      new Request(u, { headers: { Origin: 'https://everglow-1c6db.web.app', ...AUTH_HEADERS } }),
+      { CDN_STAMP_KEY: KEY },
+      ctx,
+    );
     assert.equal(r2.status, 200);
-    assert.equal(r2.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.equal(r2.headers.get('access-control-allow-origin'), 'https://everglow-1c6db.web.app');
     assert.equal(upstreamCount, afterFirst, 'warm /proxyAnime hit skipped upstream');
 
     const plRes = await handleProxyHls(
@@ -3750,12 +3761,12 @@ test('edge cache serves warm /proxyAnime hits, pre-warms playlists, and bypasses
     const afterSeg = upstreamCount;
 
     const seg2 = await handleProxyHls(
-      new Request(segUrl, { headers: { Origin: 'http://localhost:5173' } }),
+      new Request(segUrl, { headers: { Origin: 'https://everglow-1c6db.web.app' } }),
       { CDN_STAMP_KEY: KEY },
       ctx,
     );
     assert.equal(seg2.status, 200);
-    assert.equal(seg2.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.equal(seg2.headers.get('access-control-allow-origin'), 'https://everglow-1c6db.web.app');
     assert.equal(upstreamCount, afterSeg, 'full segment served from edge cache');
 
     globalThis.fetch = async () => {

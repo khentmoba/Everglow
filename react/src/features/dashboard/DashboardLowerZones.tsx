@@ -3,10 +3,10 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'rea
 import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { loadNamedModule } from '../../core/router/routeChunks';
 import { useViewport } from '../../core/system/viewport';
-import { AppBreakpoint } from '../../core/theme/layout';
+
 import { StarlightJarWidget } from '../starlight_jar/StarlightJarWidget';
 import { CalendarPreview } from './CalendarPreview';
-import { DASHBOARD_ZONE_BY_ID, type DashboardZoneId } from './dashboardZones';
+import { DASHBOARD_ZONE_BY_ID, ZONE_HEADER_RESERVE_PX, togetherIntrinsicHeight, type DashboardZoneId } from './dashboardZones';
 import { DashboardPair, DashboardZoneHeader } from './DashboardZoneHeader';
 import { GalleryPreview } from './GalleryPreview';
 import { KeepsakesCluster } from './KeepsakesCluster';
@@ -74,17 +74,16 @@ function DashboardZoneSection({
   const { width } = useViewport();
   // The Together pair stacks on phones (Timeline ~452px + jar ~350px +
   // headers), so the 420px placeholder badly underestimates its real height
-  // and the scroller jumps as it renders. Use a per-breakpoint estimate;
+  // and the scroller jumps as it renders. Use a per-breakpoint estimate
+  // (togetherIntrinsicHeight, shared with DashboardPage's placeholder);
   // `auto` still takes over with the real size once rendered at this width.
-  const intrinsicHeight =
-    id === 'zone-together' ? (width >= AppBreakpoint.mobile ? 640 : 1050) : zone.minHeight;
+  const intrinsicHeight = id === 'zone-together' ? togetherIntrinsicHeight(width) : zone.minHeight;
   // containIntrinsicSize estimates the whole section (header included) at
   // intrinsicHeight, so a contained zone's placeholder reserves only the
-  // remainder below the header (~113px: 36 top pad + ~50 title/subtitle row
-  // + 13 divider + 14 bottom pad in DashboardZoneHeader). Without this,
+  // remainder below the header (ZONE_HEADER_RESERVE_PX). Without this,
   // mounting jumps by roughly the header height. Non-contained zones have
   // no intrinsic-size estimate, so their placeholder keeps the full height.
-  const placeholderHeight = zone.contain ? Math.max(0, intrinsicHeight - 113) : intrinsicHeight;
+  const placeholderHeight = zone.contain ? Math.max(0, intrinsicHeight - ZONE_HEADER_RESERVE_PX) : intrinsicHeight;
   return (
     <div
       data-zone-id={id}

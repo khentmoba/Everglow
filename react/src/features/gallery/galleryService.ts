@@ -289,11 +289,16 @@ class GalleryService {
   private get partialIndexAt(): number { return this.searchIndexAt; }
   private set partialIndexAt(v: number) { this.searchIndexAt = v; }
   private searchIndexTimer: number | null = null;
+  // Zero-hit terms that already paid a full scan: re-asking within 60s
+  // returns empty without another 800-doc scan (a typo search must not
+  // bill reads on every attempt).
+  private searchMisses = new Map<string, number>();
 
   /** Drops the retained scan and its expiry timer (timer alone would pin it). */
   private dropSearchIndex(): void {
     this.searchIndex = null;
     this.searchIndexAt = 0;
+    this.searchMisses.clear();
     if (this.searchIndexTimer != null) {
       window.clearTimeout(this.searchIndexTimer);
       this.searchIndexTimer = null;
@@ -413,6 +418,11 @@ class GalleryService {
     if (AgentMode.demo) return AgentFixtures.demoPhotos().filter(matches);
     if (!q) return [];
     const recentFiltered = recent.filter(matches);
+    const missAt = this.searchMisses.get(q);
+    if (missAt != null) {
+      if (Date.now() - missAt < 60_000) return recentFiltered;
+      this.searchMisses.delete(q);
+    }
     let serverHits: MemoryPhoto[] = [];
     try {
       serverHits = await this.searchViaServer(q);
@@ -428,8 +438,9 @@ class GalleryService {
     this.expirePartialIndexIfStale();
     const index = (this.searchIndex ??= this.readAllPhotos());
     let all: MemoryPhoto[];
+    let scannedComplete = false;
     try {
-      const scanned = await index; all = scanned.photos;
+      const scanned = await index; all = scanned.photos; scannedComplete = scanned.complete;
       // Stamp every completed scan (complete or partial) so the index
       // expires after SEARCH_INDEX_TTL_MS and partner-side uploads/deletes
       // become visible to substring search. A cached complete index no
@@ -444,7 +455,17 @@ class GalleryService {
     }
     const recentIds = new Set(recent.map((p) => p.id));
     const extras = serverHits.filter((p) => !recentIds.has(p.id) && !all.some((a) => a.id === p.id));
-    return [...recent, ...all.filter((p) => !recentIds.has(p.id)), ...extras].filter(matches);
+    const result = [...recent, ...all.filter((p) => !recentIds.has(p.id)), ...extras].filter(matches);
+    // Only a complete scan proves the term truly has no hits; a partial
+    // scan's empty result must not suppress the next search.
+    if (result.length === 0 && scannedComplete) {
+      this.searchMisses.set(q, Date.now());
+      if (this.searchMisses.size > 64) {
+        const oldest = this.searchMisses.keys().next().value;
+        if (oldest !== undefined) this.searchMisses.delete(oldest);
+      }
+    }
+    return result;
   }
 
   async getPhotosWithLocation(max = 100): Promise<MemoryPhoto[]> {
@@ -454,34 +475,55 @@ class GalleryService {
     // Server-side first via the hasLocation stamp; scan below merges.
     const located: MemoryPhoto[] = [];
     const stampedIds = new Set<string>();
+    // One overall budget for the stamped pages (mirrors readAllPhotos):
+    // each page otherwise gets the 25s withGetTimeout floor, so 4 slow
+    // pages could spin the Map tab for ~100s on flaky mobile data.
+    const deadline = Date.now() + 12_000;
+    // True only when the stamped query ran to a short final page: a deadline
+    // or page-error break leaves the stamped set partial, and treating it
+    // as authoritative (below) would silently truncate Map pins.
+    let stampedExhausted = false;
     try {
       const { db, fs } = await loadFirestore();
       const col = fs.collection(db, COLLECTION);
       let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
       for (let page = 0; page < 4 && located.length < max; page++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          Logger.w('Gallery located photos: deadline reached, falling through to scan for partial pins');
+          break;
+        }
         const base = fs.query(col, fs.where('hasLocation', '==', true), fs.orderBy('uploadedAt', 'desc'));
         const pageQuery = cursor
           ? fs.query(base, fs.startAfter(cursor), fs.limit(max))
           : fs.query(base, fs.limit(max));
-        const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
-          fs.getDocs(pageQuery),
-          'gallery located photos page',
-        );
+        let snap: QuerySnapshot<DocumentData>;
+        try {
+          snap = await withGetTimeout(fs.getDocs(pageQuery), 'gallery located photos page', remaining, true);
+        } catch (e) {
+          if (located.length === 0) throw e;
+          Logger.e('Gallery located photos page failed, falling through to scan for partial pins', e);
+          break;
+        }
         const mapped = snap.docs.map(mapDoc);
         for (const photo of mapped) {
           stampedIds.add(photo.id);
           if (photo.latitude != null && photo.longitude != null) located.push(photo);
         }
-        cursor = snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] ?? null;
+        if (snap.docs.length < max) {
+          stampedExhausted = true;
+          break;
+        }
+        cursor = snap.docs[snap.docs.length - 1] ?? null;
         if (!cursor) break;
       }
       // Legacy located photos have no stamp, so an exhausted stamped set
       // with fewer than `max` pins is not proof the Map is full: fall
       // through to the scan below, which also reaches unstamped located
       // photos. Only a full Map short-circuits the scan — unless stamps
-      // have converged, where the stamped set is authoritative and the
-      // 800-doc scan would only re-bill reads.
-      if (located.length >= max || galleryStampsBackfilled()) return located.slice(0, max);
+      // have converged AND the stamped query actually exhausted (a partial
+      // stamped set must still merge with the scan, never return truncated).
+      if (located.length >= max || (stampedExhausted && galleryStampsBackfilled())) return located.slice(0, max);
     } catch (e) {
       Logger.e('Gallery server location query failed, falling back to scan', e);
     }

@@ -19,7 +19,7 @@ import { moodController } from '../heartbeat/moodService';
 import { XpProgressSection } from '../xp/XpProgressSection';
 import { AnniversaryMetrics } from './AnniversaryMetrics';
 import { DashboardJumpBar } from './DashboardJumpBar';
-import { DASHBOARD_ZONE_BY_ID, useDashboardZones, type DashboardZoneId } from './dashboardZones';
+import { DASHBOARD_ZONE_BY_ID, ZONE_HEADER_RESERVE_PX, togetherIntrinsicHeight, useDashboardZones, type DashboardZoneId } from './dashboardZones';
 import { DashboardLoadVeil, DashboardLoadVeilControl } from './DashboardLoadVeil';
 import { BreathingEmblem, DashboardAmbience, PulseHeart, ShimmerTitle } from './DashboardMotion';
 
@@ -149,11 +149,10 @@ function DeferredLowerZones({
   // Covered sections (together, world) reserve their full section —
   // header included — inside containIntrinsicSize, so only the
   // non-contained zone-play adds its ~113px header on top.
-  const togetherHeight = width >= AppBreakpoint.mobile ? 640 : 1050;
   const placeholderHeight =
-    togetherHeight +
+    togetherIntrinsicHeight(width) +
     DASHBOARD_ZONE_BY_ID['zone-world'].minHeight +
-    113 +
+    ZONE_HEADER_RESERVE_PX +
     DASHBOARD_ZONE_BY_ID['zone-play'].minHeight;
 
   return (

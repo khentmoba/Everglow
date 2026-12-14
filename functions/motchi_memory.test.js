@@ -98,7 +98,8 @@ test('claimMemoryExtractSlot throttles to one extraction per window', () => {
 
 test('index still loads with the memory group extracted', () => {
   const indexExports = require('./index');
-  assert.ok(indexExports.proxyAI);
+  // v1 proxyAI removed: client calls proxyaiv2 only (AI_PROXY_URL).
+  assert.equal(indexExports.proxyAI, undefined);
   assert.ok(indexExports.proxyAIv2);
 });
 

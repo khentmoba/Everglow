@@ -31,8 +31,13 @@ if (!NetworkQualityService.shouldSkipPrefetch()) {
   prefetchRoute(initialRoute);
 }
 
-// Flutter disables the browser's right-click menu on web.
-window.addEventListener('contextmenu', (e) => e.preventDefault());
+// Flutter disables the browser's right-click menu on web — except in
+// text fields, where paste/spellcheck menus are essential (chat inputs).
+window.addEventListener('contextmenu', (e) => {
+  const t = e.target as HTMLElement | null;
+  if (t?.closest('input, textarea, [contenteditable]')) return;
+  e.preventDefault();
+});
 
 if (!import.meta.env.DEV && 'serviceWorker' in navigator) {
   // Register at module init (not only on window load) so serviceWorker.ready

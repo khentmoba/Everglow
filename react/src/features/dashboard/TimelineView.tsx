@@ -1,6 +1,6 @@
 // Port of lib/features/dashboard/presentation/widgets/timeline_view.dart
 // and milestone_photo.dart.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Curves, motionReduced } from '../../core/theme/motion';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
@@ -162,6 +162,11 @@ export function TimelineView() {
   const dialogRef = useRef<HTMLDivElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const closeModal = useCallback(() => setSelected(null), []);
+  const openMilestone = useCallback((milestone: Milestone) => {
+    restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setModalPhotoIdx(0);
+    setSelected(milestone);
+  }, []);
   useDialogFocus(selected != null, dialogRef, closeModal, restoreFocusRef);
   const [carouselHovered, setCarouselHovered] = useState(false);
   // True while Clair's finger (or wheel) is on the carousel: the autoplay
@@ -527,11 +532,7 @@ export function TimelineView() {
                       reduceAmbient={reduceAmbient}
                       inView={carouselInView}
                       isActive={idx === activeCardIdx}
-                      onTap={() => {
-                        restoreFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-                        setModalPhotoIdx(0);
-                        setSelected(m);
-                      }}
+                      onTap={openMilestone}
                     />
                   </div>
                 ))}
@@ -748,7 +749,7 @@ export function TimelineView() {
   );
 }
 
-function MilestoneCarouselCard({
+const MilestoneCarouselCard = memo(function MilestoneCarouselCard({
   milestone,
   reduceAmbient,
   inView,
@@ -759,7 +760,7 @@ function MilestoneCarouselCard({
   reduceAmbient: boolean;
   inView: boolean;
   isActive: boolean;
-  onTap: () => void;
+  onTap: (milestone: Milestone) => void;
 }) {
   const meta = MILESTONE_META[milestone.category];
   const count = milestone.imageUrls.length;
@@ -804,7 +805,7 @@ function MilestoneCarouselCard({
         type="button"
         className="bare-button"
         aria-label={`Open memory ${milestone.title}`}
-        onClick={onTap}
+        onClick={() => onTap(milestone)}
         style={{
           width: '100%',
           height: '100%',
@@ -1012,4 +1013,4 @@ function MilestoneCarouselCard({
       )}
     </div>
   );
-}
+});

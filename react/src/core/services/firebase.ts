@@ -10,6 +10,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { app, auth, loadStorage } from './firebaseApp';
+import { Logger } from '../system/logger';
 
 export { app, auth, loadStorage };
 
@@ -18,7 +19,10 @@ function initDb(): Firestore {
     return initializeFirestore(app, {
       localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
     });
-  } catch {
+  } catch (e) {
+    // Blocked IndexedDB etc.: memory-only cache still works online, but
+    // offline reads/snapshots degrade — leave a diagnostic trail.
+    Logger.w(`[Firestore] persistent cache init failed; falling back to memory cache (${e instanceof Error ? e.message : String(e)})`);
     return getFirestore(app);
   }
 }

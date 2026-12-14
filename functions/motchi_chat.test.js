@@ -12,8 +12,8 @@ test('motchi chat group exposes the chat handler', () => {
   assert.equal(typeof chat.handleProxyAI, 'function');
 });
 
-test('index wraps the chat handler as proxyAI + proxyAIv2', () => {
-  assert.equal(typeof indexExports.proxyAI, 'function');
+test('index wraps the chat handler as proxyAIv2 only (v1 removed)', () => {
+  assert.equal(indexExports.proxyAI, undefined);
   assert.equal(typeof indexExports.proxyAIv2, 'function');
 });
 
@@ -168,7 +168,6 @@ test('game guide only rides artifact asks (prompt diet)', () => {
 
 test('deploy surface still includes chat + schedules + catalog', () => {
   for (const name of [
-    'proxyAI',
     'proxyAIv2',
     'motchiStats',
     'motchiDailyDigest',

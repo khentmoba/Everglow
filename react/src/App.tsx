@@ -207,26 +207,34 @@ function RouteFallback() {
   );
 }
 
-/** Computes a synchronous redirect or agent-session activation for the current location. */
-function computeGuardSync(pathname: string, search: string): { redirectTo: string | null; needsAuthWait: boolean } {
+/** Computes a synchronous redirect for the current location. Agent-session
+ * activation is reported back as `activateProfile` and performed in an
+ * effect (enableAgentSession notifies subscribers; calling it during
+ * render updates components mid-render). AgentMode.enable/RouteMemory.clear
+ * still run here — idempotent and agent/demo-only. */
+function computeGuardSync(
+  pathname: string,
+  search: string,
+): { redirectTo: string | null; needsAuthWait: boolean; activateProfile: string | null } {
   const params = new URLSearchParams(search);
   const agentParam = params.get('agent') ?? params.get('demo');
   const jumpParam = params.get('jump') ?? params.get('to');
   let target: string | null = null;
+  let activateProfile: string | null = null;
 
   if (agentParam != null) {
     const lower = agentParam.toLowerCase().trim();
     if (lower in AgentMode.routeAliases) {
       target = AgentMode.routeAliases[lower];
       const profile = lower === 'cinema' ? 'breyan' : 'khentsgdz';
-      if (AgentMode.enable(profile)) authService.enableAgentSession(profile);
+      if (AgentMode.enable(profile)) activateProfile = profile;
       else target = null;
     } else {
       const profile = AgentMode.parseProfile(agentParam);
-      if (AgentMode.enable(profile)) authService.enableAgentSession(profile);
+      if (AgentMode.enable(profile)) activateProfile = profile;
     }
   } else if (AgentMode.isActive.value && authService.currentUser == null) {
-    authService.enableAgentSession(AgentMode.activeProfile.value);
+    activateProfile = AgentMode.activeProfile.value;
   }
 
   if (jumpParam && (AgentMode.canActivate || AgentMode.isActive.value)) {
@@ -237,30 +245,30 @@ function computeGuardSync(pathname: string, search: string): { redirectTo: strin
   }
 
   if (pathname === '/' && target != null && target !== '/') {
-    return { redirectTo: agentJumpLocation(search, target), needsAuthWait: false };
+    return { redirectTo: agentJumpLocation(search, target), needsAuthWait: false, activateProfile };
   }
 
   const isPublic = pathname === '/' || AgentMode.isActive.value;
-  if (!authService.isSessionLoaded) return { redirectTo: null, needsAuthWait: false };
+  if (!authService.isSessionLoaded) return { redirectTo: null, needsAuthWait: false, activateProfile };
   if (!AgentMode.isActive.value && !(pathname === '/' && authService.currentUser == null) && !authService.hasResolvedAuthState) {
-    return { redirectTo: null, needsAuthWait: true };
+    return { redirectTo: null, needsAuthWait: true, activateProfile };
   }
   const authed = authService.hasActiveSession;
   if (!authed && !isPublic) {
-    return { redirectTo: `/?${new URLSearchParams({ from: pathname + search })}`, needsAuthWait: false };
+    return { redirectTo: `/?${new URLSearchParams({ from: pathname + search })}`, needsAuthWait: false, activateProfile };
   }
   if (pathname === '/' && !AgentMode.isActive.value && target == null) {
     const landing = startupLandingRedirect(pathname, authed, authService.currentUser != null, authService.isCinemaOnlyUser);
     if (landing != null) {
       RouteMemory.clear();
-      return { redirectTo: landing, needsAuthWait: false };
+      return { redirectTo: landing, needsAuthWait: false, activateProfile };
     }
   }
   if (authed && authService.isCinemaOnlyUser && !AgentMode.isActive.value) {
     const bounce = cinemaOnlyRedirect(pathname);
-    if (bounce != null && bounce !== pathname) return { redirectTo: bounce, needsAuthWait: false };
+    if (bounce != null && bounce !== pathname) return { redirectTo: bounce, needsAuthWait: false, activateProfile };
   }
-  return { redirectTo: null, needsAuthWait: false };
+  return { redirectTo: null, needsAuthWait: false, activateProfile };
 }
 
 function GuardedOutlet() {
@@ -268,7 +276,13 @@ function GuardedOutlet() {
   useAuth();
   const [, setReadyTick] = useState(0);
   const [authWaitTimedOut, setAuthWaitTimedOut] = useState(false);
-  const { redirectTo, needsAuthWait } = computeGuardSync(location.pathname, location.search);
+  const { redirectTo, needsAuthWait, activateProfile } = computeGuardSync(location.pathname, location.search);
+
+  // Agent-session activation notifies auth subscribers (incl. this
+  // component via useAuth), so it must run in an effect, not during render.
+  useEffect(() => {
+    if (activateProfile != null) authService.enableAgentSession(activateProfile);
+  }, [activateProfile]);
 
   useEffect(() => {
     if (!needsAuthWait) return;

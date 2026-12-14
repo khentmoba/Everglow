@@ -34,7 +34,11 @@ function isAllowedOriginUrl(raw, selfOrigin) {
   try {
     const origin = new URL(raw).origin;
     if (ALLOWED_ORIGINS.has(origin) || (selfOrigin && origin === selfOrigin)) return true;
-    return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+    // Localhost origins are dev-only: honor them only when the Worker's own
+    // origin is local too, never from production (defense-in-depth; auth is
+    // still required on every route).
+    const selfIsLocal = selfOrigin != null && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(selfOrigin);
+    return selfIsLocal && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
   } catch {
     return false;
   }
@@ -120,6 +124,7 @@ const FIREBASE_WEB_API_KEY =
     : '';
 const FIREBASE_WEB_API_KEY_FALLBACK = 'AIzaSyBMk0z4e-k_SAYzaLypYKJn3euwfx0fW5c';
 const FIREBASE_WEB_API_KEY_IS_FALLBACK = !FIREBASE_WEB_API_KEY;
+let fallbackKeyWarned = false;
 const IDENTITY_LOOKUP_URL = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup';
 
 let _jwksKeys = null;
@@ -310,7 +315,8 @@ async function isTokenNotRevoked(rawToken, payload) {
     return revocationBreakerTripped() ? { ok: false, confirmed: false } : failOpen;
   }
   const apiKey = FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY_FALLBACK;
-  if (FIREBASE_WEB_API_KEY_IS_FALLBACK) {
+  if (FIREBASE_WEB_API_KEY_IS_FALLBACK && !fallbackKeyWarned) {
+    fallbackKeyWarned = true;
     console.warn('[worker] FIREBASE_WEB_API_KEY not set; using hardcoded fallback key for revocation lookup');
   }
   const noteOutage = (err) => {
@@ -749,7 +755,8 @@ async function handleProxyAnime(request, env, ctx) {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'private, no-store',
         'Content-Security-Policy':
-          "frame-ancestors 'self' https://everglow-1c6db.web.app https://everglow-1c6db.firebaseapp.com http://localhost:* http://127.0.0.1:*",
+          "frame-ancestors 'self' https://everglow-1c6db.web.app https://everglow-1c6db.firebaseapp.com" +
+          (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(selfOrigin) ? ' http://localhost:* http://127.0.0.1:*' : ''),
       },
     });
   } catch (e) {

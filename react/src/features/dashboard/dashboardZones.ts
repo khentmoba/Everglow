@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { AppBreakpoint } from '../../core/theme/layout';
 import { AppColors } from '../../core/theme/colors';
+
+/** Together-zone header reserve (36 pad + ~50 title row + 13 divider + 14 pad). */
+export const ZONE_HEADER_RESERVE_PX = 113;
+
+/** Together-zone intrinsic estimate by width; single source for the page
+ * placeholder and the zone's containIntrinsicSize (drift = scroll jump). */
+export function togetherIntrinsicHeight(width: number): number {
+  return width >= AppBreakpoint.mobile ? 640 : 1050;
+}
 
 export const DASHBOARD_ZONES = [
   {

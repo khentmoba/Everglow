@@ -196,7 +196,7 @@ Every push to `main` deploys to **[everglow-1c6db.web.app](https://everglow-1c6d
 | `proxyTmdb` | Authenticated TMDB proxy (server-side API key, ID-token required) |
 | `proxyLastfm` | Authenticated Last.fm proxy (server-side API key) |
 | `proxySpotifySearch` / `spotifyExchange` / `spotifyRefresh` / `spotifyCurrentlyPlaying` | Spotify OAuth + search + playback |
-| `proxyAI` / `proxyAIv2` | Motchi AI proxy — Agnes 3.0 Flash (apihub.agnes-ai.com) via SSE streaming, 512K context, 50+ tools |
+| `proxyAIv2` | Motchi AI proxy — Agnes 3.0 Flash (apihub.agnes-ai.com) via SSE streaming, 512K context, 50+ tools |
 | `verifyPasscode` | Server-verified passcode login (Khent/Clair) |
 | `health` | Public liveness + Firestore reachability |
 | `onNewChatMessage` + 5 triggers | Firestore triggers: push + Discord fan-out for chat, moods, stars, watchlist, gallery, milestones |

@@ -93,6 +93,7 @@ class AuthService {
   private partnerNameResolved: string | null = null;
   private offlineVerifier: OfflineVerifier | null = null;
   private hasSyncedUserDoc = false;
+  private userDocSyncRetries = 0;
   isResolvingPartner = false;
   private listeners = new Set<() => void>();
   private version = 0;
@@ -120,6 +121,11 @@ class AuthService {
                   // (still valid for a while) instead of clearing to null,
                   // which made the media proxies reject every image with 401.
                   void getIdTokenBounded(user, 15_000).then((token) => {
+                    // Account switch/sign-out during the await: the late
+                    // token belongs to the previous user and must not
+                    // overwrite the current session's (or resurrect one
+                    // after sign-out cleared it).
+                    if (auth.currentUser?.uid !== user.uid) return;
                     if (token) setCachedMediaToken(token);
                     else Logger.w('[AuthService] media-token refresh timed out/failed, keeping previous token');
                   });
@@ -131,6 +137,7 @@ class AuthService {
                 this.user = user;
                 this.hasResolvedAuthState = true;
                 this.hasSyncedUserDoc = false;
+                this.userDocSyncRetries = 0;
                 if (user && this.currentUser != null) {
                   if (user.isAnonymous && this.isCoupleUser) {
                     Logger.e(`[AuthService] clearing anonymous session for couple user ${this.currentUser} — real login required`);
@@ -709,7 +716,11 @@ class AuthService {
     // front meant a hung token read/write wedged user-doc sync for the whole
     // session, and a missing users doc can trip the rules' existence rule.
     try {
-      const identity = await withGetTimeout(me.getIdTokenResult(), 'auth user-doc token read', 15_000, true);
+      // Force-refresh on retries: getIdTokenResult() alone returns the
+      // cached decoded token, whose claims can still be stale after a
+      // fresh sign-in — the retry would fail identically forever.
+      const force = this.userDocSyncRetries > 0;
+      const identity = await withGetTimeout(me.getIdTokenResult(force), 'auth user-doc token read', 15_000, true);
       if (isStale()) return;
       if (identity.signInProvider === 'password' && !COUPLE.has(username)) {
         this.currentUser = null;
@@ -727,6 +738,17 @@ class AuthService {
       }
       if (identity.claims['username'] !== username) {
         this.hasSyncedUserDoc = false;
+        Logger.w(`[AuthService] users doc sync skipped: token claims username ${String(identity.claims['username'])} != ${username} (${capturedUid})`);
+        // Stale cached claims right after sign-in: bounded retries under
+        // the same stale guard instead of wedging (rules' isRegistered()
+        // needs the doc, so every read denies until then).
+        if (this.userDocSyncRetries < 3) {
+          this.userDocSyncRetries++;
+          window.setTimeout(() => {
+            if (isStale()) return;
+            void this.syncUserDoc().catch((e) => Logger.e('[AuthService] users doc retry failed (bg)', e));
+          }, 1500);
+        }
         return;
       }
       if (identity.claims['accountType'] === 'member') {
