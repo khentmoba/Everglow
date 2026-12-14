@@ -1188,6 +1188,8 @@ export function NetflixBillboard({
         <img
           src={backdropUrl}
           alt={item.title}
+          fetchPriority="high"
+          decoding="async"
           onError={() => setImgErr(true)}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />

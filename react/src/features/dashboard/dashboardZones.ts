@@ -6,9 +6,11 @@ import { AppColors } from '../../core/theme/colors';
 export const ZONE_HEADER_RESERVE_PX = 113;
 
 /** Together-zone intrinsic estimate by width; single source for the page
- * placeholder and the zone's containIntrinsicSize (drift = scroll jump). */
+ * placeholder and the zone's containIntrinsicSize (drift = scroll jump).
+ * Phone stack: zone header 113 + jar header ~70 + jar 378 + footer ~40
+ * + Timeline header ~60 + Timeline 452 + gap 14 + spacer 20 ≈ 1147. */
 export function togetherIntrinsicHeight(width: number): number {
-  return width >= AppBreakpoint.mobile ? 640 : 1050;
+  return width >= AppBreakpoint.mobile ? 640 : 1150;
 }
 
 export const DASHBOARD_ZONES = [

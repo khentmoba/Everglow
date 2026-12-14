@@ -954,6 +954,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
         <img
           src={TmdbImages.backdropOf(item.backdropPath, true)}
           alt=""
+          decoding="async"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.3 }}
         />
       )}

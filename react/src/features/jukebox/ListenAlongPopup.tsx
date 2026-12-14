@@ -79,7 +79,7 @@ function ListenAlongPopup({ status: initial, close }: { status: MusicStatus; clo
       }}
     >
       {status.imageUrl ? (
-        <img src={status.imageUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+        <img src={status.imageUrl} alt="" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
       ) : (
         <div
           style={{

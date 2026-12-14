@@ -919,6 +919,43 @@ export function findMechanicalViolations({
         break;
       }
     }
+    // Raw fetch() outside abortTimeout.ts must use fetchBounded (split
+    // header/body budgets) or carry a // ci:raw-fetch-allow waiver near the
+    // call for the managed-stream/wrapper patterns (offlinePhotos split
+    // budget, catalogProxy wrapIdleTimeoutBody, aiChat managed stream).
+    const cleanForFetch = blankComments(content);
+    const rawFetchRe = /(?<![\w$.])fetch\s*\(/g;
+    for (const m of cleanForFetch.matchAll(rawFetchRe)) {
+      if (path === 'react/src/core/utils/abortTimeout.ts') break;
+      if (!waivedNearLine(content, lineOfIndex(content, m.index), 'ci:raw-fetch-allow', 4)) {
+        errors.push(`${path}:${lineOfIndex(content, m.index) + 1}: raw fetch() (use fetchBounded()/wrapIdleTimeoutBody() or add // ci:raw-fetch-allow near the call).`);
+        break;
+      }
+    }
+    // Below-fold/list <img> without loading/decoding hints waste mobile data
+    // and decode jank. Hero/first-paint images keep eager loading but must
+    // carry decoding="async" (see DashboardPage logo) or a waiver. Waivers
+    // are only honored when the match is real JSX (chevron included), so a
+    // waiver in a nearby comment cannot bless a comment mention.
+    const cleanForImg = blankComments(content);
+    const imgRe = /<img\b[^>]*>/g;
+    for (const m of cleanForImg.matchAll(imgRe)) {
+      // HTML-scraping regexes contain '<img' inside a string literal; the
+      // string scanners above don't blank strings, so a match whose tag
+      // contains an unescaped quote-space (src= pattern) is a scraper, not
+      // JSX. Real JSX in this codebase never has a bare quote before '>'.
+      if (/\[|\*/.test(m[0]) || /["']\s*>/.test(m[0])) {
+        if (!/\bon[A-Z]/.test(m[0])) continue;
+      }
+      const tag = m[0];
+      const hasLazy = /\bloading\s*=\s*["']lazy["']/i.test(tag) || /\bloading\s*=\s*\{\s*["']lazy["']\s*\}/.test(tag);
+      const hasDecoding = /\bdecoding\s*=\s*["']async["']/i.test(tag) || /\bdecoding\s*=\s*\{\s*["']async["']\s*\}/.test(tag);
+      if (hasLazy || hasDecoding) continue;
+      const ln = lineOfIndex(content, m.index);
+      if (!waivedNearLine(content, ln, 'ci:eager-img', 3)) {
+        errors.push(`${path}:${ln + 1}: <img> without loading/decoding hints (add loading="lazy" decoding="async" for list images, decoding="async" for heroes, or // ci:eager-img).`);
+      }
+    }
     if (path.startsWith('react/src/features/')) {
       const cacheRe = /^(?:export\s+)?(?:const|let|var)\s+(\w*[Cc]ache\w*)\s*=\s*new\s+Map\b/gm;
       for (const m of content.matchAll(cacheRe)) {

@@ -31,6 +31,7 @@ export function MotchiPageAvatar({ size = 28 }: { size?: number }) {
     <img
       src="/images/motchi_avatar.webp"
       alt=""
+      decoding="async"
       width={size}
       height={size}
       style={{
@@ -708,6 +709,8 @@ export const MessageBubble = memo(function MessageBubble({
                 key={`${idx}_${url.slice(0, 24)}`}
                 src={url}
                 alt="Attached"
+                loading="lazy"
+                decoding="async"
                 style={{ width: 180, height: 180, objectFit: 'cover', borderRadius: AppRadius.md, display: 'block' }}
               />
             ))}
@@ -989,6 +992,8 @@ export function ComposerInput({
               <img
                 src={src}
                 alt="Attachment"
+                loading="lazy"
+                decoding="async"
                 style={{ width: 64, height: 64, borderRadius: AppRadius.md, objectFit: 'cover', display: 'block' }}
               />
               <button

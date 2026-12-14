@@ -169,7 +169,7 @@ assets/                         # fonts and images (Vite publicDir)
 | Kind | Functions | Responsibility |
 |------|-----------|----------------|
 | HTTP proxy | `proxyBookText`, `proxyManga*`, `proxyComick`, `proxyAnimeImage`, `proxyLastfmImage`, `proxyGalleryImage`, `proxyScanlation`, `proxyFetchHtml`, `proxyWatchStream` | CORS/hotlink bypass with host allow-lists |
-| AI | `proxyAI`, `proxyAIv2` | SSE streaming, tool execution (Agnes 3.0 Flash) |
+| AI | `proxyAIv2` | SSE streaming, tool execution (Agnes 3.0 Flash) |
 | Ops | `health` | public, read-free liveness (Firestore reachability lives in authenticated probes) |
 | Trigger | `onNewChatMessage`, `onNewMood`, `onNewStarDrop`, `onNewWatchlistItem`, `onNewGalleryPhoto`, `onNewMilestone` | FCM partner notifications (`onWatchPartyInvite` was removed in #527) |
 | Schedule | `motchiDailyDigest`, `motchiNightRecap`, `motchiMoodCheckIn`, `motchiSpecialDayNudge`, `sweepStalePresence` | maintenance + proactive features |
@@ -260,11 +260,11 @@ background.
 ```mermaid
 sequenceDiagram
   participant C as Motchi client
-  participant F as proxyAI / proxyAIv2
+  participant F as proxyAIv2
   participant DB as Firestore
   participant L as Agnes 3.0 Flash LLM
 
-  C->>F: POST /api/proxyAI(v2) {messages, feature, caller} -> apihub.agnes-ai.com
+  C->>F: POST proxyAIv2 {messages, feature, caller} -> apihub.agnes-ai.com
   F->>DB: fetch user context + ranked memories
   F->>L: stream request with tool schemas
   loop max tool rounds
@@ -328,7 +328,7 @@ token verified when present, allow-listed upstream hosts, bounded timeouts.
 | Endpoint | Method | Request | Response |
 |----------|--------|---------|----------|
 | `/api/health` | GET | none | `{status, service, version, time, uptimeSeconds, checks}` |
-| `/api/proxyAI` | POST | `{messages, feature}` | SSE stream of `{reasoning, content}` deltas |
+| `/api/proxyAIv2` | POST | `{messages, feature}` | SSE stream of `{reasoning, content}` deltas |
 | `/api/proxyBookText` | POST | `{urls: string[]}` | `{text, usedUrl, attempted}` |
 | `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: private, max-age=604800, stale-while-revalidate=2592000` |
 | `/api/cleanupGallery` | POST | `{confirm: true}` | `{deleted}` (Khent only; no hosting rewrite — direct function URL only) |

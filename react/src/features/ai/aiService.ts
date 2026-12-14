@@ -1,6 +1,7 @@
 // Port of lib/features/ai/data/services/ai_service.dart.
 import { AgentMode } from '../../core/agent/agentMode';
 import { auth } from '../../core/services/firebaseApp';
+import { fetchBounded } from '../../core/utils/abortTimeout';
 
 /** `_cloudFunctionUrl` on web: the proxyAI v2 helper. */
 export const AI_PROXY_URL = 'https://proxyaiv2-6pr4gqobxa-uc.a.run.app';
@@ -18,34 +19,32 @@ async function token(): Promise<string> {
 }
 
 /**
- * POSTs and parses JSON under one deadline spanning headers AND body:
- * clearing the timer at fetch() resolution would leave `response.json()`
- * unbounded if the proxy stalls mid-body. Token acquisition is raced
- * against the same budget — the AbortController alone cannot cancel a hung
- * getIdToken(), which would otherwise hang the call forever.
+ * POSTs and parses JSON with split budgets: `fetchBounded` bounds
+ * time-to-headers by `ms`, then aborts only after `ms` with no body bytes,
+ * so a slow-but-progressing response on flaky mobile data is not killed
+ * mid-read. Token acquisition is raced against the same budget — the
+ * AbortController alone cannot cancel a hung getIdToken().
  */
 async function postJsonWithTimeout<T>(body: unknown, ms: number): Promise<{ status: number; data: T }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
   let tokenTimer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const authToken = await Promise.race([
-      token(),
-      new Promise<string>((_, reject) => {
-        tokenTimer = setTimeout(() => reject(new Error('token-timeout')), ms);
-      }),
-    ]).finally(() => clearTimeout(tokenTimer));
-    const response = await fetch(AI_PROXY_URL, {
+  const authToken = await Promise.race([
+    token(),
+    new Promise<string>((_, reject) => {
+      tokenTimer = setTimeout(() => reject(new Error('token-timeout')), ms);
+    }),
+  ]).finally(() => clearTimeout(tokenTimer));
+  const response = await fetchBounded(
+    AI_PROXY_URL,
+    {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
       body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    const data = response.status === 200 ? ((await response.json()) as T) : (undefined as T);
-    return { status: response.status, data };
-  } finally {
-    clearTimeout(timer);
-  }
+    },
+    ms,
+    ms,
+  );
+  const data = response.status === 200 ? ((await response.json()) as T) : (undefined as T);
+  return { status: response.status, data };
 }
 
 /** Loads or saves Motchi's companion settings (`load`, `preferences`, `feedback`). */

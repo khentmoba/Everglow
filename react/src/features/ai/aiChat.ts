@@ -332,6 +332,7 @@ async function streamSse(
       }),
     ]).finally(() => clearTimeout(tokenTimer));
     if (!isCurrent() || signal.signal.aborted) throw new Error('Reply stopped');
+    // ci:raw-fetch-allow managed stream: idle/absolute deadlines above re-arm per chunk and abort the reader
     const response = await fetch(AI_PROXY_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },

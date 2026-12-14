@@ -252,6 +252,7 @@ export function AnimeXMotchiSidebar({
           <img
             src="/images/motchi_avatar.webp"
             alt=""
+            decoding="async"
             style={{ width: 24, height: 24, borderRadius: 8, objectFit: 'cover' }}
           />
           <div style={{ width: 10 }} />
@@ -647,6 +648,7 @@ function AnimeMsgBubble({
             <img
               src="/images/motchi_avatar.webp"
               alt=""
+              decoding="async"
               style={{ width: 20, height: 20, borderRadius: 7, objectFit: 'cover' }}
             />
             <span style={{ ...AppTypography.bodySmall, fontFamily: Fonts.reading, color: Derived.textMedium }}>

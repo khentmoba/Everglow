@@ -442,7 +442,7 @@ function MusicCard({ status, name, hue }: { status: MusicStatus; name: string; h
           }}
         >
           {status.imageUrl && !isEmpty ? (
-            <img src={status.imageUrl} alt={status.trackName || 'Album art'} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+            <img src={status.imageUrl} alt={status.trackName || 'Album art'} decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
           ) : (
             <span style={{ ...AppTypography.cormorantBoldWhite, fontSize: 22, color: AppColors.inkDeep }}>{name.charAt(0)}</span>
           )}
@@ -1502,6 +1502,8 @@ export function ArtistShowdownCard() {
             <img
               src={artistImage}
               alt={artist}
+              loading="lazy"
+              decoding="async"
               onError={() => setArtistImage(null)}
               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
             />

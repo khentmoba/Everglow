@@ -691,6 +691,8 @@ function OptionVisual({ option, hue, compact }: { option: TonightOption; hue: st
         <img
           src={option.imageUrl}
           alt=""
+          loading="lazy"
+          decoding="async"
           onError={() => setFailed(true)}
           style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
         />

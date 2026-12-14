@@ -1023,30 +1023,26 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     const controller = new AbortController();
     this.activeControllers.get(args.id)?.abort();
     this.activeControllers.set(args.id, controller);
-    let timedOut = false;
     let downloadResult: { ok: boolean; bytes: number; parts: number } | null = null;
     let partsDeletedForRestart = false;
-    // Idle timeout, not an absolute cap: a slow but progressing ~1.4GB film
-    // download must not be aborted at 10:00 and discarded. Re-arm in the
-    // progress callback below; abort only after ~60s with no bytes.
-    let idleTimer = 0;
-    const armIdle = () => {
-      window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, 60_000);
-    };
-    armIdle();
+    // Each fetch below goes through fetchBounded with its own 25s header
+    // budget and a 60s body-idle budget, so a slow but progressing ~1.4GB
+    // download is never aborted at an absolute cap, and the Range-restart
+    // fetch gets a full budget instead of inheriting the first fetch's timer.
 
     try {
       if (url.startsWith('http')) {
         try {
           let resumeFrom = priorResume;
-          let res = await fetch(url, {
-            signal: controller.signal,
-            ...(resumeFrom > 0 ? { headers: { Range: `bytes=${resumeFrom}-` } } : {}),
-          });
+          let res = await fetchBounded(
+            url,
+            {
+              signal: controller.signal,
+              ...(resumeFrom > 0 ? { headers: { Range: `bytes=${resumeFrom}-` } } : {}),
+            },
+            25_000,
+            60_000,
+          );
           const acceptsRange = (r: Response, from: number) => {
             if (r.status !== 206) return false;
             const range = r.headers.get('content-range') || '';
@@ -1071,10 +1067,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
             });
             this.save();
             resumeFrom = 0;
-            res = await fetch(url, { signal: controller.signal });
+            res = await fetchBounded(url, { signal: controller.signal }, 25_000, 60_000);
           }
           const onLoadedProgress = (loaded: number, total: number) => {
-            armIdle();
             if (controller.signal.aborted || !this.value[args.id]) return;
             const denom = total > 0 ? total : Math.max(estimated, loaded);
             // resumeBytes must only count bytes flushPart has stored, or a
@@ -1090,7 +1085,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
             });
             this.persistProgressThrottled();
           };
-          if (controller.signal.aborted && !timedOut) return;
+          if (controller.signal.aborted) return;
           let result: { ok: boolean; bytes: number; parts: number } | null = null;
           if (resumeFrom === 0 && res.ok) {
             result = await saveStreamToCacheParts(args.id, res, 'video/mp4', 0, onLoadedProgress);
@@ -1098,8 +1093,8 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
             result = await saveStreamToCacheParts(args.id, res, 'video/mp4', resumeFrom, onLoadedProgress);
           }
           downloadResult = result;
-          if (controller.signal.aborted && !timedOut) return;
-          if (!timedOut && result && result.ok && result.bytes > 0) {
+          if (controller.signal.aborted) return;
+          if (result && result.ok && result.bytes > 0) {
             // Reader-path downloads only ever write part keys, so assembly
             // must run for every part count (a single ≤16 MB part included)
             // or completion marks an item playable with no main blob.
@@ -1125,11 +1120,13 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
             }
           }
         } catch (e) {
-          if (controller.signal.aborted && !timedOut) return;
-          Logger.e(timedOut ? `Offline download timed out for ${args.id}` : `Offline download failed for ${args.id}`, e);
+          if (controller.signal.aborted) return;
+          // fetchBounded surfaces header/body stalls as TimeoutError.
+          const isTimeout = e instanceof DOMException && e.name === 'TimeoutError';
+          Logger.e(isTimeout ? `Offline download timed out for ${args.id}` : `Offline download failed for ${args.id}`, e);
         }
       }
-      if ((controller.signal.aborted && !timedOut) || this.activeControllers.get(args.id) !== controller) return;
+      if (controller.signal.aborted || this.activeControllers.get(args.id) !== controller) return;
       // Keep the partial parts so a retry resumes instead of re-downloading
       // the whole film; progress/downloadedBytes reflect stored bytes only.
       // result.bytes is the durable stored count (parts fully flushed, or
@@ -1155,7 +1152,6 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         this.save();
       }
     } finally {
-      window.clearTimeout(idleTimer);
       if (this.activeControllers.get(args.id) === controller) {
         this.activeControllers.delete(args.id);
       }
