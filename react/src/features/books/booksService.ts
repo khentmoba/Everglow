@@ -628,6 +628,7 @@ function watchUserBookCol(colName: string, userName: string, demoStore: Map<stri
   }
   return lazySource(async () => {
     const { db, fs } = await loadFirestore();
+    // ci:dynamic-collection read_list/book_favorites/book_download_history (call sites below)
     const q = fs.query(fs.collection(db, colName), fs.where('userName', '==', userName), fs.orderBy('addedAt', 'desc'), fs.limit(max));
     return withFirestoreTimeout(
       snapshots<QuerySnapshot<DocumentData>, BookItem[]>(
@@ -660,6 +661,7 @@ export async function findUserBookByWorkKey(
     return (store.get(userName) ?? []).find((b) => b.workKey === workKey) ?? null;
   }
   const { db, fs } = await loadFirestore();
+  // ci:dynamic-collection read_list/book_favorites (colName union above)
   const snap = await withGetTimeout(
     fs.getDocs(
       fs.query(
@@ -692,6 +694,7 @@ export async function fetchOlderUserBooks(
   if (!userName) return { items: [], nextCursor: null };
   if (AgentMode.demo) return { items: [], nextCursor: null };
   const { db, fs } = await loadFirestore();
+  // ci:dynamic-collection read_list/book_favorites/book_download_history (colName union above)
   const base = () =>
     fs.query(
       fs.collection(db, colName),

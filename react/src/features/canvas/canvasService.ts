@@ -264,6 +264,7 @@ class CanvasService {
 
   private async deleteCollectionChunked(name: string, label: string) {
     for (;;) {
+      // ci:dynamic-collection canvas_strokes/live_canvas (STROKES/LIVE consts at the two call sites)
       const snap = await withGetTimeout(getDocs(query(collection(db, name), limit(500))), label);
       if (snap.empty) break;
       const batch = writeBatch(db);

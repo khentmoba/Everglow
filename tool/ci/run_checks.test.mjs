@@ -1,6 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bundleBudgetViolations, findMechanicalViolations, findUnboundedGetDocs, findUnboundedStreamsInFiles, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
+import { blankStringContents, bundleBudgetViolations, findMechanicalViolations, findUnboundedGetDocs, findUnboundedStreamsInFiles, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
+
+test('blankStringContents blanks string bodies but keeps code and interpolations', () => {
+  const src = "const a = 'hello world'; const b = \"fetch(x)\"; const c = `plain fetch( here ${fetch(u)} end`; fetch(real);";
+  const out = blankStringContents(src);
+  assert.equal(out.includes('hello'), false, 'single-quoted body blanked');
+  assert.equal(out.includes('fetch(x)'), false, 'double-quoted body blanked');
+  assert.equal(out.includes('plain fetch('), false, 'template literal part blanked');
+  assert.equal(out.includes('fetch(u)'), true, 'interpolation code kept');
+  assert.equal(out.includes('fetch(real)'), true, 'real call kept');
+  assert.equal(out.length, src.length, 'length preserved');
+  assert.equal(blankStringContents('const s = "a\\"b fetch(" ; fetch(after)').includes('fetch(after)'), true, 'escaped quote does not end the string');
+  // D1: object literals inside ${} must not close the interpolation early;
+  // a nested template inside an object arg must not desync the rest of the file.
+  assert.equal(blankStringContents('const u = `${f({a:1})} ${fetch(v)}`; fetch(after)').includes('fetch(after)'), true, 'object arg inside interpolation does not desync');
+  assert.equal(blankStringContents('const b = 1; const u = `${f({p: `${q}tail`})} ${fetch(v)}`; fetch(after)').includes('fetch(after)'), true, 'nested template inside object arg does not desync');
+  assert.equal(blankStringContents('const u = `${base}?${new URLSearchParams({ base, path: `${p}${q}` }).toString()}`; fetch(after)').includes('fetch(after)'), true, 'catalogProxy URL pattern does not desync');
+  assert.equal(blankStringContents('const u = `${f({a:1})} fetch(`; fetch(after)').includes('fetch(`'), false, 'string after object interpolation still blanked');
+  assert.equal(blankStringContents('const u = `${f({a: {b: 2})}x`} ${fetch(v)}`; fetch(after)').includes('fetch(after)'), true, 'nested object depth tracked');
+});
 
 test('functions APP_VERSION must carry the app version', () => {
   assert.equal(functionsVersionMatches("const APP_VERSION = '6.3.0+1';", '6.3.0'), true);

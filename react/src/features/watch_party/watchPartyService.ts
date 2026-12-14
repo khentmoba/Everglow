@@ -539,6 +539,7 @@ export function createRoomChatStream(
         data: (all) => l.data(all[roomId] ?? []),
       });
   }
+  // ci:dynamic-collection watch_party_chats/community_watch_rooms (roomChatStream + communityRoomChatStream call sites)
   const q = query(collection(db, collectionName, roomId, 'messages'), orderBy('timestamp', 'desc'), limit(200));
   return withFirestoreTimeout(
     snapshots<QuerySnapshot<DocumentData>, WatchPartyChatMessage[]>(
@@ -591,11 +592,13 @@ export async function sendFirestoreRoomChat(
     text: trimmed,
     timestamp: serverTimestamp(),
   };
+  // ci:dynamic-collection watch_party_chats/community_watch_rooms (roomChatStream + communityRoomChatStream call sites)
   if (clientId) {
     const ref = doc(db, collectionName, roomId, 'messages', clientId);
     const existing = await withGetTimeout(getDoc(ref), `${labelPrefix} dup-check`);
     if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), labelPrefix);
   } else {
+    // ci:dynamic-collection watch_party_chats/community_watch_rooms (roomChatStream + communityRoomChatStream call sites)
     await withGetTimeout(addDoc(collection(db, collectionName, roomId, 'messages'), payload), labelPrefix);
   }
 }

@@ -66,6 +66,69 @@ export function blankComments(src) {
   return out;
 }
 
+/**
+ * Blank the CONTENT of string/template literals (same length, delimiters kept)
+ * so a scanner that looks for call syntax (`fetch(`, `<img`, `getDocs(`)
+ * never matches inside a string, and a real call hidden in a string can't
+ * false-negative. Comment-aware: runs on the already comment-blanked source.
+ * Template `${...}` interpolations stay live (they contain real code).
+ *
+ * Frame-stack lexer: code / single / double / template, with `${` pushing a
+ * code frame that carries its own brace depth. An object literal inside an
+ * interpolation (`${f({a:1})}`) or a nested template inside an object arg
+ * (`${f({p: `${q}`})}`) must not close the interpolation early — the previous
+ * single-level state machine desynced on exactly those, silently treating
+ * real code after the interpolation as string text (D1).
+ *
+ * Known blind spots (D7, accepted): no regex-literal or JSX-text awareness —
+ * `/a"b/` or a JSX-text apostrophe (`don't`) can desync the quote tracking,
+ * and `/}/` inside an interpolation can pop a frame early. Whole-repo
+ * differential shows zero impact today (4/4 real fetch sites visible); a
+ * future desync fails the fetch scan open (missed detection), never closed.
+ */
+export function blankStringContents(src) {
+  let out = '';
+  // Frames: {kind:'code'|'single'|'double'|'template', depth?:number}
+  const stack = [{ kind: 'code', depth: 0 }];
+  const top = () => stack[stack.length - 1];
+  const blankEscape = (i) => {
+    // Backslash + next char (already consumed): blank both, keep newlines.
+    out += ' ';
+    if (i + 1 < src.length) { out += src[i + 1] === '\n' ? '\n' : ' '; return i + 1; }
+    return i;
+  };
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    const n = src[i + 1] ?? '';
+    const t = top();
+    if (t.kind === 'code') {
+      if (c === "'") { out += c; stack.push({ kind: 'single' }); }
+      else if (c === '"') { out += c; stack.push({ kind: 'double' }); }
+      else if (c === '`') { out += c; stack.push({ kind: 'template' }); }
+      else if (c === '{') { out += c; t.depth += 1; }
+      else if (c === '}') {
+        out += c;
+        if (t.depth > 0) t.depth -= 1;
+        else if (stack.length > 1) stack.pop(); // closes the ${ that pushed this frame
+      }
+      else out += c;
+    } else if (t.kind === 'single' || t.kind === 'double') {
+      const close = t.kind === 'single' ? "'" : '"';
+      if (c === '\\') i = blankEscape(i);
+      else if (c === close) { out += c; stack.pop(); }
+      else if (c === '\n') { out += c; stack.pop(); }
+      else out += ' ';
+    } else {
+      // template text
+      if (c === '\\') i = blankEscape(i);
+      else if (c === '`') { out += c; stack.pop(); }
+      else if (c === '$' && n === '{') { out += '${'; i++; stack.push({ kind: 'code', depth: 0 }); }
+      else out += c === '\n' ? '\n' : ' ';
+    }
+  }
+  return out;
+}
+
 function firestoreLimitNames(cleanSrc) {
   const names = new Set(['limit', 'limitToLast']);
   const addFromList = (list) => {
@@ -613,6 +676,50 @@ function checkFirestoreCollectionsAndLimits() {
       collRefs++;
       assert.ok(ruleCollections.has(name), `${file}: collection "${name}" (via ${m[1]}) missing from firestore.rules`);
     }
+    // Blind spots the same-file const pass above cannot resolve, closed here:
+    // (1) destructured `fs.*` calls — `fs.collection(db, 'x')` never matches the
+    // bare-name regexes; (2) a plain identifier with no same-file const string
+    // (e.g. `collection(db, name)` in a chunked-delete helper) — such a call
+    // must carry an explicit waiver until same-file resolution covers it.
+    for (const m of src.matchAll(/\bfs\.collection\(\s*db\s*,\s*['"`]([^'"`${}]+)['"`]/g)) {
+      collRefs++;
+      assert.ok(ruleCollections.has(m[1]), `${file}: collection "${m[1]}" (via fs.collection) missing from firestore.rules`);
+    }
+    for (const m of src.matchAll(/\bfs\.collection\(\s*db\s*,\s*([A-Za-z_$][\w$]*)\s*[,)]/g)) {
+      const name = constStrings.get(m[1]);
+      if (name == null) continue;
+      collRefs++;
+      assert.ok(ruleCollections.has(name), `${file}: collection "${name}" (via fs.collection) missing from firestore.rules`);
+    }
+    for (const m of src.matchAll(/\bfs\.doc\(\s*db\s*,\s*['"`]([^'"`${}]+)['"`]/g)) {
+      collRefs++;
+      assert.ok(ruleCollections.has(m[1]), `${file}: collection "${m[1]}" (via fs.doc) missing from firestore.rules`);
+    }
+    for (const m of src.matchAll(/\bfs\.doc\(\s*db\s*,\s*([A-Za-z_$][\w$]*)\s*[,)]/g)) {
+      const name = constStrings.get(m[1]);
+      if (name == null) continue;
+      collRefs++;
+      assert.ok(ruleCollections.has(name), `${file}: collection "${name}" (via fs.doc) missing from firestore.rules`);
+    }
+    for (const m of src.matchAll(/\b(?:collection|doc)\(\s*db\s*,\s*([A-Za-z_$][\w$]*)\s*[,)]/g)) {
+      if (constStrings.has(m[1])) continue;
+      const lineIdx = lineOfIndex(src, m.index);
+      assert.ok(
+        waivedNearLine(src, lineIdx, 'ci:dynamic-collection', 4),
+        `${file}:${lineIdx + 1}: ${m[0].split('(')[0]}(db, ${m[1]}) with no same-file collection-name const — add // ci:dynamic-collection <name> or a const string`,
+      );
+      collRefs++;
+    }
+    // Same dynamic-name blind spot through the destructured fs.* module.
+    for (const m of src.matchAll(/\bfs\.(?:collection|doc)\(\s*db\s*,\s*([A-Za-z_$][\w$]*)\s*[,)]/g)) {
+      if (constStrings.has(m[1])) continue;
+      const lineIdx = lineOfIndex(src, m.index);
+      assert.ok(
+        waivedNearLine(src, lineIdx, 'ci:dynamic-collection', 4),
+        `${file}:${lineIdx + 1}: fs.${m[0].split('.')[1].split('(')[0]}(db, ${m[1]}) with no same-file collection-name const — add // ci:dynamic-collection <name> or a const string`,
+      );
+      collRefs++;
+    }
     const clean = blankComments(src);
     const names = firestoreLimitNames(clean);
     // One-off reads and collectionGroup are banned/gated for EVERY file, not
@@ -958,7 +1065,7 @@ export function findMechanicalViolations({
     // header/body budgets) or carry a // ci:raw-fetch-allow waiver near the
     // call for the managed-stream/wrapper patterns (offlinePhotos split
     // budget, catalogProxy wrapIdleTimeoutBody, aiChat managed stream).
-    const cleanForFetch = blankComments(content);
+    const cleanForFetch = blankStringContents(blankComments(content));
     const rawFetchRe = /(?<![\w$.])fetch\s*\(/g;
     for (const m of cleanForFetch.matchAll(rawFetchRe)) {
       if (path === 'react/src/core/utils/abortTimeout.ts') break;
@@ -972,6 +1079,10 @@ export function findMechanicalViolations({
     // carry decoding="async" (see DashboardPage logo) or a waiver. Waivers
     // are only honored when the match is real JSX (chevron included), so a
     // waiver in a nearby comment cannot bless a comment mention.
+    // String contents are NOT blanked here: the loading/decoding hint check
+    // reads attribute values ('lazy') out of the tag text, so blanking would
+    // also erase the very values it accepts. Instead the scraper skip below
+    // still drops literal-built "<img" patterns (e.g. a regex in a string).
     const cleanForImg = blankComments(content);
     const imgRe = /<img\b[^>]*>/g;
     for (const m of cleanForImg.matchAll(imgRe)) {
