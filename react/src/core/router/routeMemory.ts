@@ -13,6 +13,8 @@ const EXTRA_ONLY_PATHS = new Set([
   '/books/list',
   '/books/category',
   '/manga/reader',
+  '/novels/detail',
+  '/novels/reader',
 ]);
 
 export const RouteMemory = {
