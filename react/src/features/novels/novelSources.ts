@@ -1,0 +1,732 @@
+import { AgentMode } from '../../core/agent/agentMode';
+import { Logger } from '../../core/system/logger';
+import { fetchBounded } from '../../core/utils/abortTimeout';
+import { demoChapterText, demoChapters, demoNovelByKey, demoNovels } from './novelDemo';
+import {
+  decodeEntities,
+  novelKey,
+  parseChapterNumber,
+  slugifyTitle,
+  sourceFromUrl,
+  splitNovelKey,
+  stripHtml,
+  type NovelChapter,
+  type NovelChapterRef,
+  type NovelSummary,
+} from './novelTypes';
+
+/**
+ * Three reading sources behind one shelf:
+ *  - Divine Dao Library (WordPress REST): every chapter, no gate.
+ *  - WebNovel (via reader proxy): browse, search, and free chapters.
+ *  - FreeWebNovel mirror (via reader proxy): reads stories when WebNovel locks
+ *    a chapter or challenges the book page, and opens pasted mirror links.
+ * Nothing here writes: the service layer owns caching and Firestore.
+ */
+
+const DDL = 'https://www.divinedaolibrary.com/wp-json/wp/v2';
+const DDL_ORIGIN = 'https://www.divinedaolibrary.com';
+const WN = 'https://www.webnovel.com';
+const FWN = 'https://freewebnovel.com';
+const READER = 'https://r.jina.ai/';
+
+export type NovelErrorCode = 'paywall' | 'blocked' | 'empty' | 'missing';
+
+export class NovelError extends Error {
+  readonly code: NovelErrorCode;
+
+  constructor(code: NovelErrorCode, message: string) {
+    super(message);
+    this.name = 'NovelError';
+    this.code = code;
+  }
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function getJson<T>(url: string, ms = 15000): Promise<T | null> {
+  // Divine Dao Library drops CORS headers when rate-limited (surfaced as
+  // TypeError), so retry transient network failures with a short backoff.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const resp = await fetchBounded(url, { headers: { Accept: 'application/json' } }, ms);
+      if (resp.ok) return (await resp.json()) as T;
+      if (resp.status < 500 && resp.status !== 429) {
+        Logger.w(`[novels] ${resp.status} ${url}`);
+        return null;
+      }
+    } catch (e) {
+      if (attempt === 2) Logger.w(`[novels] fetch failed ${url}: ${String(e)}`);
+    }
+    if (attempt < 2) await pause((attempt + 1) * 450);
+  }
+  return null;
+}
+
+/** Reader proxy renders JS-heavy or direct-blocked pages into clean Markdown. */
+async function getReaderMarkdown(path: string, target?: string, ms = 45000): Promise<string | null> {
+  try {
+    const resp = await fetchBounded(
+      `${READER}${path}`,
+      {
+        headers: {
+          Accept: 'text/plain',
+          ...(target ? { 'X-Target-Selector': target } : {}),
+        },
+      },
+      ms,
+    );
+    if (!resp.ok) {
+      Logger.w(`[novels] reader proxy ${resp.status} ${path}`);
+      return null;
+    }
+    return await resp.text();
+  } catch (e) {
+    Logger.w(`[novels] reader proxy failed ${path}: ${String(e)}`);
+    return null;
+  }
+}
+
+async function mapConcurrent<T, R>(items: T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      out[index] = await run(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+function firstMatch(text: string, pattern: RegExp): string {
+  const match = pattern.exec(text);
+  return match ? match[1].trim() : '';
+}
+
+function markdownBody(markdown: string): string {
+  const contentAt = markdown.indexOf('Markdown Content:');
+  return contentAt >= 0 ? markdown.slice(contentAt + 'Markdown Content:'.length) : markdown;
+}
+
+interface DdlStory {
+  id: number;
+  slug: string;
+  title: { rendered: string };
+  excerpt?: { rendered: string };
+  content?: { rendered: string };
+  modified?: string;
+  featured_media?: number;
+  fcn_genre?: number[];
+  _embedded?: { 'wp:featuredmedia'?: Array<{ source_url?: string }> };
+}
+
+interface DdlChapterRow {
+  id: number;
+  slug: string;
+  title: { rendered: string };
+  content?: { rendered: string };
+  link?: string;
+}
+
+const DDL_STORY_FIELDS = 'id,slug,title,excerpt,modified,featured_media,_embedded,_links';
+
+function mapDdlStory(story: DdlStory): NovelSummary {
+  const cover = story._embedded?.['wp:featuredmedia']?.[0]?.source_url ?? '';
+  return {
+    key: novelKey('ddl', String(story.id)),
+    source: 'ddl',
+    sourceId: String(story.id),
+    slug: story.slug,
+    title: decodeEntities(story.title.rendered),
+    author: '',
+    coverUrl: cover,
+    synopsis: stripHtml(story.excerpt?.rendered ?? ''),
+    genres: [],
+    status: '',
+    chapterCount: 0,
+    updatedAt: story.modified ? Date.parse(story.modified) || 0 : 0,
+    url: `${DDL_ORIGIN}/story/${story.slug}/`,
+  };
+}
+
+export async function listDdlNovels(page = 1, perPage = 24): Promise<NovelSummary[]> {
+  if (AgentMode.demo) return page === 1 ? demoNovels : [];
+  const rows = await getJson<DdlStory[]>(
+    `${DDL}/fcn_story?per_page=${perPage}&page=${page}&orderby=modified&order=desc&_embed=wp:featuredmedia&_fields=${DDL_STORY_FIELDS}`,
+  );
+  return (rows ?? []).map(mapDdlStory);
+}
+
+export async function searchDdlNovels(query: string): Promise<NovelSummary[]> {
+  if (AgentMode.demo) {
+    const needle = query.trim().toLowerCase();
+    return demoNovels.filter((novel) => novel.title.toLowerCase().includes(needle));
+  }
+  const rows = await getJson<DdlStory[]>(
+    `${DDL}/fcn_story?search=${encodeURIComponent(query)}&per_page=24&_embed=wp:featuredmedia&_fields=${DDL_STORY_FIELDS}`,
+  );
+  return (rows ?? []).map(mapDdlStory);
+}
+
+async function getDdlNovel(sourceId: string): Promise<NovelSummary | null> {
+  const query = /^\d+$/.test(sourceId) ? `include=${sourceId}` : `slug=${encodeURIComponent(sourceId)}`;
+  const rows = await getJson<DdlStory[]>(
+    `${DDL}/fcn_story?${query}&_embed=wp:featuredmedia&_fields=${DDL_STORY_FIELDS},fcn_genre,content`,
+  );
+  const story = rows?.[0];
+  if (!story) return null;
+  const novel = mapDdlStory(story);
+  const description = stripHtml(story.content?.rendered ?? '');
+  if (description.length > novel.synopsis.length) novel.synopsis = description;
+  if (story.fcn_genre?.length) {
+    const terms = await getJson<Array<{ name: string }>>(
+      `${DDL}/fcn_genre?include=${story.fcn_genre.join(',')}&_fields=name`,
+    );
+    novel.genres = (terms ?? []).map((term) => decodeEntities(term.name)).filter(Boolean);
+  }
+  return novel;
+}
+
+const chapterPageUrl = (categoryId: number, page: number) =>
+  `${DDL}/fcn_chapter?categories=${categoryId}&per_page=100&page=${page}&orderby=date&order=asc&_fields=id,slug,title`;
+
+/**
+ * WordPress returns chapters in publish order, which drifts for novels whose
+ * early chapters were re-uploaded. Read every page once, then order by the
+ * number in the title — the same order the site's own chapter index shows.
+ */
+export async function fetchDdlChapters(
+  novel: NovelSummary,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<NovelChapterRef[]> {
+  const categories = await getJson<Array<{ id: number; count: number }>>(
+    `${DDL}/categories?slug=${encodeURIComponent(novel.slug)}&_fields=id,count`,
+  );
+  const category = categories?.[0];
+  if (!category) throw new NovelError('empty', 'This story has no chapter index yet.');
+
+  const total = category.count;
+  const pages = Math.min(150, Math.max(1, Math.ceil(total / 100)));
+  let loaded = 0;
+  // Cap concurrency at 3 so long stories (60+ pages) don't trip rate limits.
+  const batches = await mapConcurrent(Array.from({ length: pages }, (_, i) => i + 1), 3, async (page) => {
+    const rows = await getJson<DdlChapterRow[]>(chapterPageUrl(category.id, page));
+    loaded += rows?.length ?? 0;
+    onProgress?.(loaded, total);
+    return rows ?? [];
+  });
+
+  const seen = new Set<string>();
+  const chapters: NovelChapterRef[] = [];
+  for (const row of batches.flat()) {
+    const id = String(row.id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const title = decodeEntities(row.title.rendered);
+    const n = parseChapterNumber(title, row.slug);
+    // Category archives also hold site posts ("More Novels!"); only numbered
+    // chapters belong in a reading list.
+    if (n <= 0) continue;
+    chapters.push({ id, n, title });
+  }
+  chapters.sort((a, b) => a.n - b.n);
+  if (chapters.length === 0) throw new NovelError('empty', 'This story has no chapters yet.');
+  return chapters;
+}
+
+function htmlToParagraphs(html: string): string[] {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script,style,noscript,iframe,form,button,ins').forEach((node) => node.remove());
+  const paragraphs = Array.from(doc.body.querySelectorAll('p'))
+    .map((node) => (node.textContent ?? '').replace(/\u00a0/g, ' ').trim())
+    .filter((text) => text.length > 0);
+  if (paragraphs.length > 0) return paragraphs;
+  return (doc.body.textContent ?? '')
+    .split(/\n{2,}/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+export async function fetchDdlChapter(id: string): Promise<NovelChapter> {
+  const rows = await getJson<DdlChapterRow[]>(`${DDL}/fcn_chapter?include=${encodeURIComponent(id)}&_fields=id,slug,title,content,link`);
+  const row = rows?.[0];
+  if (!row) throw new NovelError('missing', 'That chapter could not be loaded.');
+  const paragraphs = htmlToParagraphs(row.content?.rendered ?? '');
+  if (paragraphs.length === 0) throw new NovelError('empty', 'That chapter is empty.');
+  return {
+    id,
+    n: parseChapterNumber(decodeEntities(row.title.rendered), row.slug),
+    title: decodeEntities(row.title.rendered),
+    paragraphs,
+    url: row.link ?? '',
+  };
+}
+
+function parseFwnList(markdown: string): NovelSummary[] {
+  const body = markdownBody(markdown);
+  const blocks = body.split(/(?=\[!\[Image \d+:)/);
+  const items: NovelSummary[] = [];
+  const seen = new Set<string>();
+  for (const block of blocks) {
+    const linkMatch = /\(https:\/\/freewebnovel\.com\/novel\/([a-z0-9-]+)\)/.exec(block);
+    if (!linkMatch) continue;
+    const slug = linkMatch[1];
+    if (seen.has(slug)) continue;
+    seen.add(slug);
+    const cover = firstMatch(block, /!\[Image \d+: [^\]]*\]\((https:\/\/freewebnovel\.com\/files\/[^)\s]+)\)/);
+    const title = firstMatch(block, /###\s+\[([^\]]+)\]\(https:\/\/freewebnovel\.com\/novel\//) || slug.replace(/-/g, ' ');
+    const countRaw = firstMatch(block, /\[(?:Full\s+)?(\d+)\s+Chapters\]/i);
+    const genres = Array.from(block.matchAll(/\[([^\]]+)\]\(https:\/\/freewebnovel\.com\/genre\/[^)]+\)/g))
+      .map((m) => m[1])
+      .slice(0, 3);
+    items.push({
+      key: novelKey('fwn', slug),
+      source: 'fwn',
+      sourceId: slug,
+      slug,
+      title: decodeEntities(title),
+      author: '',
+      coverUrl: cover,
+      synopsis: '',
+      genres,
+      status: /\[Full\s+\d+\s+Chapters\]/i.test(block) ? 'Completed' : 'Ongoing',
+      chapterCount: countRaw ? Number(countRaw) : 0,
+      updatedAt: 0,
+      url: `${FWN}/novel/${slug}`,
+    });
+  }
+  return items;
+}
+
+export async function listFreeWebNovelPopular(): Promise<NovelSummary[]> {
+  if (AgentMode.demo) return demoNovels;
+  const markdown = await getReaderMarkdown(`${FWN}/sort/most-popular`);
+  return markdown ? parseFwnList(markdown).slice(0, 20) : [];
+}
+
+function parseFwnDetail(markdown: string, slug: string): { novel: NovelSummary; chapters: NovelChapterRef[] } {
+  if (/Page not found|404: Not Found/i.test(markdown.slice(0, 500))) {
+    throw new NovelError('missing', 'Story not found on mirror.');
+  }
+  const title = firstMatch(markdown, /^#\s+(.+)$/m) || firstMatch(markdown, /^###\s+(.+)$/m);
+  if (!title) throw new NovelError('missing', 'Could not read story page.');
+  const cover = firstMatch(markdown, /!\[Image \d+: [^\]]*\]\((https:\/\/freewebnovel\.com\/files\/[^)\s]+)\)/);
+  const author = firstMatch(markdown, /\[([^\]]+)\]\(https:\/\/freewebnovel\.com\/author\//);
+  const genres = Array.from(
+    markdown.slice(0, 5000).matchAll(/\[([^\]]+)\]\(https:\/\/freewebnovel\.com\/genre\/[^)]+\)/g),
+  )
+    .map((m) => m[1])
+    .filter((g) => g.length < 30);
+  const status = /\[Completed\]/i.test(markdown.slice(0, 5000)) ? 'Completed' : 'Ongoing';
+  const summaryMatch = /####\s+SUMMARY([\s\S]*?)(?:\[See all\]|\[Add to Library\]|###\s+6 Latest)/i.exec(markdown);
+  const synopsis = summaryMatch ? summaryMatch[1].replace(/\s+/g, ' ').trim() : '';
+
+  const titled = new Map<number, string>();
+  let maxN = 0;
+  const chPattern = new RegExp(
+    `\\[([^\\]]+)\\]\\(https://freewebnovel\\.com/novel/${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/chapter-(\\d+)`,
+    'g',
+  );
+  for (const m of markdown.matchAll(chPattern)) {
+    const n = Number(m[2]);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    maxN = Math.max(maxN, n);
+    if (!titled.has(n)) titled.set(n, decodeEntities(m[1]));
+  }
+  if (maxN === 0) throw new NovelError('empty', 'No chapters found on mirror.');
+
+  const chapters: NovelChapterRef[] = Array.from({ length: maxN }, (_, i) => {
+    const n = i + 1;
+    return { id: `chapter-${n}`, n, title: titled.get(n) ?? `Chapter ${n}` };
+  });
+
+  return {
+    novel: {
+      key: novelKey('fwn', slug),
+      source: 'fwn',
+      sourceId: slug,
+      slug,
+      title: decodeEntities(title),
+      author,
+      coverUrl: cover,
+      synopsis,
+      genres: [...new Set(genres)].slice(0, 4),
+      status,
+      chapterCount: maxN,
+      updatedAt: 0,
+      url: `${FWN}/novel/${slug}`,
+    },
+    chapters,
+  };
+}
+
+async function getFwnBook(slug: string): Promise<NovelSummary> {
+  const markdown = await getReaderMarkdown(`${FWN}/novel/${slug}`);
+  if (!markdown) throw new NovelError('blocked', 'Mirror site did not answer just now.');
+  return parseFwnDetail(markdown, slug).novel;
+}
+
+async function fetchFwnChapters(slug: string): Promise<NovelChapterRef[]> {
+  const markdown = await getReaderMarkdown(`${FWN}/novel/${slug}`);
+  if (!markdown) throw new NovelError('blocked', 'Mirror site did not answer just now.');
+  return parseFwnDetail(markdown, slug).chapters;
+}
+
+async function fetchFwnChapter(slug: string, chapterPath: string): Promise<NovelChapter> {
+  const cleanPath = chapterPath.replace(/^\/+/, '');
+  const markdown = await getReaderMarkdown(`${FWN}/novel/${slug}/${cleanPath}`);
+  if (!markdown) throw new NovelError('blocked', 'Mirror site did not answer just now.');
+  if (/404: Not Found|Page not found/i.test(markdown.slice(0, 500))) {
+    throw new NovelError('missing', 'That chapter is not on the mirror yet.');
+  }
+  const body = markdownBody(markdown);
+  const lines = body.split('\n');
+  let title = '';
+  const paragraphs: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^#{1,6}\s+/.test(line)) {
+      if (!title) title = line.replace(/^#{1,6}\s+/, '').trim();
+      continue;
+    }
+    if (/^!\[/.test(line) || /^\[.*\]\(.*\)$/.test(line)) continue;
+    if (/^\*{3,}$/.test(line)) continue;
+    paragraphs.push(line.replace(/\*\*/g, ''));
+  }
+  if (paragraphs.join(' ').trim().length < 60) {
+    throw new NovelError('empty', 'That chapter is empty.');
+  }
+  return {
+    id: cleanPath,
+    n: parseChapterNumber(title, cleanPath),
+    title,
+    paragraphs,
+    url: `${FWN}/novel/${slug}/${cleanPath}`,
+  };
+}
+
+function parseWebNovelList(markdown: string): NovelSummary[] {
+  const body = markdownBody(markdown);
+  const blocks = body.split(/(?=\*?\s*\[!\[Image \d+:)/);
+  const items: NovelSummary[] = [];
+  const seen = new Set<string>();
+  for (const block of blocks) {
+    const linkMatch = /\(https:\/\/www\.webnovel\.com\/book\/([^)\s]+?_(\d+))(?:\s+"[^"]*")?\)/.exec(block);
+    if (!linkMatch) continue;
+    const bookId = linkMatch[2];
+    if (seen.has(bookId)) continue;
+    seen.add(bookId);
+    const fullPath = linkMatch[1];
+    const slug = fullPath.slice(0, fullPath.lastIndexOf('_'));
+    const rawCover = firstMatch(block, /!\[Image \d+: [^\]]*\]\((https:\/\/book-pic\.webnovel\.com\/[^)\s]+)\)/);
+    const cover = rawCover.replace('/thumbnail/150x', '/thumbnail/600x');
+    const titleRaw =
+      firstMatch(block, /###\s+\[([^\]]+)\]\(https:\/\/www\.webnovel\.com\/book\//) ||
+      firstMatch(block, /!\[Image \d+: ([^\]]*)\]/) ||
+      slug.replace(/-/g, ' ');
+    const title = titleRaw.replace(/\*\*/g, '').trim();
+    const countRaw = firstMatch(block, /\*\*([\d,.]+)\s+Chapters\*\*/i);
+    const genres = Array.from(block.matchAll(/\[([A-Z][A-Z0-9\s-]{2,20})\]\(https:\/\/www\.webnovel\.com\/(?:stories|tags)\//g))
+      .map((m) => m[1].charAt(0) + m[1].slice(1).toLowerCase())
+      .slice(0, 3);
+    const proseLines = block
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 45 && !l.startsWith('![') && !l.startsWith('[') && !l.startsWith('#') && !l.startsWith('*'));
+    const synopsis = proseLines[0]?.replace(/\*\*/g, '') ?? '';
+
+    items.push({
+      key: novelKey('wn', bookId),
+      source: 'wn',
+      sourceId: bookId,
+      slug,
+      title,
+      author: '',
+      coverUrl: cover,
+      synopsis,
+      genres: [...new Set(genres)],
+      status: '',
+      chapterCount: countRaw ? Number(countRaw.replace(/[,.]/g, '')) : 0,
+      updatedAt: 0,
+      url: `${WN}/book/${bookId}`,
+    });
+  }
+  return items;
+}
+
+export async function listWebNovelPopular(): Promise<NovelSummary[]> {
+  if (AgentMode.demo) return demoNovels;
+  const markdown = await getReaderMarkdown(`${WN}/stories/novel`);
+  const wnItems = markdown ? parseWebNovelList(markdown).slice(0, 18) : [];
+  if (wnItems.length > 0) return wnItems;
+  return listFreeWebNovelPopular();
+}
+
+export async function searchWebNovel(query: string): Promise<NovelSummary[]> {
+  if (AgentMode.demo) return [];
+  const markdown = await getReaderMarkdown(`${WN}/search?keywords=${encodeURIComponent(query)}`);
+  return markdown ? parseWebNovelList(markdown).slice(0, 12) : [];
+}
+
+export function parseWebNovelBook(markdown: string, bookId: string): NovelSummary {
+  if (/Just a moment|403: Forbidden/i.test(markdown.slice(0, 400))) {
+    throw new NovelError('blocked', 'WebNovel blocked that page.');
+  }
+  const title = firstMatch(markdown, /^#\s+(.+)$/m);
+  const author = firstMatch(markdown, /\*\*Author:\*\*\s*\[([^\]]+)\]/);
+  const cover = firstMatch(markdown, /!\[Image \d+: [^\]]*\]\((https:\/\/book-pic\.webnovel\.com\/[^)\s]+)\)/);
+  const countRaw = firstMatch(markdown, /\*\*([\d,.]+)\s+Chapters\*\*/);
+  const chapterCount = countRaw ? Number(countRaw.replace(/[,.]/g, '')) : 0;
+  const slug = firstMatch(markdown, new RegExp(`\\/book\\/([a-z0-9-]+)_${bookId}`));
+  return {
+    key: novelKey('wn', bookId),
+    source: 'wn',
+    sourceId: bookId,
+    slug,
+    title: title || 'Untitled novel',
+    author,
+    coverUrl: cover,
+    synopsis: '',
+    genres: [],
+    status: '',
+    chapterCount,
+    updatedAt: 0,
+    url: `${WN}/book/${bookId}`,
+  };
+}
+
+export async function getWebNovelBook(bookId: string, fallbackSlug = ''): Promise<NovelSummary> {
+  const markdown = await getReaderMarkdown(`${WN}/book/${bookId}`);
+  if (markdown) {
+    try {
+      const novel = parseWebNovelBook(markdown, bookId);
+      if (novel.title && novel.title !== 'Untitled novel') return novel;
+    } catch (e) {
+      if (!(e instanceof NovelError) || e.code !== 'blocked') throw e;
+    }
+  }
+  if (fallbackSlug) {
+    return getFwnBook(fallbackSlug);
+  }
+  throw new NovelError('blocked', 'WebNovel did not answer just now.');
+}
+
+export function parseWebNovelCatalog(markdown: string): NovelChapterRef[] {
+  // Lines look like: `1. [_1_ **CHAPTER 889**11 months ago](https://… "CHAPTER 889")`
+  // Chapter slugs can contain brackets, so read the URL up to the quoted title
+  // (or the closing bracket when there is no title) instead of stopping at ")".
+  const chapters: NovelChapterRef[] = [];
+  const seen = new Set<string>();
+  for (const raw of markdown.split('\n')) {
+    const line = raw.trim();
+    if (!/^\d+\./.test(line)) continue;
+    const match = /\[_(\d+)_[^\]]*\]\(([^"]+?)(?:\s+"[^"]*")?\)$/.exec(line);
+    if (!match) continue;
+    const url = match[2].trim();
+    if (!url.startsWith(`${WN}/book/`)) continue;
+    const idMatch = /_(\d+)$/.exec(url);
+    if (!idMatch) continue;
+    const id = idMatch[1];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const label = /_(\d+)_\s*\*\*(.+?)\*\*/.exec(match[0]);
+    const title = label ? decodeEntities(label[2]) : `Chapter ${chapters.length + 1}`;
+    chapters.push({ id, n: parseChapterNumber(title, url.split('/').pop() ?? ''), title });
+  }
+  if (chapters.length === 0) throw new NovelError('empty', 'WebNovel has no chapter list for this story yet.');
+  return chapters;
+}
+
+export async function fetchWebNovelChapters(bookId: string): Promise<NovelChapterRef[]> {
+  const markdown = await getReaderMarkdown(`${WN}/book/${bookId}/catalog`, '.j_catalog_list', 14000);
+  if (!markdown) throw new NovelError('blocked', 'WebNovel’s chapter list did not load.');
+  return parseWebNovelCatalog(markdown);
+}
+
+const WEB_NOVEL_JUNK = [
+  'Load failed, please',
+  'Weekly Power Status',
+  'You may also Like',
+  'You may also like',
+  'Report story',
+  'Add to Library',
+];
+
+export function parseWebNovelChapter(markdown: string, bookId: string, id: string): NovelChapter {
+  if (/Just a moment|403: Forbidden/i.test(markdown.slice(0, 400))) {
+    throw new NovelError('blocked', 'WebNovel blocked that chapter.');
+  }
+  const body = markdownBody(markdown);
+  let cut = body.length;
+  for (const marker of WEB_NOVEL_JUNK) {
+    const at = body.indexOf(marker);
+    if (at >= 0) cut = Math.min(cut, at);
+  }
+  const lines = body.slice(0, cut).split('\n');
+  const paragraphs: string[] = [];
+  let title = '';
+  let parsedN = 0;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    if (/^!\[/.test(line) || /^\[.*\]\(.*\)$/.test(line)) continue;
+    const chHeading = /^chapter\s+(\d+(?:\.\d+)?)$/i.exec(line);
+    if (chHeading) {
+      if (!parsedN) parsedN = Number(chHeading[1]);
+      continue;
+    }
+    if (/^_.+_$/.test(line)) continue;
+    if (/^\*\*.+\*\*$/.test(line)) {
+      if (!title) title = line.replace(/\*\*/g, '').trim();
+      continue;
+    }
+    paragraphs.push(line.replace(/\*\*/g, ''));
+  }
+  const joined = paragraphs.join(' ').trim();
+  const looksLocked = joined.length < 700 && /unlock|privilege|coin|subscri/i.test(joined);
+  if (looksLocked || joined.length < 120) {
+    throw new NovelError('paywall', 'This chapter is locked on WebNovel.');
+  }
+  const n = parsedN || parseChapterNumber(title) || parseChapterNumber(firstMatch(markdown, /^Title:\s*(.+)$/m));
+  return {
+    id,
+    n,
+    title,
+    paragraphs,
+    url: `${WN}/book/${bookId}/${id}`,
+  };
+}
+
+export async function fetchWebNovelChapter(bookId: string, id: string): Promise<NovelChapter> {
+  const markdown = await getReaderMarkdown(`${WN}/book/${bookId}/${id}`);
+  if (!markdown) throw new NovelError('blocked', 'WebNovel did not answer just now.');
+  return parseWebNovelChapter(markdown, bookId, id);
+}
+
+function mirrorSlugs(novel: Pick<NovelSummary, 'slug' | 'title'>): string[] {
+  const candidates = [novel.slug, slugifyTitle(novel.title)].filter(Boolean);
+  return [...new Set(candidates)];
+}
+
+async function fetchMirrorChaptersFor(novel: NovelSummary): Promise<NovelChapterRef[] | null> {
+  for (const slug of mirrorSlugs(novel)) {
+    try {
+      const chapters = await fetchFwnChapters(slug);
+      return chapters.map((ch) => ({ ...ch, id: `fwn:${slug}:${ch.id}` }));
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+export async function getNovel(key: string, fallbackSlug = ''): Promise<NovelSummary> {
+  const parts = splitNovelKey(key);
+  if (!parts) throw new NovelError('missing', 'That story link is not one we know.');
+  if (AgentMode.demo) {
+    const demo = demoNovelByKey(key);
+    if (!demo) throw new NovelError('missing', 'That story is not in the demo shelf.');
+    return demo;
+  }
+  if (parts.source === 'wn') return getWebNovelBook(parts.sourceId, fallbackSlug);
+  if (parts.source === 'fwn') return getFwnBook(parts.sourceId);
+  const novel = await getDdlNovel(parts.sourceId);
+  if (!novel) throw new NovelError('missing', 'That story could not be found.');
+  return novel;
+}
+
+export async function getNovelChapters(
+  novel: NovelSummary,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<NovelChapterRef[]> {
+  if (AgentMode.demo) return demoChapters(novel.key);
+  if (novel.source === 'fwn') return fetchFwnChapters(novel.slug || novel.sourceId);
+  if (novel.source === 'wn') {
+    try {
+      return await fetchWebNovelChapters(novel.sourceId);
+    } catch (e) {
+      const mirrored = await fetchMirrorChaptersFor(novel);
+      if (mirrored) return mirrored;
+      throw e;
+    }
+  }
+  return fetchDdlChapters(novel, onProgress);
+}
+
+export async function getNovelChapter(
+  novel: NovelSummary,
+  ref: NovelChapterRef,
+): Promise<NovelChapter> {
+  if (AgentMode.demo) {
+    return {
+      ...ref,
+      paragraphs: demoChapterText(ref.n),
+      url: novel.url,
+    };
+  }
+  if (ref.id.startsWith('fwn:')) {
+    const rest = ref.id.slice(4);
+    const at = rest.indexOf(':');
+    const slug = at > 0 ? rest.slice(0, at) : novel.slug || slugifyTitle(novel.title);
+    const path = at > 0 ? rest.slice(at + 1) : rest;
+    const chapter = await fetchFwnChapter(slug, path);
+    return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
+  }
+  if (novel.source === 'fwn') {
+    const chapter = await fetchFwnChapter(novel.slug || novel.sourceId, ref.id);
+    return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
+  }
+  if (novel.source === 'wn') {
+    try {
+      const chapter = await fetchWebNovelChapter(novel.sourceId, ref.id);
+      return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
+    } catch (e) {
+      if (e instanceof NovelError && (e.code === 'paywall' || e.code === 'blocked') && ref.n > 0) {
+        for (const slug of mirrorSlugs(novel)) {
+          try {
+            const chapter = await fetchFwnChapter(slug, `chapter-${ref.n}`);
+            return { ...chapter, id: ref.id, n: ref.n, title: chapter.title || ref.title };
+          } catch {
+            continue;
+          }
+        }
+      }
+      throw e;
+    }
+  }
+  const chapter = await fetchDdlChapter(ref.id);
+  return { ...chapter, n: ref.n || chapter.n, title: ref.title || chapter.title };
+}
+
+export async function searchNovels(query: string): Promise<NovelSummary[]> {
+  if (AgentMode.demo) return searchDdlNovels(query);
+  const [ddl, wn] = await Promise.all([
+    searchDdlNovels(query).catch(() => []),
+    searchWebNovel(query).catch(() => []),
+  ]);
+  const out: NovelSummary[] = [];
+  const seen = new Set<string>();
+  const max = Math.max(ddl.length, wn.length);
+  for (let i = 0; i < max; i++) {
+    for (const row of [ddl[i], wn[i]]) {
+      if (!row || seen.has(row.key)) continue;
+      seen.add(row.key);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+/** Resolves a pasted WebNovel, Divine Dao Library, or mirror link into a story. */
+export async function resolveNovelLink(link: string): Promise<NovelSummary> {
+  const parsed = sourceFromUrl(link);
+  if (!parsed) throw new NovelError('missing', 'Paste a WebNovel, Divine Dao Library, or FreeWebNovel link.');
+  if (parsed.source === 'wn') return getWebNovelBook(parsed.sourceId, parsed.slug);
+  if (parsed.source === 'fwn') return getFwnBook(parsed.slug);
+  const novel = await getDdlNovel(parsed.slug);
+  if (!novel) throw new NovelError('missing', 'That Divine Dao Library story was not found.');
+  return novel;
+}

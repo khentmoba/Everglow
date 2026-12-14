@@ -521,6 +521,9 @@ export function App() {
           <Route path="/books/category" element={<LazyPages.BookListPage />} />
           <Route path="/books/categories" element={<LazyPages.BookCategoriesPage />} />
           <Route path="/our-books" element={<LazyPages.OurBooksPage />} />
+          <Route path="/novels" element={<LazyPages.NovelsPage />} />
+          <Route path="/novels/detail" element={<LazyPages.NovelDetailPage />} />
+          <Route path="/novels/reader" element={<LazyPages.NovelReaderPage />} />
           <Route path="/sanctuary" element={<LazyPages.SanctuaryPage />} />
           <Route path="/gallery" element={<LazyPages.GalleryPage />} />
           <Route path="/journal" element={<LazyPages.JournalPage />} />

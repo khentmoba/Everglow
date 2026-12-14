@@ -205,6 +205,7 @@ const MORE_QUICK_ACTIONS: QuickAction[] = [
   { label: 'Trip Kit', icon: 'luggage', route: '/trips', hue: AppColors.warmAmber },
   { label: 'Money', icon: 'savings', route: '/money', hue: AppColors.auroraGold },
   { label: 'Subs', icon: 'subscriptions', route: '/subs', hue: AppColors.warmAmber },
+  { label: 'Novels', icon: 'local_library', route: '/novels', hue: AppColors.auroraLilac },
   { label: 'Desktop App', icon: 'desktop_windows', route: '/desktop-app', hue: AppColors.blushGold },
 ];
 

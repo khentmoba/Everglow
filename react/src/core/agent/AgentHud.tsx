@@ -17,6 +17,7 @@ const ROUTES: Array<{ label: string; route: string; icon: string }> = [
   { label: 'Anime', route: '/anime', icon: 'smart_display' },
   { label: 'Mangacelestia', route: '/manga', icon: 'auto_stories' },
   { label: 'Books', route: '/books', icon: 'menu_book' },
+  { label: 'Novels', route: '/novels', icon: 'local_library' },
   { label: 'Sanctuary', route: '/sanctuary', icon: 'chat_bubble' },
   { label: 'Gallery', route: '/gallery', icon: 'photo_library' },
   { label: 'Journal', route: '/journal', icon: 'book' },

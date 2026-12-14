@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { prefetchRoute } from '../../../core/router/routeChunks';
+import { useAuth } from '../../../core/services/auth';
 import { AppColors, M3Scheme, withAlpha } from '../../../core/theme/colors';
 import { AppTypography } from '../../../core/theme/typography';
 import { Icon } from '../Icon';
@@ -10,6 +11,7 @@ const HAIRLINE = withAlpha(M3Scheme.white70, 0.08);
 
 export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string }) {
   const navigate = useNavigate();
+  const auth = useAuth();
   const [open, setOpen] = useState(false);
 
   return (
@@ -53,9 +55,12 @@ export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string 
             ['/anime', 'Anime', 'animation'],
             ['/manga', 'Mangacelestia', 'auto_stories'],
             ['/books', 'Books', 'menu_book'],
+            ['/novels', 'Novels', 'local_library'],
             ['/watch-party', 'Watch Party', 'live_tv'],
             ['/global-chat', 'Global Chat', 'forum'],
-          ].map(([route, label, icon]) => (
+          ]
+            .filter(([route]) => !auth.isCinemaOnlyUser || route !== '/novels')
+            .map(([route, label, icon]) => (
             <button
               key={route}
               type="button"

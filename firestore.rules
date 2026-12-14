@@ -398,6 +398,9 @@ service cloud.firestore {
     match /budget_limits/{docId} { allow read: if isCouple(); allow create: if isCouple() && request.resource.data.keys().size() <= 600; allow update: if isCouple() && request.resource.data.keys().size() <= 600; allow delete: if isCouple(); }
     match /our_cinema/{docId} { allow read: if isCouple(); allow create: if isCouple() && request.resource.data.keys().size() <= 600; allow update: if isCouple() && request.resource.data.keys().size() <= 600; allow delete: if isCouple(); }
     match /our_books/{docId} { allow read: if isCouple(); allow create: if isCouple() && request.resource.data.keys().size() <= 600; allow update: if isCouple() && request.resource.data.keys().size() <= 600; allow delete: if isCouple(); }
+    match /novel_library/{docId} { allow read: if isCouple(); allow create: if isCouple() && request.resource.data.keys().size() <= 600; allow update: if isCouple() && request.resource.data.keys().size() <= 600; allow delete: if isCouple(); }
+    match /novel_progress/{docId} { allow read: if isCouple(); allow create: if isCouple() && request.resource.data.keys().size() <= 600; allow update: if isCouple() && request.resource.data.keys().size() <= 600; allow delete: if isCouple(); }
+    match /novel_index/{docId} { allow read: if isCouple(); allow create: if isCouple() && request.resource.data.keys().size() <= 600; allow update: if isCouple() && request.resource.data.keys().size() <= 600; allow delete: if isCouple(); }
     match /read_list/{docId} {
       allow read: if isCouple() ||
         (isCinemaProfile() && resource.data.userName == username());

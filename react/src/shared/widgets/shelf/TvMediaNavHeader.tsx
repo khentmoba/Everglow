@@ -11,6 +11,7 @@ const MEDIA_SECTIONS = [
   { route: '/anime', label: 'Anime', icon: 'animation', accent: AppColors.auroraRose },
   { route: '/manga', label: 'MangaCelestia', icon: 'auto_stories', accent: AppColors.warmAmber },
   { route: '/books', label: 'Books', icon: 'menu_book', accent: AppColors.blushGold },
+  { route: '/novels', label: 'Novels', icon: 'local_library', accent: AppColors.auroraLilac },
   { route: '/watch-party', label: 'Watch Party', icon: 'live_tv', accent: AppColors.auroraRose },
   { route: '/global-chat', label: 'Global Chat', icon: 'forum', accent: AppColors.blushGold },
 ] as const;
@@ -72,7 +73,7 @@ export function TvMediaNavHeader({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        {MEDIA_SECTIONS.map((sec) => {
+        {MEDIA_SECTIONS.filter((sec) => !auth.isCinemaOnlyUser || sec.route !== '/novels').map((sec) => {
           const active = currentRoute === sec.route || currentRoute.startsWith(`${sec.route}/`);
           return (
             <button
