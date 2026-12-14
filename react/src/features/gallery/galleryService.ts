@@ -159,7 +159,13 @@ export function anniversaryDayDiff(uploadedAt: Date, today: Date): number {
   const year = today.getFullYear();
   let best = Infinity;
   for (const candidateYear of [year - 1, year, year + 1]) {
-    const anniv = new Date(candidateYear, uploadedAt.getMonth(), uploadedAt.getDate());
+    // Feb 29 rolls to Mar 1 in non-leap candidate years, shifting the diff by
+    // a day near the 3-day "This Week" threshold. Clamp to Feb 28 so a leap-day
+    // photo still surfaces in that window; getPhotosFromThisDay matches on the
+    // exact month/day, so its Feb-29 hit in a non-leap year is separate.
+    const feb29 = uploadedAt.getMonth() === 1 && uploadedAt.getDate() === 29;
+    const day = feb29 ? Math.min(29, new Date(candidateYear, 2, 0).getDate()) : uploadedAt.getDate();
+    const anniv = new Date(candidateYear, uploadedAt.getMonth(), day);
     const diff = Math.round((anniv.getTime() - today.getTime()) / 86_400_000);
     if (Math.abs(diff) < Math.abs(best)) best = diff;
   }
@@ -497,27 +503,43 @@ class GalleryService {
       Logger.e('Gallery server location query failed, falling back to scan', e);
     }
     // Merge legacy unstamped pins from the cached search index. On a cold
-    // open (no index yet) the scan warms in the background instead of
-    // blocking this open; its hasLocation backfill stamps legacy pins so the
-    // gap closes for the next open.
+    // open (no index yet) the scan warms deferred (idle) instead of blocking
+    // this open or competing with it for bandwidth; its hasLocation backfill
+    // stamps legacy pins so the gap closes for the next open.
     this.expirePartialIndexIfStale();
     const index = this.searchIndex;
     if (!index) {
       // Cold open, stamps not converged: warm the index in the background so
       // legacy pins stamp for the next open instead of being pinned away as
       // a partial/empty result the page cannot retry (mapPhotos stays set).
-      const warm = (this.searchIndex ??= this.readAllPhotos());
-      void warm
-        .then((scanned) => {
-          this.retainPartialIndex(warm);
-          if (scanned.complete) void backfillGallerySearchStamps(scanned.photos);
-        })
-        .catch((e) => {
-          // Evict identity-checked: a rejected warm cached forever would make
-          // the first Try-again retry await a dead promise without rescanning.
-          if (this.searchIndex === warm) { this.searchIndex = null; this.partialIndexAt = 0; }
-          Logger.e('Gallery location background index warm failed', e);
-        });
+      const startWarm = () => {
+        if (this.searchIndex) return;
+        const warm = (this.searchIndex ??= this.readAllPhotos());
+        void warm
+          .then((scanned) => {
+            this.retainPartialIndex(warm);
+            if (scanned.complete) void backfillGallerySearchStamps(scanned.photos);
+          })
+          .catch((e) => {
+            // Evict identity-checked: a rejected warm cached forever would make
+            // the first Try-again retry await a dead promise without rescanning.
+            if (this.searchIndex === warm) { this.searchIndex = null; this.partialIndexAt = 0; }
+            Logger.e('Gallery location background index warm failed', e);
+          });
+      };
+      // Defer the 800-doc scan to idle time: starting it immediately competed
+      // with the stamped query for bandwidth and billed a full read on every
+      // cold Map open. The user already has pins on screen; the warm only
+      // needs to finish before a second open/search needs it.
+      if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+        window.requestIdleCallback(startWarm, { timeout: 10_000 });
+      } else if (typeof window !== 'undefined') {
+        // `window` narrows to never inside the else-if after the first check
+        // consumes it — use the bare global instead.
+        setTimeout(startWarm, 2_000);
+      } else {
+        startWarm();
+      }
       if (located.length === 0) throw new Error('Gallery location query unavailable and no cached index');
       return located.slice(0, max);
     }

@@ -1,7 +1,8 @@
 // Flutter's `MediaQuery.sizeOf(context)`.
 import { useSyncExternalStore } from 'react';
 
-let size = { width: window.innerWidth, height: window.innerHeight };
+const hasWindow = typeof window !== 'undefined';
+let size = hasWindow ? { width: window.innerWidth, height: window.innerHeight } : { width: 0, height: 0 };
 let notifiedHeight = size.height;
 const HEIGHT_NOTIFY_THRESHOLD_PX = 120;
 const listeners = new Set<() => void>();
@@ -9,6 +10,7 @@ let resizeRaf = 0;
 let resizeForced = false;
 
 function isIosStandalone(): boolean {
+  if (!hasWindow) return false;
   const standalone =
     window.matchMedia?.('(display-mode: standalone)').matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -47,10 +49,12 @@ function scheduleResize(force = false): void {
   });
 }
 
-window.addEventListener('resize', () => scheduleResize());
-window.addEventListener('orientationchange', () => scheduleResize(true));
-window.visualViewport?.addEventListener('resize', () => scheduleResize());
-syncIosStandaloneHeight();
+if (hasWindow) {
+  window.addEventListener('resize', () => scheduleResize());
+  window.addEventListener('orientationchange', () => scheduleResize(true));
+  window.visualViewport?.addEventListener('resize', () => scheduleResize());
+  syncIosStandaloneHeight();
+}
 
 function subscribeViewport(l: () => void): () => void {
   listeners.add(l);
@@ -66,8 +70,10 @@ export function useViewport(): { width: number; height: number } {
 }
 
 const online = new Set<() => void>();
-window.addEventListener('online', () => online.forEach((l) => l()));
-window.addEventListener('offline', () => online.forEach((l) => l()));
+if (hasWindow) {
+  window.addEventListener('online', () => online.forEach((l) => l()));
+  window.addEventListener('offline', () => online.forEach((l) => l()));
+}
 
 function subscribeOnline(l: () => void): () => void {
   online.add(l);
@@ -75,7 +81,7 @@ function subscribeOnline(l: () => void): () => void {
 }
 
 function getOnlineSnapshot(): boolean {
-  return navigator.onLine;
+  return typeof navigator === 'undefined' ? true : navigator.onLine;
 }
 
 /** `ConnectivityService.instance.isOnline`. */

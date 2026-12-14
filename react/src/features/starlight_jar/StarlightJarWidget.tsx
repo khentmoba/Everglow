@@ -288,8 +288,8 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
   // server copy landed. Legacy drops (no clientId on either side) still need
   // content counts, but only within a small window after the drop so old
   // identical stars can't consume new ones.
-  const SKEW_MS = 120_000;
-  const pending = (() => {
+  const pending = useMemo(() => {
+    const SKEW_MS = 120_000;
     const landedClientIds = new Set<string>();
     for (const s of serverNotes) {
       if (s.clientId) landedClientIds.add(s.clientId);
@@ -311,7 +311,7 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
       }
       return true;
     });
-  })();
+  }, [optimistic, serverNotes]);
   const notes = useMemo(() => [...pending, ...serverNotes], [pending, serverNotes]);
   const query = search.trim().toLowerCase();
   const filtered = useMemo(
