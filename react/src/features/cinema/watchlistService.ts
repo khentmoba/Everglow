@@ -236,6 +236,11 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
     let active = true;
     let addedItems: WatchMediaItem[] = [];
     let progressItems: WatchMediaItem[] = [];
+    // A snapshot where neither arm changed anything new (e.g. pending-write
+    // metadata echoes) must not re-merge and re-sort up to 580 items or
+    // re-render the rails for nothing. armKey tracks each arm's last
+    // signature; emit only runs the merge/sort when one of them moved.
+    let armKey = '';
     let progressUnsub: (() => void) | null = null;
     let progressRetryTimer = 0;
     let progressFailures = 0;
@@ -247,6 +252,49 @@ function watchUserWatchListUnshared(userName: string, max = 500): Source<WatchMe
     };
     const emit = () => {
       if (!active) return;
+      // Signature over every mapped scalar a consumer can render. A pending
+      // serverTimestamp echo reads progressUpdatedAt as null (mapWatchSnap),
+      // so a key on timestamps alone would swallow resume/season updates
+      // until the echo confirms; full scalars keep those saves visible.
+      const sig = (i: WatchMediaItem) =>
+        [
+          i.id,
+          i.progressUpdatedAt?.getTime() ?? '',
+          i.addedAt.getTime(),
+          i.status,
+          i.currentEpisode ?? '',
+          i.currentSeason ?? '',
+          i.currentTimestamp ?? '',
+          i.durationSeconds ?? '',
+          i.episodeCount ?? '',
+          i.userRating ?? '',
+          i.ratedAt?.getTime() ?? '',
+          i.title,
+          i.posterUrl,
+          i.mediaType,
+          i.isAnime ? 1 : 0,
+          i.remindMe ? 1 : 0,
+          // Remaining mapped scalars (D6): writers update several on existing
+          // docs (progress/status saves, membership re-add), so omitting them
+          // would swallow a metadata-only change until an unrelated field
+          // moved. Unit-separator join keeps raw title/URL strings
+          // unambiguous (a ':' or ',' inside one field can't fake a boundary).
+          i.backdropPath,
+          i.year,
+          i.source,
+          i.anilistId ?? '',
+          i.format,
+          i.synopsis,
+          i.airingStatus,
+          i.studio,
+          i.genres.join(','),
+          i.score ?? '',
+          i.trailerYoutubeId ?? '',
+          i.originalLanguage ?? '',
+        ].join('\u001f');
+      const key = addedItems.map(sig).join(',') + '|' + progressItems.map(sig).join(',');
+      if (key === armKey) return;
+      armKey = key;
       const byId = new Map<string, WatchMediaItem>();
       for (const item of [...addedItems, ...progressItems]) byId.set(item.id, item);
       l.data(
