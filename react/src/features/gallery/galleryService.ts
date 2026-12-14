@@ -496,22 +496,26 @@ class GalleryService {
     } catch (e) {
       Logger.e('Gallery server location query failed, falling back to scan', e);
     }
-    // Merge legacy unstamped pins from the cached search index only: a cold
-    // Map open must not start a fresh up-to-800-doc scan. The hasLocation
-    // backfill below stamps legacy pins for the next open, so the gap closes
-    // itself.
+    // Merge legacy unstamped pins from the cached search index. On a cold
+    // open (no index yet) the scan warms in the background instead of
+    // blocking this open; its hasLocation backfill stamps legacy pins so the
+    // gap closes for the next open.
     this.expirePartialIndexIfStale();
     const index = this.searchIndex;
     if (!index) {
       // Cold open, stamps not converged: warm the index in the background so
       // legacy pins stamp for the next open instead of being pinned away as
       // a partial/empty result the page cannot retry (mapPhotos stays set).
-      void (this.searchIndex ??= this.readAllPhotos())
+      const warm = (this.searchIndex ??= this.readAllPhotos());
+      void warm
         .then((scanned) => {
-          this.retainPartialIndex(this.searchIndex as Promise<{ photos: MemoryPhoto[]; complete: boolean }>);
+          this.retainPartialIndex(warm);
           if (scanned.complete) void backfillGallerySearchStamps(scanned.photos);
         })
         .catch((e) => {
+          // Evict identity-checked: a rejected warm cached forever would make
+          // the first Try-again retry await a dead promise without rescanning.
+          if (this.searchIndex === warm) { this.searchIndex = null; this.partialIndexAt = 0; }
           Logger.e('Gallery location background index warm failed', e);
         });
       if (located.length === 0) throw new Error('Gallery location query unavailable and no cached index');

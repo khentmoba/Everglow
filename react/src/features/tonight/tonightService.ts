@@ -300,11 +300,12 @@ class TonightService {
           ),
         ),
       );
-      // Log rejected arms: a double-arm timeout must stay diagnosable, not
-      // silently fall through to the generic pick below.
-      for (const r of settled) {
-        if (r.status === 'rejected') Logger.e('Tonight movie suggestion arm failed', r.reason);
-      }
+      // Log rejected arms with the username: a double-arm timeout must stay
+      // diagnosable, not silently fall through to the generic pick below.
+      const armUsers = ['khentsgdz', 'clairjassen'];
+      settled.forEach((r, i) => {
+        if (r.status === 'rejected') Logger.e(`Tonight movie suggestion arm failed for ${armUsers[i]}`, r.reason);
+      });
       const movies = settled
         .flatMap((r) => (r.status === 'fulfilled' ? r.value.docs : []))
         .filter((d) => {

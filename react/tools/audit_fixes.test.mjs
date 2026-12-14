@@ -126,13 +126,15 @@ test('gallery stamped exhaustion falls through to the fallback scan', () => {
   const src = read('src/features/gallery/galleryService.ts');
   // One capped stamped query; short-circuit requires a full Map OR an
   // exhausted stamped query with converged stamps. Anything else merges
-  // legacy pins from the cached index only (never a fresh scan).
+  // legacy pins from the cached index, warming it in the background on cold.
   assert.match(src, /fs\.where\('hasLocation', '==', true\), fs\.orderBy\('uploadedAt', 'desc'\), fs\.limit\(max\)/, 'single capped stamped query, newest first');
   assert.match(src, /if \(located\.length >= max \|\| \(stampedExhausted && galleryStampsBackfilled\(\)\)\) return located\.slice\(0, max\);/, 'a full Map or exhausted+converged stamps short-circuit');
   assert.match(src, /const stampedExhausted = snap\.docs\.length < max;/, 'exhaustion only on a short stamped page');
   assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan before stamps converge');
   const locSlice = src.slice(src.indexOf('getPhotosWithLocation'), src.indexOf('getPhotosFromThisWeek'));
-  assert.ok(locSlice.includes('const index = this.searchIndex;'), 'location path reuses the cached index only');
+  assert.ok(locSlice.includes('const index = this.searchIndex;'), 'location path reads the cached index first, warming it in the background on cold');
+  assert.ok(locSlice.includes('const warm = (this.searchIndex ??= this.readAllPhotos());'), 'background warm captures its own promise');
+  assert.ok(locSlice.includes('if (this.searchIndex === warm) { this.searchIndex = null; this.partialIndexAt = 0; }'), 'failed warm evicts identity-checked so retry rescans');
   assert.ok(locSlice.includes('if (located.length === 0) throw new Error('), 'cold empty Map open surfaces failure instead of pinning an empty result');
   assert.ok(locSlice.includes('this.searchIndex ??= this.readAllPhotos()'), 'cold open warms the index in the background so legacy stamps converge');
   assert.match(src, /const byId = new Map/, 'scan results merged with stamped pins, deduped by id');
