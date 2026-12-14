@@ -448,10 +448,11 @@ class AuthService {
       const finish = (v: RegisterResult | null) => {
         if (decided) return;
         decided = true;
+        window.clearTimeout(timer);
         controller.abort();
         resolve(v);
       };
-      setTimeout(() => finish(firstError), 12_000);
+      const timer = window.setTimeout(() => finish(firstError), 12_000);
       for (const url of urls) {
         void attempt(url).then((v) => {
           if (decided) return;
@@ -571,10 +572,11 @@ class AuthService {
       const finish = (winner: T | null) => {
         if (decided) return;
         decided = true;
+        window.clearTimeout(timer);
         controller.abort();
         resolve({ winner, lastError });
       };
-      setTimeout(() => finish(null), 12_000);
+      const timer = window.setTimeout(() => finish(null), 12_000);
       for (const url of urls) {
         void attempt(url).then((v) => {
           if (decided) return;

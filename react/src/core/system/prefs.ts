@@ -18,7 +18,8 @@ export const Prefs = {
     try {
       const raw = localStorage.getItem(PREFIX + key);
       return raw == null ? null : JSON.parse(raw);
-    } catch {
+    } catch (e) {
+      Logger.w(`[Prefs] unreadable ${key}: ${e instanceof Error ? e.message : String(e)}`);
       return null;
     }
   },

@@ -794,6 +794,7 @@ const ChatBubble = memo(function ChatBubble({
   const press = useRef(0);
   const timeStr = jm(message.timestamp);
   const cancelPress = () => clearTimeout(press.current);
+  useEffect(() => () => clearTimeout(press.current), []);
   return (
     <div style={{ display: 'flex', justifyContent: isMe ? 'flex-end' : 'flex-start' }}>
       <div
