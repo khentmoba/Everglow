@@ -677,6 +677,7 @@ service cloud.firestore {
 
     match /config/video_sources {
       allow read: if isRegistered();
+      allow write: if false;
     }
     match /config/{docId} {
       allow read, write: if false;
@@ -709,8 +710,14 @@ service cloud.firestore {
     match /motchi_sessions/{docId} { allow read: if isCouple(); allow write: if false; }
     match /daily_digest/{docId} { allow read, write: if false; }
     match /error_reports/{docId} {
-      allow read, update, delete: if false;
-      allow create: if isRegistered() &&
+      allow read, delete: if false;
+      // create + same-owner update under identical validation: the client
+      // writes with a stable client-generated id (setDoc), so a retry after
+      // a timed-out-but-landed write overwrites the same doc instead of
+      // duplicating the report. Updates may only rewrite that owner's own
+      // doc with the same uid, so a report can never be attributed to or
+      // rewritten by another user.
+      allow create, update: if isRegistered() &&
         request.resource.data.keys().hasAll(['uid', 'source', 'message', 'createdAt']) &&
         request.resource.data.keys().size() <= 6 &&
         request.resource.data.uid == request.auth.uid &&
@@ -718,7 +725,8 @@ service cloud.firestore {
         request.resource.data.message is string && request.resource.data.message.size() <= 500 &&
         (!('stack' in request.resource.data) ||
           (request.resource.data.stack is string && request.resource.data.stack.size() <= 2000)) &&
-        request.resource.data.createdAt == request.time;
+        request.resource.data.createdAt == request.time &&
+        (request.method == 'create' || resource.data.uid == request.auth.uid);
     }
 
     // Secure default: deny everything not explicitly allowed above.

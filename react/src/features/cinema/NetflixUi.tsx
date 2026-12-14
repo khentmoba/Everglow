@@ -32,7 +32,17 @@ export interface NetflixMobileItem {
 /** Four links stay in the bar; everything after them lives in the "More" menu. */
 export const CINEMA_PRIMARY_LINK_COUNT = 4;
 
-export function cinemaNavLinks(isCinemaOnlyUser: boolean): NetflixNavLink[] {
+/**
+ * Single source for the Together-tab gate. Callers pass true while auth is
+ * unresolved (persisted profile may belong to a previous couple user) as
+ * well as for confirmed cinema-only guests, so the couple-framed tab never
+ * flashes for family guests.
+ */
+export function hidesTogetherTab(isCinemaOnlyUser: boolean, authResolved = true): boolean {
+  return isCinemaOnlyUser || !authResolved;
+}
+
+export function cinemaNavLinks(isCinemaOnlyUser: boolean, authResolved = true): NetflixNavLink[] {
   return [
     { label: 'Home', tab: 0 },
     { label: 'Movies', tab: 2, browseOptionId: 'collection-movies' },
@@ -41,19 +51,19 @@ export function cinemaNavLinks(isCinemaOnlyUser: boolean): NetflixNavLink[] {
     { label: 'Popular', tab: 2, browseOptionId: 'collection-new' },
     { label: 'Browse', tab: 2 },
     { label: 'Downloads', tab: 5 },
-    ...(!isCinemaOnlyUser ? [{ label: 'Watch Together', tab: 4 }] : []),
+    ...(!hidesTogetherTab(isCinemaOnlyUser, authResolved) ? [{ label: 'Watch Together', tab: 4 }] : []),
     { label: 'Search', tab: 1 },
   ];
 }
 
-export function cinemaMobileNavItems(isCinemaOnlyUser: boolean, showDownloads = true): NetflixMobileItem[] {
+export function cinemaMobileNavItems(isCinemaOnlyUser: boolean, showDownloads = true, authResolved = true): NetflixMobileItem[] {
   const all: NetflixMobileItem[] = [
     { label: 'Home', icon: 'home', activeIcon: 'home', tab: 0 },
     { label: 'Movies', icon: 'movie', activeIcon: 'movie', tab: 2, browseOptionId: 'collection-movies' },
     { label: 'My List', icon: 'bookmark_border', activeIcon: 'bookmark', tab: 3 },
     { label: 'Downloads', icon: 'download_for_offline', activeIcon: 'download_for_offline', tab: 5 },
     { label: 'Search', icon: 'search', activeIcon: 'search', tab: 1 },
-    isCinemaOnlyUser
+    hidesTogetherTab(isCinemaOnlyUser, authResolved)
       ? { label: 'Anime', icon: 'animation', activeIcon: 'animation', tab: 0, isAnimeLink: true }
       : { label: 'Together', icon: 'favorite_outline', activeIcon: 'favorite', tab: 4 },
   ];

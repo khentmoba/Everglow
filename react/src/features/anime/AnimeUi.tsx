@@ -786,8 +786,9 @@ export function AnimeXSpotlight({
     // Bounded: a long browse must not grow this map for the whole session,
     // and eviction only costs one refetch of a trailer id.
     setTrailerCache((m) => {
-      setBoundedCache(m, key, ytId, 100);
-      return m;
+      const next = new Map(m);
+      setBoundedCache(next, key, ytId, 100);
+      return next;
     });
     if (ytId && (typeof document === 'undefined' || !document.hidden)) {
       window.clearTimeout(fallbackTimer.current);

@@ -146,7 +146,15 @@ self.addEventListener("install", (event) => {
     caches.open(SHELL).then(async (cache) => {
       const core = PRECACHE.filter(isCorePrecache);
       const extra = PRECACHE.filter((url) => !isCorePrecache(url));
-      await Promise.allSettled(core.map((url) => cache.add(url)));
+      // Core entries must all land before activating: a failed core entry
+      // (deploy-window 404, quota) means this build's shell cannot boot, so
+      // throw and let the old worker keep serving instead of claiming
+      // clients with a broken shell. Extras stay best-effort.
+      const coreResults = await Promise.allSettled(core.map((url) => cache.add(url)));
+      const failedCore = coreResults.filter((r) => r.status === "rejected");
+      if (failedCore.length > 0) {
+        throw new Error("core precache failed: " + failedCore.length + " entries");
+      }
       await Promise.allSettled(extra.map((url) => cache.add(url)));
       await self.skipWaiting();
     })
@@ -256,28 +264,37 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(SHELL).then(async (cache) => {
         const cachedShell = await cache.match("/index.html");
-        if (cachedShell) {
-          // Stale-while-revalidate: serve the cached shell at once (offline
-          // boots stay instant), but refresh it in the background when
-          // online so a shell whose service worker never activated does
-          // not pin a stale index.html forever. The new shell's hashed
-          // assets are fetched on demand by the assets branch above.
-          event.waitUntil?.(
-            fetch("/index.html")
-              .then((res) => {
-                if (res && res.ok) return cache.put("/index.html", res.clone()).catch(() => undefined);
-                return undefined;
-              })
-              .catch(() => undefined),
-          );
+        const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+        if (cachedShell && offline) {
+          // Offline boots stay instant: serve the cached shell directly.
           return cachedShell;
         }
+        // Network-first when online (3s race): after a deploy the cached
+        // old shell references hashed JS that no longer exists in the new
+        // hosting dist, so serving it would strand the boot screen.
+        // Fall back to the cached shell only on failure/offline.
         try {
           const preloaded = await event.preloadResponse;
-          if (preloaded) return preloaded;
-          return await fetch(req);
+          if (preloaded) {
+            if (preloaded.ok) {
+              event.waitUntil?.(cache.put("/index.html", preloaded.clone()).catch(() => undefined));
+            }
+            return preloaded;
+          }
         } catch {
-          return (await caches.match(req)) || Response.error();
+          // fall through to the raced fetch
+        }
+        try {
+          const fetchPromise = fetch(req);
+          const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error("nav timeout")), 3000));
+          const res = await Promise.race([fetchPromise, timeoutPromise]);
+          if (res && res.ok) {
+            event.waitUntil?.(cache.put("/index.html", res.clone()).catch(() => undefined));
+          }
+          return res;
+        } catch {
+          if (cachedShell) return cachedShell;
+          return Response.error();
         }
       })
     );
@@ -499,7 +516,9 @@ function webShellPlugin(): Plugin {
         ...(mainCss ? [`/assets/${mainCss}`] : []),
         ...(primaryFont ? [`/assets/${primaryFont}`] : []),
         ...dashboardImages,
-        ...firebaseCompatFiles.filter((f) => existsSync(join(assetsDir, f))).map((f) => `/assets/${f}`),
+        // Firebase compat files (~80 KB) are importScripts'd by sw.js and
+        // fetched on first push subscription; precaching them on every
+        // install costs mobile data for a path most opens never take.
         ...htmlAssets,
       ]);
       const dashChunks = assetFiles.filter((n) => /^(?:DashboardPage|DashboardLowerZones)-.*\.js$/.test(n));

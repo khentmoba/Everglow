@@ -83,4 +83,6 @@ test('timed backend body reads wire the abort-safe helpers', () => {
   const planning = fs.readFileSync(path.join(__dirname, 'motchi_exec_planning.js'), 'utf8');
   assert.match(planning, /readTextOrAbort:\s*readWeatherText/);
   assert.match(planning, /await readWeatherText\(weatherRes\)/);
+  assert.match(planning, /readLimitedText/);
+  assert.doesNotMatch(planning, /AbortSignal\.timeout/, 'weather fetches must use split ttfb+body budgets, not body-spanning timeouts');
 });

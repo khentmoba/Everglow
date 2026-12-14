@@ -29,9 +29,13 @@ test('PR and deployment use the same backend verification and locked install', (
   assert.match(quality, /working-directory: react\r?\n\s+run: npm audit --omit=dev --audit-level=moderate/);
   assert.match(read('.github/workflows/dependency_audit.yml'), /working-directory: react[\s\S]*?run: npm audit --omit=dev --audit-level=moderate/);
   const {scripts} = JSON.parse(read('functions/package.json'));
-  for (const command of ['npm run lint -- --max-warnings=0', 'npm test', 'node --check index.js', 'node eval_gate.js', 'npm audit --omit=dev --audit-level=moderate']) {
+  for (const command of ['npm run lint -- --max-warnings=0', 'npm test', 'node --check index.js', 'node eval_gate.js']) {
     assert.ok(scripts.verify.split(' && ').includes(command), command);
   }
+  // npm audit stays out of the always-run verify (it needs network and
+  // flakes the local gate); dependency_audit.yml owns it instead.
+  assert.ok(!scripts.verify.includes('npm audit'), 'functions verify must not run npm audit; dependency_audit.yml owns it');
+  assert.match(read('.github/workflows/dependency_audit.yml'), /working-directory: functions[\s\S]*?run: npm audit --omit=dev --audit-level=moderate/);
 });
 
 test('a merge to main deploys the streaming Worker, tested before and smoked after', () => {

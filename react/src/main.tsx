@@ -15,6 +15,46 @@ AgentMode.init();
 ConnectivityService.init();
 NetworkQualityService.init();
 
+const BOOT_WATCHDOG_MS = 8000;
+const BOOT_WATCHDOG_KEY = 'everglow:boot-failed';
+// A shell that never mounts (stale index.html after a deploy, broken entry
+// chunk) strands the boot screen forever — the route-chunk reload guard
+// only covers dynamic imports. If #root is still empty after 8s, unregister
+// the service worker once (sessionStorage-guarded) and reload into a fresh
+// network shell.
+try {
+  setTimeout(() => {
+    const root = document.getElementById('root');
+    const mounted = root && root.childElementCount > 0 && !root.querySelector('.eg-boot');
+    if (mounted) return;
+    let alreadyTried = false;
+    try {
+      alreadyTried = window.sessionStorage.getItem(BOOT_WATCHDOG_KEY) === '1';
+      if (!alreadyTried) window.sessionStorage.setItem(BOOT_WATCHDOG_KEY, '1');
+    } catch {
+      // storage unavailable: still try the unregister below
+    }
+    if (alreadyTried) return;
+    const recover = () => {
+      try {
+        window.location.reload();
+      } catch {
+        // navigation already in flight
+      }
+    };
+    if ('serviceWorker' in navigator) {
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => Promise.all(regs.map((r) => r.unregister().catch(() => false))))
+        .then(recover, recover);
+    } else {
+      recover();
+    }
+  }, BOOT_WATCHDOG_MS);
+} catch {
+  // watchdog is best-effort recovery, never a boot blocker
+}
+
 const params = new URLSearchParams(window.location.search);
 if (params.get('screencheck') === '1') {
   const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
@@ -53,3 +93,6 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 );
+// The watchdog timer is deliberately NOT cleared here: render() only
+// schedules the mount. The timer no-ops once #root shows app content, and
+// fires the unregister+reload recovery if the shell never mounts.

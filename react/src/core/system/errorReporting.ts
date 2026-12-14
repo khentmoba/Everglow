@@ -9,6 +9,7 @@ const MAX_REPORTS_PER_HOUR = 20;
 const REPORT_WINDOW_MS = 60 * 60_000;
 const MAX_MESSAGE_CHARS = 500;
 const MAX_STACK_CHARS = 2000;
+let reportSeq = 0;
 let installed = false;
 let reporting = false;
 const reportTimes: number[] = [];
@@ -25,7 +26,23 @@ export function sanitizeErrorText(input: string): string {
 }
 
 function sanitizeStack(stack: string): string {
-  return sanitizeErrorText(stack).slice(0, MAX_STACK_CHARS);
+  return stack
+    .replace(/https?:\/\/\S+/gi, '[url]')
+    .replace(/[?&#][^\s'"]+/g, '')
+    .replace(/\b(token|access_token|refresh_token|api[-_]?key|password|secret|signature|sig|jwt|authorization)\b[^\s'"]*/gi, '$1=[redacted]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_STACK_CHARS);
+}
+
+function itemIdSuffix(): string {
+  try {
+    const c = globalThis.crypto;
+    if (c?.randomUUID) return c.randomUUID().slice(0, 8);
+  } catch {
+    // fall through
+  }
+  return Math.random().toString(36).slice(2, 10);
 }
 
 function errorMessage(error: unknown): string {
@@ -38,7 +55,7 @@ function errorMessage(error: unknown): string {
   }
 }
 
-type QueuedReport = { source: string; message: string; stack: string; attempts: number; uid: string | null };
+type QueuedReport = { source: string; message: string; stack: string; attempts: number; uid: string | null; id: string };
 const queue: QueuedReport[] = [];
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 5_000;
@@ -86,6 +103,7 @@ export function reportError(source: string, error: unknown): void {
       stack,
       attempts: 0,
       uid: auth.currentUser?.isAnonymous ? null : (auth.currentUser?.uid ?? null),
+      id: `r${++reportSeq}-${itemIdSuffix()}`,
     });
     // Bound the queue: a crash loop must not grow it without limit.
     while (queue.length > MAX_QUEUED) queue.shift();
@@ -118,10 +136,13 @@ async function drainQueue(): Promise<void> {
       }
       try {
         const { db, fs: mod } = await loadFirestore();
-        // Bound the write itself: one hung addDoc on flaky network must not
+        // Bound the write itself: one hung write on flaky network must not
         // wedge reporting=true forever and silence every later report.
+        // setDoc with a client-generated id (the same id on every retry)
+        // makes a timed-out-then-successful write idempotent — the retry
+        // overwrites the same doc instead of filing a duplicate report.
         await Promise.race([
-          mod.addDoc(mod.collection(db, 'error_reports'), {
+          mod.setDoc(mod.doc(db, 'error_reports', item.id), {
             uid: user.uid,
             source: item.source,
             message: item.message,
