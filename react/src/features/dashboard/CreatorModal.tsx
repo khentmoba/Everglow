@@ -30,6 +30,44 @@ const WHISPER_IDEAS = [
   'Check the Letterbox… something secret is waiting',
 ];
 
+function StreamFailedNotice({ hasData, onRetry }: { hasData: boolean; onRetry: () => void }) {
+  return (
+    <div
+      style={{
+        ...cardStyle,
+        borderColor: withAlpha(AppColors.error, 0.5),
+        background: withAlpha(AppColors.error, 0.12),
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+      }}
+    >
+      <span style={{ ...AppTypography.outfitWhite, fontSize: 12.5, color: AppColors.petalWhite, flex: 1 }}>
+        {hasData ? 'Couldn’t refresh — showing the last saved list below.' : 'Couldn’t load the list below — try again.'}
+      </span>
+      <button
+        type="button"
+        className="bare-button"
+        onClick={() => {
+          onRetry();
+        }}
+        style={{
+          padding: '6px 14px',
+          borderRadius: 999,
+          background: withAlpha(AppColors.error, 0.2),
+          border: `1px solid ${withAlpha(AppColors.error, 0.45)}`,
+          color: AppColors.petalWhite,
+          ...AppTypography.outfitBold,
+          fontSize: 12,
+          minHeight: 36,
+        }}
+      >
+        Retry
+      </button>
+    </div>
+  );
+}
+
 const inputStyle: CSSProperties = {
   width: '100%',
   padding: '10px 12px',
@@ -268,7 +306,12 @@ export function CreatorModal({ onClose }: { onClose: () => void }) {
 
 function CreatorLettersTab() {
   const me = useAuth().currentUser ?? 'none';
-  const notes = useInstantSource(`dash:creator:notes:${me}`, () => creatorService.watchHiddenNotes(50), [], []);
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  const notes = useInstantSource(`dash:creator:notes:${me}`, () => creatorService.watchHiddenNotes(50), [retryKey], [], () => setStreamFailed(true));
+  useEffect(() => {
+    if (notes.length > 0) setStreamFailed(false);
+  }, [notes]);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [unlockDate, setUnlockDate] = useState(() => {
@@ -364,6 +407,15 @@ function CreatorLettersTab() {
         </button>
       </div>
 
+      {streamFailed && (
+        <StreamFailedNotice
+          hasData={notes.length > 0}
+          onRetry={() => {
+            setStreamFailed(false);
+            setRetryKey((k) => k + 1);
+          }}
+        />
+      )}
       <div style={{ ...AppTypography.outfitBold, fontSize: 12.5, color: Derived.textMedium }}>
         Scheduled &amp; Past Letters ({notes.length})
       </div>
@@ -393,7 +445,12 @@ function CreatorLettersTab() {
 
 function CreatorMemoriesTab() {
   const auth = useAuth();
-  const milestones = useInstantSource(`dash:creator:milestones:${auth.currentUser ?? 'none'}`, () => creatorService.watchMilestones(40), [], []);
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  const milestones = useInstantSource(`dash:creator:milestones:${auth.currentUser ?? 'none'}`, () => creatorService.watchMilestones(40), [retryKey], [], () => setStreamFailed(true));
+  useEffect(() => {
+    if (milestones.length > 0) setStreamFailed(false);
+  }, [milestones]);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [dateStr, setDateStr] = useState(() => toDateInputValue(new Date()));
@@ -544,6 +601,15 @@ function CreatorMemoriesTab() {
         </button>
       </div>
 
+      {streamFailed && (
+        <StreamFailedNotice
+          hasData={milestones.length > 0}
+          onRetry={() => {
+            setStreamFailed(false);
+            setRetryKey((k) => k + 1);
+          }}
+        />
+      )}
       <div style={{ ...AppTypography.outfitBold, fontSize: 12.5, color: Derived.textMedium }}>
         Timeline Milestones ({milestones.length})
       </div>
@@ -592,8 +658,13 @@ function CreatorMemoriesTab() {
 
 function CreatorSurprisesTab() {
   const auth = useAuth();
-  const whispers = useInstantSource(`dash:creator:whispers:${auth.currentUser ?? 'none'}`, () => creatorService.watchGuardianWhispers(12), [], []);
-  const tonight = useInstantSource(`dash:creator:tonight:${auth.currentUser ?? 'none'}`, () => creatorService.watchTonightFeature(), [], null);
+  const [retryKey, setRetryKey] = useState(0);
+  const [streamFailed, setStreamFailed] = useState(false);
+  const whispers = useInstantSource(`dash:creator:whispers:${auth.currentUser ?? 'none'}`, () => creatorService.watchGuardianWhispers(12), [retryKey], [], () => setStreamFailed(true));
+  const tonight = useInstantSource(`dash:creator:tonight:${auth.currentUser ?? 'none'}`, () => creatorService.watchTonightFeature(), [retryKey], null, () => setStreamFailed(true));
+  useEffect(() => {
+    if (whispers.length > 0 || tonight != null) setStreamFailed(false);
+  }, [whispers, tonight]);
   const [whisper, setWhisper] = useState('');
   const [burst, setBurst] = useState('');
   const [teaserTitle, setTeaserTitle] = useState('');
@@ -618,6 +689,15 @@ function CreatorSurprisesTab() {
 
   return (
     <>
+      {streamFailed && (
+        <StreamFailedNotice
+          hasData={whispers.length > 0 || tonight != null}
+          onRetry={() => {
+            setStreamFailed(false);
+            setRetryKey((k) => k + 1);
+          }}
+        />
+      )}
       <div style={cardStyle}>
         <div style={{ ...AppTypography.outfitBold, fontSize: 13.5, color: AppColors.blushGold }}>
           Guardian Cat Whisper

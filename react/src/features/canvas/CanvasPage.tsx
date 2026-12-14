@@ -15,7 +15,7 @@ import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography, Fonts } from '../../core/theme/typography';
-import { useSource, useSourceState, useVisibleInterval } from '../../core/utils/liveSource';
+import { useSourceState, useVisibleInterval } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { EverglowBackground } from '../../shared/widgets/EverglowBackground';
@@ -960,12 +960,52 @@ function PartnerDoodleIndicator() {
     1000,
     { enabled: Boolean(partnerUid), onResume: true },
   );
-  const status = useSource<PresenceStatus | null>(
+  const [presenceRetry, setPresenceRetry] = useState(0);
+  const { value: status, error: presenceError } = useSourceState<PresenceStatus | null>(
     () => (partnerUid ? presenceService.watchPresence(partnerUid) : null),
-    [partnerUid],
+    [partnerUid, presenceRetry],
     null,
   );
   if (!partnerUid) return null;
+  // A dead presence stream must not leave the last status frozen on screen:
+  // clear it and offer a way back on, instead of sitting on stale state.
+  if (presenceError) {
+    // No status is rendered in this branch — copy must not claim one is.
+    return (
+      <div
+        style={{
+          padding: '8px 14px',
+          background: withAlpha(AppColors.velvet, 0.78),
+          borderRadius: 20,
+          border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.4)}`,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
+        <div style={{ width: 10, height: 10, borderRadius: '50%', background: AppColors.warmAmber }} />
+        <span style={{ ...AppTypography.outfitWhite, fontSize: 12, lineHeight: lineHeight(12) }}>
+          {auth.partnerName} status unavailable
+        </span>
+        <button
+          type="button"
+          className="bare-button"
+          onClick={() => setPresenceRetry((k) => k + 1)}
+          style={{
+            padding: '4px 10px',
+            borderRadius: 999,
+            background: withAlpha(AppColors.warmAmber, 0.18),
+            color: AppColors.petalWhite,
+            ...AppTypography.outfitBold,
+            fontSize: 11.5,
+            minHeight: 32,
+          }}
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
   const s = status ?? emptyPresence(partnerUid);
   const doodling = isActivelyDoodlingAt(s, now);
   doodlingRef.current = doodling;

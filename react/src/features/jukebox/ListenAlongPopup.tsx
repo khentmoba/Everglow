@@ -5,7 +5,7 @@ import { Logger } from '../../core/system/logger';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { boxShadow } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSourceState } from '../../core/utils/liveSource';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
@@ -30,7 +30,9 @@ function ListenAlongPopup({ status: initial, close }: { status: MusicStatus; clo
   const auth = useAuth();
   const [status, setStatus] = useState(initial);
   const [resolving, setResolving] = useState(() => needsResolve(initial));
-  const isLinked = useSource<SpotifyLinkState>(() => spotifyTokenSource(auth.uid), [auth.uid], EMPTY_LINK).isLinked;
+  const [linkRetry, setLinkRetry] = useState(0);
+  const { value: link, error: linkError } = useSourceState<SpotifyLinkState>(() => spotifyTokenSource(auth.uid), [auth.uid, linkRetry], EMPTY_LINK);
+  const isLinked = !linkError && link.isLinked;
 
   useEffect(() => {
     if (!needsResolve(initial)) return;
@@ -181,9 +183,23 @@ function ListenAlongPopup({ status: initial, close }: { status: MusicStatus; clo
         {!isLinked && hasTrack && (
           <>
             <div style={{ height: 8 }} />
-            <span style={{ ...AppTypography.outfitWhite, fontSize: 11, color: withAlpha(AppColors.petalWhite, 0.55), ...center }}>
-              Connect Spotify in Jukebox to enable in-app playback (Duo ✓)
-            </span>
+            {linkError ? (
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 11, color: withAlpha(AppColors.petalWhite, 0.55), ...center }}>
+                Couldn’t check Spotify link —{' '}
+                <button
+                  type="button"
+                  className="bare-button"
+                  onClick={() => setLinkRetry((k) => k + 1)}
+                  style={{ color: AppColors.blushGold, fontWeight: 700, fontSize: 11, textDecoration: 'underline' }}
+                >
+                  Retry
+                </button>
+              </span>
+            ) : (
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 11, color: withAlpha(AppColors.petalWhite, 0.55), ...center }}>
+                Connect Spotify in Jukebox to enable in-app playback (Duo ✓)
+              </span>
+            )}
           </>
         )}
         <div style={{ height: 12 }} />
