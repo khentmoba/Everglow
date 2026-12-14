@@ -306,6 +306,10 @@ export function TimelineView() {
     [cancelGlide, reduceAmbient, updateCardFocus],
   );
 
+  // Key on length + edge ids, not array identity: every Firestore emission
+  // is a fresh array, and re-measuring on each one churns slot centers.
+  const milestonesLen = milestones?.length ?? 0;
+  const milestonesEdgeIds = `${milestones?.[0]?.id ?? ''}|${milestones?.[milestonesLen - 1]?.id ?? ''}`;
   useEffect(() => {
     cardSlotRefs.current.length = milestones?.length ?? 0;
     slotCentersRef.current = [];
@@ -315,7 +319,8 @@ export function TimelineView() {
       updateCardFocus();
     });
     return () => cancelAnimationFrame(id);
-  }, [measureSlotCenters, milestones, updateCardFocus]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measureSlotCenters, milestonesLen, milestonesEdgeIds, updateCardFocus]);
 
   useEffect(() => {
     let resizeRaf: number | null = null;

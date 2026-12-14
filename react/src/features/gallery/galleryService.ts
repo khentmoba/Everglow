@@ -475,65 +475,52 @@ class GalleryService {
     // Server-side first via the hasLocation stamp; scan below merges.
     const located: MemoryPhoto[] = [];
     const stampedIds = new Set<string>();
-    // One overall budget for the stamped pages (mirrors readAllPhotos):
-    // each page otherwise gets the 25s withGetTimeout floor, so 4 slow
-    // pages could spin the Map tab for ~100s on flaky mobile data.
-    const deadline = Date.now() + 12_000;
-    // True only when the stamped query ran to a short final page: a deadline
-    // or page-error break leaves the stamped set partial, and treating it
-    // as authoritative (below) would silently truncate Map pins.
-    let stampedExhausted = false;
     try {
       const { db, fs } = await loadFirestore();
       const col = fs.collection(db, COLLECTION);
-      let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
-      for (let page = 0; page < 4 && located.length < max; page++) {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) {
-          Logger.w('Gallery located photos: deadline reached, falling through to scan for partial pins');
-          break;
-        }
-        const base = fs.query(col, fs.where('hasLocation', '==', true), fs.orderBy('uploadedAt', 'desc'));
-        const pageQuery = cursor
-          ? fs.query(base, fs.startAfter(cursor), fs.limit(max))
-          : fs.query(base, fs.limit(max));
-        let snap: QuerySnapshot<DocumentData>;
-        try {
-          snap = await withGetTimeout(fs.getDocs(pageQuery), 'gallery located photos page', remaining, true);
-        } catch (e) {
-          if (located.length === 0) throw e;
-          Logger.e('Gallery located photos page failed, falling through to scan for partial pins', e);
-          break;
-        }
-        const mapped = snap.docs.map(mapDoc);
-        for (const photo of mapped) {
-          stampedIds.add(photo.id);
-          if (photo.latitude != null && photo.longitude != null) located.push(photo);
-        }
-        if (snap.docs.length < max) {
-          stampedExhausted = true;
-          break;
-        }
-        cursor = snap.docs[snap.docs.length - 1] ?? null;
-        if (!cursor) break;
+      // One capped stamped query (newest first): paging up to 4x this limit
+      // before falling through to the scan could bill ~1,200 reads on a cold
+      // first Map open. Legacy unstamped pins merge from the cached index
+      // below; only a full Map or converged stamps short-circuit it.
+      const snap: QuerySnapshot<DocumentData> = await withGetTimeout(
+        fs.getDocs(fs.query(col, fs.where('hasLocation', '==', true), fs.orderBy('uploadedAt', 'desc'), fs.limit(max))),
+        'gallery located photos page',
+      );
+      const mapped = snap.docs.map(mapDoc);
+      for (const photo of mapped) {
+        stampedIds.add(photo.id);
+        if (photo.latitude != null && photo.longitude != null) located.push(photo);
       }
-      // Legacy located photos have no stamp, so an exhausted stamped set
-      // with fewer than `max` pins is not proof the Map is full: fall
-      // through to the scan below, which also reaches unstamped located
-      // photos. Only a full Map short-circuits the scan — unless stamps
-      // have converged AND the stamped query actually exhausted (a partial
-      // stamped set must still merge with the scan, never return truncated).
+      const stampedExhausted = snap.docs.length < max;
       if (located.length >= max || (stampedExhausted && galleryStampsBackfilled())) return located.slice(0, max);
     } catch (e) {
       Logger.e('Gallery server location query failed, falling back to scan', e);
     }
-    // Scan the capped paginated index (newest first) and collect located
-    // photos, instead of filtering only the newest `max` photos: once the
-    // album passes that count, older pinned memories dropped off the map.
-    // Reuse the cached search index instead of paying a fresh sequential
-    // scan (8 pages x 250 docs) on every first Map mount of the page.
+    // Merge legacy unstamped pins from the cached search index. On a cold
+    // open (no index yet) the scan warms in the background instead of
+    // blocking this open; its hasLocation backfill stamps legacy pins so the
+    // gap closes for the next open.
     this.expirePartialIndexIfStale();
-    const index = (this.searchIndex ??= this.readAllPhotos());
+    const index = this.searchIndex;
+    if (!index) {
+      // Cold open, stamps not converged: warm the index in the background so
+      // legacy pins stamp for the next open instead of being pinned away as
+      // a partial/empty result the page cannot retry (mapPhotos stays set).
+      const warm = (this.searchIndex ??= this.readAllPhotos());
+      void warm
+        .then((scanned) => {
+          this.retainPartialIndex(warm);
+          if (scanned.complete) void backfillGallerySearchStamps(scanned.photos);
+        })
+        .catch((e) => {
+          // Evict identity-checked: a rejected warm cached forever would make
+          // the first Try-again retry await a dead promise without rescanning.
+          if (this.searchIndex === warm) { this.searchIndex = null; this.partialIndexAt = 0; }
+          Logger.e('Gallery location background index warm failed', e);
+        });
+      if (located.length === 0) throw new Error('Gallery location query unavailable and no cached index');
+      return located.slice(0, max);
+    }
     let all: MemoryPhoto[];
     try {
       const scanned = await index;

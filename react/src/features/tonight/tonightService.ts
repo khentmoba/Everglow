@@ -281,7 +281,9 @@ class TonightService {
       // where+orderBy needs the watch_list userName+addedAt composite index
       // (firestore.indexes.json) — the identical query already runs in prod
       // (watchlistService.ts); do not delete that index.
-      const arms = await Promise.all(
+      // allSettled with a short per-arm deadline: one hung partner arm must
+      // not stall the whole suggestion behind the 25s get floor.
+      const settled = await Promise.allSettled(
         ['khentsgdz', 'clairjassen'].map((userName) =>
           withGetTimeout(
             mod.getDocs(
@@ -293,10 +295,20 @@ class TonightService {
               ),
             ),
             'tonight movie suggestions',
+            8_000,
+            true,
           ),
         ),
       );
-      const movies = arms.flatMap((s) => s.docs).filter((d) => {
+      // Log rejected arms with the username: a double-arm timeout must stay
+      // diagnosable, not silently fall through to the generic pick below.
+      const armUsers = ['khentsgdz', 'clairjassen'];
+      settled.forEach((r, i) => {
+        if (r.status === 'rejected') Logger.e(`Tonight movie suggestion arm failed for ${armUsers[i]}`, r.reason);
+      });
+      const movies = settled
+        .flatMap((r) => (r.status === 'fulfilled' ? r.value.docs : []))
+        .filter((d) => {
         const data = d.data();
         const mediaType = String(data.mediaType ?? 'movie').toLowerCase();
         const dur = data.durationSeconds;

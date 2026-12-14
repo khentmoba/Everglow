@@ -2,6 +2,7 @@
 // every fetch passing that signal throws synchronously before it ever
 // reaches the network. Installing this one method here keeps all 60+ call
 // sites working on older iPhones/iPads without touching each one.
+import { Logger } from '../system/logger';
 type TimeoutSignalFactory = (ms: number) => AbortSignal & { reason?: unknown };
 
 function timeoutSignalFallback(ms: number): AbortSignal {
@@ -181,9 +182,13 @@ export async function fetchJsonBounded<T = unknown>(
 ): Promise<T | null> {
   try {
     const resp = await fetchBounded(url, init, timeoutMs, idleMs);
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      Logger.w(`fetchJsonBounded ${url} failed with HTTP ${resp.status}`);
+      return null;
+    }
     return (await resp.json()) as T;
-  } catch {
+  } catch (e) {
+    Logger.w(`fetchJsonBounded ${url} failed: ${e instanceof Error ? e.message : String(e)}`);
     return null;
   }
 }

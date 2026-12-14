@@ -193,7 +193,10 @@ export function prefetchRoute(route: string): void {
   const loader = ROUTE_PREFETCH_MAP[path];
   if (!loader) return;
   prefetched.add(path);
-  void loader().catch(() => {
+  void loader().catch((e) => {
     prefetched.delete(path);
+    // console.warn with Logger's prefix: this module is unit-tested directly
+    // in Node type-stripping, where extensionless logger imports fail.
+    console.warn(`[Everglow] prefetchRoute ${path} failed; navigation will retry (${e instanceof Error ? e.message : String(e)})`);
   });
 }
