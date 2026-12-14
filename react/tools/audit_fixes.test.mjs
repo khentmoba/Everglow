@@ -124,11 +124,16 @@ test('auth user-doc sync discards stale completions after every await', () => {
 
 test('gallery stamped exhaustion falls through to the fallback scan', () => {
   const src = read('src/features/gallery/galleryService.ts');
-  // Short-circuit requires a full Map OR an exhausted stamped query with
-  // converged stamps; a deadline/page-error partial must fall through.
+  // One capped stamped query; short-circuit requires a full Map OR an
+  // exhausted stamped query with converged stamps. Anything else merges
+  // legacy pins from the cached index only (never a fresh scan).
+  assert.match(src, /fs\.where\('hasLocation', '==', true\), fs\.orderBy\('uploadedAt', 'desc'\), fs\.limit\(max\)/, 'single capped stamped query, newest first');
   assert.match(src, /if \(located\.length >= max \|\| \(stampedExhausted && galleryStampsBackfilled\(\)\)\) return located\.slice\(0, max\);/, 'a full Map or exhausted+converged stamps short-circuit');
-  assert.match(src, /stampedExhausted = true;\s+break;/, 'exhaustion only on a short final stamped page');
+  assert.match(src, /const stampedExhausted = snap\.docs\.length < max;/, 'exhaustion only on a short stamped page');
   assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan before stamps converge');
+  const locSlice = src.slice(src.indexOf('getPhotosWithLocation'), src.indexOf('getPhotosFromThisWeek'));
+  assert.ok(!locSlice.includes('this.searchIndex ??= this.readAllPhotos()'), 'cold Map open must not start a fresh scan (cached index only)');
+  assert.ok(locSlice.includes('const index = this.searchIndex;'), 'location path reuses the cached index only');
   assert.match(src, /const byId = new Map/, 'scan results merged with stamped pins, deduped by id');
   assert.ok(!src.includes('docSnap'), 'caption edits do not gate on an unguarded pre-read');
 });

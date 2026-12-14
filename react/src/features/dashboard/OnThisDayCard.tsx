@@ -40,22 +40,6 @@ type OnThisDayMemory = {
   posterUrl?: string;
 };
 
-/** Resolves `null` on timeout so a slow network can never pose as "no memories". */
-const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
-  new Promise<T | null>((resolve, reject) => {
-    const timer = window.setTimeout(() => resolve(null), ms);
-    p.then(
-      (v) => {
-        window.clearTimeout(timer);
-        resolve(v);
-      },
-      (e) => {
-        window.clearTimeout(timer);
-        reject(e);
-      },
-    );
-  });
-
 type MemoriesResult = { list: OnThisDayMemory[]; complete: boolean };
 
 /** `OnThisDayService.getAllMemories`: gallery, watch list and chat from today's date in past years, newest first. */
@@ -134,6 +118,17 @@ function todayCacheKey(): string {
   return `dash:on-this-day:${isoDay(new Date())}`;
 }
 
+// One in-flight scan shared across mounts: navigating away/back mid-flight
+// must not start a second full set of reads. The underlying reads are each
+// bounded (25s), so no outer race is needed.
+let inFlightMemories: Promise<MemoriesResult> | null = null;
+function loadAllMemoriesShared(): Promise<MemoriesResult> {
+  inFlightMemories ??= getAllMemories().finally(() => {
+    inFlightMemories = null;
+  });
+  return inFlightMemories;
+}
+
 export function OnThisDayCard() {
   const navigate = useNavigate();
   const { width } = useViewport();
@@ -153,12 +148,9 @@ export function OnThisDayCard() {
     // fallback scan). Gate on presence, not length, so empty days are not
     // rescanned on every dashboard visit.
     if (hasTodaySnapshot(key)) return;
-    void withTimeout(getAllMemories(), 10_000)
+    void loadAllMemoriesShared()
       .then((result) => {
-        // Timeout (null): keep whatever snapshot is already on screen and
-        // write nothing — the underlying reads allow 25s, so a 10s race
-        // losing meant good data was overwritten with [].
-        if (!alive || result === null) return;
+        if (!alive) return;
         const { list, complete } = result;
         // Partial results are shown today but never pinned as today's
         // snapshot: the mount gate treats a non-empty snapshot as complete
