@@ -423,8 +423,7 @@ class CalendarService {
       const { db, fs } = await loadFirestore();
       return withFirestoreTimeout(
         mergedEventsSource(db, fs, start, end, (events) => events),
-        // Changes rarely; a 90s idle window would guaranteed re-attach churn.
-        { label: 'calendar-month', idleMs: 240_000 },
+        { label: 'calendar-month' },
       );
     });
   }
@@ -444,7 +443,7 @@ class CalendarService {
           this.cachedUpcoming = list;
           return list;
         }),
-        { label: 'calendar-upcoming', maxAttempts: 3, idleMs: 240_000 },
+        { label: 'calendar-upcoming', maxAttempts: 3 },
       );
     });
   }

@@ -119,14 +119,18 @@ function todayCacheKey(): string {
 }
 
 // One in-flight scan shared across mounts: navigating away/back mid-flight
-// must not start a second full set of reads. The underlying reads are each
-// bounded (25s), so no outer race is needed.
-let inFlightMemories: Promise<MemoriesResult> | null = null;
-function loadAllMemoriesShared(): Promise<MemoriesResult> {
-  inFlightMemories ??= getAllMemories().finally(() => {
-    inFlightMemories = null;
-  });
-  return inFlightMemories;
+// must not start a second full set of reads. Keyed by day so a scan that
+// straddles midnight is never written under the new day's cache key. The
+// underlying reads are each bounded (25s), so no outer race is needed.
+let inFlightMemories: { key: string; promise: Promise<MemoriesResult> } | null = null;
+function loadAllMemoriesShared(key: string): Promise<MemoriesResult> {
+  if (!inFlightMemories || inFlightMemories.key !== key) {
+    const promise = getAllMemories().finally(() => {
+      if (inFlightMemories?.promise === promise) inFlightMemories = null;
+    });
+    inFlightMemories = { key, promise };
+  }
+  return inFlightMemories.promise;
 }
 
 export function OnThisDayCard() {
@@ -148,9 +152,11 @@ export function OnThisDayCard() {
     // fallback scan). Gate on presence, not length, so empty days are not
     // rescanned on every dashboard visit.
     if (hasTodaySnapshot(key)) return;
-    void loadAllMemoriesShared()
+    void loadAllMemoriesShared(key)
       .then((result) => {
         if (!alive) return;
+        // A scan that started under yesterday's key must not write today's snapshot.
+        if (todayCacheKey() !== key) return;
         const { list, complete } = result;
         // Partial results are shown today but never pinned as today's
         // snapshot: the mount gate treats a non-empty snapshot as complete

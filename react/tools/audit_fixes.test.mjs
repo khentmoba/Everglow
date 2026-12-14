@@ -132,8 +132,9 @@ test('gallery stamped exhaustion falls through to the fallback scan', () => {
   assert.match(src, /const stampedExhausted = snap\.docs\.length < max;/, 'exhaustion only on a short stamped page');
   assert.ok(!src.includes('located.length >= max || cursor == null'), 'exhausted stamped set must not skip the scan before stamps converge');
   const locSlice = src.slice(src.indexOf('getPhotosWithLocation'), src.indexOf('getPhotosFromThisWeek'));
-  assert.ok(!locSlice.includes('this.searchIndex ??= this.readAllPhotos()'), 'cold Map open must not start a fresh scan (cached index only)');
   assert.ok(locSlice.includes('const index = this.searchIndex;'), 'location path reuses the cached index only');
+  assert.ok(locSlice.includes('if (located.length === 0) throw new Error('), 'cold empty Map open surfaces failure instead of pinning an empty result');
+  assert.ok(locSlice.includes('this.searchIndex ??= this.readAllPhotos()'), 'cold open warms the index in the background so legacy stamps converge');
   assert.match(src, /const byId = new Map/, 'scan results merged with stamped pins, deduped by id');
   assert.ok(!src.includes('docSnap'), 'caption edits do not gate on an unguarded pre-read');
 });

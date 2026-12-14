@@ -502,7 +502,21 @@ class GalleryService {
     // itself.
     this.expirePartialIndexIfStale();
     const index = this.searchIndex;
-    if (!index) return located.slice(0, max);
+    if (!index) {
+      // Cold open, stamps not converged: warm the index in the background so
+      // legacy pins stamp for the next open instead of being pinned away as
+      // a partial/empty result the page cannot retry (mapPhotos stays set).
+      void (this.searchIndex ??= this.readAllPhotos())
+        .then((scanned) => {
+          this.retainPartialIndex(this.searchIndex as Promise<{ photos: MemoryPhoto[]; complete: boolean }>);
+          if (scanned.complete) void backfillGallerySearchStamps(scanned.photos);
+        })
+        .catch((e) => {
+          Logger.e('Gallery location background index warm failed', e);
+        });
+      if (located.length === 0) throw new Error('Gallery location query unavailable and no cached index');
+      return located.slice(0, max);
+    }
     let all: MemoryPhoto[];
     try {
       const scanned = await index;

@@ -300,6 +300,11 @@ class TonightService {
           ),
         ),
       );
+      // Log rejected arms: a double-arm timeout must stay diagnosable, not
+      // silently fall through to the generic pick below.
+      for (const r of settled) {
+        if (r.status === 'rejected') Logger.e('Tonight movie suggestion arm failed', r.reason);
+      }
       const movies = settled
         .flatMap((r) => (r.status === 'fulfilled' ? r.value.docs : []))
         .filter((d) => {
