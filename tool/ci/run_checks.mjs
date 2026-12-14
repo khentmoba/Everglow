@@ -663,6 +663,40 @@ function checkFirestoreCollectionsAndLimits() {
   console.log(`[firestore] OK: ${collRefs} collection refs match rules; ${streamFiles} live collection stream files bounded.`);
 }
 
+const MAX_CHUNK_RAW_BYTES = 600 * 1024;
+const MAX_ENTRY_RAW_BYTES = 1200 * 1024;
+const ENTRY_PREFIXES = ['index-', 'react-vendor-', 'firebase-core-', 'firebase-firestore-', 'firebase-messaging-', 'firebase-storage-'];
+
+/** Pure budget check (exported for unit tests): [{name, bytes}] -> violations. */
+export function bundleBudgetViolations(files) {
+  const violations = [];
+  for (const f of files) {
+    if (f.bytes > MAX_CHUNK_RAW_BYTES) {
+      violations.push(`${f.name} is ${Math.round(f.bytes / 1024)} KB raw (budget ${Math.round(MAX_CHUNK_RAW_BYTES / 1024)} KB). Split the route chunk or lazy-load the heavy part.`);
+    }
+  }
+  const entryBytes = files
+    .filter((f) => ENTRY_PREFIXES.some((p) => f.name.startsWith(p)))
+    .reduce((sum, f) => sum + f.bytes, 0);
+  if (entryBytes > MAX_ENTRY_RAW_BYTES) {
+    violations.push(`entry + vendor chunks total ${Math.round(entryBytes / 1024)} KB raw (budget ${Math.round(MAX_ENTRY_RAW_BYTES / 1024)} KB).`);
+  }
+  return violations;
+}
+
+function checkBundleBudgets() {
+  const assetsDir = resolve('react/dist/assets');
+  if (!existsSync(assetsDir)) return;
+  const files = readdirSync(assetsDir)
+    .filter((n) => n.endsWith('.js'))
+    .map((n) => ({ name: n, bytes: statSync(join(assetsDir, n)).size }))
+    .sort((a, b) => b.bytes - a.bytes);
+  const violations = bundleBudgetViolations(files);
+  for (const v of violations) assert.fail(`[bundle] ${v}`);
+  const largest = files.slice(0, 3).map((f) => `${f.name} ${Math.round(f.bytes / 1024)}KB`).join(', ');
+  console.log(`[bundle] OK: ${files.length} JS chunks within budget (largest: ${largest}).`);
+}
+
 function checkBuiltDistIfPresent(skipDist = false) {
   const dist = resolve('react/dist');
   if (!existsSync(dist)) {
@@ -674,6 +708,7 @@ function checkBuiltDistIfPresent(skipDist = false) {
     assert.ok(existsSync(join(dist, name)), `react/dist/${name} missing`);
   }
   console.log('[dist] OK: react/dist contains required SPA, PWA, SW, and embed outputs.');
+  checkBundleBudgets();
 }
 
 const OUTLINE_NONE_BASELINE_MAX = 3;

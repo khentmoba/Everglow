@@ -3,7 +3,7 @@
 const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 
-const { getDb, enforceRateLimit, httpRoute } = require('./common.js');
+const { getDb, enforceRateLimit, httpRoute, ttfbSignal, readBoundedJson } = require('./common.js');
 
 function epLabel(mediaType, season, episode) {
   if (mediaType !== 'tv' || season == null || episode == null) return null;
@@ -56,15 +56,25 @@ async function verifyDiscordSignature({ publicKeyHex, signatureHex, timestamp, b
 // A posted watch message whose id was never captured (body unreadable past
 // the timeout) can never be edited by id; ending it means posting a fresh
 // short notice instead, so the channel does not stay "Now hosting…" forever.
+// Split budgets: ttfbSignal bounds time-to-headers only and is cleared
+// once fetch resolves, so a slow Discord body cannot abort the fetch and
+// look like a failed post (which made Clair retry into a duplicate
+// "Now hosting…" message). Body reads go through readBoundedJson.
 async function postEndedNotice({ webhookUrl, payload, fetchImpl }) {
   const useFetch = fetchImpl || fetch;
   const sep = webhookUrl.includes('?') ? '&' : '?';
-  const resp = await useFetch(`${webhookUrl}${sep}wait=true`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(12000),
-  });
+  const ttfb = ttfbSignal(12000);
+  let resp;
+  try {
+    resp = await useFetch(`${webhookUrl}${sep}wait=true`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ttfb.signal,
+    });
+  } finally {
+    ttfb.clear();
+  }
   await resp.body?.cancel?.().catch(() => {});
   if (!resp.ok) throw new Error(`Discord notice failed: ${resp.status}`);
   return true;
@@ -73,36 +83,52 @@ async function postEndedNotice({ webhookUrl, payload, fetchImpl }) {
 async function postToWebhook({ webhookUrl, payload, fetchImpl }) {
   const useFetch = fetchImpl || fetch;
   const sep = webhookUrl.includes('?') ? '&' : '?';
-  const resp = await useFetch(`${webhookUrl}${sep}wait=true&with_components=true`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(12000),
-  });
+  const ttfb = ttfbSignal(12000);
+  let resp;
+  try {
+    resp = await useFetch(`${webhookUrl}${sep}wait=true&with_components=true`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ttfb.signal,
+    });
+  } finally {
+    ttfb.clear();
+  }
   if (!resp.ok) {
     await resp.body?.cancel?.().catch(() => {});
     throw new Error(`Discord post failed: ${resp.status}`);
   }
   // The message already exists once Discord returns ok. If the body read
-  // fails (slow-drip past the 12s signal), treat it as posted-unknown:
-  // log and return null rather than a retryable failure that duplicates
-  // the post on retry.
-  const data = await resp.json().catch((e) => {
+  // fails (idle timeout / size cap), treat it as posted-unknown: log and
+  // return null rather than a retryable failure that duplicates the post.
+  let data;
+  try {
+    data = resp.body && typeof resp.body.getReader === 'function'
+      ? await readBoundedJson(resp)
+      : await resp.json();
+  } catch (e) {
     console.warn('[postToWebhook] ok status but body unreadable, treating as posted:', e?.message || e);
     return null;
-  });
+  }
   return data?.id ?? null;
 }
 
 async function patchWebhookMessage({ webhookUrl, messageId, payload, fetchImpl }) {
   const useFetch = fetchImpl || fetch;
   const sep = webhookUrl.includes('?') ? '&' : '?';
-  const resp = await useFetch(`${webhookUrl}/messages/${messageId}${sep}with_components=true`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(12000),
-  });
+  const ttfb = ttfbSignal(12000);
+  let resp;
+  try {
+    resp = await useFetch(`${webhookUrl}/messages/${messageId}${sep}with_components=true`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: ttfb.signal,
+    });
+  } finally {
+    ttfb.clear();
+  }
   await resp.body?.cancel?.().catch(() => {});
   if (!resp.ok) throw new Error(`Discord edit failed: ${resp.status}`);
 }

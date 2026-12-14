@@ -1,7 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { isSafeDocId, readTextOrAbort: readWeatherText } = require('./common.js');
+const { isSafeDocId, readTextOrAbort: readWeatherText, ttfbSignal, readLimitedText } = require('./common.js');
 const { parseReminderDate, phtDateString } = require('./motchi_core.js');
 const { getCalendarEvents } = require('./calendar_core.js');
 
@@ -249,33 +249,56 @@ async function exec_complete_habit(ctx, args) {
     return JSON.stringify({ success: true, title: data.title, streak: newStreak, longestStreak: longest });
 }
 
+const DATE_IDEAS_CACHE_KEY = 'date_ideas:titles';
+const DATE_IDEAS_CACHE_MS = 10 * 60 * 1000;
+
+async function loadDateIdeas(ctx) {
+    const cached = ctx.cacheGet(DATE_IDEAS_CACHE_KEY, ctx.cacheTTLs.weather || DATE_IDEAS_CACHE_MS);
+    if (Array.isArray(cached) && cached.length) return cached;
+    const snapshot = await ctx.db.collection('date_ideas').limit(100).get();
+    const ideas = snapshot.docs.map(d => d.data().title || d.data().name || '').filter(Boolean);
+    if (ideas.length) ctx.cacheSet(DATE_IDEAS_CACHE_KEY, ideas);
+    return ideas;
+}
+
 async function exec_plan_date_night(ctx, args) {
     const location = (args.location || 'Cabadbaran').trim();
     const count = Math.min(args.count || 3, 5);
     const pKey = `weather:${location.toLowerCase()}`;
     const cachedPlanWeather = ctx.cacheGet(pKey, ctx.cacheTTLs.weather);
     let weatherText = cachedPlanWeather || null;
-    const [ideaSnap, watchSnap, fetchedWeather] = await Promise.all([
-      ctx.db.collection('date_ideas').limit(100).get(),
+    const weatherFetch = (async () => {
+        if (weatherText) return null;
+        const ttfb = ttfbSignal(8000);
+        let resp;
+        try {
+            resp = await fetch(`https://wttr.in/${encodeURIComponent(location)}?format=%C+%t+%h+%w`, {
+                headers: { 'User-Agent': 'curl/8.5.0' },
+                signal: ttfb.signal,
+            });
+        } catch {
+            return null;
+        } finally {
+            ttfb.clear();
+        }
+        if (!resp.ok) return null;
+        try {
+            const text = await readLimitedText(resp.body);
+            return text.trim() || null;
+        } catch {
+            return null;
+        }
+    })();
+    const [allIdeas, watchSnap, fetchedWeatherText] = await Promise.all([
+      loadDateIdeas(ctx),
       ctx.db.collection('watch_list').where('userName', 'in', ['khentsgdz', 'clairjassen']).limit(5).get(),
-      weatherText
-        ? Promise.resolve(null)
-        : fetch(`https://wttr.in/${encodeURIComponent(location)}?format=%C+%t+%h+%w`, {
-            headers: { 'User-Agent': 'curl/8.5.0' },
-            signal: AbortSignal.timeout(8000),
-          }).catch(() => null),
+      weatherFetch,
     ]);
-    if (!weatherText && fetchedWeather && fetchedWeather.ok) {
-      const trimmed = (await fetchedWeather.text().catch(() => '')).trim();
-      if (trimmed) {
-        weatherText = trimmed;
+    if (!weatherText && fetchedWeatherText) {
+        weatherText = fetchedWeatherText;
         ctx.cacheSet(pKey, weatherText);
-      }
     }
     weatherText = weatherText || 'Weather unavailable';
-    const allIdeas = ideaSnap.docs
-      .map(d => d.data().title || d.data().name || '')
-      .filter(Boolean);
     const shuffled = [...allIdeas].sort(() => Math.random() - 0.5);
     const watchlist = watchSnap.docs
       .map(d => d.data().title || '')
@@ -297,9 +320,8 @@ async function exec_plan_date_night(ctx, args) {
 
 async function exec_get_date_ideas(ctx, args) {
     const count = Math.min(args.count || 3, 10);
-    const snapshot = await ctx.db.collection('date_ideas').limit(100).get();
-    const allIdeas = snapshot.docs.map(d => d.data().title || d.data().name || '').filter(Boolean);
-    const shuffled = allIdeas.sort(() => Math.random() - 0.5);
+    const allIdeas = await loadDateIdeas(ctx);
+    const shuffled = [...allIdeas].sort(() => Math.random() - 0.5);
     return JSON.stringify({ ideas: shuffled.slice(0, count) });
 }
 
@@ -311,11 +333,17 @@ async function exec_get_weather(ctx, args) {
     if (cachedWeather) return JSON.stringify({ location, weather: cachedWeather });
     let weatherRes;
     const url = `https://wttr.in/${encodeURIComponent(location)}?format=%C+%t+%h+%w`;
-    // Fresh timeout signal per attempt: an AbortSignal.timeout signal stays
-    // aborted after firing, so reusing one opts object would make the retry
-    // reject instantly without ever hitting the network.
-    const fetchWeather = () =>
-      fetch(url, { headers: { 'User-Agent': 'curl/8.5.0' }, signal: AbortSignal.timeout(8000) });
+    // Fresh ttfb signal per attempt: the signal bounds time-to-headers only
+    // (cleared on resolve), so a slow body no longer shares the 8s budget;
+    // the body read below is idle-bounded via readLimitedText.
+    const fetchWeather = async () => {
+      const ttfb = ttfbSignal(8000);
+      try {
+        return await fetch(url, { headers: { 'User-Agent': 'curl/8.5.0' }, signal: ttfb.signal });
+      } finally {
+        ttfb.clear();
+      }
+    };
     try {
       weatherRes = await fetchWeather();
     } catch {
@@ -330,7 +358,14 @@ async function exec_get_weather(ctx, args) {
     if (!weatherRes.ok) {
       return JSON.stringify({ location, weather: 'Weather unavailable', error: `Weather service returned HTTP ${weatherRes.status}` });
     }
-    const weatherText = await readWeatherText(weatherRes);
+    let weatherText;
+    try {
+      weatherText = weatherRes.body && typeof weatherRes.body.getReader === 'function'
+        ? await readLimitedText(weatherRes.body)
+        : await readWeatherText(weatherRes);
+    } catch {
+      weatherText = await readWeatherText(weatherRes).catch(() => '');
+    }
     const trimmed = weatherText.trim();
     if (trimmed) ctx.cacheSet(wKey, trimmed);
     return JSON.stringify({ location, weather: trimmed || 'Weather unavailable' });

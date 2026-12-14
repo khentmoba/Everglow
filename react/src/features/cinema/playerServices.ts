@@ -206,7 +206,7 @@ function currentList(list: VideoSourceConfig[]): VideoSourceConfig[] {
         desc: p.desc.toLowerCase().includes('no ads') ? 'Large library, may have ads' : p.desc,
         sandboxSafe: false,
       });
-    } else if (p.id === 'vidcore' && !p.sandboxSafe) {
+    } else if ((p.id === 'vidcore' || p.id === 'flux-cinesrc') && !p.sandboxSafe) {
       kept.push({ ...p, sandboxSafe: true });
     } else {
       kept.push(p);
@@ -215,18 +215,68 @@ function currentList(list: VideoSourceConfig[]): VideoSourceConfig[] {
   return [...kept.filter(isServiceNoAds), ...kept.filter((p) => !isServiceNoAds(p))];
 }
 
-function fromFirestore(data: Record<string, unknown>): VideoSourceConfig {
+// Trust boundary for Firestore-supplied provider URLs: only verified
+// https hosts may reach the player iframe, and only the known embeds may
+// claim sandboxSafe. A bad/pasted/retired-host entry is dropped here
+// instead of iframing every phone to it.
+const SANDBOX_SAFE_HOSTS = new Set(['everglow-1c6db.web.app', 'everglow-stream.khentplaysmoba.workers.dev', 'cinesrc.st', 'vidcore.org']);
+const ALLOWED_PROVIDER_HOSTS = new Set([
+  ...SANDBOX_SAFE_HOSTS,
+  'vidlink.pro',
+  'rivestream.us',
+  'fmov.my',
+  'tryembed.us.cc',
+  'archive.org',
+]);
+
+function isAllowedProviderUrl(raw: string): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.username || u.password) return false;
+    return ALLOWED_PROVIDER_HOSTS.has(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function trustedSandboxSafe(movieUrl: string, tvUrl: string, stored: boolean): boolean {
+  if (!stored) return false;
+  const hostOf = (raw: string): string => {
+    try {
+      return new URL(raw).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  };
+  const movieHost = hostOf(movieUrl);
+  const tvHost = hostOf(tvUrl);
+  // A stored sandboxSafe is only honored when every non-empty URL points at
+  // a known sandbox-safe embed host. One trusted URL must not lend its
+  // trust to an untrusted sibling.
+  const trusted = (h: string) => SANDBOX_SAFE_HOSTS.has(h);
+  const movieOk = movieHost === '' || trusted(movieHost);
+  const tvOk = tvHost === '' || trusted(tvHost);
+  return movieOk && tvOk && (movieHost !== '' || tvHost !== '');
+}
+
+function fromFirestore(data: Record<string, unknown>): VideoSourceConfig | null {
   const str = (v: unknown, d = '') => (typeof v === 'string' ? v : d);
   const name = str(data.name);
+  const movieUrl = str(data.movieUrl);
+  const tvUrl = str(data.tvUrl);
+  if (!isAllowedProviderUrl(movieUrl) && !isAllowedProviderUrl(tvUrl)) return null;
+  if (movieUrl && !isAllowedProviderUrl(movieUrl)) return null;
+  if (tvUrl && !isAllowedProviderUrl(tvUrl)) return null;
   return {
     id: str(data.id),
     name,
     shortName: str(data.shortName, name),
     desc: str(data.desc),
-    movieUrl: str(data.movieUrl),
-    tvUrl: str(data.tvUrl),
+    movieUrl,
+    tvUrl,
     isRecommended: data.isRecommended === true,
-    sandboxSafe: data.sandboxSafe === true,
+    sandboxSafe: trustedSandboxSafe(movieUrl, tvUrl, data.sandboxSafe === true),
   };
 }
 
@@ -237,6 +287,17 @@ export const videoSourcesRevision = new ValueNotifier(0);
 
 const PROVIDERS_RETRY_BACKOFF_MS = 30_000;
 let providersLastAttemptAt = 0;
+let onlineRetryInstalled = false;
+
+function installOnlineRetry(): void {
+  if (onlineRetryInstalled || typeof window === 'undefined') return;
+  onlineRetryInstalled = true;
+  window.addEventListener('online', () => {
+    if (loadedProviders !== null) return;
+    providersLastAttemptAt = 0;
+    void fetchVideoSources();
+  });
+}
 
 async function fetchVideoSources() {
   if (loadingProviders) return;
@@ -259,7 +320,10 @@ async function fetchVideoSources() {
         // currentList; fall back to the built-in defaults instead of
         // pinning an empty provider list for the session.
         const parsed = currentList(
-          raw.filter((e) => e && typeof e === 'object').map((e) => fromFirestore(e as Record<string, unknown>)),
+          raw
+            .filter((e) => e && typeof e === 'object')
+            .map((e) => fromFirestore(e as Record<string, unknown>))
+            .filter((p): p is VideoSourceConfig => p !== null),
         );
         loadedProviders = parsed.length > 0 ? parsed : hardcodedDefaults;
         loadingProviders = false;
@@ -286,6 +350,7 @@ async function fetchVideoSources() {
 
 export const VideoSourceService = {
   get providers(): VideoSourceConfig[] {
+    installOnlineRetry();
     if (loadedProviders) return currentList(loadedProviders);
     void fetchVideoSources();
     return currentList(hardcodedDefaults);

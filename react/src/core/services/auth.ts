@@ -277,6 +277,7 @@ class AuthService {
     if (!AgentMode.canActivate) return;
     if (this.isAgentSession && this.currentUser === profile) return;
     this.isAgentSession = true;
+    this.hasResolvedAuthState = true;
     this.currentUser = profile;
     resetLogoutGeneration();
     this.isOfflineMode = true;

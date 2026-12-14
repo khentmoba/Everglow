@@ -14,6 +14,7 @@ import { TvMediaNavHeader } from '../../shared/widgets/shelf/TvMediaNavHeader';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { Logger } from '../../core/system/logger';
 import { CinemaHomeCache } from './cinemaHomeCache';
+import { CinemaHomeSkeleton } from './CinemaHomeSkeleton';
 import { HomeTab } from './CinemaHomeTab';
 
 // Tab-level chunks go through loadNamedModule (reload-once recovery) and a
@@ -37,6 +38,7 @@ import {
   NetflixCinemaTopBar,
   cinemaMobileNavItems,
   cinemaNavLinks,
+  hidesTogetherTab,
 } from './NetflixUi';
 import {
   clearWatchProgress,
@@ -60,7 +62,12 @@ export function CinemaPage() {
   const selectedBrowseId = params.get('browse');
   const rawTab = selectedBrowseId ? 2 : Math.max(0, Math.min(5, Number(params.get('tab') ?? 0) || 0));
   // Cinema-only guests must never land on the couple-framed Together tab via a deep-linked ?tab=4.
-  const currentTab = auth.isCinemaOnlyUser && rawTab === 4 ? 0 : rawTab;
+  // Until auth has resolved, treat the session as cinema-only: the persisted
+  // profile can belong to a previous couple user on a shared phone, and the
+  // Together chrome must never flash for family guests.
+  const authResolved = auth.hasResolvedAuthState && auth.isReady;
+  const hideTogether = hidesTogetherTab(auth.isCinemaOnlyUser, authResolved);
+  const currentTab = hideTogether && rawTab === 4 ? 0 : rawTab;
 
   const [browseSeed, setBrowseSeed] = useState(selectedBrowseId ? 1 : 0);
   const [scrolled, setScrolled] = useState(false);
@@ -200,7 +207,12 @@ export function CinemaPage() {
   const backNavigating = useRef(false);
   const handleNavSelect = useCallback(
     (tab: number, browseOptionId?: string) => {
-      const clamped = Math.max(0, Math.min(5, tab));
+      const clampedRaw = Math.max(0, Math.min(5, tab));
+      // Read the gate from the live auth snapshot, not the render-time
+      // booleans: this callback can outlive the render that created it, and
+      // a stale `authResolved=false` would clamp Together to Home forever.
+      const resolvedNow = auth.hasResolvedAuthState && auth.isReady;
+      const clamped = hidesTogetherTab(auth.isCinemaOnlyUser, resolvedNow) && clampedRaw === 4 ? 0 : clampedRaw;
       if (clamped !== currentTab && !backNavigating.current) {
         tabHistory.current = [...tabHistory.current.slice(-8), currentTab];
       }
@@ -219,7 +231,7 @@ export function CinemaPage() {
         setSearchParams(next);
       }
     },
-    [currentTab, params, setSearchParams],
+    [currentTab, params, setSearchParams, authResolved, auth.isCinemaOnlyUser],
   );
 
   const launchPlayer = (item: MediaItem, season?: number, episode?: number, opts?: { restart?: boolean }) => {
@@ -300,7 +312,8 @@ export function CinemaPage() {
     }
     const previous = tabHistory.current.pop();
     if (previous != null && previous !== currentTab) {
-      goBackTo(previous);
+      const resolvedNow = auth.hasResolvedAuthState && auth.isReady;
+      goBackTo(previous === 4 && hidesTogetherTab(auth.isCinemaOnlyUser, resolvedNow) ? 0 : previous);
       return;
     }
     if (currentTab !== 0) {
@@ -316,7 +329,7 @@ export function CinemaPage() {
     void navigate('/');
   };
 
-  const links = cinemaNavLinks(isCinemaOnlyUser);
+  const links = cinemaNavLinks(isCinemaOnlyUser, authResolved);
   const inList = (m: MediaItem) => watchlist.some((w) => catalogKeyOf(w) === catalogKeyOf(m));
   const rankOf = (m: MediaItem) => {
     const i = topTenToday.findIndex((t) => catalogKeyOf(t) === catalogKeyOf(m));
@@ -351,10 +364,10 @@ export function CinemaPage() {
             links={links}
             scrolled={scrolled}
             userName={userName}
-            showAnime={isCinemaOnlyUser}
+            showAnime={hidesTogetherTab(isCinemaOnlyUser, authResolved)}
             onSelect={handleNavSelect}
             onAnimeTap={() => navigate('/anime')}
-            onDashboardTap={isCoupleUser ? () => navigate('/dashboard') : undefined}
+            onDashboardTap={authResolved && isCoupleUser ? () => navigate('/dashboard') : undefined}
             onLogout={() => void handleLogout()}
           />
         </div>
@@ -473,7 +486,10 @@ export function CinemaPage() {
             </button>
           </div>
         )}
-        {currentTab === 0 && (
+        {!authResolved && (
+          <CinemaHomeSkeleton isDesktop={isDesktop} viewportHeight={height} viewportWidth={width} />
+        )}
+        {authResolved && currentTab === 0 && (
           <HomeTab
             isDesktop={isDesktop}
             viewportHeight={height}
@@ -553,7 +569,7 @@ export function CinemaPage() {
       {!isWide && (
         <NetflixBottomNav
           currentIndex={currentTab}
-          items={cinemaMobileNavItems(isCinemaOnlyUser)}
+          items={cinemaMobileNavItems(isCinemaOnlyUser, true, authResolved)}
           onSelect={handleNavSelect}
           onAnimeTap={() => navigate('/anime')}
         />

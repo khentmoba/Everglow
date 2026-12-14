@@ -374,11 +374,20 @@ export function withFirestoreTimeout<T>(
     let backoffTimer = 0;
     let idleTimer = 0;
     let idleStalls = 0;
+    let idleVisibleHandler: (() => void) | null = null;
+
+    const cancelIdleVisible = () => {
+      if (idleVisibleHandler && typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', idleVisibleHandler);
+      }
+      idleVisibleHandler = null;
+    };
 
     const cancelTimers = () => {
       clearTimeout(budgetTimer);
       clearTimeout(backoffTimer);
       clearTimeout(idleTimer);
+      cancelIdleVisible();
     };
     // Idle watchdog: the 25s budget only covers the first event. A half-open
     // connection that stalls silently (no error, no `online` event) would
@@ -386,8 +395,30 @@ export function withFirestoreTimeout<T>(
     // data event; on expiry, drop and re-attach via the existing path.
     const armIdle = () => {
       clearTimeout(idleTimer);
+      cancelIdleVisible();
       idleTimer = window.setTimeout(() => {
         if (settled || !receivedFirst) return;
+        // Hidden tab: paging backgrounded phones every idle window only
+        // burns battery/radio. Defer the re-attach until the tab is visible
+        // again (mirrors presence.ts); the stream stays attached meanwhile.
+        if (typeof document !== 'undefined' && document.hidden) {
+          const onVisible = () => {
+            if (document.hidden) return;
+            cancelIdleVisible();
+            armIdle();
+          };
+          idleVisibleHandler = onVisible;
+          document.addEventListener('visibilitychange', onVisible);
+          return;
+        }
+        // Offline: a dead-but-cached stream re-attaches instantly from
+        // cache and resets the stall counter, looping forever. Skip the
+        // re-attach while offline; the `online` handler re-attaches
+        // immediately on reconnect.
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          armIdle();
+          return;
+        }
         // Count idle stalls toward an 8-failure cap so a stream whose
         // re-attaches stop delivering finishes instead of looping forever.
         // A healthy-but-quiet stream does not accumulate stalls: its
@@ -486,6 +517,7 @@ export function withFirestoreTimeout<T>(
         error: (e) => {
           if (isPermanent(e)) return finishError(e);
           clearTimeout(idleTimer);
+          cancelIdleVisible();
           cancelSub();
           noteFailure();
           receivedFirst = false;
@@ -499,6 +531,7 @@ export function withFirestoreTimeout<T>(
         done: () => {
           if (receivedFirst) return close();
           clearTimeout(idleTimer);
+          cancelIdleVisible();
           cancelSub();
           noteFailure();
           if ((attempt < maxAttempts || receivedEver) && consecutiveFailures < 8 && !settled) reattach();

@@ -1,11 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { findMechanicalViolations, findUnboundedGetDocs, findUnboundedStreamsInFiles, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
+import { bundleBudgetViolations, findMechanicalViolations, findUnboundedGetDocs, findUnboundedStreamsInFiles, functionsVersionMatches, hasStreamLimit } from './run_checks.mjs';
 
 test('functions APP_VERSION must carry the app version', () => {
   assert.equal(functionsVersionMatches("const APP_VERSION = '6.3.0+1';", '6.3.0'), true);
   assert.equal(functionsVersionMatches("const APP_VERSION = '6.2.9+1';", '6.3.0'), false);
   assert.equal(functionsVersionMatches('const OTHER = 1;', '6.3.0'), false);
+});
+
+test('bundle budget flags oversized chunks and entry totals, allows small builds', () => {
+  assert.deepEqual(bundleBudgetViolations([{ name: 'index-x.js', bytes: 100 * 1024 }]), []);
+  assert.equal(bundleBudgetViolations([{ name: 'MangaPage-a.js', bytes: 700 * 1024 }]).length, 1);
+  const fatEntry = [
+    { name: 'index-a.js', bytes: 400 * 1024 },
+    { name: 'react-vendor-a.js', bytes: 400 * 1024 },
+    { name: 'firebase-core-a.js', bytes: 300 * 1024 },
+    { name: 'firebase-firestore-a.js', bytes: 200 * 1024 },
+  ];
+  assert.equal(bundleBudgetViolations(fatEntry).length, 1, 'entry total over budget must flag once');
+  const okEntry = [
+    { name: 'index-a.js', bytes: 200 * 1024 },
+    { name: 'react-vendor-a.js', bytes: 200 * 1024 },
+    { name: 'firebase-core-a.js', bytes: 100 * 1024 },
+  ];
+  assert.deepEqual(bundleBudgetViolations(okEntry), []);
 });
 
 test('stream limit check accepts plain, aliased, and limitToLast calls', () => {

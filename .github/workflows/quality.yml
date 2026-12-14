@@ -24,6 +24,7 @@ jobs:
       backend: ${{ steps.select.outputs.backend }}
       security: ${{ steps.select.outputs.security }}
       audit: ${{ steps.select.outputs.audit }}
+      rules: ${{ steps.rulesfiles.outputs.rules }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,6 +46,19 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: node tool/ci/changes.mjs
+      # Redundant rules gate independent of changes.mjs output: if the
+      # classifier ever misreads a rules change, the emulator privacy test
+      # must still run. PR-only (workflow_dispatch has no base diff).
+      - id: rulesfiles
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --no-renames --name-only "$BASE_SHA" HEAD -- firestore.rules storage.rules | grep -q .; then
+            echo "rules=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "rules=false" >> "$GITHUB_OUTPUT"
+          fi
 
   web_build:
     needs: changes
@@ -95,7 +109,7 @@ jobs:
 
   functions:
     needs: changes
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.security == 'true'
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.security == 'true' || needs.changes.outputs.rules == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -111,13 +125,13 @@ jobs:
       # Shared with production: includes audit on every PR, even frontend/docs.
       - working-directory: functions
         run: npm run verify
-      - if: needs.changes.outputs.security == 'true'
+      - if: needs.changes.outputs.security == 'true' || needs.changes.outputs.rules == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - name: Test couple privacy rules in emulators
-        if: needs.changes.outputs.security == 'true'
+        if: needs.changes.outputs.security == 'true' || needs.changes.outputs.rules == 'true'
         run: >-
           npx --yes firebase-tools@15 emulators:exec --only firestore,storage
           --config firebase.emulators.json --project demo-everglow

@@ -10,7 +10,14 @@ const PROFILE_KEY = 'everglow_agent_mode_profile';
 const isProductionHost = (host: string) =>
   host === 'everglow-1c6db.web.app' || host === 'everglow-1c6db.firebaseapp.com';
 
-const isLocalHost = (host: string) => host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0';
+const isLocalHost = (host: string) =>
+  host === 'localhost' ||
+  host === '127.0.0.1' ||
+  host === '0.0.0.0' ||
+  host.endsWith('.local') ||
+  host.startsWith('192.168.') ||
+  host.startsWith('10.') ||
+  /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
 
 export const AgentMode = {
   routeAliases: {
@@ -43,7 +50,11 @@ export const AgentMode = {
   },
 
   get canActivate(): boolean {
-    return !isProductionHost(window.location.hostname);
+    // Allowlist, not denylist: demo mode may only activate in dev builds or
+    // on local/private hosts. Any public host (including a future custom
+    // domain) is refused, with the production-host check kept in init() /
+    // enable() as defense in depth.
+    return import.meta.env.DEV || isLocalHost(window.location.hostname);
   },
 
   parseProfile(value: string | null): string {
@@ -55,7 +66,7 @@ export const AgentMode = {
   },
 
   init(): void {
-    if (isProductionHost(window.location.hostname)) {
+    if (isProductionHost(window.location.hostname) || !AgentMode.canActivate) {
       AgentMode.clearPersistedState();
       return;
     }
@@ -75,7 +86,7 @@ export const AgentMode = {
   },
 
   enable(profile = 'khentsgdz'): boolean {
-    if (isProductionHost(window.location.hostname)) return false;
+    if (isProductionHost(window.location.hostname) || !AgentMode.canActivate) return false;
     AgentMode.isActive.value = true;
     AgentMode.activeProfile.value = profile;
     Logger.i(`[AgentMode] Activated with profile: ${profile}`);
