@@ -4,9 +4,8 @@ import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { useViewport } from '../../core/system/viewport';
-import { AppColors, withAlpha } from '../../core/theme/colors';
-import { lineHeight } from '../../core/theme/paint';
-import { AppTypography, Fonts } from '../../core/theme/typography';
+import { withAlpha } from '../../core/theme/colors';
+import { Fonts } from '../../core/theme/typography';
 import { useSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { getNovel } from './novelSources';
@@ -19,15 +18,55 @@ import {
   saveNovelToLibrary,
   watchNovelLibrary,
 } from './novelsService';
-import { NOVEL_SOURCES, NovelColors, chapterDisplayTitle, chapterNumberFromId, novelReaderLink, parseChapterNumber, splitNovelKey, type NovelChapter, type NovelChapterRef, type NovelReaderRouteState, type NovelSummary } from './novelTypes';
-import { NovelBackButton, NovelCover } from './NovelUi';
+import {
+  NOVEL_SOURCES,
+  chapterDisplayTitle,
+  chapterNumberFromId,
+  novelReaderLink,
+  parseChapterNumber,
+  splitNovelKey,
+  type NovelChapter,
+  type NovelChapterRef,
+  type NovelReaderRouteState,
+  type NovelSummary,
+} from './novelTypes';
+import { ReaderBottomDock, ReaderTopBar } from './NovelReaderChrome';
+import {
+  READER_LEADINGS,
+  READER_SIZES,
+  READER_THEMES,
+  ReaderChapterDrawer,
+  ReaderSettingsSheet,
+  type ReaderFontId,
+  type ReaderThemeId,
+} from './NovelReaderSheets';
+import { NovelCover } from './NovelUi';
 
 const SIZE_KEY = 'novel_reader_size';
-const SIZES = [16, 17.5, 19, 21];
+const THEME_KEY = 'novel_reader_theme';
+const FONT_KEY = 'novel_reader_font';
+const LEADING_KEY = 'novel_reader_leading';
 
 function storedSize(): number {
   const raw = Number(Prefs.getString(SIZE_KEY));
-  return SIZES.includes(raw) ? raw : 17.5;
+  if (!Number.isFinite(raw) || raw < 14 || raw > 24) return 17.5;
+  return READER_SIZES.reduce((best, candidate) =>
+    Math.abs(candidate - raw) < Math.abs(best - raw) ? candidate : best,
+  );
+}
+
+function storedTheme(): ReaderThemeId {
+  const raw = Prefs.getString(THEME_KEY);
+  return raw === 'sepia' || raw === 'slate' || raw === 'paper' ? raw : 'sumi';
+}
+
+function storedFont(): ReaderFontId {
+  return Prefs.getString(FONT_KEY) === 'serif' ? 'serif' : 'sans';
+}
+
+function storedLeading(): number {
+  const raw = Number(Prefs.getString(LEADING_KEY));
+  return READER_LEADINGS.some((item) => Math.abs(item.value - raw) < 0.05) ? raw : 1.78;
 }
 
 export function NovelReaderPage() {
@@ -50,9 +89,18 @@ export function NovelReaderPage() {
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+
+  const [chromeVisible, setChromeVisible] = useState(true);
   const [drawer, setDrawer] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [filter, setFilter] = useState('');
+  const [drawerDescending, setDrawerDescending] = useState(false);
+
   const [size, setSize] = useState(storedSize);
+  const [themeId, setThemeId] = useState<ReaderThemeId>(storedTheme);
+  const [fontId, setFontId] = useState<ReaderFontId>(storedFont);
+  const [leading, setLeading] = useState(storedLeading);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const saveTimer = useRef<number | null>(null);
   const percentRef = useRef(0);
@@ -73,38 +121,29 @@ export function NovelReaderPage() {
       .then((found) => {
         if (alive) setNovel(found);
       })
-      .catch((e) => {
-        if (!alive) return;
-        if (chapterId.startsWith('fwn:')) {
-          const rest = chapterId.slice(4);
-          const slug = rest.slice(0, rest.indexOf(':'));
-          const parts = splitNovelKey(key);
-          if (slug && parts) {
-            setNovel({
-              key,
-              source: parts.source,
-              sourceId: parts.sourceId,
-              slug,
-              title: slug.replace(/-/g, ' '),
-              author: '',
-              coverUrl: '',
-              synopsis: '',
-              genres: [],
-              status: '',
-              chapterCount: 0,
-              updatedAt: 0,
-              url: '',
-            });
-            return;
-          }
-        }
-        setError(novelErrorMessage(e));
-        setState('error');
+      .catch(() => {
+        const parsed = splitNovelKey(key);
+        if (!alive || !parsed) return;
+        setNovel({
+          key,
+          source: parsed.source,
+          sourceId: parsed.sourceId,
+          slug: parsed.sourceId,
+          title: 'Novel',
+          author: '',
+          coverUrl: '',
+          synopsis: '',
+          genres: [],
+          status: '',
+          chapterCount: 0,
+          updatedAt: 0,
+          url: '',
+        });
       });
     return () => {
       alive = false;
     };
-  }, [key, seeded, shelfItem, chapterId]);
+  }, [key, seeded, shelfItem]);
 
   useEffect(() => {
     if (!novel) return;
@@ -113,7 +152,7 @@ export function NovelReaderPage() {
       .then((rows) => {
         if (alive) setChapters(rows);
       })
-      .catch((e) => Logger.w(`[novels] reader index failed: ${String(e)}`));
+      .catch((e) => Logger.w(`[novels] reader chapter index failed: ${String(e)}`));
     return () => {
       alive = false;
     };
@@ -217,16 +256,21 @@ export function NovelReaderPage() {
         chapterN: target.n,
         chapterTitle: target.title,
       });
-      void navigate(nextRoute.to, { replace: true, ...(nextRoute.state ? { state: nextRoute.state } : {}) });
       setDrawer(false);
+      setSettingsOpen(false);
       setFilter('');
+      void navigate(nextRoute.to, { replace: true, ...(nextRoute.state ? { state: nextRoute.state } : {}) });
     },
-    [navigate, key, novel],
+    [key, navigate, novel],
   );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (drawer) return;
+      if (event.key === 'Escape') {
+        if (drawer) setDrawer(false);
+        if (settingsOpen) setSettingsOpen(false);
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target &&
@@ -242,139 +286,119 @@ export function NovelReaderPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer, goTo, prev, next]);
+  }, [drawer, settingsOpen, goTo, prev, next]);
 
-  const cycleSize = () => {
-    const at = SIZES.indexOf(size);
-    const nextSize = SIZES[(at + 1) % SIZES.length];
-    setSize(nextSize);
-    Prefs.set(SIZE_KEY, String(nextSize));
+  const updateSize = (nextSize: number) => {
+    const clamped = Math.max(READER_SIZES[0], Math.min(READER_SIZES[READER_SIZES.length - 1], nextSize));
+    setSize(clamped);
+    Prefs.set(SIZE_KEY, String(clamped));
   };
+
+  const updateTheme = (id: ReaderThemeId) => {
+    setThemeId(id);
+    Prefs.set(THEME_KEY, id);
+  };
+
+  const updateFont = (id: ReaderFontId) => {
+    setFontId(id);
+    Prefs.set(FONT_KEY, id);
+  };
+
+  const updateLeading = (value: number) => {
+    setLeading(value);
+    Prefs.set(LEADING_KEY, String(value));
+  };
+
+  const orderedDrawerChapters = useMemo(
+    () => (drawerDescending ? [...chapters].reverse() : chapters),
+    [chapters, drawerDescending],
+  );
 
   const filteredChapters = useMemo(() => {
     const needle = filter.trim().toLowerCase();
-    if (!needle) return chapters;
-    return chapters.filter((item) => item.title.toLowerCase().includes(needle) || String(item.n) === needle);
-  }, [chapters, filter]);
+    if (!needle) return orderedDrawerChapters;
+    return orderedDrawerChapters.filter(
+      (item) => item.title.toLowerCase().includes(needle) || String(item.n) === needle,
+    );
+  }, [orderedDrawerChapters, filter]);
 
+  const theme = READER_THEMES[themeId];
+  const proseFont = fontId === 'serif' ? `'Georgia', 'Cambria', 'Times New Roman', serif` : Fonts.reading;
   const sourceMeta = novel ? NOVEL_SOURCES[novel.source] : NOVEL_SOURCES.ddl;
   const progressPercent = chapters.length > 0 && position > 0 ? position / chapters.length : 0;
 
+  const handleProseTap = (event: React.MouseEvent) => {
+    const sel = window.getSelection?.()?.toString() ?? '';
+    if (sel.length > 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('button, a, input, [role="dialog"]')) return;
+    setChromeVisible((visible) => !visible);
+  };
+
   return (
-    <div style={{ position: 'relative', height: '100%', background: NovelColors.ground, color: AppColors.petalWhite, overflow: 'hidden' }}>
+    <div
+      className="bunkobon-scope"
+      style={{
+        position: 'relative',
+        height: '100%',
+        background: theme.bg,
+        color: theme.fg,
+        overflow: 'hidden',
+        transition: 'background 200ms ease, color 200ms ease',
+      }}
+    >
       <div
         style={{
           position: 'absolute',
           top: 0,
           left: 0,
           right: 0,
-          height: 3,
-          background: withAlpha(AppColors.petalWhite, 0.08),
-          zIndex: 6,
+          height: 2,
+          background: withAlpha(theme.fg, 0.1),
+          zIndex: 8,
         }}
       >
-        <div style={{ width: `${Math.round(progressPercent * 100)}%`, height: '100%', background: NovelColors.gold }} />
+        <div style={{ width: `${Math.round(progressPercent * 100)}%`, height: '100%', background: theme.accent }} />
       </div>
 
-      <div
-        style={{
-          position: 'absolute',
-          top: 3,
-          left: 0,
-          right: 0,
-          zIndex: 5,
-          padding: '10px 14px',
-          paddingTop: 'calc(10px + env(safe-area-inset-top, 0px))',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          background: withAlpha(NovelColors.ground, 0.86),
-          backdropFilter: 'blur(14px)',
-          borderBottom: `1px solid ${NovelColors.hairline}`,
+      <ReaderTopBar
+        theme={theme}
+        chromeVisible={chromeVisible}
+        novelKey={key}
+        title={novel?.title ?? 'Novel'}
+        subtitle={position > 0 ? `Chapter ${position} of ${chapters.length}` : sourceMeta.short}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => setSettingsOpen((open) => !open)}
+        onOpenDrawer={() => {
+          setSettingsOpen(false);
+          setDrawer(true);
         }}
-      >
-        <NovelBackButton to={`/novels/detail?key=${encodeURIComponent(key)}`} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div
-            style={{
-              fontFamily: Fonts.display,
-              fontSize: 15.5,
-              fontWeight: 700,
-              color: AppColors.petalWhite,
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
-            {novel?.title ?? 'Novel'}
-          </div>
-          <div style={{ fontSize: 10.5, color: NovelColors.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {position > 0 ? `Chapter ${position} of ${chapters.length}` : sourceMeta.short}
-          </div>
-        </div>
-        <button
-          type="button"
-          className="bare-button"
-          aria-label="Text size"
-          onClick={cycleSize}
-          style={{
-            minWidth: 40,
-            height: 40,
-            borderRadius: 20,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 1,
-            background: withAlpha(AppColors.petalWhite, 0.06),
-            border: `1px solid ${NovelColors.hairline}`,
-          }}
-        >
-          <span style={{ fontFamily: Fonts.display, fontSize: 15, fontWeight: 700, color: AppColors.petalWhite }}>A</span>
-          <span style={{ fontFamily: Fonts.display, fontSize: 11, fontWeight: 700, color: NovelColors.muted }}>A</span>
-        </button>
-        <button
-          type="button"
-          className="bare-button"
-          aria-label="Chapters"
-          onClick={() => setDrawer(true)}
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 20,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: withAlpha(AppColors.petalWhite, 0.06),
-            border: `1px solid ${NovelColors.hairline}`,
-          }}
-        >
-          <Icon name="list" size={20} color={AppColors.petalWhite} />
-        </button>
-      </div>
+      />
 
       <div
         ref={scrollRef}
         onScroll={onScroll}
+        onClick={handleProseTap}
         style={{
           position: 'absolute',
           inset: 0,
           paddingTop: 'calc(76px + env(safe-area-inset-top, 0px))',
-          paddingBottom: 40,
+          paddingBottom: 96,
           overflowY: 'auto',
           overflowX: 'hidden',
         }}
       >
-        <div style={{ maxWidth: isTablet ? 700 : undefined, margin: '0 auto', padding: '0 22px' }}>
+        <div style={{ maxWidth: isTablet ? 680 : undefined, margin: '0 auto', padding: '0 22px' }}>
           {state === 'loading' && (
-            <div style={{ paddingTop: 40, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ paddingTop: 36, display: 'flex', flexDirection: 'column', gap: 12 }}>
               {Array.from({ length: 7 }, (_, i) => (
                 <div
                   key={i}
                   style={{
-                    height: i === 0 ? 26 : 15,
-                    width: i === 0 ? '70%' : `${86 - (i % 3) * 8}%`,
-                    borderRadius: 8,
-                    background: withAlpha(AppColors.petalWhite, 0.05),
+                    height: i === 0 ? 24 : 15,
+                    width: i === 0 ? '68%' : `${88 - (i % 3) * 8}%`,
+                    borderRadius: 2,
+                    background: withAlpha(theme.fg, 0.08),
                   }}
                 />
               ))}
@@ -382,22 +406,25 @@ export function NovelReaderPage() {
           )}
 
           {state === 'error' && (
-            <div style={{ paddingTop: 46, textAlign: 'center' }}>
+            <div style={{ paddingTop: 44, textAlign: 'center' }}>
               <div style={{ fontFamily: Fonts.display, fontSize: 23, fontWeight: 700 }}>This chapter did not open</div>
-              <div style={{ marginTop: 8, fontSize: 13, color: NovelColors.muted, lineHeight: 1.55 }}>{error}</div>
+              <div style={{ marginTop: 8, fontSize: 13, color: theme.muted, lineHeight: 1.55 }}>{error}</div>
               <div style={{ marginTop: 18, display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="bare-button"
                   onClick={() => setAttempt((n) => n + 1)}
                   style={{
-                    minHeight: 44,
-                    padding: '0 18px',
-                    borderRadius: 22,
-                    background: withAlpha(NovelColors.gold, 0.16),
-                    border: `1px solid ${withAlpha(NovelColors.gold, 0.45)}`,
-                    color: AppColors.petalWhite,
-                    ...AppTypography.outfitBold,
+                    minHeight: 42,
+                    padding: '0 16px',
+                    borderRadius: 3,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    background: theme.accent,
+                    color: theme.accentInk,
+                    fontFamily: Fonts.body,
+                    fontWeight: 700,
                     fontSize: 13,
                   }}
                 >
@@ -410,13 +437,14 @@ export function NovelReaderPage() {
                     rel="noreferrer"
                     className="bare-button"
                     style={{
-                      minHeight: 44,
-                      padding: '0 18px',
-                      borderRadius: 22,
-                      background: withAlpha(AppColors.petalWhite, 0.06),
-                      border: `1px solid ${NovelColors.hairline}`,
-                      color: AppColors.petalWhite,
-                      ...AppTypography.outfitBold,
+                      minHeight: 42,
+                      padding: '0 16px',
+                      borderRadius: 3,
+                      background: theme.surface,
+                      border: `1px solid ${theme.border}`,
+                      color: theme.fg,
+                      fontFamily: Fonts.body,
+                      fontWeight: 700,
                       fontSize: 13,
                       textDecoration: 'none',
                       display: 'inline-flex',
@@ -424,7 +452,7 @@ export function NovelReaderPage() {
                       gap: 6,
                     }}
                   >
-                    <Icon name="open_in_new" size={16} color={AppColors.petalWhite} />
+                    <Icon name="open_in_new" size={16} color={theme.fg} />
                     Open on {sourceMeta.short}
                   </a>
                 )}
@@ -434,42 +462,66 @@ export function NovelReaderPage() {
 
           {state === 'ready' && chapter && (
             <>
-              <div style={{ padding: '26px 0 6px' }}>
-                <div style={{ ...AppTypography.outfitBold, fontSize: 10.5, letterSpacing: 1.6, color: NovelColors.gold }}>
-                  {currentRef?.n || chapter.n ? `CHAPTER ${currentRef?.n || chapter.n}` : sourceMeta.short.toUpperCase()}
-                </div>
+              <div style={{ padding: '22px 0 18px', borderBottom: `1px solid ${theme.border}` }}>
                 <div
                   style={{
-                    marginTop: 8,
-                    fontFamily: Fonts.display,
-                    fontSize: isTablet ? 30 : 25,
-                    lineHeight: 1.15,
+                    fontFamily: Fonts.body,
                     fontWeight: 700,
-                    color: AppColors.petalWhite,
+                    fontSize: 11,
+                    letterSpacing: 1.2,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: theme.accent,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  {currentRef?.n || chapter.n
+                    ? `Chapter ${String(currentRef?.n || chapter.n).padStart(2, '0')}`
+                    : sourceMeta.short}
+                </div>
+                <h1
+                  style={{
+                    margin: '6px 0 0',
+                    fontFamily: Fonts.display,
+                    fontSize: isTablet ? 32 : 26,
+                    lineHeight: 1.12,
+                    fontWeight: 700,
+                    color: theme.fg,
                   }}
                 >
                   {chapterDisplayTitle(chapter.title || currentRef?.title || '', currentRef?.n || chapter.n) ||
                     `Chapter ${position}`}
-                </div>
+                </h1>
               </div>
-              <div style={{ height: 14 }} />
-              {chapter.paragraphs.map((paragraph, i) => (
-                <p
-                  key={i}
-                  style={{
-                    margin: '0 0 18px',
-                    fontFamily: Fonts.reading,
-                    fontSize: size,
-                    lineHeight: 1.75,
-                    color: withAlpha(AppColors.petalWhite, 0.9),
-                    letterSpacing: 0.1,
-                  }}
-                >
-                  {paragraph}
-                </p>
-              ))}
 
-              <div style={{ marginTop: 26, display: 'flex', gap: 10 }}>
+              <div style={{ height: 22 }} />
+
+              <article>
+                {chapter.paragraphs.map((paragraph, i) => (
+                  <p
+                    key={i}
+                    style={{
+                      margin: '0 0 1.05em',
+                      fontFamily: proseFont,
+                      fontSize: size,
+                      lineHeight: leading,
+                      color: theme.fg,
+                      letterSpacing: 0.08,
+                    }}
+                  >
+                    {paragraph}
+                  </p>
+                ))}
+              </article>
+
+              <div
+                style={{
+                  marginTop: 32,
+                  paddingTop: 20,
+                  borderTop: `1px solid ${theme.border}`,
+                  display: 'flex',
+                  gap: 10,
+                }}
+              >
                 <button
                   type="button"
                   className="bare-button"
@@ -477,21 +529,22 @@ export function NovelReaderPage() {
                   onClick={() => goTo(prev)}
                   style={{
                     flex: 1,
-                    minHeight: 50,
-                    borderRadius: 15,
+                    minHeight: 46,
+                    borderRadius: 3,
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 6,
-                    background: withAlpha(AppColors.petalWhite, 0.05),
-                    border: `1px solid ${NovelColors.hairline}`,
-                    color: AppColors.petalWhite,
-                    ...AppTypography.outfitBold,
+                    background: theme.surface,
+                    border: `1px solid ${theme.border}`,
+                    color: theme.fg,
+                    fontFamily: Fonts.body,
+                    fontWeight: 700,
                     fontSize: 13,
                     opacity: prev ? 1 : 0.35,
                   }}
                 >
-                  <Icon name="chevron_left" size={18} color={AppColors.petalWhite} />
+                  <Icon name="chevron_left" size={18} color={theme.fg} />
                   Previous
                 </button>
                 <button
@@ -501,39 +554,60 @@ export function NovelReaderPage() {
                   onClick={() => goTo(next)}
                   style={{
                     flex: 1,
-                    minHeight: 50,
-                    borderRadius: 15,
+                    minHeight: 46,
+                    borderRadius: 3,
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 6,
-                    background: withAlpha(NovelColors.gold, 0.88),
-                    color: AppColors.inkDeep,
-                    ...AppTypography.outfitBold,
+                    background: theme.accent,
+                    color: theme.accentInk,
+                    fontFamily: Fonts.body,
+                    fontWeight: 700,
                     fontSize: 13,
                     opacity: next ? 1 : 0.35,
                   }}
                 >
                   Next chapter
-                  <Icon name="chevron_right" size={18} color={AppColors.inkDeep} />
+                  <Icon name="chevron_right" size={18} color={theme.accentInk} />
                 </button>
               </div>
 
               {!next && chapters.length > 0 && (
-                <div style={{ marginTop: 16, textAlign: 'center', fontSize: 12, color: NovelColors.muted, lineHeight: 1.5 }}>
+                <div style={{ marginTop: 14, textAlign: 'center', fontSize: 12, color: theme.muted, lineHeight: 1.5 }}>
                   You have reached the latest chapter. {sourceMeta.short} updates this story as new chapters arrive.
                 </div>
               )}
 
-              <div style={{ marginTop: 28, display: 'flex', alignItems: 'center', gap: 12, paddingTop: 16, borderTop: `1px solid ${withAlpha(AppColors.petalWhite, 0.07)}` }}>
-                {novel && <NovelCover novel={novel} width={42} radius={8} onOpen={() => navigate(`/novels/detail?key=${encodeURIComponent(key)}`)} />}
+              <div
+                style={{
+                  marginTop: 24,
+                  padding: '12px 13px',
+                  borderRadius: 3,
+                  background: theme.surface,
+                  border: `1px solid ${theme.border}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                {novel && (
+                  <NovelCover
+                    novel={novel}
+                    width={40}
+                    radius={2}
+                    onOpen={() => navigate(`/novels/detail?key=${encodeURIComponent(key)}`)}
+                  />
+                )}
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 12, color: NovelColors.muted }}>Reading</div>
-                  <div style={{ fontSize: 13.5, color: AppColors.petalWhite, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  <div style={{ fontSize: 10.5, letterSpacing: 0.8, textTransform: 'uppercase', color: theme.muted }}>
+                    Reading
+                  </div>
+                  <div className="ellipsis" style={{ fontSize: 13.5, fontWeight: 600, color: theme.fg }}>
                     {novel?.title}
                   </div>
                 </div>
-                <div style={{ fontSize: 11.5, color: NovelColors.muted }}>
+                <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 12, fontVariantNumeric: 'tabular-nums', color: theme.accent }}>
                   {Math.round(progressPercent * 100)}%
                 </div>
               </div>
@@ -542,115 +616,51 @@ export function NovelReaderPage() {
         </div>
       </div>
 
+      {state === 'ready' && (
+        <ReaderBottomDock
+          theme={theme}
+          chromeVisible={chromeVisible}
+          hasPrev={Boolean(prev)}
+          hasNext={Boolean(next)}
+          position={position}
+          totalCount={chapters.length}
+          onPrev={() => goTo(prev)}
+          onNext={() => goTo(next)}
+          onOpenDrawer={() => setDrawer(true)}
+        />
+      )}
+
+      {settingsOpen && (
+        <ReaderSettingsSheet
+          theme={theme}
+          themeId={themeId}
+          fontId={fontId}
+          size={size}
+          leading={leading}
+          isTablet={isTablet}
+          onSelectTheme={updateTheme}
+          onSelectFont={updateFont}
+          onChangeSize={updateSize}
+          onSelectLeading={updateLeading}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
       {drawer && (
-        <div
-          role="dialog"
-          aria-label="Chapter list"
-          style={{ position: 'absolute', inset: 0, zIndex: 20, background: withAlpha(AppColors.inkDeep, 0.55) }}
-          onClick={() => setDrawer(false)}
-        >
-          <div
-            onClick={(event) => event.stopPropagation()}
-            style={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: 0,
-              maxHeight: '82%',
-              borderTopLeftRadius: 22,
-              borderTopRightRadius: 22,
-              background: AppColors.inkDeep,
-              borderTop: `1px solid ${NovelColors.hairline}`,
-              display: 'flex',
-              flexDirection: 'column',
-              paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-            }}
-          >
-            <div style={{ padding: '14px 18px 8px', display: 'flex', alignItems: 'center', gap: 10 }}>
-              <div style={{ flex: 1, fontFamily: Fonts.display, fontSize: 20, fontWeight: 700 }}>Chapters</div>
-              <span style={{ fontSize: 11.5, color: NovelColors.muted }}>{chapters.length}</span>
-              <button type="button" className="bare-button" aria-label="Close chapters" onClick={() => setDrawer(false)}>
-                <Icon name="close" size={20} color={AppColors.petalWhite} />
-              </button>
-            </div>
-            <div style={{ padding: '0 18px 10px' }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  height: 42,
-                  padding: '0 12px',
-                  borderRadius: 12,
-                  background: withAlpha(AppColors.petalWhite, 0.05),
-                  border: `1px solid ${NovelColors.hairline}`,
-                }}
-              >
-                <Icon name="search" size={16} color={NovelColors.muted} />
-                <input
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="Find a chapter"
-                  aria-label="Find a chapter"
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    background: 'transparent',
-                    border: 'none',
-                    outline: 'none',
-                    color: AppColors.petalWhite,
-                    fontFamily: Fonts.body,
-                    fontSize: 13,
-                  }}
-                />
-              </div>
-            </div>
-            <div style={{ flex: 1, overflowY: 'auto', padding: '0 18px 18px' }}>
-              {filteredChapters.slice(0, 400).map((item) => {
-                const current = item.id === chapterId;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="bare-button"
-                    onClick={() => goTo(item)}
-                    style={{
-                      width: '100%',
-                      minHeight: 46,
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 10,
-                      padding: '8px 2px',
-                      borderBottom: `1px solid ${withAlpha(AppColors.petalWhite, 0.05)}`,
-                      textAlign: 'left',
-                    }}
-                  >
-                    <span style={{ width: 32, textAlign: 'right', fontSize: 11, color: current ? NovelColors.gold : NovelColors.muted }}>
-                      {item.n || '·'}
-                    </span>
-                    <span
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        fontSize: 13,
-                        lineHeight: lineHeight(13, 1.35),
-                        color: current ? NovelColors.gold : AppColors.petalWhite,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {item.title}
-                    </span>
-                  </button>
-                );
-              })}
-              {filteredChapters.length === 0 && (
-                <div style={{ padding: '18px 0', fontSize: 12.5, color: NovelColors.muted }}>No chapter matches that.</div>
-              )}
-            </div>
-          </div>
-        </div>
+        <ReaderChapterDrawer
+          theme={theme}
+          chapters={chapters}
+          filteredChapters={filteredChapters}
+          totalCount={chapters.length}
+          chapterId={chapterId}
+          filter={filter}
+          descending={drawerDescending}
+          isTablet={isTablet}
+          onChangeFilter={setFilter}
+          onToggleOrder={() => setDrawerDescending((d) => !d)}
+          onSelectChapter={goTo}
+          onClose={() => setDrawer(false)}
+        />
       )}
     </div>
   );

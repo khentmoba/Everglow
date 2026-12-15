@@ -1,26 +1,124 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
-import { AppColors, withAlpha } from '../../core/theme/colors';
+import { withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
-import { AppTypography, Fonts } from '../../core/theme/typography';
+import { Fonts } from '../../core/theme/typography';
+import { dartStringHash } from '../../shared/utils/dart';
 import { Icon } from '../../shared/widgets/Icon';
 import { NOVEL_SOURCES, NovelColors, type NovelSourceId, type NovelSummary } from './novelTypes';
+
+const PAPERBACK_STOCKS: Array<{ bg: string; rule: string; obi: string; obiInk: string }> = [
+  { bg: '#1E1C1A', rule: 'rgba(239, 233, 220, 0.16)', obi: NovelColors.persimmon, obiInk: NovelColors.persimmonInk },
+  { bg: '#241B17', rule: 'rgba(227, 216, 197, 0.16)', obi: NovelColors.obiCream, obiInk: '#181512' },
+  { bg: '#181E21', rule: 'rgba(200, 155, 84, 0.2)', obi: NovelColors.obiOchre, obiInk: '#16110E' },
+  { bg: '#1A201C', rule: 'rgba(126, 168, 142, 0.2)', obi: NovelColors.obiSage, obiInk: '#111612' },
+  { bg: '#221A1D', rule: 'rgba(239, 233, 220, 0.16)', obi: NovelColors.obiCream, obiInk: '#181512' },
+];
+
+export function paperbackStockFor(title: string) {
+  const mixed = Math.abs(dartStringHash(title || 'Novel')) + (title?.length ?? 0) * 13;
+  return PAPERBACK_STOCKS[mixed % PAPERBACK_STOCKS.length];
+}
+
+function BunkobonCoverArt({
+  title,
+  author,
+  width,
+  stock,
+}: {
+  title: string;
+  author?: string;
+  width: number;
+  stock: (typeof PAPERBACK_STOCKS)[number];
+}) {
+  const compact = width < 76;
+  return (
+    <div
+      aria-hidden
+      style={{
+        position: 'absolute',
+        inset: 0,
+        background: stock.bg,
+        padding: compact ? '6px 5px 20px 8px' : '11px 9px 28px 13px',
+        boxSizing: 'border-box',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
+      }}
+    >
+      <div
+        style={{
+          fontFamily: Fonts.display,
+          fontSize: compact ? Math.max(10, Math.round(width * 0.17)) : Math.max(14.5, Math.min(20, Math.round(width / 6.4))),
+          fontWeight: 700,
+          lineHeight: 1.08,
+          color: NovelColors.ink,
+          letterSpacing: -0.1,
+          display: '-webkit-box',
+          WebkitLineClamp: compact ? 3 : 4,
+          WebkitBoxOrient: 'vertical',
+          overflow: 'hidden',
+        }}
+      >
+        {title}
+      </div>
+      {!compact && author && (
+        <div
+          className="ellipsis"
+          style={{
+            fontFamily: Fonts.body,
+            fontSize: 9.5,
+            fontWeight: 500,
+            letterSpacing: 0.7,
+            textTransform: 'uppercase',
+            color: NovelColors.muted,
+          }}
+        >
+          {author}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function NovelCover({
   novel,
   width,
-  radius = 14,
+  radius = 3,
+  obiText,
+  obiTone,
+  progress,
   onOpen,
 }: {
-  novel: Pick<NovelSummary, 'title' | 'coverUrl' | 'source'>;
+  novel: Pick<NovelSummary, 'title' | 'coverUrl' | 'source'> & { author?: string; chapterCount?: number };
   width: number;
   radius?: number;
+  obiText?: string;
+  obiTone?: 'persimmon' | 'cream' | 'ochre' | 'auto';
+  progress?: number;
   onOpen?: () => void;
 }) {
-  const [broken, setBroken] = useState(false);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const height = Math.round((width * 3) / 2);
-  const accent = NOVEL_SOURCES[novel.source].accent;
-  const showImage = Boolean(novel.coverUrl) && !broken;
+  const showImage = Boolean(novel.coverUrl) && brokenUrl !== novel.coverUrl;
+  const stock = paperbackStockFor(novel.title);
+
+  const obiBg =
+    obiTone === 'persimmon'
+      ? NovelColors.persimmon
+      : obiTone === 'cream'
+        ? NovelColors.obiCream
+        : obiTone === 'ochre'
+          ? NovelColors.obiOchre
+          : stock.obi;
+  const obiFg = obiTone === 'cream' ? '#181512' : obiTone === 'persimmon' || obiTone === 'ochre' ? '#16110E' : stock.obiInk;
+
+  const defaultObi =
+    obiText ??
+    (novel.chapterCount && novel.chapterCount > 0
+      ? `${novel.chapterCount} CH · ${NOVEL_SOURCES[novel.source].code}`
+      : NOVEL_SOURCES[novel.source].code);
+
   const surface: CSSProperties = {
     width,
     height,
@@ -28,12 +126,13 @@ export function NovelCover({
     overflow: 'hidden',
     position: 'relative',
     flexShrink: 0,
-    background: `linear-gradient(160deg, ${withAlpha(accent, 0.34)}, ${withAlpha(AppColors.plum, 0.9)})`,
-    border: `1px solid ${NovelColors.hairline}`,
-    boxShadow: `0 12px 26px ${withAlpha(AppColors.black, 0.42)}`,
+    background: stock.bg,
+    border: `1px solid ${NovelColors.hairlineStrong}`,
+    boxShadow: '0 8px 20px rgba(0, 0, 0, 0.42)',
     display: 'block',
     padding: 0,
   };
+
   const content = (
     <>
       {showImage ? (
@@ -42,41 +141,74 @@ export function NovelCover({
           alt=""
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setBroken(true)}
+          onError={() => setBrokenUrl(novel.coverUrl)}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       ) : (
-        <span
-          aria-hidden
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 10,
-            textAlign: 'center',
-            fontFamily: Fonts.display,
-            fontSize: Math.max(14, Math.round(width / 8)),
-            fontWeight: 600,
-            lineHeight: 1.15,
-            color: withAlpha(AppColors.petalWhite, 0.9),
-          }}
-        >
-          {novel.title}
-        </span>
+        <BunkobonCoverArt title={novel.title} author={novel.author} width={width} stock={stock} />
       )}
       <span
         aria-hidden
         style={{
           position: 'absolute',
-          inset: 0,
-          background: `linear-gradient(180deg, transparent 55%, ${withAlpha(AppColors.inkDeep, 0.55)})`,
+          top: 0,
+          bottom: 0,
+          left: 0,
+          width: 4,
+          background: 'linear-gradient(90deg, rgba(255,255,255,0.14), rgba(0,0,0,0.34))',
           pointerEvents: 'none',
         }}
       />
+      {width >= 68 && defaultObi && (
+        <span
+          className="ellipsis"
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            padding: width >= 110 ? '5px 8px' : '3px 6px',
+            background: obiBg,
+            color: obiFg,
+            fontFamily: Fonts.body,
+            fontSize: width >= 110 ? 9.5 : 8,
+            fontWeight: 700,
+            letterSpacing: 0.45,
+            textTransform: 'uppercase',
+            fontVariantNumeric: 'tabular-nums',
+            lineHeight: 1.2,
+            borderTop: '1px solid rgba(0, 0, 0, 0.22)',
+            textAlign: 'left',
+          }}
+        >
+          {defaultObi}
+        </span>
+      )}
+      {typeof progress === 'number' && progress > 0 && (
+        <span
+          aria-hidden
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: 0,
+            height: 2,
+            background: 'rgba(0, 0, 0, 0.4)',
+          }}
+        >
+          <span
+            style={{
+              display: 'block',
+              height: '100%',
+              width: `${Math.max(8, Math.min(100, Math.round(progress * 100)))}%`,
+              background: NovelColors.persimmon,
+            }}
+          />
+        </span>
+      )}
     </>
   );
+
   if (!onOpen) return <div style={surface}>{content}</div>;
   return (
     <button type="button" className="bare-button" aria-label={novel.title} onClick={onOpen} style={surface}>
@@ -92,15 +224,15 @@ export function NovelSourceBadge({ source, small = false }: { source: NovelSourc
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 5,
-        padding: small ? '2px 7px' : '4px 9px',
-        borderRadius: 999,
+        padding: small ? '2px 6px' : '3px 7px',
+        borderRadius: 2,
         background: withAlpha(meta.accent, 0.14),
-        border: `1px solid ${withAlpha(meta.accent, 0.4)}`,
+        border: `1px solid ${withAlpha(meta.accent, 0.48)}`,
         color: meta.accent,
-        ...AppTypography.outfitBold,
-        fontSize: small ? 9.5 : 10.5,
-        letterSpacing: 0.4,
+        fontFamily: Fonts.body,
+        fontWeight: 700,
+        fontSize: small ? 9.5 : 10,
+        letterSpacing: 0.6,
         textTransform: 'uppercase',
         whiteSpace: 'nowrap',
       }}
@@ -115,47 +247,62 @@ export function NovelCard({
   width,
   onOpen,
   subtitle,
+  obiText,
+  obiTone,
+  progress,
 }: {
   novel: NovelSummary;
   width: number;
   onOpen: () => void;
   subtitle?: string;
+  obiText?: string;
+  obiTone?: 'persimmon' | 'cream' | 'ochre' | 'auto';
+  progress?: number;
 }) {
   return (
-    <div style={{ width, display: 'flex', flexDirection: 'column' }}>
-      <NovelCover novel={novel} width={width} onOpen={onOpen} />
-      <div style={{ height: 9 }} />
-      <button
-        type="button"
-        className="bare-button"
-        onClick={onOpen}
+    <button
+      type="button"
+      className="bare-button"
+      aria-label={novel.title}
+      onClick={onOpen}
+      style={{
+        width,
+        flexShrink: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'flex-start',
+        textAlign: 'left',
+        scrollSnapAlign: 'start',
+      }}
+    >
+      <NovelCover novel={novel} width={width} obiText={obiText} obiTone={obiTone} progress={progress} />
+      <div style={{ height: 8 }} />
+      <span
+        className="clamp-2"
         style={{
-          textAlign: 'left',
-          ...AppTypography.outfitBold,
-          fontSize: 13,
-          lineHeight: lineHeight(13, 1.3),
-          color: AppColors.petalWhite,
-          display: '-webkit-box',
-          WebkitLineClamp: 2,
-          WebkitBoxOrient: 'vertical',
-          overflow: 'hidden',
+          fontFamily: Fonts.reading,
+          fontWeight: 600,
+          fontSize: 12.5,
+          lineHeight: lineHeight(12.5, 1.28),
+          color: NovelColors.ink,
+          width: '100%',
         }}
       >
         {novel.title}
-      </button>
-      <div
+      </span>
+      <span
+        className="ellipsis"
         style={{
-          marginTop: 3,
-          fontSize: 11.5,
+          marginTop: 2,
+          fontFamily: Fonts.body,
+          fontSize: 11,
           color: NovelColors.muted,
-          whiteSpace: 'nowrap',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
+          width: '100%',
         }}
       >
-        {subtitle ?? (novel.author || NOVEL_SOURCES[novel.source].label)}
-      </div>
-    </div>
+        {subtitle ?? (novel.author || NOVEL_SOURCES[novel.source].short)}
+      </span>
+    </button>
   );
 }
 
@@ -176,10 +323,10 @@ export function NovelRail({
           height,
           display: 'flex',
           alignItems: 'flex-start',
-          gap: 14,
+          gap: 12,
           overflowX: 'auto',
           overflowY: 'hidden',
-          padding: '0 20px 4px',
+          padding: '0 18px 4px',
           boxSizing: 'border-box',
           scrollSnapType: 'x mandatory',
         }}
@@ -204,62 +351,73 @@ export function NovelRail({
 }
 
 export function NovelShelfHeader({
-  eyebrow,
   title,
-  accent = NovelColors.lilac,
+  count,
   actionLabel,
   onAction,
 }: {
-  eyebrow: string;
   title: string;
-  accent?: string;
+  count?: string;
   actionLabel?: string;
   onAction?: () => void;
 }) {
   return (
-    <div style={{ padding: '26px 20px 12px', display: 'flex', alignItems: 'flex-end', gap: 10 }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div
+    <div
+      style={{
+        padding: '24px 18px 10px',
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 10,
+      }}
+    >
+      <h2
+        className="ellipsis"
+        style={{
+          margin: 0,
+          flex: 1,
+          minWidth: 0,
+          fontFamily: Fonts.display,
+          fontSize: 22,
+          lineHeight: 1.1,
+          fontWeight: 700,
+          color: NovelColors.ink,
+          letterSpacing: -0.1,
+        }}
+      >
+        {title}
+      </h2>
+      {count && (
+        <span
           style={{
-            ...AppTypography.outfitBold,
-            fontSize: 10.5,
-            letterSpacing: 1.6,
-            color: withAlpha(accent, 0.9),
-            textTransform: 'uppercase',
+            fontFamily: Fonts.body,
+            fontSize: 11,
+            fontVariantNumeric: 'tabular-nums',
+            color: NovelColors.dim,
           }}
         >
-          {eyebrow}
-        </div>
-        <div
-          style={{
-            marginTop: 4,
-            fontFamily: Fonts.display,
-            fontSize: 23,
-            lineHeight: 1.05,
-            fontWeight: 700,
-            color: AppColors.petalWhite,
-          }}
-        >
-          {title}
-        </div>
-      </div>
+          {count}
+        </span>
+      )}
       {actionLabel && onAction && (
         <button
           type="button"
           className="bare-button"
           onClick={onAction}
           style={{
-            ...AppTypography.outfitBold,
-            fontSize: 12,
-            color: accent,
+            fontFamily: Fonts.body,
+            fontWeight: 600,
+            fontSize: 11.5,
+            color: NovelColors.persimmon,
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 3,
-            padding: '6px 0 6px 8px',
+            gap: 2,
+            minHeight: 32,
+            padding: '0 2px',
+            flexShrink: 0,
           }}
         >
           {actionLabel}
-          <Icon name="chevron_right" size={15} color={accent} />
+          <Icon name="chevron_right" size={14} color={NovelColors.persimmon} />
         </button>
       )}
     </div>
@@ -280,25 +438,25 @@ export function NovelEmpty({
   onAction?: () => void;
 }) {
   return (
-    <div style={{ padding: '48px 28px 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+    <div style={{ padding: '44px 24px 32px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
       <div
         style={{
-          width: 56,
-          height: 56,
-          borderRadius: 28,
+          width: 48,
+          height: 48,
+          borderRadius: 3,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: withAlpha(NovelColors.lilac, 0.12),
-          border: `1px solid ${withAlpha(NovelColors.lilac, 0.28)}`,
+          background: NovelColors.surface,
+          border: `1px solid ${NovelColors.hairlineStrong}`,
         }}
       >
-        <Icon name={icon} size={26} color={NovelColors.lilac} />
+        <Icon name={icon} size={22} color={NovelColors.persimmon} />
       </div>
-      <div style={{ marginTop: 14, fontFamily: Fonts.display, fontSize: 21, fontWeight: 700, color: AppColors.petalWhite }}>
+      <div style={{ marginTop: 14, fontFamily: Fonts.display, fontSize: 22, fontWeight: 700, color: NovelColors.ink }}>
         {title}
       </div>
-      <div style={{ marginTop: 6, fontSize: 13, lineHeight: 1.5, color: NovelColors.muted, maxWidth: 320 }}>{body}</div>
+      <div style={{ marginTop: 6, fontSize: 13, lineHeight: 1.55, color: NovelColors.muted, maxWidth: 320 }}>{body}</div>
       {actionLabel && onAction && (
         <button
           type="button"
@@ -306,13 +464,16 @@ export function NovelEmpty({
           onClick={onAction}
           style={{
             marginTop: 18,
-            minHeight: 44,
-            padding: '0 20px',
-            borderRadius: 22,
-            background: withAlpha(NovelColors.lilac, 0.2),
-            border: `1px solid ${withAlpha(NovelColors.lilac, 0.5)}`,
-            color: AppColors.petalWhite,
-            ...AppTypography.outfitBold,
+            minHeight: 42,
+            padding: '0 18px',
+            borderRadius: 3,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: NovelColors.persimmon,
+            color: NovelColors.persimmonInk,
+            fontFamily: Fonts.body,
+            fontWeight: 700,
             fontSize: 13,
           }}
         >
@@ -323,7 +484,17 @@ export function NovelEmpty({
   );
 }
 
-export function NovelBackButton({ to = '/novels' }: { to?: string }) {
+export function NovelBackButton({
+  to = '/novels',
+  bg,
+  fg = NovelColors.ink,
+  border,
+}: {
+  to?: string;
+  bg?: string;
+  fg?: string;
+  border?: string;
+}) {
   const navigate = useNavigate();
   return (
     <button
@@ -332,18 +503,18 @@ export function NovelBackButton({ to = '/novels' }: { to?: string }) {
       aria-label="Back"
       onClick={() => (window.history.length > 1 ? navigate(-1) : navigate(to))}
       style={{
-        width: 42,
-        height: 42,
-        borderRadius: 21,
+        width: 38,
+        height: 38,
+        borderRadius: 3,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        background: withAlpha(AppColors.petalWhite, 0.06),
-        border: `1px solid ${NovelColors.hairline}`,
+        background: bg ?? NovelColors.surface,
+        border: `1px solid ${border ?? NovelColors.hairlineStrong}`,
         flexShrink: 0,
       }}
     >
-      <Icon name="arrow_back_ios_new" size={17} color={AppColors.petalWhite} />
+      <Icon name="arrow_back_ios_new" size={15} color={fg} />
     </button>
   );
 }
