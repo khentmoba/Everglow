@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
@@ -10,6 +10,12 @@ import { EverglowPillNav } from '../../shared/widgets/EverglowPillNav';
 import { Icon } from '../../shared/widgets/Icon';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import { ShelfAtmosphericBackdrop, ShelfIconButton, StaggeredEntrance } from '../../shared/widgets/shelf/Shelf';
+import {
+  ContinueReadingBanner,
+  FeaturedNovelHero,
+  NovelLinkImportBar,
+  NovelResultRow,
+} from './NovelHomeWidgets';
 import {
   listDdlNovels,
   listWebNovelPopular,
@@ -24,14 +30,17 @@ import {
   watchNovelProgress,
   type NovelProgress,
 } from './novelsService';
-import { NOVEL_SOURCES, NovelColors, novelReaderLink, type NovelSummary } from './novelTypes';
-import { NovelCard, NovelCover, NovelEmpty, NovelRail, NovelShelfHeader, NovelSourceBadge } from './NovelUi';
+import { NOVEL_SOURCES, NovelColors, novelReaderLink, type NovelSourceId, type NovelSummary } from './novelTypes';
+import { NovelCard, NovelEmpty, NovelRail, NovelShelfHeader } from './NovelUi';
 
 const PAGE_TABS = [
   { icon: 'auto_stories', activeIcon: 'auto_stories', label: 'Home' },
   { icon: 'search', activeIcon: 'search', label: 'Search', iconVariant: 'round' as const },
   { icon: 'library_books', activeIcon: 'library_books', label: 'Shelf' },
 ];
+
+type SourceFilter = 'all' | NovelSourceId;
+type ShelfFilter = 'all' | 'reading' | 'queued';
 
 export function NovelsPage() {
   const navigate = useNavigate();
@@ -51,6 +60,8 @@ export function NovelsPage() {
   const [results, setResults] = useState<NovelSummary[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchTouched, setSearchTouched] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
+  const [shelfFilter, setShelfFilter] = useState<ShelfFilter>('all');
 
   const [link, setLink] = useState('');
   const [linkBusy, setLinkBusy] = useState(false);
@@ -143,14 +154,39 @@ export function NovelsPage() {
   };
 
   const resume = progress[0] ?? null;
-  const shelfCards = shelf.map((item) => ({ item, novel: novelFromShelf(item) }));
-  const progressByKey = new Map(progress.map((item) => [item.key, item]));
-  const coverWidth = isTablet ? 138 : 118;
+  const shelfCards = useMemo(() => shelf.map((item) => ({ item, novel: novelFromShelf(item) })), [shelf]);
+  const progressByKey = useMemo(() => new Map(progress.map((item) => [item.key, item])), [progress]);
+  const coverWidth = isTablet ? 140 : 118;
+
+  const spotlight = useMemo(() => {
+    const picked: NovelSummary[] = [];
+    const seen = new Set<string>();
+    const interleaved = [popular[0], fresh[0], popular[1], fresh[1], popular[2], fresh[2], popular[3], fresh[3]];
+    const skipResume = resume && interleaved.filter(Boolean).length > 1 ? resume.key : null;
+    for (const candidate of interleaved) {
+      if (!candidate || seen.has(candidate.key) || candidate.key === skipResume) continue;
+      seen.add(candidate.key);
+      picked.push(candidate);
+      if (picked.length >= 4) break;
+    }
+    return picked;
+  }, [popular, fresh, resume]);
+
+  const filteredResults = useMemo(() => {
+    if (sourceFilter === 'all') return results;
+    return results.filter((novel) => novel.source === sourceFilter);
+  }, [results, sourceFilter]);
+
+  const filteredShelf = useMemo(() => {
+    if (shelfFilter === 'reading') return shelfCards.filter(({ item }) => progressByKey.has(item.key));
+    if (shelfFilter === 'queued') return shelfCards.filter(({ item }) => !progressByKey.has(item.key));
+    return shelfCards;
+  }, [shelfCards, shelfFilter, progressByKey]);
 
   const header = (
     <div
       style={{
-        padding: '14px 20px 0',
+        padding: '14px 20px 4px',
         paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))',
         display: 'flex',
         alignItems: 'center',
@@ -159,7 +195,9 @@ export function NovelsPage() {
     >
       <MediaSectionMenuButton currentRoute="/novels" />
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ ...AppTypography.cormorantBlackWhite, fontSize: 32, lineHeight: '32px' }}>Novels</div>
+        <div style={{ ...AppTypography.cormorantBlackWhite, fontSize: 31, lineHeight: '30px', letterSpacing: 0.2 }}>
+          Novels
+        </div>
         <div
           style={{
             marginTop: 4,
@@ -191,82 +229,19 @@ export function NovelsPage() {
         inset: 0,
         overflowY: 'auto',
         overflowX: 'hidden',
-        paddingBottom: 110,
+        paddingBottom: 112,
         maxWidth: isTablet ? 1180 : undefined,
         margin: '0 auto',
       }}
     >
       {header}
 
-      {resume && (
-        <div style={{ padding: '20px 20px 0' }}>
-          <button
-            type="button"
-            className="bare-button"
-            onClick={() => openProgress(resume)}
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 14,
-              padding: 14,
-              borderRadius: 20,
-              textAlign: 'left',
-              background: `linear-gradient(135deg, ${withAlpha(NovelColors.lilac, 0.16)}, ${withAlpha(AppColors.plum, 0.5)})`,
-              border: `1px solid ${withAlpha(NovelColors.lilac, 0.32)}`,
-              boxShadow: `0 16px 30px ${withAlpha(AppColors.black, 0.3)}`,
-            }}
-          >
-            <NovelCover novel={{ title: resume.title, coverUrl: resume.coverUrl, source: resume.source }} width={58} radius={10} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ ...AppTypography.outfitBold, fontSize: 10.5, letterSpacing: 1.5, color: NovelColors.lilac }}>
-                CONTINUE READING
-              </div>
-              <div
-                style={{
-                  marginTop: 4,
-                  fontFamily: Fonts.display,
-                  fontSize: 19,
-                  fontWeight: 700,
-                  color: AppColors.petalWhite,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                {resume.title}
-              </div>
-              <div style={{ marginTop: 2, fontSize: 11.5, color: NovelColors.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                {resume.chapterTitle || `Chapter ${resume.chapterN}`}
-              </div>
-              <div style={{ marginTop: 8, height: 3, borderRadius: 2, background: withAlpha(AppColors.petalWhite, 0.14) }}>
-                <div
-                  style={{
-                    width: `${Math.max(4, Math.round(resume.percent * 100))}%`,
-                    height: '100%',
-                    borderRadius: 2,
-                    background: NovelColors.gold,
-                  }}
-                />
-              </div>
-            </div>
-            <span
-              style={{
-                width: 38,
-                height: 38,
-                borderRadius: 19,
-                background: withAlpha(NovelColors.gold, 0.2),
-                border: `1px solid ${withAlpha(NovelColors.gold, 0.5)}`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <Icon name="play_arrow" size={22} color={NovelColors.gold} />
-            </span>
-          </button>
-        </div>
+      {resume && <ContinueReadingBanner resume={resume} onOpen={() => openProgress(resume)} />}
+
+      {spotlight.length > 0 && (
+        <StaggeredEntrance>
+          <FeaturedNovelHero candidates={spotlight} isTablet={isTablet} onOpen={openNovel} />
+        </StaggeredEntrance>
       )}
 
       {shelfCards.length > 0 && (
@@ -278,16 +253,20 @@ export function NovelsPage() {
             actionLabel="See all"
             onAction={() => setTab(2)}
           />
-          <NovelRail height={coverWidth * 1.5 + 44}>
-            {shelfCards.map(({ item, novel }) => (
-              <NovelCard
-                key={item.key}
-                novel={novel}
-                width={coverWidth}
-                onOpen={() => openNovel(novel)}
-                subtitle={progressByKey.get(item.key)?.chapterTitle || item.author || NOVEL_SOURCES[item.source].short}
-              />
-            ))}
+          <NovelRail height={coverWidth * 1.5 + 48}>
+            {shelfCards.map(({ item, novel }) => {
+              const saved = progressByKey.get(item.key);
+              return (
+                <NovelCard
+                  key={item.key}
+                  novel={novel}
+                  width={coverWidth}
+                  onOpen={() => openNovel(novel)}
+                  subtitle={saved?.chapterTitle || item.author || NOVEL_SOURCES[item.source].short}
+                  progress={saved?.percent}
+                />
+              );
+            })}
           </NovelRail>
         </div>
       )}
@@ -303,23 +282,33 @@ export function NovelsPage() {
       {homeLoading && fresh.length === 0 && (
         <div style={{ display: 'flex', gap: 14, padding: '0 20px', overflow: 'hidden' }}>
           {Array.from({ length: 3 }, (_, i) => (
-            <div
-              key={i}
-              style={{
-                width: coverWidth,
-                height: coverWidth * 1.5,
-                borderRadius: 14,
-                background: withAlpha(AppColors.petalWhite, 0.05),
-                border: `1px solid ${NovelColors.hairline}`,
-                flexShrink: 0,
-              }}
-            />
+            <div key={i} style={{ width: coverWidth, flexShrink: 0 }}>
+              <div
+                style={{
+                  width: coverWidth,
+                  height: coverWidth * 1.5,
+                  borderRadius: 12,
+                  background: withAlpha(AppColors.petalWhite, 0.05),
+                  border: `1px solid ${NovelColors.hairline}`,
+                }}
+              />
+              <div style={{ marginTop: 9, height: 12, width: '82%', borderRadius: 6, background: withAlpha(AppColors.petalWhite, 0.06) }} />
+              <div style={{ marginTop: 6, height: 10, width: '54%', borderRadius: 5, background: withAlpha(AppColors.petalWhite, 0.04) }} />
+            </div>
           ))}
         </div>
       )}
 
       {homeError && !homeLoading && (
-        <div style={{ margin: '0 20px', padding: 16, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.35)}` }}>
+        <div
+          style={{
+            margin: '0 20px',
+            padding: 16,
+            borderRadius: 18,
+            background: withAlpha(AppColors.error, 0.1),
+            border: `1px solid ${withAlpha(AppColors.error, 0.32)}`,
+          }}
+        >
           <div style={{ ...AppTypography.outfitBold, fontSize: 13, color: AppColors.petalWhite }}>
             The library is quiet right now.
           </div>
@@ -349,7 +338,7 @@ export function NovelsPage() {
 
       {fresh.length > 0 && (
         <StaggeredEntrance>
-          <NovelRail height={coverWidth * 1.5 + 44}>
+          <NovelRail height={coverWidth * 1.5 + 48}>
             {fresh.map((novel) => (
               <NovelCard key={novel.key} novel={novel} width={coverWidth} onOpen={() => openNovel(novel)} />
             ))}
@@ -357,7 +346,7 @@ export function NovelsPage() {
         </StaggeredEntrance>
       )}
 
-      {popular.some((item) => !fresh.some((existing) => existing.key === item.key)) && (
+      {popular.length > 0 && (
         <div>
           <NovelShelfHeader
             eyebrow="Top serials"
@@ -367,7 +356,7 @@ export function NovelsPage() {
             onAction={() => setTab(1)}
           />
           <StaggeredEntrance>
-            <NovelRail height={coverWidth * 1.5 + 44}>
+            <NovelRail height={coverWidth * 1.5 + 48}>
               {popular.map((novel) => (
                 <NovelCard
                   key={novel.key}
@@ -382,41 +371,18 @@ export function NovelsPage() {
         </div>
       )}
 
-      <div style={{ padding: '30px 20px 0' }}>
-        <div
-          style={{
-            borderRadius: 20,
-            padding: 18,
-            background: `linear-gradient(140deg, ${withAlpha(NOVEL_SOURCES.wn.accent, 0.16)}, ${withAlpha(AppColors.velvet, 0.6)})`,
-            border: `1px solid ${withAlpha(NOVEL_SOURCES.wn.accent, 0.32)}`,
+      <div style={{ padding: '26px 20px 0' }}>
+        <NovelLinkImportBar
+          compact
+          link={link}
+          linkBusy={linkBusy}
+          linkError={linkError}
+          onChange={(value) => {
+            setLink(value);
+            setLinkError(null);
           }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Icon name="link" size={17} color={NOVEL_SOURCES.wn.accent} />
-            <div style={{ ...AppTypography.outfitBold, fontSize: 13.5, color: AppColors.petalWhite }}>Have a novel link?</div>
-          </div>
-          <div style={{ marginTop: 6, fontSize: 12, lineHeight: 1.5, color: NovelColors.muted }}>
-            Paste a WebNovel, Divine Dao Library, or FreeWebNovel link and it lands straight on your shelf.
-          </div>
-          <button
-            type="button"
-            className="bare-button"
-            onClick={() => setTab(1)}
-            style={{
-              marginTop: 12,
-              minHeight: 40,
-              padding: '0 16px',
-              borderRadius: 20,
-              background: withAlpha(NOVEL_SOURCES.wn.accent, 0.22),
-              border: `1px solid ${withAlpha(NOVEL_SOURCES.wn.accent, 0.5)}`,
-              color: AppColors.petalWhite,
-              ...AppTypography.outfitBold,
-              fontSize: 12.5,
-            }}
-          >
-            Add a link
-          </button>
-        </div>
+          onSubmit={() => void importLink()}
+        />
       </div>
     </div>
   );
@@ -427,13 +393,13 @@ export function NovelsPage() {
         position: 'absolute',
         inset: 0,
         overflowY: 'auto',
-        paddingBottom: 110,
-        maxWidth: isTablet ? 900 : undefined,
+        paddingBottom: 112,
+        maxWidth: isTablet ? 920 : undefined,
         margin: '0 auto',
       }}
     >
       {header}
-      <div style={{ padding: '20px 20px 0' }}>
+      <div style={{ padding: '18px 20px 0' }}>
         <div
           style={{
             display: 'flex',
@@ -442,11 +408,12 @@ export function NovelsPage() {
             height: 50,
             padding: '0 16px',
             borderRadius: 25,
-            background: withAlpha(AppColors.shimmerBase, 0.75),
-            border: `1px solid ${NovelColors.hairline}`,
+            background: withAlpha(AppColors.shimmerBase, 0.84),
+            border: `1px solid ${withAlpha(NovelColors.lilac, 0.28)}`,
+            boxShadow: `0 12px 26px ${withAlpha(AppColors.black, 0.35)}`,
           }}
         >
-          <Icon name="search" size={19} color={withAlpha(NovelColors.lilac, 0.9)} />
+          <Icon name="search" size={19} color={NovelColors.lilac} />
           <input
             ref={searchRef}
             value={query}
@@ -480,101 +447,85 @@ export function NovelsPage() {
           )}
         </div>
 
-        <div
-          style={{
-            marginTop: 16,
-            padding: 16,
-            borderRadius: 18,
-            background: withAlpha(AppColors.shimmerBase, 0.6),
-            border: `1px solid ${NovelColors.hairline}`,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Icon name="add_link" size={17} color={NOVEL_SOURCES.wn.accent} />
-            <div style={{ ...AppTypography.outfitBold, fontSize: 13, color: AppColors.petalWhite }}>Add by link</div>
-          </div>
-          <div style={{ marginTop: 4, fontSize: 11.5, color: NovelColors.muted }}>
-            Works with WebNovel, Divine Dao Library, and FreeWebNovel links.
-          </div>
-          <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-            <input
-              value={link}
-              onChange={(e) => {
-                setLink(e.target.value);
-                setLinkError(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void importLink();
-              }}
-              placeholder="https://www.webnovel.com/book/…"
-              aria-label="Novel link"
-              inputMode="url"
-              style={{
-                flex: 1,
-                minWidth: 0,
-                height: 42,
-                borderRadius: 12,
-                padding: '0 12px',
-                background: withAlpha(AppColors.inkDeep, 0.7),
-                border: `1px solid ${NovelColors.hairline}`,
-                color: AppColors.petalWhite,
-                fontFamily: Fonts.body,
-                fontSize: 12.5,
-                outline: 'none',
-              }}
-            />
-            <button
-              type="button"
-              className="bare-button"
-              disabled={linkBusy || link.trim().length === 0}
-              onClick={() => void importLink()}
-              style={{
-                minWidth: 74,
-                height: 42,
-                borderRadius: 12,
-                background: withAlpha(NOVEL_SOURCES.wn.accent, 0.22),
-                border: `1px solid ${withAlpha(NOVEL_SOURCES.wn.accent, 0.5)}`,
-                color: AppColors.petalWhite,
-                ...AppTypography.outfitBold,
-                fontSize: 12.5,
-                opacity: linkBusy || link.trim().length === 0 ? 0.5 : 1,
-              }}
-            >
-              {linkBusy ? 'Adding…' : 'Add'}
-            </button>
-          </div>
-          {linkError && (
-            <div role="alert" style={{ marginTop: 8, fontSize: 12, color: AppColors.error }}>
-              {linkError}
-            </div>
-          )}
+        <div style={{ marginTop: 14 }}>
+          <NovelLinkImportBar
+            link={link}
+            linkBusy={linkBusy}
+            linkError={linkError}
+            onChange={(value) => {
+              setLink(value);
+              setLinkError(null);
+            }}
+            onSubmit={() => void importLink()}
+          />
         </div>
 
-        <div style={{ marginTop: 22 }}>
+        {results.length > 0 && (
+          <div style={{ marginTop: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {([
+              ['all', 'All sources'],
+              ['ddl', 'Divine Dao'],
+              ['wn', 'WebNovel'],
+            ] as const).map(([value, label]) => {
+              const active = sourceFilter === value;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  className="bare-button"
+                  onClick={() => setSourceFilter(value)}
+                  style={{
+                    minHeight: 34,
+                    padding: '0 13px',
+                    borderRadius: 17,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    background: active ? withAlpha(NovelColors.lilac, 0.22) : withAlpha(AppColors.petalWhite, 0.05),
+                    border: `1px solid ${active ? withAlpha(NovelColors.lilac, 0.55) : NovelColors.hairline}`,
+                    ...AppTypography.outfitBold,
+                    color: active ? AppColors.petalWhite : NovelColors.muted,
+                    fontSize: 12,
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div style={{ marginTop: 18 }}>
           {searching && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: NovelColors.muted }}>
               <Icon name="hourglass_top" size={16} color={NovelColors.lilac} />
               Searching the library…
             </div>
           )}
-          {!searching && results.length > 0 && (
-            <div style={{ display: 'grid', gridTemplateColumns: `repeat(${isTablet ? 5 : 3}, minmax(0, 1fr))`, gap: '18px 12px' }}>
-              {results.map((novel) => (
-                <NovelCard key={novel.key} novel={novel} width={Math.floor((Math.min(width, isTablet ? 900 : 520) - 40 - 24) / (isTablet ? 5 : 3))} onOpen={() => openNovel(novel)} />
+          {!searching && filteredResults.length > 0 && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: isTablet ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
+                gap: 12,
+              }}
+            >
+              {filteredResults.map((novel) => (
+                <NovelResultRow key={novel.key} novel={novel} onOpen={() => openNovel(novel)} />
               ))}
             </div>
           )}
-          {!searching && searchTouched && query.trim().length >= 2 && results.length === 0 && (
+          {!searching && searchTouched && query.trim().length >= 2 && filteredResults.length === 0 && (
             <NovelEmpty
               icon="search_off"
               title="No story by that name"
-              body="Try fewer words, or paste a link above if you already know the story."
+              body="Try fewer words, switch sources, or paste a link above if you already know the story."
             />
           )}
           {!searchTouched && (
-            <div style={{ paddingTop: 6 }}>
+            <div style={{ paddingTop: 4 }}>
               <div style={{ ...AppTypography.outfitBold, fontSize: 10.5, letterSpacing: 1.5, color: NovelColors.muted }}>
-                TRY
+                POPULAR SEARCHES
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
                 {['martial', 'sage', 'immortal', 'dungeon', 'villain'].map((term) => (
@@ -614,23 +565,69 @@ export function NovelsPage() {
         position: 'absolute',
         inset: 0,
         overflowY: 'auto',
-        paddingBottom: 110,
-        maxWidth: isTablet ? 1180 : undefined,
+        paddingBottom: 112,
+        maxWidth: isTablet ? 1040 : undefined,
         margin: '0 auto',
       }}
     >
       {header}
-      <div style={{ padding: '24px 20px 0', display: 'flex', alignItems: 'flex-end', gap: 10 }}>
+      <div style={{ padding: '20px 20px 0', display: 'flex', alignItems: 'flex-end', gap: 10 }}>
         <div style={{ flex: 1 }}>
           <div style={{ ...AppTypography.outfitBold, fontSize: 10.5, letterSpacing: 1.6, color: NovelColors.gold }}>
             OUR SHELF
           </div>
-          <div style={{ marginTop: 4, fontFamily: Fonts.display, fontSize: 25, fontWeight: 700, color: AppColors.petalWhite }}>
+          <div style={{ marginTop: 4, fontFamily: Fonts.display, fontSize: 26, fontWeight: 700, color: AppColors.petalWhite }}>
             Stories we keep
           </div>
         </div>
-        <span style={{ fontSize: 12, color: NovelColors.muted }}>{shelfCards.length} saved</span>
+        <span
+          style={{
+            padding: '4px 10px',
+            borderRadius: 12,
+            background: withAlpha(AppColors.petalWhite, 0.06),
+            border: `1px solid ${NovelColors.hairline}`,
+            fontSize: 11.5,
+            color: NovelColors.muted,
+          }}
+        >
+          {shelfCards.length} saved
+        </span>
       </div>
+
+      {shelfCards.length > 0 && (
+        <div style={{ padding: '14px 20px 0', display: 'flex', gap: 8 }}>
+          {([
+            ['all', 'All'],
+            ['reading', 'In progress'],
+            ['queued', 'Not started'],
+          ] as const).map(([value, label]) => {
+            const active = shelfFilter === value;
+            return (
+              <button
+                key={value}
+                type="button"
+                className="bare-button"
+                onClick={() => setShelfFilter(value)}
+                style={{
+                  minHeight: 34,
+                  padding: '0 14px',
+                  borderRadius: 17,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: active ? withAlpha(NovelColors.gold, 0.2) : withAlpha(AppColors.petalWhite, 0.05),
+                  border: `1px solid ${active ? withAlpha(NovelColors.gold, 0.52) : NovelColors.hairline}`,
+                  ...AppTypography.outfitBold,
+                  color: active ? NovelColors.gold : NovelColors.muted,
+                  fontSize: 12,
+                }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {shelfCards.length === 0 ? (
         <NovelEmpty
@@ -640,49 +637,37 @@ export function NovelsPage() {
           actionLabel="Find a story"
           onAction={() => setTab(1)}
         />
+      ) : filteredShelf.length === 0 ? (
+        <NovelEmpty
+          icon="filter_none"
+          title="Nothing in this filter"
+          body="Switch back to All to see every story on your shelf."
+          actionLabel="Show all"
+          onAction={() => setShelfFilter('all')}
+        />
       ) : (
         <div
           style={{
-            padding: '20px 20px 0',
+            padding: '16px 20px 0',
             display: 'grid',
-            gridTemplateColumns: `repeat(${isTablet ? 5 : 3}, minmax(0, 1fr))`,
-            gap: '20px 14px',
+            gridTemplateColumns: isTablet ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)',
+            gap: 12,
           }}
         >
-          {shelfCards.map(({ item, novel }) => {
+          {filteredShelf.map(({ item, novel }) => {
             const saved = progressByKey.get(item.key);
+            const subtitle = saved
+              ? `${saved.chapterTitle || `Chapter ${saved.chapterN}`} · ${Math.round(saved.percent * 100)}%`
+              : item.author || NOVEL_SOURCES[item.source].label;
             return (
-              <div key={item.key} style={{ minWidth: 0 }}>
-                <NovelCard novel={novel} width={Math.floor((Math.min(width, isTablet ? 1180 : 520) - 40 - (isTablet ? 4 : 2) * 14) / (isTablet ? 5 : 3))} onOpen={() => openNovel(novel)} subtitle={item.author || NOVEL_SOURCES[item.source].short} />
-                <div style={{ marginTop: 7 }}>
-                  <NovelSourceBadge source={item.source} small />
-                </div>
-                {saved ? (
-                  <button
-                    type="button"
-                    className="bare-button"
-                    onClick={() => openProgress(saved)}
-                    style={{
-                      marginTop: 8,
-                      width: '100%',
-                      minHeight: 36,
-                      borderRadius: 10,
-                      background: withAlpha(NovelColors.gold, 0.14),
-                      border: `1px solid ${withAlpha(NovelColors.gold, 0.34)}`,
-                      color: NovelColors.gold,
-                      ...AppTypography.outfitBold,
-                      fontSize: 11,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                    }}
-                  >
-                    Continue · {saved.chapterN || 'ch.'}
-                  </button>
-                ) : (
-                  <div style={{ marginTop: 8, fontSize: 10.5, color: NovelColors.muted }}>Not started</div>
-                )}
-              </div>
+              <NovelResultRow
+                key={item.key}
+                novel={novel}
+                onOpen={() => openNovel(novel)}
+                subtitle={subtitle}
+                actionLabel={saved ? `Continue · ${saved.chapterN || 'ch.'}` : undefined}
+                onAction={saved ? () => openProgress(saved) : undefined}
+              />
             );
           })}
         </div>

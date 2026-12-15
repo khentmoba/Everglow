@@ -85,11 +85,25 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     assert.equal(await page.getByRole('button', { name: 'Novels' }).isVisible(), true);
     await page.getByLabel('Switch section').click();
 
-    // Open a novel, read Chapter 1, advance to Chapter 2, and open the chapter drawer.
+    // Open a novel, toggle chapter order, read Chapter 1, customize theme, advance to Chapter 2, and open the chapter drawer.
     await page.getByRole('button', { name: 'The Lantern Keeper' }).first().click();
     await page.getByText('Start reading').waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Oldest first/ }).click();
+    assert.match((await page.getByRole('button', { name: /Chapter \d+:/ }).first().textContent()) ?? '', /Chapter 24:/);
+    await page.getByRole('button', { name: /Latest first/ }).click();
+    assert.match((await page.getByRole('button', { name: /Chapter \d+:/ }).first().textContent()) ?? '', /Chapter 1:/);
     await page.getByText('Start reading').click();
     await page.getByText(/Chapter 1 of 24/).waitFor({ timeout: 10_000 });
+
+    await page.getByLabel('Text size').click();
+    await page.getByRole('dialog', { name: 'Reading settings' }).waitFor({ timeout: 5_000 });
+    const sepiaBtn = page.getByRole('button', { name: /Sepia/ });
+    const serifBtn = page.getByRole('button', { name: 'Serif' });
+    await sepiaBtn.click();
+    await serifBtn.click();
+    assert.equal(await sepiaBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(await serifBtn.getAttribute('aria-pressed'), 'true');
+    await page.getByLabel('Close settings').click();
 
     await page.getByRole('button', { name: /Next chapter/ }).click();
     await page.getByText(/Chapter 2 of 24/).waitFor({ timeout: 10_000 });
