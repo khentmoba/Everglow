@@ -60,7 +60,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     '<meta name="referrer" content="no-referrer">' +
     '<title>' + displayTitle + '</title>' +
     '<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>' +
-    '<link rel="preload" href="https://cdn.jsdelivr.net/npm/hls.js@1.6.15/dist/hls.min.js" as="script">' +
+    '<link rel="preload" href="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js" as="script">' +
     '<link rel="preconnect" href="https://fonts.googleapis.com">' +
     '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' +
     '<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media=\'all\'">' +
@@ -557,7 +557,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
       ? '<button type="button" id="dead-sv">Switch server</button>'
       : '') +
     '<button type="button" onclick="location.reload()">Retry</button></div></div>\n' +
-    '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.6.15/dist/hls.min.js"></script>\n' +
+    '<script src="https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js"></script>\n' +
     '<script>(function(){var src=' + safeScriptJson(src) + ';var v=' +
     'document.getElementById("v");' +
     'var servers=' + safeScriptJson(serverList) + ';' +
