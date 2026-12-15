@@ -15,7 +15,7 @@ export type HlsConstructor = {
   ErrorTypes?: { NETWORK_ERROR?: string; MEDIA_ERROR?: string };
 };
 
-const HLS_SCRIPT_SRC = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
+const HLS_SCRIPT_SRC = 'https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js';
 const HLS_LOAD_TIMEOUT_MS = 12_000;
 
 let hlsLoadPromise: Promise<HlsConstructor | null> | null = null;

@@ -54,3 +54,15 @@ test('picker and VTT fetches bound headers separately from the body', () => {
   assert.match(src, /return readBodyIdle\(r\);/);
   assert.match(src, /return r&&r\.ok\?readTextIdle\(r\)/);
 });
+
+test('player pins hls.js 1.7.5 so Chrome PTS-overlap video freezes stay fixed', () => {
+  const html = hlsPlayerHtml({
+    src: 'https://cdn.example/movie.m3u8',
+    title: 'Test Title',
+    tracks: [],
+    token: 'test-token',
+    kind: 'anime',
+  });
+  assert.equal((html.match(/hls\.js@1\.7\.5\/dist\/hls\.min\.js/g) || []).length, 2, 'preload and script both use 1.7.5');
+  assert.ok(!html.includes('hls.js@1.6.15'), 'stale 1.6.15 pin must not come back');
+});

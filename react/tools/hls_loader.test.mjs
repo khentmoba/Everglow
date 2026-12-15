@@ -82,6 +82,11 @@ test('loadHlsConstructor deduplicates concurrent callers, cleans up on timeout/e
     const p2 = loadHlsConstructor(30);
     assert.equal(p1, p2, 'concurrent calls must share the in-flight promise');
     assert.equal(env.scripts.length, 1);
+    assert.equal(
+      env.scripts[0].src,
+      'https://cdn.jsdelivr.net/npm/hls.js@1.7.5/dist/hls.min.js',
+      'watch party pins the patched hls.js release',
+    );
     const timedOutScript = env.scripts[0];
 
     // 2. Timeout resolves null, removes script + listeners, and resets promise for retry.
