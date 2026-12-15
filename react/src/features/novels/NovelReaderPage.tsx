@@ -4,8 +4,8 @@ import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { useViewport } from '../../core/system/viewport';
-import { AppColors, withAlpha } from '../../core/theme/colors';
-import { AppTypography, Fonts } from '../../core/theme/typography';
+import { withAlpha } from '../../core/theme/colors';
+import { Fonts } from '../../core/theme/typography';
 import { useSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { getNovel } from './novelSources';
@@ -57,7 +57,7 @@ function storedSize(): number {
 
 function storedTheme(): ReaderThemeId {
   const raw = Prefs.getString(THEME_KEY);
-  return raw === 'sepia' || raw === 'slate' || raw === 'paper' ? raw : 'midnight';
+  return raw === 'sepia' || raw === 'slate' || raw === 'paper' ? raw : 'sumi';
 }
 
 function storedFont(): ReaderFontId {
@@ -121,38 +121,29 @@ export function NovelReaderPage() {
       .then((found) => {
         if (alive) setNovel(found);
       })
-      .catch((e) => {
-        if (!alive) return;
-        if (chapterId.startsWith('fwn:')) {
-          const rest = chapterId.slice(4);
-          const slug = rest.slice(0, rest.indexOf(':'));
-          const parts = splitNovelKey(key);
-          if (slug && parts) {
-            setNovel({
-              key,
-              source: parts.source,
-              sourceId: parts.sourceId,
-              slug,
-              title: slug.replace(/-/g, ' '),
-              author: '',
-              coverUrl: '',
-              synopsis: '',
-              genres: [],
-              status: '',
-              chapterCount: 0,
-              updatedAt: 0,
-              url: '',
-            });
-            return;
-          }
-        }
-        setError(novelErrorMessage(e));
-        setState('error');
+      .catch(() => {
+        const parsed = splitNovelKey(key);
+        if (!alive || !parsed) return;
+        setNovel({
+          key,
+          source: parsed.source,
+          sourceId: parsed.sourceId,
+          slug: parsed.sourceId,
+          title: 'Novel',
+          author: '',
+          coverUrl: '',
+          synopsis: '',
+          genres: [],
+          status: '',
+          chapterCount: 0,
+          updatedAt: 0,
+          url: '',
+        });
       });
     return () => {
       alive = false;
     };
-  }, [key, seeded, shelfItem, chapterId]);
+  }, [key, seeded, shelfItem]);
 
   useEffect(() => {
     if (!novel) return;
@@ -161,7 +152,7 @@ export function NovelReaderPage() {
       .then((rows) => {
         if (alive) setChapters(rows);
       })
-      .catch((e) => Logger.w(`[novels] reader index failed: ${String(e)}`));
+      .catch((e) => Logger.w(`[novels] reader chapter index failed: ${String(e)}`));
     return () => {
       alive = false;
     };
@@ -265,21 +256,19 @@ export function NovelReaderPage() {
         chapterN: target.n,
         chapterTitle: target.title,
       });
-      void navigate(nextRoute.to, { replace: true, ...(nextRoute.state ? { state: nextRoute.state } : {}) });
       setDrawer(false);
       setSettingsOpen(false);
       setFilter('');
+      void navigate(nextRoute.to, { replace: true, ...(nextRoute.state ? { state: nextRoute.state } : {}) });
     },
-    [navigate, key, novel],
+    [key, navigate, novel],
   );
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (drawer || settingsOpen) {
-        if (event.key === 'Escape') {
-          setDrawer(false);
-          setSettingsOpen(false);
-        }
+      if (event.key === 'Escape') {
+        if (drawer) setDrawer(false);
+        if (settingsOpen) setSettingsOpen(false);
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -320,12 +309,18 @@ export function NovelReaderPage() {
     Prefs.set(LEADING_KEY, String(value));
   };
 
+  const orderedDrawerChapters = useMemo(
+    () => (drawerDescending ? [...chapters].reverse() : chapters),
+    [chapters, drawerDescending],
+  );
+
   const filteredChapters = useMemo(() => {
-    const base = drawerDescending ? [...chapters].reverse() : chapters;
     const needle = filter.trim().toLowerCase();
-    if (!needle) return base;
-    return base.filter((item) => item.title.toLowerCase().includes(needle) || String(item.n) === needle);
-  }, [chapters, filter, drawerDescending]);
+    if (!needle) return orderedDrawerChapters;
+    return orderedDrawerChapters.filter(
+      (item) => item.title.toLowerCase().includes(needle) || String(item.n) === needle,
+    );
+  }, [orderedDrawerChapters, filter]);
 
   const theme = READER_THEMES[themeId];
   const proseFont = fontId === 'serif' ? `'Georgia', 'Cambria', 'Times New Roman', serif` : Fonts.reading;
@@ -341,26 +336,29 @@ export function NovelReaderPage() {
   };
 
   return (
-    <div style={{ position: 'relative', height: '100%', background: theme.bg, color: theme.fg, overflow: 'hidden', transition: 'background 220ms ease, color 220ms ease' }}>
+    <div
+      className="bunkobon-scope"
+      style={{
+        position: 'relative',
+        height: '100%',
+        background: theme.bg,
+        color: theme.fg,
+        overflow: 'hidden',
+        transition: 'background 200ms ease, color 200ms ease',
+      }}
+    >
       <div
         style={{
           position: 'absolute',
           top: 0,
           left: 0,
           right: 0,
-          height: 3,
-          background: withAlpha(theme.fg, 0.08),
+          height: 2,
+          background: withAlpha(theme.fg, 0.1),
           zIndex: 8,
         }}
       >
-        <div
-          style={{
-            width: `${Math.round(progressPercent * 100)}%`,
-            height: '100%',
-            background: theme.accent,
-            transition: 'width 240ms ease',
-          }}
-        />
+        <div style={{ width: `${Math.round(progressPercent * 100)}%`, height: '100%', background: theme.accent }} />
       </div>
 
       <ReaderTopBar
@@ -385,21 +383,21 @@ export function NovelReaderPage() {
           position: 'absolute',
           inset: 0,
           paddingTop: 'calc(76px + env(safe-area-inset-top, 0px))',
-          paddingBottom: 92,
+          paddingBottom: 96,
           overflowY: 'auto',
           overflowX: 'hidden',
         }}
       >
-        <div style={{ maxWidth: isTablet ? 700 : '64ch', margin: '0 auto', padding: '0 22px' }}>
+        <div style={{ maxWidth: isTablet ? 680 : undefined, margin: '0 auto', padding: '0 22px' }}>
           {state === 'loading' && (
-            <div style={{ paddingTop: 42, display: 'flex', flexDirection: 'column', gap: 13 }}>
-              {Array.from({ length: 8 }, (_, i) => (
+            <div style={{ paddingTop: 36, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {Array.from({ length: 7 }, (_, i) => (
                 <div
                   key={i}
                   style={{
-                    height: i === 0 ? 28 : 14,
-                    width: i === 0 ? '64%' : `${88 - (i % 3) * 9}%`,
-                    borderRadius: 7,
+                    height: i === 0 ? 24 : 15,
+                    width: i === 0 ? '68%' : `${88 - (i % 3) * 8}%`,
+                    borderRadius: 2,
                     background: withAlpha(theme.fg, 0.08),
                   }}
                 />
@@ -408,25 +406,25 @@ export function NovelReaderPage() {
           )}
 
           {state === 'error' && (
-            <div style={{ paddingTop: 52, textAlign: 'center' }}>
-              <div style={{ fontFamily: Fonts.display, fontSize: 24, fontWeight: 700 }}>This chapter did not open</div>
+            <div style={{ paddingTop: 44, textAlign: 'center' }}>
+              <div style={{ fontFamily: Fonts.display, fontSize: 23, fontWeight: 700 }}>This chapter did not open</div>
               <div style={{ marginTop: 8, fontSize: 13, color: theme.muted, lineHeight: 1.55 }}>{error}</div>
-              <div style={{ marginTop: 20, display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+              <div style={{ marginTop: 18, display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="bare-button"
                   onClick={() => setAttempt((n) => n + 1)}
                   style={{
-                    minHeight: 44,
-                    padding: '0 18px',
-                    borderRadius: 22,
+                    minHeight: 42,
+                    padding: '0 16px',
+                    borderRadius: 3,
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    background: withAlpha(theme.accent, 0.18),
-                    border: `1px solid ${withAlpha(theme.accent, 0.5)}`,
-                    ...AppTypography.outfitBold,
-                    color: theme.fg,
+                    background: theme.accent,
+                    color: theme.accentInk,
+                    fontFamily: Fonts.body,
+                    fontWeight: 700,
                     fontSize: 13,
                   }}
                 >
@@ -439,13 +437,14 @@ export function NovelReaderPage() {
                     rel="noreferrer"
                     className="bare-button"
                     style={{
-                      minHeight: 44,
-                      padding: '0 18px',
-                      borderRadius: 22,
-                      background: withAlpha(theme.fg, 0.06),
+                      minHeight: 42,
+                      padding: '0 16px',
+                      borderRadius: 3,
+                      background: theme.surface,
                       border: `1px solid ${theme.border}`,
-                      ...AppTypography.outfitBold,
                       color: theme.fg,
+                      fontFamily: Fonts.body,
+                      fontWeight: 700,
                       fontSize: 13,
                       textDecoration: 'none',
                       display: 'inline-flex',
@@ -463,51 +462,50 @@ export function NovelReaderPage() {
 
           {state === 'ready' && chapter && (
             <>
-              <div style={{ padding: '26px 0 8px', textAlign: 'center' }}>
+              <div style={{ padding: '22px 0 18px', borderBottom: `1px solid ${theme.border}` }}>
                 <div
                   style={{
-                    ...AppTypography.outfitBold,
-                    fontSize: 10.5,
-                    letterSpacing: 2,
+                    fontFamily: Fonts.body,
+                    fontWeight: 700,
+                    fontSize: 11,
+                    letterSpacing: 1.2,
+                    fontVariantNumeric: 'tabular-nums',
                     color: theme.accent,
                     textTransform: 'uppercase',
                   }}
                 >
-                  {currentRef?.n || chapter.n ? `Chapter ${currentRef?.n || chapter.n}` : sourceMeta.short}
+                  {currentRef?.n || chapter.n
+                    ? `Chapter ${String(currentRef?.n || chapter.n).padStart(2, '0')}`
+                    : sourceMeta.short}
                 </div>
-                <div
+                <h1
                   style={{
-                    marginTop: 10,
+                    margin: '6px 0 0',
                     fontFamily: Fonts.display,
-                    fontSize: isTablet ? 33 : 27,
-                    lineHeight: 1.15,
+                    fontSize: isTablet ? 32 : 26,
+                    lineHeight: 1.12,
                     fontWeight: 700,
                     color: theme.fg,
                   }}
                 >
                   {chapterDisplayTitle(chapter.title || currentRef?.title || '', currentRef?.n || chapter.n) ||
                     `Chapter ${position}`}
-                </div>
-                <div style={{ marginTop: 18, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-                  <span style={{ width: 34, height: 1, background: theme.border }} />
-                  <span style={{ fontSize: 10, color: withAlpha(theme.accent, 0.8) }}>✦</span>
-                  <span style={{ width: 34, height: 1, background: theme.border }} />
-                </div>
+                </h1>
               </div>
 
-              <div style={{ height: 18 }} />
+              <div style={{ height: 22 }} />
 
               <article>
                 {chapter.paragraphs.map((paragraph, i) => (
                   <p
                     key={i}
                     style={{
-                      margin: '0 0 1.08em',
+                      margin: '0 0 1.05em',
                       fontFamily: proseFont,
                       fontSize: size,
                       lineHeight: leading,
-                      color: withAlpha(theme.fg, 0.92),
-                      letterSpacing: fontId === 'serif' ? 0.12 : 0.08,
+                      color: theme.fg,
+                      letterSpacing: 0.08,
                     }}
                   >
                     {paragraph}
@@ -517,8 +515,8 @@ export function NovelReaderPage() {
 
               <div
                 style={{
-                  marginTop: 34,
-                  paddingTop: 22,
+                  marginTop: 32,
+                  paddingTop: 20,
                   borderTop: `1px solid ${theme.border}`,
                   display: 'flex',
                   gap: 10,
@@ -531,16 +529,17 @@ export function NovelReaderPage() {
                   onClick={() => goTo(prev)}
                   style={{
                     flex: 1,
-                    minHeight: 50,
-                    borderRadius: 16,
+                    minHeight: 46,
+                    borderRadius: 3,
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 6,
-                    background: withAlpha(theme.fg, 0.06),
+                    background: theme.surface,
                     border: `1px solid ${theme.border}`,
-                    ...AppTypography.outfitBold,
                     color: theme.fg,
+                    fontFamily: Fonts.body,
+                    fontWeight: 700,
                     fontSize: 13,
                     opacity: prev ? 1 : 0.35,
                   }}
@@ -555,40 +554,37 @@ export function NovelReaderPage() {
                   onClick={() => goTo(next)}
                   style={{
                     flex: 1,
-                    minHeight: 50,
-                    borderRadius: 16,
+                    minHeight: 46,
+                    borderRadius: 3,
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 6,
-                    background: `linear-gradient(135deg, ${theme.accent}, ${withAlpha(theme.accent, 0.82)})`,
-                    ...AppTypography.outfitBold,
-                    color: themeId === 'sepia' || themeId === 'paper' ? '#FFFFFF' : AppColors.inkDeep,
+                    background: theme.accent,
+                    color: theme.accentInk,
+                    fontFamily: Fonts.body,
+                    fontWeight: 700,
                     fontSize: 13,
                     opacity: next ? 1 : 0.35,
                   }}
                 >
                   Next chapter
-                  <Icon
-                    name="chevron_right"
-                    size={18}
-                    color={themeId === 'sepia' || themeId === 'paper' ? '#FFFFFF' : AppColors.inkDeep}
-                  />
+                  <Icon name="chevron_right" size={18} color={theme.accentInk} />
                 </button>
               </div>
 
               {!next && chapters.length > 0 && (
-                <div style={{ marginTop: 16, textAlign: 'center', fontSize: 12, color: theme.muted, lineHeight: 1.5 }}>
+                <div style={{ marginTop: 14, textAlign: 'center', fontSize: 12, color: theme.muted, lineHeight: 1.5 }}>
                   You have reached the latest chapter. {sourceMeta.short} updates this story as new chapters arrive.
                 </div>
               )}
 
               <div
                 style={{
-                  marginTop: 26,
-                  padding: '12px 14px',
-                  borderRadius: 16,
-                  background: withAlpha(theme.fg, 0.04),
+                  marginTop: 24,
+                  padding: '12px 13px',
+                  borderRadius: 3,
+                  background: theme.surface,
                   border: `1px solid ${theme.border}`,
                   display: 'flex',
                   alignItems: 'center',
@@ -598,20 +594,20 @@ export function NovelReaderPage() {
                 {novel && (
                   <NovelCover
                     novel={novel}
-                    width={42}
-                    radius={8}
+                    width={40}
+                    radius={2}
                     onOpen={() => navigate(`/novels/detail?key=${encodeURIComponent(key)}`)}
                   />
                 )}
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 10.5, letterSpacing: 1, textTransform: 'uppercase', color: theme.muted }}>
+                  <div style={{ fontSize: 10.5, letterSpacing: 0.8, textTransform: 'uppercase', color: theme.muted }}>
                     Reading
                   </div>
                   <div className="ellipsis" style={{ fontSize: 13.5, fontWeight: 600, color: theme.fg }}>
                     {novel?.title}
                   </div>
                 </div>
-                <div style={{ ...AppTypography.outfitBold, fontSize: 12, color: theme.accent }}>
+                <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 12, fontVariantNumeric: 'tabular-nums', color: theme.accent }}>
                   {Math.round(progressPercent * 100)}%
                 </div>
               </div>

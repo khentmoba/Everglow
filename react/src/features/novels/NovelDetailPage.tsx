@@ -3,12 +3,11 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
-import { AppColors, withAlpha } from '../../core/theme/colors';
+import { withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
-import { AppTypography, Fonts } from '../../core/theme/typography';
+import { Fonts } from '../../core/theme/typography';
 import { useSource } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
-import { ShelfAtmosphericBackdrop } from '../../shared/widgets/shelf/Shelf';
 import { getNovel } from './novelSources';
 import {
   loadChapterIndex,
@@ -28,7 +27,7 @@ import {
   type NovelChapterRef,
   type NovelSummary,
 } from './novelTypes';
-import { NovelBackButton, NovelCover, NovelSourceBadge, clothPaletteFor } from './NovelUi';
+import { NovelBackButton, NovelCover, NovelSourceBadge } from './NovelUi';
 
 const PAGE = 120;
 
@@ -108,13 +107,15 @@ export function NovelDetailPage() {
 
   const novelKeyId = novel?.key ?? '';
   useEffect(() => {
-    if (!novel || !novelKeyId) return;
+    if (!novel) return;
     let alive = true;
     setIndexState('loading');
     setIndexError(null);
-    loadChapterIndex(novel, (count, countTotal) => {
+    setLoaded(0);
+    setTotal(0);
+    loadChapterIndex(novel, (countLoaded, countTotal) => {
       if (!alive) return;
-      setLoaded(count);
+      setLoaded(countLoaded);
       setTotal(countTotal);
     })
       .then((rows) => {
@@ -168,162 +169,137 @@ export function NovelDetailPage() {
   };
 
   const meta = novel ? NOVEL_SOURCES[novel.source] : NOVEL_SOURCES.ddl;
-  const palette = clothPaletteFor(novel?.title ?? 'Novel');
 
   return (
-    <div style={{ position: 'relative', height: '100%', background: NovelColors.ground, color: AppColors.petalWhite, overflow: 'hidden' }}>
-      <ShelfAtmosphericBackdrop
-        glows={[
-          { color: meta.accent, alignment: [-0.8, -0.95], size: 0.95, opacity: 0.14 },
-          { color: NovelColors.lilac, alignment: [0.9, 0.7], size: 0.8, opacity: 0.1 },
-        ]}
-      />
-      <div
+    <div
+      className="bunkobon-scope"
+      style={{
+        position: 'relative',
+        height: '100%',
+        background: NovelColors.ground,
+        color: NovelColors.ink,
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      }}
+    >
+      <header
         style={{
-          position: 'absolute',
-          inset: 0,
-          overflowY: 'auto',
-          overflowX: 'hidden',
-          paddingBottom: 64,
+          background: NovelColors.ground,
+          borderBottom: `1px solid ${NovelColors.hairline}`,
         }}
       >
-        <div style={{ position: 'relative', overflow: 'hidden' }}>
-          {novel?.coverUrl ? (
-            <img
-              src={novel.coverUrl}
-              alt=""
-              aria-hidden
-              decoding="async"
-              referrerPolicy="no-referrer"
+        <div
+          style={{
+            maxWidth: isTablet ? 960 : undefined,
+            margin: '0 auto',
+            padding: '12px 18px',
+            paddingTop: 'calc(12px + env(safe-area-inset-top, 0px))',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+          }}
+        >
+          <NovelBackButton />
+          <div style={{ flex: 1 }} />
+          {novel && (
+            <button
+              type="button"
+              className="bare-button"
+              aria-label={saved ? 'Remove from shelf' : 'Save to shelf'}
+              onClick={() => void onSave()}
+              disabled={saving}
               style={{
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-                filter: 'blur(28px) saturate(1.25) brightness(0.35)',
-                transform: 'scale(1.18)',
-                pointerEvents: 'none',
-              }}
-            />
-          ) : (
-            <div
-              aria-hidden
-              style={{
-                position: 'absolute',
-                inset: 0,
-                background: `radial-gradient(circle at 30% 20%, ${withAlpha(palette.foil, 0.25)}, transparent 62%), radial-gradient(circle at 80% 45%, ${withAlpha(meta.accent, 0.14)}, transparent 58%)`,
-                pointerEvents: 'none',
-              }}
-            />
-          )}
-          <div
-            aria-hidden
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background: `linear-gradient(180deg, ${withAlpha(NovelColors.ground, 0.22)} 0%, ${withAlpha(NovelColors.ground, 0.72)} 68%, ${NovelColors.ground} 100%)`,
-              pointerEvents: 'none',
-            }}
-          />
-
-          <div style={{ position: 'relative', maxWidth: isTablet ? 980 : undefined, margin: '0 auto' }}>
-            <div
-              style={{
-                padding: '14px 20px 0',
-                paddingTop: 'calc(14px + env(safe-area-inset-top, 0px))',
-                display: 'flex',
+                minHeight: 38,
+                padding: '0 14px',
+                borderRadius: 3,
+                display: 'inline-flex',
                 alignItems: 'center',
-                gap: 12,
+                gap: 6,
+                background: saved ? NovelColors.persimmon : NovelColors.surface,
+                border: `1px solid ${saved ? NovelColors.persimmon : NovelColors.hairlineStrong}`,
+                color: saved ? NovelColors.persimmonInk : NovelColors.ink,
+                fontFamily: Fonts.body,
+                fontWeight: 700,
+                fontSize: 12,
               }}
             >
-              <NovelBackButton />
-              <div style={{ flex: 1 }} />
-              {novel && (
-                <button
-                  type="button"
-                  className="bare-button"
-                  aria-label={saved ? 'Remove from shelf' : 'Save to shelf'}
-                  onClick={() => void onSave()}
-                  disabled={saving}
-                  style={{
-                    minHeight: 40,
-                    padding: '0 16px',
-                    borderRadius: 20,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    background: saved ? withAlpha(NovelColors.gold, 0.2) : withAlpha(AppColors.inkDeep, 0.55),
-                    backdropFilter: 'blur(12px)',
-                    border: `1px solid ${saved ? withAlpha(NovelColors.gold, 0.58) : withAlpha(AppColors.petalWhite, 0.16)}`,
-                    ...AppTypography.outfitBold,
-                    color: saved ? NovelColors.gold : AppColors.petalWhite,
-                    fontSize: 12.5,
-                  }}
-                >
-                  <Icon name={saved ? 'bookmark' : 'bookmark_border'} size={17} color={saved ? NovelColors.gold : AppColors.petalWhite} />
-                  {saved ? 'On shelf' : 'Save'}
-                </button>
-              )}
+              <Icon name={saved ? 'bookmark' : 'bookmark_border'} size={16} color={saved ? NovelColors.persimmonInk : NovelColors.ink} />
+              {saved ? 'On shelf' : 'Save to shelf'}
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', paddingBottom: 56 }}>
+        {novelError && !novel && (
+          <div style={{ maxWidth: isTablet ? 960 : undefined, margin: '20px auto', padding: '0 18px' }}>
+            <div style={{ padding: 16, borderRadius: 3, background: NovelColors.surface, border: `1px solid ${withAlpha(NovelColors.error, 0.45)}` }}>
+              <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 13.5 }}>That story did not open.</div>
+              <div style={{ marginTop: 4, fontSize: 12.5, color: NovelColors.muted }}>{novelError}</div>
             </div>
+          </div>
+        )}
 
-            {novelError && (
-              <div style={{ margin: '20px 20px 0', padding: 16, borderRadius: 16, background: withAlpha(AppColors.error, 0.12), border: `1px solid ${withAlpha(AppColors.error, 0.35)}` }}>
-                <div style={{ ...AppTypography.outfitBold, fontSize: 13.5 }}>That story did not open.</div>
-                <div style={{ marginTop: 4, fontSize: 12, color: NovelColors.muted }}>{novelError}</div>
-              </div>
-            )}
-
-            {novel && (
-              <>
-                <div style={{ padding: '22px 20px 6px', display: 'flex', gap: isTablet ? 24 : 18, alignItems: isTablet ? 'center' : 'flex-start' }}>
-                  <NovelCover novel={novel} width={isTablet ? 156 : 120} radius={14} />
-                  <div style={{ flex: 1, minWidth: 0, paddingTop: 2 }}>
+        {novel && (
+          <>
+            <section
+              style={{
+                background: NovelColors.surface,
+                borderBottom: `1px solid ${NovelColors.hairline}`,
+              }}
+            >
+              <div style={{ maxWidth: isTablet ? 960 : undefined, margin: '0 auto', padding: isTablet ? '24px 20px 22px' : '18px 18px 18px' }}>
+                <div style={{ display: 'flex', gap: isTablet ? 22 : 15, alignItems: 'flex-start' }}>
+                  <NovelCover
+                    novel={novel}
+                    width={isTablet ? 148 : 108}
+                    radius={3}
+                    obiTone="persimmon"
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <NovelSourceBadge source={novel.source} />
                       {novel.status && (
                         <span
                           style={{
-                            padding: '3px 8px',
-                            borderRadius: 999,
-                            background: withAlpha(AppColors.petalWhite, 0.08),
-                            border: `1px solid ${withAlpha(AppColors.petalWhite, 0.12)}`,
-                            ...AppTypography.outfitBold,
-                            fontSize: 10,
-                            letterSpacing: 0.8,
+                            fontFamily: Fonts.body,
+                            fontWeight: 600,
+                            fontSize: 10.5,
+                            letterSpacing: 0.6,
                             textTransform: 'uppercase',
-                            color: withAlpha(AppColors.petalWhite, 0.82),
+                            color: NovelColors.muted,
                           }}
                         >
                           {novel.status}
                         </span>
                       )}
                     </div>
-                    <div
+                    <h1
                       style={{
-                        marginTop: 10,
+                        margin: '8px 0 0',
                         fontFamily: Fonts.display,
-                        fontSize: isTablet ? 36 : 28,
-                        lineHeight: 1.05,
+                        fontSize: isTablet ? 34 : 26,
+                        lineHeight: 1.06,
                         fontWeight: 700,
-                        color: AppColors.petalWhite,
+                        color: NovelColors.ink,
                       }}
                     >
                       {novel.title}
-                    </div>
-                    <div style={{ marginTop: 6, fontSize: 13, color: withAlpha(AppColors.petalWhite, 0.78) }}>
+                    </h1>
+                    <div style={{ marginTop: 5, fontSize: 13, color: NovelColors.muted }}>
                       {novel.author ? `by ${novel.author}` : meta.label}
                     </div>
                     <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span
                         style={{
-                          padding: '3px 9px',
-                          borderRadius: 8,
-                          background: withAlpha(AppColors.inkDeep, 0.55),
+                          padding: '3px 8px',
+                          borderRadius: 2,
+                          background: NovelColors.ground,
                           border: `1px solid ${NovelColors.hairline}`,
-                          ...AppTypography.outfitBold,
                           fontSize: 11,
-                          color: NovelColors.muted,
+                          fontVariantNumeric: 'tabular-nums',
+                          color: NovelColors.ink,
                         }}
                       >
                         {chapters.length > 0
@@ -336,12 +312,12 @@ export function NovelDetailPage() {
                         <span
                           key={genre}
                           style={{
-                            padding: '3px 9px',
-                            borderRadius: 8,
-                            background: withAlpha(meta.accent, 0.12),
-                            border: `1px solid ${withAlpha(meta.accent, 0.25)}`,
+                            padding: '3px 8px',
+                            borderRadius: 2,
+                            background: NovelColors.ground,
+                            border: `1px solid ${NovelColors.hairline}`,
                             fontSize: 11,
-                            color: withAlpha(meta.accent, 0.95),
+                            color: NovelColors.muted,
                           }}
                         >
                           {genre}
@@ -351,7 +327,7 @@ export function NovelDetailPage() {
                   </div>
                 </div>
 
-                <div style={{ padding: '16px 20px 8px', display: 'flex', gap: 10 }}>
+                <div style={{ marginTop: 16, display: 'flex', gap: 10 }}>
                   <button
                     type="button"
                     className="bare-button"
@@ -359,21 +335,21 @@ export function NovelDetailPage() {
                     onClick={() => primaryChapter && startChapter(primaryChapter)}
                     style={{
                       flex: 1,
-                      minHeight: 50,
-                      borderRadius: 16,
+                      minHeight: 46,
+                      borderRadius: 3,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: 8,
-                      background: `linear-gradient(135deg, ${NovelColors.gold}, #DDA246)`,
-                      boxShadow: `0 12px 26px ${withAlpha(NovelColors.gold, 0.24)}`,
-                      ...AppTypography.outfitBold,
-                      color: AppColors.inkDeep,
-                      fontSize: 14.5,
-                      opacity: primaryChapter ? 1 : 0.5,
+                      background: NovelColors.persimmon,
+                      color: NovelColors.persimmonInk,
+                      fontFamily: Fonts.body,
+                      fontWeight: 700,
+                      fontSize: 14,
+                      opacity: primaryChapter ? 1 : 0.45,
                     }}
                   >
-                    <Icon name="menu_book" size={19} color={AppColors.inkDeep} />
+                    <Icon name="menu_book" size={18} color={NovelColors.persimmonInk} />
                     {savedProgress ? `Continue chapter ${savedProgress.chapterN || ''}`.trim() : 'Start reading'}
                   </button>
                   {novel.url && (
@@ -383,100 +359,79 @@ export function NovelDetailPage() {
                       rel="noreferrer"
                       className="bare-button"
                       style={{
-                        minHeight: 50,
-                        padding: '0 16px',
-                        borderRadius: 16,
+                        minHeight: 46,
+                        padding: '0 14px',
+                        borderRadius: 3,
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 6,
-                        background: withAlpha(AppColors.petalWhite, 0.08),
-                        backdropFilter: 'blur(10px)',
-                        border: `1px solid ${withAlpha(AppColors.petalWhite, 0.14)}`,
-                        color: AppColors.petalWhite,
-                        ...AppTypography.outfitBold,
+                        background: NovelColors.ground,
+                        border: `1px solid ${NovelColors.hairlineStrong}`,
+                        color: NovelColors.ink,
+                        fontFamily: Fonts.body,
+                        fontWeight: 700,
                         fontSize: 12.5,
                         textDecoration: 'none',
                       }}
                     >
-                      <Icon name="open_in_new" size={16} color={AppColors.petalWhite} />
+                      <Icon name="open_in_new" size={15} color={NovelColors.ink} />
                       {novel.source === 'wn' ? 'WebNovel' : 'Source'}
                     </a>
                   )}
                 </div>
-              </>
-            )}
-          </div>
-        </div>
+              </div>
+            </section>
 
-        <div style={{ maxWidth: isTablet ? 980 : undefined, margin: '0 auto' }}>
-          {novel && (
-            <>
+            <div style={{ maxWidth: isTablet ? 960 : undefined, margin: '0 auto' }}>
               {novel.source === 'wn' && (
-                <div style={{ margin: '8px 20px 0', fontSize: 11.5, lineHeight: 1.5, color: NovelColors.muted }}>
+                <div style={{ padding: '12px 18px 0', fontSize: 12, lineHeight: 1.5, color: NovelColors.muted }}>
                   Reads free WebNovel chapters and uses the mirror for locked ones when available.
                 </div>
               )}
 
               {novel.synopsis && (
-                <div style={{ padding: '16px 20px 0' }}>
+                <section style={{ padding: '18px 18px 16px', borderBottom: `1px solid ${NovelColors.hairline}` }}>
                   <div
                     style={{
-                      padding: '14px 16px',
-                      borderRadius: 16,
-                      background: withAlpha(AppColors.shimmerBase, 0.65),
-                      border: `1px solid ${NovelColors.hairline}`,
-                      borderLeft: `3px solid ${withAlpha(meta.accent, 0.72)}`,
+                      fontFamily: Fonts.reading,
+                      fontSize: 13.5,
+                      lineHeight: 1.65,
+                      color: NovelColors.ink,
+                      display: '-webkit-box',
+                      WebkitLineClamp: showSynopsis ? undefined : 4,
+                      WebkitBoxOrient: 'vertical',
+                      overflow: 'hidden',
                     }}
                   >
-                    <div style={{ ...AppTypography.outfitBold, fontSize: 10, letterSpacing: 1.6, color: withAlpha(meta.accent, 0.9) }}>
-                      SYNOPSIS
-                    </div>
-                    <div
+                    {novel.synopsis}
+                  </div>
+                  {novel.synopsis.length > 220 && (
+                    <button
+                      type="button"
+                      className="bare-button"
+                      onClick={() => setShowSynopsis((open) => !open)}
                       style={{
-                        marginTop: 7,
-                        fontSize: 13.5,
-                        lineHeight: 1.65,
-                        color: withAlpha(AppColors.petalWhite, 0.86),
-                        display: '-webkit-box',
-                        WebkitLineClamp: showSynopsis ? undefined : 4,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden',
+                        marginTop: 8,
+                        fontFamily: Fonts.body,
+                        fontWeight: 700,
+                        fontSize: 12,
+                        color: NovelColors.persimmon,
                       }}
                     >
-                      {novel.synopsis}
-                    </div>
-                    {novel.synopsis.length > 210 && (
-                      <button
-                        type="button"
-                        className="bare-button"
-                        onClick={() => setShowSynopsis((v) => !v)}
-                        style={{ marginTop: 8, ...AppTypography.outfitBold, fontSize: 12, color: meta.accent }}
-                      >
-                        {showSynopsis ? 'Show less' : 'Read more'}
-                      </button>
-                    )}
-                  </div>
-                </div>
+                      {showSynopsis ? 'Show less' : 'Read more'}
+                    </button>
+                  )}
+                </section>
               )}
 
-              <div style={{ padding: '24px 20px 0' }}>
+              <section style={{ padding: '20px 18px 0' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div
-                    aria-hidden
-                    style={{
-                      width: 3,
-                      height: 22,
-                      borderRadius: 2,
-                      background: `linear-gradient(180deg, ${NovelColors.gold}, ${withAlpha(NovelColors.gold, 0.2)})`,
-                    }}
-                  />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontFamily: Fonts.display, fontSize: 22, fontWeight: 700, color: AppColors.petalWhite }}>
-                      Chapters
-                    </div>
-                  </div>
+                  <h2 style={{ margin: 0, fontFamily: Fonts.display, fontSize: 22, fontWeight: 700, color: NovelColors.ink }}>
+                    Chapters
+                  </h2>
+                  <div style={{ flex: 1 }} />
                   {indexState === 'loading' && (
-                    <span style={{ fontSize: 11.5, color: NovelColors.muted }}>
+                    <span style={{ fontSize: 11.5, fontVariantNumeric: 'tabular-nums', color: NovelColors.muted }}>
                       {total > 0 ? `${loaded.toLocaleString()} / ${total.toLocaleString()}` : 'Loading…'}
                     </span>
                   )}
@@ -489,33 +444,34 @@ export function NovelDetailPage() {
                         setVisible(PAGE);
                       }}
                       style={{
-                        minHeight: 34,
-                        padding: '0 11px',
-                        borderRadius: 17,
+                        minHeight: 32,
+                        padding: '0 10px',
+                        borderRadius: 2,
+                        background: NovelColors.surface,
+                        border: `1px solid ${NovelColors.hairlineStrong}`,
+                        color: NovelColors.ink,
+                        fontFamily: Fonts.body,
+                        fontWeight: 600,
+                        fontSize: 11.5,
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: 4,
-                        background: withAlpha(AppColors.petalWhite, 0.06),
-                        border: `1px solid ${NovelColors.hairline}`,
-                        color: NovelColors.muted,
-                        ...AppTypography.outfitBold,
-                        fontSize: 11.5,
+                        gap: 5,
                       }}
                     >
-                      <Icon name="swap_vert" size={15} color={NovelColors.muted} />
+                      <Icon name="swap_vert" size={14} color={NovelColors.persimmon} />
                       {descending ? 'Latest first' : 'Oldest first'}
                     </button>
                   )}
                 </div>
 
                 {indexState === 'error' && (
-                  <div style={{ marginTop: 12, padding: 14, borderRadius: 16, background: withAlpha(AppColors.error, 0.1), border: `1px solid ${withAlpha(AppColors.error, 0.3)}` }}>
-                    <div style={{ fontSize: 12.5, color: AppColors.petalWhite }}>{indexError}</div>
+                  <div style={{ marginTop: 10, padding: 14, borderRadius: 3, background: NovelColors.surface, border: `1px solid ${withAlpha(NovelColors.error, 0.4)}` }}>
+                    <div style={{ fontSize: 12.5, color: NovelColors.ink }}>{indexError}</div>
                     <button
                       type="button"
                       className="bare-button"
                       onClick={() => setIndexAttempt((n) => n + 1)}
-                      style={{ marginTop: 8, ...AppTypography.outfitBold, fontSize: 12, color: NovelColors.gold }}
+                      style={{ marginTop: 8, fontFamily: Fonts.body, fontWeight: 700, fontSize: 12, color: NovelColors.persimmon }}
                     >
                       Try again
                     </button>
@@ -530,11 +486,11 @@ export function NovelDetailPage() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: 8,
-                        height: 44,
-                        padding: '0 14px',
-                        borderRadius: 14,
-                        background: withAlpha(AppColors.shimmerBase, 0.8),
-                        border: `1px solid ${NovelColors.hairline}`,
+                        height: 42,
+                        padding: '0 12px',
+                        borderRadius: 2,
+                        background: NovelColors.surface,
+                        border: `1px solid ${NovelColors.hairlineStrong}`,
                       }}
                     >
                       <Icon name="search" size={17} color={NovelColors.muted} />
@@ -551,8 +507,7 @@ export function NovelDetailPage() {
                           minWidth: 0,
                           background: 'transparent',
                           border: 'none',
-                          outline: 'none',
-                          color: AppColors.petalWhite,
+                          color: NovelColors.ink,
                           fontFamily: Fonts.body,
                           fontSize: 13,
                         }}
@@ -564,18 +519,10 @@ export function NovelDetailPage() {
                       )}
                     </div>
 
-                    <div
-                      style={{
-                        marginTop: 12,
-                        borderRadius: 18,
-                        overflow: 'hidden',
-                        background: withAlpha(AppColors.shimmerBase, 0.58),
-                        border: `1px solid ${NovelColors.hairline}`,
-                      }}
-                    >
-                      {filtered.slice(0, visible).map((chapter, idx) => {
+                    <div style={{ marginTop: 12, borderTop: `1px solid ${NovelColors.hairline}` }}>
+                      {filtered.slice(0, visible).map((chapter) => {
                         const isCurrent = savedProgress?.chapterId === chapter.id;
-                        const label = chapterDisplayTitle(chapter.title, chapter.n) || chapter.title;
+                        const label = chapterDisplayTitle(chapter.title, chapter.n);
                         return (
                           <button
                             key={chapter.id}
@@ -584,30 +531,28 @@ export function NovelDetailPage() {
                             onClick={() => startChapter(chapter)}
                             style={{
                               width: '100%',
-                              minHeight: 52,
+                              minHeight: 48,
                               display: 'flex',
                               alignItems: 'center',
                               gap: 12,
-                              padding: '10px 14px',
-                              background: isCurrent ? withAlpha(NovelColors.gold, 0.1) : 'transparent',
-                              borderBottom:
-                                idx < Math.min(visible, filtered.length) - 1
-                                  ? `1px solid ${withAlpha(AppColors.petalWhite, 0.06)}`
-                                  : 'none',
+                              padding: '10px 4px',
+                              borderBottom: `1px solid ${NovelColors.hairline}`,
+                              background: isCurrent ? withAlpha(NovelColors.persimmon, 0.1) : 'transparent',
                               textAlign: 'left',
                             }}
                           >
                             <span
                               style={{
-                                minWidth: 34,
-                                textAlign: 'right',
+                                minWidth: 36,
                                 fontVariantNumeric: 'tabular-nums',
-                                ...AppTypography.outfitBold,
+                                fontFamily: Fonts.body,
+                                fontWeight: 700,
                                 fontSize: 11.5,
-                                color: isCurrent ? NovelColors.gold : NovelColors.muted,
+                                color: isCurrent ? NovelColors.persimmon : NovelColors.dim,
+                                textAlign: 'right',
                               }}
                             >
-                              {chapter.n || '·'}
+                              {chapter.n ? String(chapter.n).padStart(2, '0') : '·'}
                             </span>
                             <span
                               style={{
@@ -616,7 +561,7 @@ export function NovelDetailPage() {
                                 fontSize: 13.5,
                                 lineHeight: lineHeight(13.5, 1.35),
                                 fontWeight: isCurrent ? 600 : 400,
-                                color: isCurrent ? NovelColors.gold : AppColors.petalWhite,
+                                color: isCurrent ? NovelColors.persimmon : NovelColors.ink,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
                                 whiteSpace: 'nowrap',
@@ -627,18 +572,19 @@ export function NovelDetailPage() {
                             {isCurrent ? (
                               <span
                                 style={{
-                                  padding: '2px 8px',
-                                  borderRadius: 999,
-                                  background: withAlpha(NovelColors.gold, 0.2),
-                                  ...AppTypography.outfitBold,
-                                  color: NovelColors.gold,
+                                  padding: '2px 7px',
+                                  borderRadius: 2,
+                                  background: NovelColors.persimmon,
+                                  color: NovelColors.persimmonInk,
+                                  fontFamily: Fonts.body,
+                                  fontWeight: 700,
                                   fontSize: 10,
                                 }}
                               >
                                 Reading
                               </span>
                             ) : (
-                              <Icon name="chevron_right" size={16} color={withAlpha(AppColors.petalWhite, 0.28)} />
+                              <Icon name="chevron_right" size={16} color={NovelColors.dim} />
                             )}
                           </button>
                         );
@@ -653,15 +599,16 @@ export function NovelDetailPage() {
                         style={{
                           marginTop: 14,
                           width: '100%',
-                          minHeight: 44,
-                          borderRadius: 14,
+                          minHeight: 42,
+                          borderRadius: 2,
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          background: withAlpha(NovelColors.lilac, 0.12),
-                          border: `1px solid ${withAlpha(NovelColors.lilac, 0.32)}`,
-                          ...AppTypography.outfitBold,
-                          color: AppColors.petalWhite,
+                          background: NovelColors.surface,
+                          border: `1px solid ${NovelColors.hairlineStrong}`,
+                          color: NovelColors.ink,
+                          fontFamily: Fonts.body,
+                          fontWeight: 700,
                           fontSize: 12.5,
                         }}
                       >
@@ -669,7 +616,7 @@ export function NovelDetailPage() {
                       </button>
                     )}
                     {filtered.length === 0 && (
-                      <div style={{ padding: '22px 4px', fontSize: 12.5, color: NovelColors.muted }}>
+                      <div style={{ padding: '20px 0', fontSize: 12.5, color: NovelColors.muted }}>
                         No chapter matches “{filter}”.
                       </div>
                     )}
@@ -682,25 +629,25 @@ export function NovelDetailPage() {
                       <div
                         key={i}
                         style={{
-                          height: 46,
-                          borderRadius: 14,
-                          background: withAlpha(AppColors.petalWhite, 0.04),
-                          border: `1px solid ${withAlpha(AppColors.petalWhite, 0.05)}`,
+                          height: 44,
+                          borderRadius: 2,
+                          background: NovelColors.surface,
+                          border: `1px solid ${NovelColors.hairline}`,
                         }}
                       />
                     ))}
                   </div>
                 )}
-              </div>
-            </>
-          )}
-
-          {!novel && !novelError && (
-            <div style={{ padding: '80px 20px', textAlign: 'center', fontSize: 13, color: NovelColors.muted }}>
-              Opening the story…
+              </section>
             </div>
-          )}
-        </div>
+          </>
+        )}
+
+        {!novel && !novelError && (
+          <div style={{ padding: '80px 20px', textAlign: 'center', fontSize: 13, color: NovelColors.muted }}>
+            Opening the story…
+          </div>
+        )}
       </div>
     </div>
   );

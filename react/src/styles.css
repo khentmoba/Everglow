@@ -438,3 +438,18 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   outline: 2px solid #FFFFFF;
   outline-offset: 2px;
 }
+
+.bunkobon-scope {
+  caret-color: #D95B38;
+  scrollbar-color: rgba(239, 233, 220, 0.2) transparent;
+}
+.bunkobon-scope ::selection {
+  background: rgba(217, 91, 56, 0.34);
+  color: inherit;
+}
+.bunkobon-scope button:focus-visible,
+.bunkobon-scope a:focus-visible,
+.bunkobon-scope input:focus-visible {
+  outline: 2px solid #D95B38;
+  outline-offset: 2px;
+}

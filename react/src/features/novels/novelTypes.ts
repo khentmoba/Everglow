@@ -1,19 +1,30 @@
-import { AppColors, withAlpha } from '../../core/theme/colors';
+import { AppColors } from '../../core/theme/colors';
 
 /**
- * Novels is the fifth reading world: serial fiction read chapter by chapter.
- * It keeps Everglow's night ground and adds its own lilac/gold accent so it
- * never reads as Books or MangaCelestia.
+ * Novels is the fifth reading world: Bunkobon Pocket Press — serial fiction
+ * styled after Japanese pocket paperbacks with sumi-charcoal ground, rice-paper
+ * ivory ink, and persimmon obi belly-bands.
  */
 export const NovelColors = {
-  ground: AppColors.inkDeep,
-  card: AppColors.shimmerBase,
-  lilac: AppColors.auroraLilac,
-  gold: AppColors.auroraGold,
-  white: AppColors.petalWhite,
-  muted: withAlpha(AppColors.moonlight, 0.72),
-  hairline: withAlpha(AppColors.moonlight, 0.14),
-  veil: withAlpha(AppColors.inkDeep, 0.82),
+  ground: '#121110',
+  surface: '#1A1816',
+  surfaceAlt: '#221F1C',
+  card: '#1A1816',
+  ink: '#EFE9DC',
+  white: '#EFE9DC',
+  muted: '#B0A79A',
+  dim: '#8B8276',
+  persimmon: '#D95B38',
+  persimmonInk: '#16110E',
+  obiCream: '#E3D8C5',
+  obiOchre: '#C89B54',
+  obiSage: '#7EA88E',
+  lilac: '#C89B54',
+  gold: '#D95B38',
+  hairline: 'rgba(239, 233, 220, 0.12)',
+  hairlineStrong: 'rgba(239, 233, 220, 0.24)',
+  veil: 'rgba(18, 17, 16, 0.88)',
+  error: AppColors.error,
 } as const;
 
 export type NovelSourceId = 'ddl' | 'wn' | 'fwn';
@@ -22,6 +33,7 @@ export interface NovelSourceMeta {
   id: NovelSourceId;
   label: string;
   short: string;
+  code: string;
   accent: string;
   note: string;
 }
@@ -31,21 +43,24 @@ export const NOVEL_SOURCES: Record<NovelSourceId, NovelSourceMeta> = {
     id: 'ddl',
     label: 'Divine Dao Library',
     short: 'Divine Dao',
-    accent: AppColors.auroraGold,
+    code: 'DDL',
+    accent: NovelColors.persimmon,
     note: 'Every chapter reads here.',
   },
   wn: {
     id: 'wn',
     label: 'WebNovel',
     short: 'WebNovel',
-    accent: AppColors.auroraLilac,
+    code: 'WN',
+    accent: NovelColors.obiOchre,
     note: 'Reads free chapters and mirrors locked ones when available.',
   },
   fwn: {
     id: 'fwn',
     label: 'WebNovel Mirror',
     short: 'Mirror',
-    accent: AppColors.auroraTeal,
+    code: 'MIRROR',
+    accent: NovelColors.obiSage,
     note: 'Every chapter reads here.',
   },
 };

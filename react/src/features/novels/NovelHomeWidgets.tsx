@@ -1,11 +1,10 @@
 import { useState } from 'react';
-import { AppColors, withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
-import { AppTypography, Fonts } from '../../core/theme/typography';
+import { Fonts } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
 import type { NovelProgress } from './novelsService';
 import { NOVEL_SOURCES, NovelColors, type NovelSummary } from './novelTypes';
-import { NovelCover, NovelSourceBadge, clothPaletteFor } from './NovelUi';
+import { NovelCover, NovelSourceBadge } from './NovelUi';
 
 export function ContinueReadingBanner({
   resume,
@@ -14,11 +13,10 @@ export function ContinueReadingBanner({
   resume: NovelProgress;
   onOpen: () => void;
 }) {
-  const accent = NOVEL_SOURCES[resume.source].accent;
   const pct = Math.max(4, Math.min(100, Math.round(resume.percent * 100)));
 
   return (
-    <div style={{ padding: '16px 20px 0' }}>
+    <div style={{ padding: '14px 18px 0' }}>
       <button
         type="button"
         className="bare-button"
@@ -26,85 +24,85 @@ export function ContinueReadingBanner({
         onClick={onOpen}
         style={{
           width: '100%',
-          position: 'relative',
-          overflow: 'hidden',
           display: 'flex',
           alignItems: 'center',
-          gap: 14,
-          padding: 14,
-          borderRadius: 20,
+          gap: 13,
+          padding: '12px 13px',
+          borderRadius: 3,
           textAlign: 'left',
-          background: `radial-gradient(circle at 12% 20%, ${withAlpha(accent, 0.22)}, transparent 58%), linear-gradient(135deg, ${withAlpha(AppColors.plum, 0.56)}, ${withAlpha(AppColors.shimmerBase, 0.92)})`,
-          border: `1px solid ${withAlpha(NovelColors.gold, 0.34)}`,
-          boxShadow: `0 18px 34px ${withAlpha(AppColors.black, 0.42)}`,
+          background: NovelColors.surface,
+          border: `1px solid ${NovelColors.hairlineStrong}`,
+          borderTop: `2px solid ${NovelColors.persimmon}`,
         }}
       >
         <NovelCover
-          novel={{ title: resume.title, coverUrl: resume.coverUrl, source: resume.source, author: resume.userName }}
-          width={58}
-          radius={10}
+          novel={{ title: resume.title, coverUrl: resume.coverUrl, source: resume.source }}
+          width={52}
+          radius={2}
         />
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <span
               style={{
-                width: 6,
-                height: 6,
-                borderRadius: '50%',
-                background: NovelColors.gold,
-                boxShadow: `0 0 8px ${NovelColors.gold}`,
+                fontFamily: Fonts.body,
+                fontWeight: 700,
+                fontSize: 10,
+                letterSpacing: 1.1,
+                color: NovelColors.persimmon,
+                textTransform: 'uppercase',
               }}
-            />
-            <span style={{ ...AppTypography.outfitBold, fontSize: 10, letterSpacing: 1.6, color: NovelColors.gold }}>
+            >
               CONTINUE READING
+            </span>
+            <span
+              style={{
+                fontFamily: Fonts.body,
+                fontWeight: 600,
+                fontSize: 10.5,
+                fontVariantNumeric: 'tabular-nums',
+                color: NovelColors.muted,
+              }}
+            >
+              {resume.chapterN ? `Ch. ${resume.chapterN}` : `${pct}%`}
             </span>
           </div>
           <div
             className="ellipsis"
             style={{
-              marginTop: 4,
+              marginTop: 3,
               fontFamily: Fonts.display,
               fontSize: 20,
-              lineHeight: 1.1,
+              lineHeight: 1.08,
               fontWeight: 700,
-              color: AppColors.petalWhite,
+              color: NovelColors.ink,
             }}
           >
             {resume.title}
           </div>
-          <div className="ellipsis" style={{ marginTop: 3, fontSize: 12, color: NovelColors.muted }}>
+          <div className="ellipsis" style={{ marginTop: 2, fontSize: 12, color: NovelColors.muted }}>
             {resume.chapterTitle || `Chapter ${resume.chapterN}`}
           </div>
-          <div style={{ marginTop: 9, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div style={{ flex: 1, height: 3, borderRadius: 2, background: withAlpha(AppColors.petalWhite, 0.14), overflow: 'hidden' }}>
-              <div
-                style={{
-                  width: `${pct}%`,
-                  height: '100%',
-                  borderRadius: 2,
-                  background: `linear-gradient(90deg, ${NovelColors.lilac}, ${NovelColors.gold})`,
-                }}
-              />
-            </div>
-            <span style={{ ...AppTypography.outfitBold, fontSize: 10.5, color: withAlpha(NovelColors.gold, 0.9) }}>
-              {resume.chapterN ? `Ch. ${resume.chapterN}` : `${pct}%`}
-            </span>
+          <div style={{ marginTop: 8, height: 2, background: NovelColors.hairline }}>
+            <div style={{ width: `${pct}%`, height: '100%', background: NovelColors.persimmon }} />
           </div>
         </div>
         <span
           style={{
-            width: 40,
-            height: 40,
-            borderRadius: 20,
-            background: `linear-gradient(135deg, ${NovelColors.gold}, #DDA246)`,
-            boxShadow: `0 6px 16px ${withAlpha(NovelColors.gold, 0.3)}`,
-            display: 'flex',
+            padding: '0 10px',
+            height: 34,
+            borderRadius: 2,
+            background: NovelColors.persimmon,
+            color: NovelColors.persimmonInk,
+            display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
             flexShrink: 0,
+            fontFamily: Fonts.body,
+            fontWeight: 700,
+            fontSize: 11.5,
           }}
         >
-          <Icon name="play_arrow" size={22} color={AppColors.inkDeep} />
+          Read
         </span>
       </button>
     </div>
@@ -112,223 +110,237 @@ export function ContinueReadingBanner({
 }
 
 export function FeaturedNovelHero({
-  candidates,
+  novels,
   isTablet,
   onOpen,
 }: {
-  candidates: NovelSummary[];
+  novels: NovelSummary[];
   isTablet: boolean;
   onOpen: (novel: NovelSummary) => void;
 }) {
   const [index, setIndex] = useState(0);
-  if (candidates.length === 0) return null;
-  const safeIndex = index % candidates.length;
-  const featured = candidates[safeIndex];
-  const palette = clothPaletteFor(featured.title);
-  const sourceMeta = NOVEL_SOURCES[featured.source];
+  if (novels.length === 0) return null;
+  const activeIndex = index % novels.length;
+  const featured = novels[activeIndex];
+  const coverW = isTablet ? 132 : 96;
 
   return (
-    <div style={{ padding: '18px 20px 0' }}>
-      <div
-        style={{
-          position: 'relative',
-          overflow: 'hidden',
-          borderRadius: 22,
-          background: AppColors.shimmerBase,
-          border: `1px solid ${withAlpha(AppColors.petalWhite, 0.12)}`,
-          boxShadow: `0 22px 44px ${withAlpha(AppColors.black, 0.5)}`,
-          padding: isTablet ? '24px 26px' : '18px 16px 16px',
-        }}
-      >
-        {featured.coverUrl ? (
-          <img
-            src={featured.coverUrl}
-            alt=""
-            aria-hidden
-            decoding="async"
-            referrerPolicy="no-referrer"
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-              filter: 'blur(26px) saturate(1.2) brightness(0.36)',
-              transform: 'scale(1.18)',
-              pointerEvents: 'none',
-            }}
-          />
-        ) : (
-          <div
-            aria-hidden
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background: `radial-gradient(circle at 22% 24%, ${withAlpha(palette.foil, 0.24)}, transparent 58%), linear-gradient(140deg, ${palette.top}, ${NovelColors.ground})`,
-              pointerEvents: 'none',
-            }}
-          />
-        )}
-        <div
-          aria-hidden
-          style={{
-            position: 'absolute',
-            inset: 0,
-            background: `linear-gradient(180deg, ${withAlpha(NovelColors.ground, 0.16)} 0%, ${withAlpha(NovelColors.ground, 0.72)} 65%, ${withAlpha(NovelColors.ground, 0.92)} 100%)`,
-            pointerEvents: 'none',
-          }}
+    <section
+      aria-label="Featured story"
+      style={{
+        marginTop: 14,
+        background: NovelColors.surface,
+        borderTop: `1px solid ${NovelColors.hairline}`,
+        borderBottom: `1px solid ${NovelColors.hairline}`,
+        padding: isTablet ? '20px 24px' : '16px 18px',
+      }}
+    >
+      <div style={{ display: 'flex', gap: isTablet ? 20 : 14, alignItems: 'flex-start' }}>
+        <NovelCover
+          novel={featured}
+          width={coverW}
+          radius={3}
+          obiTone="persimmon"
+          onOpen={() => onOpen(featured)}
         />
-
-        <div style={{ position: 'relative' }}>
-          <div style={{ display: 'flex', alignItems: isTablet ? 'center' : 'flex-start', gap: isTablet ? 24 : 15 }}>
-            <NovelCover novel={featured} width={isTablet ? 148 : 104} radius={12} onOpen={() => onOpen(featured)} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <NovelSourceBadge source={featured.source} small />
-                {featured.chapterCount > 0 && (
-                  <span style={{ ...AppTypography.outfitBold, fontSize: 10.5, color: withAlpha(AppColors.petalWhite, 0.72) }}>
-                    {featured.chapterCount.toLocaleString()} chapters
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => onOpen(featured)}
-                style={{ display: 'block', width: '100%', textAlign: 'left', marginTop: 8 }}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <NovelSourceBadge source={featured.source} small />
+            {featured.chapterCount > 0 && (
+              <span
+                style={{
+                  fontFamily: Fonts.body,
+                  fontSize: 11,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: NovelColors.muted,
+                }}
               >
-                <div
-                  className="clamp-2"
-                  style={{
-                    fontFamily: Fonts.display,
-                    fontSize: isTablet ? 32 : 24,
-                    lineHeight: 1.06,
-                    fontWeight: 700,
-                    color: AppColors.petalWhite,
-                    letterSpacing: -0.2,
-                  }}
-                >
-                  {featured.title}
-                </div>
-              </button>
-
-              <div className="ellipsis" style={{ marginTop: 4, fontSize: 12, color: withAlpha(AppColors.petalWhite, 0.72) }}>
-                {featured.author ? `by ${featured.author}` : sourceMeta.label}
-              </div>
-
-              {featured.genres.length > 0 && (
-                <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {featured.genres.slice(0, 2).map((genre) => (
-                    <span
-                      key={genre}
-                      style={{
-                        padding: '3px 8px',
-                        borderRadius: 8,
-                        background: withAlpha(AppColors.petalWhite, 0.08),
-                        border: `1px solid ${withAlpha(AppColors.petalWhite, 0.1)}`,
-                        fontSize: 10.5,
-                        color: withAlpha(AppColors.petalWhite, 0.85),
-                      }}
-                    >
-                      {genre}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {isTablet && featured.synopsis && (
-                <div
-                  className="clamp-2"
-                  style={{
-                    marginTop: 10,
-                    fontSize: 13,
-                    lineHeight: 1.5,
-                    color: withAlpha(AppColors.petalWhite, 0.78),
-                    maxWidth: 580,
-                  }}
-                >
-                  {featured.synopsis}
-                </div>
-              )}
-            </div>
+                {featured.chapterCount.toLocaleString()} chapters
+              </span>
+            )}
           </div>
-
-          {!isTablet && featured.synopsis && (
-            <div
+          <button
+            type="button"
+            className="bare-button"
+            onClick={() => onOpen(featured)}
+            style={{ display: 'block', textAlign: 'left', marginTop: 7, width: '100%' }}
+          >
+            <span
               className="clamp-2"
               style={{
-                marginTop: 12,
+                fontFamily: Fonts.display,
+                fontSize: isTablet ? 30 : 24,
+                lineHeight: 1.06,
+                fontWeight: 700,
+                color: NovelColors.ink,
+              }}
+            >
+              {featured.title}
+            </span>
+          </button>
+          {featured.author && (
+            <div className="ellipsis" style={{ marginTop: 4, fontSize: 12, color: NovelColors.muted }}>
+              by {featured.author}
+            </div>
+          )}
+          {featured.synopsis && (
+            <p
+              className="clamp-2"
+              style={{
+                margin: '8px 0 0',
                 fontSize: 12.5,
-                lineHeight: 1.5,
-                color: withAlpha(AppColors.petalWhite, 0.76),
+                lineHeight: lineHeight(12.5, 1.45),
+                color: NovelColors.muted,
+                maxWidth: 560,
               }}
             >
               {featured.synopsis}
-            </div>
+            </p>
           )}
-
-          <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ marginTop: 12, display: 'flex', alignItems: 'center', gap: 10 }}>
             <button
               type="button"
               className="bare-button"
               onClick={() => onOpen(featured)}
               style={{
-                minHeight: 40,
-                padding: '0 18px',
-                borderRadius: 20,
+                minHeight: 38,
+                padding: '0 14px',
+                borderRadius: 3,
+                background: NovelColors.persimmon,
+                color: NovelColors.persimmonInk,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 6,
-                background: `linear-gradient(135deg, ${NovelColors.gold}, #DDA246)`,
-                color: AppColors.inkDeep,
-                ...AppTypography.outfitBold,
+                fontFamily: Fonts.body,
+                fontWeight: 700,
                 fontSize: 12.5,
-                boxShadow: `0 8px 18px ${withAlpha(NovelColors.gold, 0.24)}`,
               }}
             >
-              <Icon name="menu_book" size={16} color={AppColors.inkDeep} />
+              <Icon name="menu_book" size={15} color={NovelColors.persimmonInk} />
               Open story
             </button>
-            <span style={{ flex: 1 }} />
-            {candidates.length > 1 && (
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-                {candidates.map((item, i) => {
-                  const active = i === safeIndex;
-                  return (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className="bare-button"
-                      aria-label={`Spotlight ${i + 1}: ${item.title}`}
-                      aria-pressed={active}
-                      onClick={() => setIndex(i)}
-                      style={{
-                        minWidth: 22,
-                        minHeight: 32,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: active ? 18 : 6,
-                          height: 4,
-                          borderRadius: 2,
-                          background: active ? NovelColors.gold : withAlpha(AppColors.petalWhite, 0.28),
-                          transition: 'width 180ms ease, background 180ms ease',
-                        }}
-                      />
-                    </button>
-                  );
-                })}
+            {novels.length > 1 && (
+              <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <span
+                  style={{
+                    fontFamily: Fonts.body,
+                    fontSize: 11,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: NovelColors.dim,
+                    marginRight: 4,
+                  }}
+                >
+                  {String(activeIndex + 1).padStart(2, '0')} / {String(novels.length).padStart(2, '0')}
+                </span>
+                <button
+                  type="button"
+                  className="bare-button"
+                  aria-label="Previous featured story"
+                  onClick={() => setIndex((i) => (i - 1 + novels.length) % novels.length)}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 2,
+                    border: `1px solid ${NovelColors.hairlineStrong}`,
+                    display: 'grid',
+                    placeItems: 'center',
+                  }}
+                >
+                  <Icon name="chevron_left" size={16} color={NovelColors.ink} />
+                </button>
+                <button
+                  type="button"
+                  className="bare-button"
+                  aria-label="Next featured story"
+                  onClick={() => setIndex((i) => (i + 1) % novels.length)}
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 2,
+                    border: `1px solid ${NovelColors.hairlineStrong}`,
+                    display: 'grid',
+                    placeItems: 'center',
+                  }}
+                >
+                  <Icon name="chevron_right" size={16} color={NovelColors.ink} />
+                </button>
               </div>
             )}
           </div>
         </div>
       </div>
-    </div>
+    </section>
+  );
+}
+
+export function NovelIndexRow({
+  index,
+  novel,
+  onOpen,
+}: {
+  index: number;
+  novel: NovelSummary;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="bare-button"
+      aria-label={novel.title}
+      onClick={onOpen}
+      style={{
+        width: '100%',
+        minHeight: 52,
+        padding: '10px 18px',
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 12,
+        textAlign: 'left',
+        borderBottom: `1px solid ${NovelColors.hairline}`,
+      }}
+    >
+      <span
+        style={{
+          width: 24,
+          flexShrink: 0,
+          fontFamily: Fonts.body,
+          fontWeight: 700,
+          fontSize: 12,
+          fontVariantNumeric: 'tabular-nums',
+          color: NovelColors.persimmon,
+        }}
+      >
+        {String(index).padStart(2, '0')}
+      </span>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div
+          className="ellipsis"
+          style={{
+            fontFamily: Fonts.reading,
+            fontWeight: 600,
+            fontSize: 13.5,
+            color: NovelColors.ink,
+          }}
+        >
+          {novel.title}
+        </div>
+        <div className="ellipsis" style={{ marginTop: 2, fontSize: 11.5, color: NovelColors.muted }}>
+          {novel.author || NOVEL_SOURCES[novel.source].label}
+          {novel.genres.length > 0 ? ` · ${novel.genres[0]}` : ''}
+        </div>
+      </div>
+      <span
+        style={{
+          flexShrink: 0,
+          fontFamily: Fonts.body,
+          fontSize: 11,
+          fontVariantNumeric: 'tabular-nums',
+          color: NovelColors.dim,
+        }}
+      >
+        {novel.chapterCount > 0 ? `${novel.chapterCount} ch` : NOVEL_SOURCES[novel.source].code}
+      </span>
+    </button>
   );
 }
 
@@ -350,29 +362,16 @@ export function NovelLinkImportBar({
   return (
     <div
       style={{
-        padding: compact ? '14px 14px' : '16px 16px',
-        borderRadius: 18,
-        background: `linear-gradient(140deg, ${withAlpha(NovelColors.lilac, 0.11)}, ${withAlpha(AppColors.shimmerBase, 0.85)})`,
-        border: `1px solid ${withAlpha(NovelColors.lilac, 0.24)}`,
+        padding: compact ? '13px 14px' : '15px 16px',
+        borderRadius: 3,
+        background: NovelColors.surface,
+        border: `1px solid ${NovelColors.hairlineStrong}`,
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 9,
-            background: withAlpha(NovelColors.lilac, 0.16),
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}
-        >
-          <Icon name="link" size={16} color={NovelColors.lilac} />
-        </span>
+        <Icon name="link" size={16} color={NovelColors.persimmon} />
         <div style={{ minWidth: 0 }}>
-          <div style={{ ...AppTypography.outfitBold, fontSize: 13, color: AppColors.petalWhite }}>
+          <div style={{ fontFamily: Fonts.body, fontWeight: 700, fontSize: 13, color: NovelColors.ink }}>
             {compact ? 'Import by link' : 'Add a story by link'}
           </div>
           <div style={{ fontSize: 11.5, color: NovelColors.muted }}>
@@ -393,15 +392,14 @@ export function NovelLinkImportBar({
           style={{
             flex: 1,
             minWidth: 0,
-            height: 42,
-            borderRadius: 12,
-            padding: '0 12px',
-            background: withAlpha(AppColors.inkDeep, 0.72),
-            border: `1px solid ${NovelColors.hairline}`,
-            color: AppColors.petalWhite,
+            height: 40,
+            borderRadius: 2,
+            padding: '0 11px',
+            background: NovelColors.ground,
+            border: `1px solid ${NovelColors.hairlineStrong}`,
+            color: NovelColors.ink,
             fontFamily: Fonts.body,
             fontSize: 12.5,
-            outline: 'none', // ci:outline-none - input sits in shell
           }}
         />
         <button
@@ -410,25 +408,25 @@ export function NovelLinkImportBar({
           disabled={linkBusy || link.trim().length === 0}
           onClick={onSubmit}
           style={{
-            minWidth: 74,
-            height: 42,
-            borderRadius: 12,
+            minWidth: 68,
+            height: 40,
+            borderRadius: 2,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            background: `linear-gradient(135deg, ${withAlpha(NovelColors.lilac, 0.34)}, ${withAlpha(AppColors.plum, 0.7)})`,
-            border: `1px solid ${withAlpha(NovelColors.lilac, 0.52)}`,
-            ...AppTypography.outfitBold,
-            color: AppColors.petalWhite,
+            background: NovelColors.persimmon,
+            color: NovelColors.persimmonInk,
+            fontFamily: Fonts.body,
+            fontWeight: 700,
             fontSize: 12.5,
-            opacity: linkBusy || link.trim().length === 0 ? 0.5 : 1,
+            opacity: linkBusy || link.trim().length === 0 ? 0.45 : 1,
           }}
         >
           {linkBusy ? 'Adding…' : 'Add'}
         </button>
       </div>
       {linkError && (
-        <div role="alert" style={{ marginTop: 8, fontSize: 12, color: AppColors.error }}>
+        <div role="alert" style={{ marginTop: 8, fontSize: 12, color: NovelColors.error }}>
           {linkError}
         </div>
       )}
@@ -454,11 +452,9 @@ export function NovelResultRow({
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 14,
-        padding: 12,
-        borderRadius: 18,
-        background: withAlpha(AppColors.shimmerBase, 0.72),
-        border: `1px solid ${NovelColors.hairline}`,
+        gap: 13,
+        padding: '12px 0',
+        borderBottom: `1px solid ${NovelColors.hairline}`,
       }}
     >
       <button
@@ -471,16 +467,16 @@ export function NovelResultRow({
           minWidth: 0,
           display: 'flex',
           alignItems: 'center',
-          gap: 14,
+          gap: 13,
           textAlign: 'left',
         }}
       >
-        <NovelCover novel={novel} width={66} radius={10} />
+        <NovelCover novel={novel} width={58} radius={2} />
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <NovelSourceBadge source={novel.source} small />
             {novel.chapterCount > 0 && (
-              <span style={{ fontSize: 10.5, color: NovelColors.muted }}>
+              <span style={{ fontSize: 10.5, fontVariantNumeric: 'tabular-nums', color: NovelColors.dim }}>
                 {novel.chapterCount.toLocaleString()} ch
               </span>
             )}
@@ -488,18 +484,18 @@ export function NovelResultRow({
           <div
             className="clamp-2"
             style={{
-              marginTop: 5,
+              marginTop: 4,
               fontFamily: Fonts.display,
-              fontSize: 18.5,
-              lineHeight: 1.1,
+              fontSize: 19,
+              lineHeight: 1.08,
               fontWeight: 700,
-              color: AppColors.petalWhite,
+              color: NovelColors.ink,
             }}
           >
             {novel.title}
           </div>
           {(subtitle || novel.author) && (
-            <div className="ellipsis" style={{ marginTop: 3, fontSize: 12, color: NovelColors.muted }}>
+            <div className="ellipsis" style={{ marginTop: 2, fontSize: 12, color: NovelColors.muted }}>
               {subtitle || `by ${novel.author}`}
             </div>
           )}
@@ -510,7 +506,7 @@ export function NovelResultRow({
                 marginTop: 4,
                 fontSize: 11.5,
                 lineHeight: lineHeight(11.5, 1.38),
-                color: withAlpha(AppColors.petalWhite, 0.68),
+                color: NovelColors.dim,
               }}
             >
               {novel.synopsis}
@@ -524,16 +520,16 @@ export function NovelResultRow({
           className="bare-button"
           onClick={onAction}
           style={{
-            minHeight: 36,
-            padding: '0 13px',
-            borderRadius: 18,
+            minHeight: 34,
+            padding: '0 11px',
+            borderRadius: 2,
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
-            background: withAlpha(NovelColors.gold, 0.16),
-            border: `1px solid ${withAlpha(NovelColors.gold, 0.42)}`,
-            ...AppTypography.outfitBold,
-            color: NovelColors.gold,
+            background: NovelColors.persimmon,
+            color: NovelColors.persimmonInk,
+            fontFamily: Fonts.body,
+            fontWeight: 700,
             fontSize: 11.5,
             whiteSpace: 'nowrap',
             flexShrink: 0,
