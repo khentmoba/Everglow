@@ -6,7 +6,7 @@ import { Prefs } from '../../core/system/prefs';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { Fonts } from '../../core/theme/typography';
-import { useSource } from '../../core/utils/liveSource';
+import { useSource, useSourceState } from '../../core/utils/liveSource';
 import { Icon } from '../../shared/widgets/Icon';
 import { getNovel } from './novelSources';
 import {
@@ -14,9 +14,12 @@ import {
   loadChapterText,
   novelErrorMessage,
   novelFromShelf,
+  prefetchChapterText,
+  progressForNovel,
   saveNovelProgress,
   saveNovelToLibrary,
   watchNovelLibrary,
+  watchNovelProgress,
 } from './novelsService';
 import {
   NOVEL_SOURCES,
@@ -69,6 +72,20 @@ function storedLeading(): number {
   return READER_LEADINGS.some((item) => Math.abs(item.value - raw) < 0.05) ? raw : 1.78;
 }
 
+function externalChapterUrl(novel: NovelSummary, chapterId: string): string {
+  if (chapterId.startsWith('fwn:')) {
+    const rest = chapterId.slice(4);
+    const at = rest.indexOf(':');
+    const slug = at > 0 ? rest.slice(0, at) : novel.slug;
+    const path = at > 0 ? rest.slice(at + 1) : rest;
+    if (slug && path) return `https://freewebnovel.com/novel/${slug}/${path}`;
+  }
+  if ((novel.source === 'wn' || novel.source === 'fwn') && novel.url && chapterId) {
+    return `${novel.url.replace(/\/+$/, '')}/${chapterId.replace(/^\/+/, '')}`;
+  }
+  return novel.url;
+}
+
 export function NovelReaderPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -104,9 +121,17 @@ export function NovelReaderPage() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const saveTimer = useRef<number | null>(null);
   const percentRef = useRef(0);
+  const lastScrollTopRef = useRef(0);
+  const userScrolledRef = useRef(false);
+  const restoredChapterRef = useRef('');
+  const loadedWithNRef = useRef(0);
+  const [chapterProgress, setChapterProgress] = useState(0);
 
   const shelf = useSource(() => watchNovelLibrary(), [], []);
+  const progressState = useSourceState(() => watchNovelProgress(userName), [userName], []);
   const shelfItem = shelf.find((item) => item.key === key) ?? null;
+  const savedProgress = progressForNovel(progressState.value, key);
+  const progressReady = !progressState.loading && !progressState.error;
   const onShelf = shelfItem != null;
 
   useEffect(() => {
@@ -169,18 +194,43 @@ export function NovelReaderPage() {
     let alive = true;
     setState('loading');
     setError(null);
+    userScrolledRef.current = false;
+    restoredChapterRef.current = '';
+    lastScrollTopRef.current = 0;
     const ref: NovelChapterRef = currentRef ?? {
       id: chapterId,
       n: routeState?.chapterN || chapterNumberFromId(chapterId),
       title: routeState?.chapterTitle || '',
     };
+    loadedWithNRef.current = ref.n;
     loadChapterText(novel, ref)
       .then((loaded) => {
         if (!alive) return;
         setChapter(loaded);
         setState('ready');
-        percentRef.current = 0;
-        window.requestAnimationFrame(() => scrollRef.current?.scrollTo({ top: 0 }));
+        const initialPercent =
+          savedProgress?.chapterId === chapterId
+            ? savedProgress.percent
+            : typeof routeState?.percent === 'number'
+              ? routeState.percent
+              : 0;
+        const clamped = initialPercent > 0.02 && initialPercent < 0.98 ? initialPercent : 0;
+        percentRef.current = clamped;
+        setChapterProgress(clamped);
+        window.requestAnimationFrame(() => {
+          const node = scrollRef.current;
+          if (!node) return;
+          if (clamped > 0) {
+            const scrollable = node.scrollHeight - node.clientHeight;
+            if (scrollable > 24) {
+              node.scrollTop = Math.round(clamped * scrollable);
+              lastScrollTopRef.current = node.scrollTop;
+              restoredChapterRef.current = chapterId;
+              return;
+            }
+          }
+          node.scrollTo({ top: 0 });
+        });
       })
       .catch((e) => {
         if (!alive) return;
@@ -194,9 +244,42 @@ export function NovelReaderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [novel, chapterId, attempt]);
 
+  // If a page refresh on a locked WebNovel chapter failed before the chapter
+  // index resolved its chapter number, retry once so the mirror fallback can run.
+  useEffect(() => {
+    if (state === 'error' && currentRef && currentRef.n > 0 && loadedWithNRef.current === 0) {
+      loadedWithNRef.current = currentRef.n;
+      setAttempt((n) => n + 1);
+    }
+  }, [state, currentRef]);
+
+  // Restore scroll position if Firestore progress arrives just after the chapter renders.
+  useEffect(() => {
+    if (state !== 'ready' || !chapter || userScrolledRef.current) return;
+    if (restoredChapterRef.current === chapterId) return;
+    if (!savedProgress || savedProgress.chapterId !== chapterId) return;
+    if (savedProgress.percent <= 0.02 || savedProgress.percent >= 0.98) return;
+    const node = scrollRef.current;
+    if (!node) return;
+    const scrollable = node.scrollHeight - node.clientHeight;
+    if (scrollable <= 24) return;
+    node.scrollTop = Math.round(savedProgress.percent * scrollable);
+    lastScrollTopRef.current = node.scrollTop;
+    percentRef.current = savedProgress.percent;
+    setChapterProgress(savedProgress.percent);
+    restoredChapterRef.current = chapterId;
+  }, [state, chapter, chapterId, savedProgress]);
+
+  // Warm the next chapter in the background so tapping "Next chapter" is instant.
+  useEffect(() => {
+    if (state !== 'ready' || !novel || !next) return;
+    prefetchChapterText(novel, next);
+  }, [state, novel, next]);
+
   // Reading a story puts it on the shelf, so coming back is one tap.
   useEffect(() => {
     if (!novel || onShelf || !userName) return;
+    if (!novel.url && novel.title === 'Novel') return;
     saveNovelToLibrary(novel, userName).catch((e) => Logger.w(`[novels] auto-save failed: ${String(e)}`));
   }, [novel, onShelf, userName]);
 
@@ -232,20 +315,53 @@ export function NovelReaderPage() {
 
   useEffect(() => {
     if (state !== 'ready' || !chapter) return;
-    persistProgress(percentRef.current, chapter);
-    return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    // Wait until saved progress has loaded before writing 0 on open, so a fast
+    // cached chapter load on refresh never clobbers Firestore progress.
+    if (progressReady && savedProgress?.chapterId !== chapter.id) {
       persistProgress(percentRef.current, chapter);
+    }
+    const flush = () => {
+      if (saveTimer.current) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      if (userScrolledRef.current || (progressReady && savedProgress?.chapterId !== chapter.id)) {
+        persistProgress(percentRef.current, chapter);
+      }
     };
-  }, [state, chapter, persistProgress]);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, [state, chapter, persistProgress, progressReady, savedProgress?.chapterId]);
 
   const onScroll = () => {
     const node = scrollRef.current;
     if (!node || !chapter) return;
+    const top = node.scrollTop;
+    const delta = top - lastScrollTopRef.current;
+    lastScrollTopRef.current = top;
+    if (Math.abs(delta) > 1) userScrolledRef.current = true;
+
     const scrollable = node.scrollHeight - node.clientHeight;
-    percentRef.current = scrollable > 24 ? Math.min(1, Math.max(0, node.scrollTop / scrollable)) : 1;
+    const nextPercent = scrollable > 24 ? Math.min(1, Math.max(0, top / scrollable)) : 1;
+    percentRef.current = nextPercent;
+    setChapterProgress((prev) => (Math.abs(prev - nextPercent) >= 0.01 || nextPercent === 0 || nextPercent === 1 ? nextPercent : prev));
+
+    if (delta > 24 && top > 90 && !settingsOpen && !drawer) {
+      setChromeVisible(false);
+    } else if (scrollable > 24 && scrollable - top < 120) {
+      setChromeVisible(true);
+    }
+
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => persistProgress(percentRef.current, chapter), 1400);
+    saveTimer.current = window.setTimeout(() => persistProgress(percentRef.current, chapter), 1200);
   };
 
   const goTo = useCallback(
@@ -326,8 +442,10 @@ export function NovelReaderPage() {
   const proseFont = fontId === 'serif' ? `'Georgia', 'Cambria', 'Times New Roman', serif` : Fonts.reading;
   const sourceMeta = novel ? NOVEL_SOURCES[novel.source] : NOVEL_SOURCES.ddl;
   const progressPercent = chapters.length > 0 && position > 0 ? position / chapters.length : 0;
+  const effectiveChrome = state !== 'ready' || chromeVisible;
 
   const handleProseTap = (event: React.MouseEvent) => {
+    if (state !== 'ready') return;
     const sel = window.getSelection?.()?.toString() ?? '';
     if (sel.length > 0) return;
     const target = event.target as HTMLElement;
@@ -358,12 +476,19 @@ export function NovelReaderPage() {
           zIndex: 8,
         }}
       >
-        <div style={{ width: `${Math.round(progressPercent * 100)}%`, height: '100%', background: theme.accent }} />
+        <div
+          style={{
+            width: `${Math.round((state === 'ready' ? chapterProgress : progressPercent) * 100)}%`,
+            height: '100%',
+            background: theme.accent,
+            transition: 'width 120ms linear',
+          }}
+        />
       </div>
 
       <ReaderTopBar
         theme={theme}
-        chromeVisible={chromeVisible}
+        chromeVisible={effectiveChrome}
         novelKey={key}
         title={novel?.title ?? 'Novel'}
         subtitle={position > 0 ? `Chapter ${position} of ${chapters.length}` : sourceMeta.short}
@@ -430,9 +555,9 @@ export function NovelReaderPage() {
                 >
                   Try again
                 </button>
-                {novel && (
+                {novel && externalChapterUrl(novel, chapterId) && (
                   <a
-                    href={`${novel.url}${novel.source === 'wn' ? `/${chapterId}` : ''}`}
+                    href={externalChapterUrl(novel, chapterId)}
                     target="_blank"
                     rel="noreferrer"
                     className="bare-button"
@@ -489,7 +614,11 @@ export function NovelReaderPage() {
                   }}
                 >
                   {chapterDisplayTitle(chapter.title || currentRef?.title || '', currentRef?.n || chapter.n) ||
-                    `Chapter ${position}`}
+                    (currentRef?.n || chapter.n
+                      ? `Chapter ${currentRef?.n || chapter.n}`
+                      : position > 0
+                        ? `Chapter ${position}`
+                        : 'Chapter')}
                 </h1>
               </div>
 
@@ -616,10 +745,10 @@ export function NovelReaderPage() {
         </div>
       </div>
 
-      {state === 'ready' && (
+      {(state === 'ready' || (state === 'error' && chapters.length > 0)) && (
         <ReaderBottomDock
           theme={theme}
-          chromeVisible={chromeVisible}
+          chromeVisible={effectiveChrome}
           hasPrev={Boolean(prev)}
           hasNext={Boolean(next)}
           position={position}

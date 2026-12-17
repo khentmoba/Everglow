@@ -108,6 +108,24 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     await page.getByRole('button', { name: /Next chapter/ }).click();
     await page.getByText(/Chapter 2 of 24/).waitFor({ timeout: 10_000 });
 
+    // Scroll partway down Chapter 2 so progress is saved, then confirm resume restores scroll position.
+    const scrolledTo = await page.evaluate(() => {
+      const article = document.querySelector('article');
+      let node = article?.parentElement;
+      while (node && node.scrollHeight <= node.clientHeight + 24) node = node.parentElement;
+      if (!node) return 0;
+      const target = Math.round((node.scrollHeight - node.clientHeight) * 0.45);
+      node.scrollTop = target;
+      node.dispatchEvent(new Event('scroll'));
+      return target;
+    });
+    if (scrolledTo > 24) {
+      // Tap prose to ensure chrome is visible if downward scroll hid it.
+      const backBtn = page.getByRole('button', { name: 'Back' });
+      const topBarHidden = await backBtn.evaluate((el) => getComputedStyle(el.closest('div')).pointerEvents === 'none');
+      if (topBarHidden) await page.locator('article p').first().click({ force: true });
+    }
+
     await page.getByRole('button', { name: 'Chapters' }).click();
     await page.getByRole('dialog', { name: 'Chapter list' }).waitFor({ timeout: 5_000 });
     await page.getByLabel('Find a chapter').fill('2');
@@ -117,13 +135,21 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     assert.equal(await page.getByText(/Chapter 2 of 24/).isVisible(), true);
     await page.getByRole('button', { name: 'Close chapters' }).click();
 
-    // Return to Novels home and verify Continue Reading + Shelf + Search.
+    // Return to Novels home and verify Continue Reading restores Chapter 2 and scroll position.
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByText(/Continue chapter 2/).waitFor({ timeout: 10_000 });
     await page.goBack();
     await page.getByText('CONTINUE READING').waitFor({ timeout: 10_000 });
     await page.getByRole('button', { name: /Continue reading/i }).click();
     await page.getByText(/Chapter 2 of 24/).waitFor({ timeout: 10_000 });
+    if (scrolledTo > 24) {
+      await page.waitForFunction(() => {
+        const article = document.querySelector('article');
+        let node = article?.parentElement;
+        while (node && node.scrollHeight <= node.clientHeight + 24) node = node.parentElement;
+        return Boolean(node && node.scrollTop > 10);
+      }, null, { timeout: 5_000 });
+    }
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByText('CONTINUE READING').waitFor({ timeout: 10_000 });
 
@@ -133,6 +159,14 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
 
     await page.getByLabel('Shelf').click();
     await page.getByText('Stories we keep').waitFor({ timeout: 10_000 });
+
+    // Dashboard shows Novels as the fifth media shelf alongside Cinema, Anime, Books, and Mangacelestia.
+    await page.goto(`${baseUrl}/dashboard?agent=khentsgdz&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Jump to Play' }).click();
+    const novelsShelf = page.locator('[data-shelf="novels"]');
+    await novelsShelf.waitFor({ state: 'attached', timeout: 15_000 });
+    await novelsShelf.scrollIntoViewIfNeeded();
+    assert.equal(await novelsShelf.isVisible(), true);
 
     // Cinema-only guest does not see Novels in the section menu.
     await page.goto(`${baseUrl}/cinema?agent=breyan&hud=0`, { waitUntil: 'domcontentloaded' });

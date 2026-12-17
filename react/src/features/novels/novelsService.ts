@@ -268,6 +268,8 @@ export async function saveNovelProgress(progress: NovelProgress): Promise<void> 
 const INDEX_FRESH_MS = 1000 * 60 * 60 * 24 * 7;
 const INDEX_CACHE_LIMIT = 24;
 const indexMemory = new Map<string, NovelChapterRef[]>();
+const indexInFlight = new Map<string, Promise<NovelChapterRef[]>>();
+const textInFlight = new Map<string, Promise<NovelChapter>>();
 
 clearOnLogout(indexMemory, {
   clear: () => {
@@ -303,50 +305,62 @@ export async function loadChapterIndex(
   const cached = indexMemory.get(novel.key);
   if (cached) return cached;
 
+  const existing = indexInFlight.get(novel.key);
+  if (existing) return existing;
+
   if (AgentMode.demo) {
     const chapters = demoChapters(novel.key);
     setBoundedCache(indexMemory, novel.key, chapters, INDEX_CACHE_LIMIT);
     return chapters;
   }
 
-  if (!isLocalShelf()) {
-    try {
-      const { db, fs } = await loadFirestore();
-      const snap = await withGetTimeout(fs.getDoc(fs.doc(db, INDEX_COL, novel.key)), 'novel index');
-      if (snap.exists()) {
-        const data = snap.data() as { chapters?: string; savedAt?: unknown };
-        const savedAt = timestampMillis(data.savedAt);
-        if (data.chapters && Date.now() - savedAt < INDEX_FRESH_MS) {
-          const chapters = decodeIndex(data.chapters);
-          if (chapters.length > 0) {
-            setBoundedCache(indexMemory, novel.key, chapters, INDEX_CACHE_LIMIT);
-            return chapters;
-          }
-        }
-      }
-    } catch (e) {
-      Logger.w(`[novels] index cache read failed: ${String(e)}`);
-    }
-  }
-
-  const chapters = await getNovelChapters(novel, onProgress);
-  setBoundedCache(indexMemory, novel.key, chapters, INDEX_CACHE_LIMIT);
-  if (!isLocalShelf() && chapters.length > 0) {
-    const encoded = encodeIndex(chapters);
-    if (encoded.length < 850_000) {
+  const task = (async (): Promise<NovelChapterRef[]> => {
+    if (!isLocalShelf()) {
       try {
         const { db, fs } = await loadFirestore();
-        await fs.setDoc(
-          fs.doc(db, INDEX_COL, novel.key),
-          { key: novel.key, chapters: encoded, count: chapters.length, savedAt: fs.serverTimestamp() },
-          { merge: true },
-        );
+        const snap = await withGetTimeout(fs.getDoc(fs.doc(db, INDEX_COL, novel.key)), 'novel index');
+        if (snap.exists()) {
+          const data = snap.data() as { chapters?: string; savedAt?: unknown };
+          const savedAt = timestampMillis(data.savedAt);
+          if (data.chapters && Date.now() - savedAt < INDEX_FRESH_MS) {
+            const chapters = decodeIndex(data.chapters);
+            if (chapters.length > 0) {
+              setBoundedCache(indexMemory, novel.key, chapters, INDEX_CACHE_LIMIT);
+              return chapters;
+            }
+          }
+        }
       } catch (e) {
-        Logger.w(`[novels] index cache write failed: ${String(e)}`);
+        Logger.w(`[novels] index cache read failed: ${String(e)}`);
       }
     }
+
+    const chapters = await getNovelChapters(novel, onProgress);
+    setBoundedCache(indexMemory, novel.key, chapters, INDEX_CACHE_LIMIT);
+    if (!isLocalShelf() && chapters.length > 0) {
+      const encoded = encodeIndex(chapters);
+      if (encoded.length < 850_000) {
+        try {
+          const { db, fs } = await loadFirestore();
+          await fs.setDoc(
+            fs.doc(db, INDEX_COL, novel.key),
+            { key: novel.key, chapters: encoded, count: chapters.length, savedAt: fs.serverTimestamp() },
+            { merge: true },
+          );
+        } catch (e) {
+          Logger.w(`[novels] index cache write failed: ${String(e)}`);
+        }
+      }
+    }
+    return chapters;
+  })();
+
+  indexInFlight.set(novel.key, task);
+  try {
+    return await task;
+  } finally {
+    indexInFlight.delete(novel.key);
   }
-  return chapters;
 }
 
 const TEXT_PREFIX = 'novel_text_v1:';
@@ -393,9 +407,30 @@ function writeTextCache(key: string, chapter: NovelChapter): void {
 export async function loadChapterText(novel: NovelSummary, ref: NovelChapterRef): Promise<NovelChapter> {
   const cached = readTextCache(novel.key, ref.id);
   if (cached) return cached;
-  const chapter = await getNovelChapter(novel, ref);
-  writeTextCache(novel.key, chapter);
-  return chapter;
+  const cacheKey = textKey(novel.key, ref.id);
+  const existing = textInFlight.get(cacheKey);
+  if (existing) return existing;
+  const task = (async () => {
+    const chapter = await getNovelChapter(novel, ref);
+    writeTextCache(novel.key, chapter);
+    return chapter;
+  })();
+  textInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    textInFlight.delete(cacheKey);
+  }
+}
+
+/** Silently warms the next chapter into local storage so turning the page is instant. */
+export function prefetchChapterText(novel: NovelSummary, ref: NovelChapterRef): void {
+  if (readTextCache(novel.key, ref.id)) return;
+  const cacheKey = textKey(novel.key, ref.id);
+  if (textInFlight.has(cacheKey)) return;
+  void loadChapterText(novel, ref).catch(() => {
+    // Best-effort prefetch — ignore transient failures until the user opens the chapter.
+  });
 }
 
 export function novelErrorMessage(error: unknown): string {

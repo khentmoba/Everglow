@@ -161,10 +161,28 @@ export function stripHtml(html: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
-/** Normalises the ellipsis/quote entities the WordPress API leaves in titles. */
+/** Normalises HTML entities the WordPress API leaves in titles without stripping angle-bracketed titles like `<System>`. */
 export function decodeEntities(text: string): string {
   if (!text) return '';
-  return stripHtml(text);
+  if (typeof document !== 'undefined') {
+    const area = document.createElement('textarea');
+    area.innerHTML = text;
+    return area.value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  return text
+    .replace(/&#8211;/g, '–')
+    .replace(/&#8212;/g, '—')
+    .replace(/&#8217;|&#039;/g, '’')
+    .replace(/&#8216;/g, '‘')
+    .replace(/&#8220;|&quot;/g, '“')
+    .replace(/&#8221;/g, '”')
+    .replace(/&#8230;/g, '…')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**
@@ -217,6 +235,7 @@ export interface NovelReaderRouteState {
   novel?: NovelSummary;
   chapterN?: number;
   chapterTitle?: string;
+  percent?: number;
 }
 
 /** Builds a reader URL and optional route state so callers always carry chapter metadata across sources. */
@@ -229,6 +248,7 @@ export function novelReaderLink(
     ...(opts?.novel ? { novel: opts.novel } : {}),
     ...(opts?.chapterN ? { chapterN: opts.chapterN } : {}),
     ...(opts?.chapterTitle ? { chapterTitle: opts.chapterTitle } : {}),
+    ...(typeof opts?.percent === 'number' && opts.percent > 0 ? { percent: opts.percent } : {}),
   };
   return {
     to: `/novels/reader?key=${encodeURIComponent(key)}&chapter=${encodeURIComponent(chapterId)}`,

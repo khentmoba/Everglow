@@ -127,6 +127,7 @@ export function NovelsPage() {
       novel: shelfMatch ? novelFromShelf(shelfMatch) : undefined,
       chapterN: item.chapterN,
       chapterTitle: item.chapterTitle,
+      percent: item.percent,
     });
     void navigate(target.to, target.state ? { state: target.state } : undefined);
   };
