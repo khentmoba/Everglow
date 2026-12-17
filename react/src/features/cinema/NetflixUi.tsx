@@ -1749,6 +1749,7 @@ export function NetflixCinemaTopBar({
                 ['Anime', onAnimeTap],
                 ['Mangacelestia', () => void navigate('/manga')],
                 ['Books', () => void navigate('/books')],
+                ...(onDashboardTap ? ([['Novels', () => void navigate('/novels')]] as const) : []),
                 ['Watch Party', () => void navigate('/watch-party')],
                 ['Global Chat', () => void navigate('/global-chat')],
                 ['Logout', onLogout],

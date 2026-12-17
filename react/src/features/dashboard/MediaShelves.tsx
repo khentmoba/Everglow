@@ -1,4 +1,4 @@
-// The Dashboard's media shelves: Watching Now, Cinema Vault, Anime Realm, Our Books, and Mangacelestia.
+// The Dashboard's media shelves: Watching Now, Cinema Vault, Anime Realm, Our Books, Mangacelestia, and Novels.
 // Watching Now splits into per-owner rows with elapsed-time subtitles; the other shelves show one shared row with owner initials.
 import { createContext, useContext, useMemo, type ComponentType, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
@@ -25,6 +25,12 @@ import {
   watchKatanaBookmarks,
   type KatanaBookmark,
 } from '../manga/katanaBookmarks';
+import {
+  watchNovelLibrary,
+  watchNovelProgress,
+  type NovelProgress,
+  type NovelShelfItem,
+} from '../novels/novelsService';
 import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { SHELF_ACCENTS, ShelfCard, ShelfHeader, type ShelfAccentKey, type ShelfOwner } from './ShelfWidgets';
 
@@ -550,6 +556,113 @@ export function MangaPreview() {
             onTap={open}
           />
         ))}
+      </ShelfRow>
+    </div>
+  );
+}
+
+const novelChapterLabel = (p: NovelProgress): string =>
+  p.chapterN > 0 ? `Ch ${p.chapterN}` : p.chapterTitle || 'Reading';
+
+export function NovelsPreview() {
+  const navigate = useNavigate();
+  const { me, partner } = useCouple();
+  const shelfSection = useDashboardSection<NovelShelfItem[]>(
+    DASHBOARD_SNAPSHOT_KEYS.novelLibrary(me || 'none'),
+    () => watchNovelLibrary(),
+    [],
+  );
+  const mineSection = useDashboardSection<NovelProgress[]>(
+    DASHBOARD_SNAPSHOT_KEYS.novelProgress(me || 'none'),
+    () => (me ? watchNovelProgress(me) : just([])),
+    [],
+  );
+  const theirsSection = useDashboardSection<NovelProgress[]>(
+    DASHBOARD_SNAPSHOT_KEYS.novelProgress(partner || 'none'),
+    () => (partner ? watchNovelProgress(partner) : just([])),
+    [],
+  );
+
+  const failed = shelfSection.phase === 'error' || mineSection.phase === 'error' || theirsSection.phase === 'error';
+  const retry = () => {
+    if (shelfSection.phase === 'error') shelfSection.retry();
+    if (mineSection.phase === 'error') mineSection.retry();
+    if (theirsSection.phase === 'error') theirsSection.retry();
+  };
+
+  const readingShelf = mergeByOwner(
+    [
+      { user: me, items: mineSection.data },
+      { user: partner, items: theirsSection.data },
+    ],
+    (p) => p.key,
+  );
+  const readingKeys = new Set(readingShelf.map((s) => s.key));
+  const savedOnly = shelfSection.data.filter((item) => !readingKeys.has(item.key));
+  const savedShelf = mergeByOwner(
+    [
+      { user: me, items: savedOnly.filter((b) => b.addedBy === me) },
+      { user: partner, items: savedOnly.filter((b) => b.addedBy === partner) },
+    ],
+    (b) => b.key,
+  );
+  const otherSaved = savedOnly.filter((b) => b.addedBy !== me && b.addedBy !== partner);
+  const totalCount = readingShelf.length + savedOnly.length;
+
+  return (
+    <div data-shelf="novels" style={{ padding: '0 24px' }}>
+      <ShelfHeader
+        accent="novels"
+        title="Novels"
+        itemCount={totalCount}
+        tagline="serial chapters we're reading"
+        onViewAll={() => navigate('/novels')}
+      />
+      <ShelfRow
+        accent="novels"
+        emptyMessage="No novels on the shelf yet."
+        phase={failed ? 'error' : undefined}
+        retry={retry}
+      >
+        {[
+          ...readingShelf.map((s) => (
+            <ShelfCard
+              key={s.key}
+              accent="novels"
+              imageUrl={s.item.coverUrl}
+              title={s.item.title}
+              subtitle={
+                s.owners.length === 1
+                  ? novelChapterLabel(s.item)
+                  : s.owners
+                      .map((o) => `${personName(o.user)} ${novelChapterLabel(o.item).replace('Ch ', 'ch ')}`)
+                      .join(' · ')
+              }
+              owners={owners(s)}
+              progress={s.item.percent > 0 ? s.item.percent : undefined}
+              onTap={() => navigate(`/novels/detail?key=${encodeURIComponent(s.key)}`)}
+            />
+          )),
+          ...savedShelf.map((s) => (
+            <ShelfCard
+              key={s.key}
+              accent="novels"
+              imageUrl={s.item.coverUrl}
+              title={s.item.title}
+              owners={owners(s)}
+              onTap={() => navigate(`/novels/detail?key=${encodeURIComponent(s.key)}`)}
+            />
+          )),
+          ...otherSaved.map((item) => (
+            <ShelfCard
+              key={item.key}
+              accent="novels"
+              imageUrl={item.coverUrl}
+              title={item.title}
+              onTap={() => navigate(`/novels/detail?key=${encodeURIComponent(item.key)}`)}
+            />
+          )),
+        ]}
       </ShelfRow>
     </div>
   );

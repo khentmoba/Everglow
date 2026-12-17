@@ -5,8 +5,9 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, letterSpacing, linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
+import { NovelColors } from '../novels/novelTypes';
 
-export type ShelfAccentKey = 'cinema' | 'anime' | 'books' | 'manga' | 'gallery';
+export type ShelfAccentKey = 'cinema' | 'anime' | 'books' | 'manga' | 'novels' | 'gallery';
 
 export type ShelfAccent = {
   label: string;
@@ -20,6 +21,7 @@ export const SHELF_ACCENTS: Record<ShelfAccentKey, ShelfAccent> = {
   anime: { label: 'Anime', color: AppColors.softLavender, glow: '#8E5DA0', icon: 'auto_awesome' },
   books: { label: 'Books', color: AppColors.warmAmber, glow: '#B87800', icon: 'menu_book' },
   manga: { label: 'Manga', color: '#E8B4BC', glow: '#AD1457', icon: 'import_contacts' },
+  novels: { label: 'Novels', color: NovelColors.persimmon, glow: '#96391F', icon: 'local_library' },
   gallery: { label: 'Gallery', color: AppColors.roseQuartz, glow: '#880E4F', icon: 'photo_library' },
 };
 

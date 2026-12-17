@@ -20,6 +20,7 @@ import {
   CinemaPreview,
   CurrentlyWatchingPreview,
   MangaPreview,
+  NovelsPreview,
   WatchListsProvider,
 } from './MediaShelves';
 import { AcademyPortalCard, PlayZonePortalCard } from './PortalCards';
@@ -149,6 +150,8 @@ export function DashboardPlayZone({ width }: { width: number }) {
       <BooksPreview />
       <div style={{ height: 14 }} />
       <MangaPreview />
+      <div style={{ height: 14 }} />
+      <NovelsPreview />
       <div style={{ height: 18 }} />
       <DashboardPair left={<AcademyPortalCard />} right={<PlayZonePortalCard />} />
     </>
