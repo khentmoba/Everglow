@@ -78,7 +78,7 @@ export function NovelDetailPage() {
     let alive = true;
     // Shelf entries only keep a cover and a title, so a story opened from the
     // shelf still needs its synopsis and genres from the source.
-    getNovel(key, shelfSlugRef.current)
+    getNovel(key, seeded?.slug || shelfSlugRef.current)
       .then((found) => {
         if (!alive) return;
         setNovel((prev) =>
@@ -144,17 +144,25 @@ export function NovelDetailPage() {
     return ordered.filter((chapter) => chapter.title.toLowerCase().includes(needle) || String(chapter.n) === needle);
   }, [ordered, filter]);
 
-  const startChapter = (chapter: NovelChapterRef) => {
+  const startChapter = (chapter: NovelChapterRef, resumePercent?: number) => {
     const target = novelReaderLink(key, chapter.id, {
       novel: novel ?? undefined,
       chapterN: chapter.n,
       chapterTitle: chapter.title,
+      ...(typeof resumePercent === 'number' && resumePercent > 0 ? { percent: resumePercent } : {}),
     });
     void navigate(target.to, target.state ? { state: target.state } : undefined);
   };
 
-  const primaryChapter = savedProgress
-    ? chapters.find((chapter) => chapter.id === savedProgress.chapterId) ?? chapters[0]
+  const primaryChapter: NovelChapterRef | undefined = savedProgress
+    ? chapters.find((chapter) => chapter.id === savedProgress.chapterId) ??
+      (savedProgress.chapterN > 0
+        ? chapters.find((chapter) => chapter.n === savedProgress.chapterN)
+        : undefined) ?? {
+        id: savedProgress.chapterId,
+        n: savedProgress.chapterN,
+        title: savedProgress.chapterTitle,
+      }
     : chapters[0];
 
   const onSave = async () => {
@@ -332,7 +340,15 @@ export function NovelDetailPage() {
                     type="button"
                     className="bare-button"
                     disabled={!primaryChapter}
-                    onClick={() => primaryChapter && startChapter(primaryChapter)}
+                    onClick={() =>
+                      primaryChapter &&
+                      startChapter(
+                        primaryChapter,
+                        savedProgress && primaryChapter.id === savedProgress.chapterId
+                          ? savedProgress.percent
+                          : undefined,
+                      )
+                    }
                     style={{
                       flex: 1,
                       minHeight: 46,

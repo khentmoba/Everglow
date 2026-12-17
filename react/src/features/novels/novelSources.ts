@@ -1,6 +1,7 @@
 import { AgentMode } from '../../core/agent/agentMode';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded } from '../../core/utils/abortTimeout';
+import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { demoChapterText, demoChapters, demoNovelByKey, demoNovels } from './novelDemo';
 import {
   decodeEntities,
@@ -63,27 +64,76 @@ async function getJson<T>(url: string, ms = 15000): Promise<T | null> {
   return null;
 }
 
+const READER_CACHE_TTL_MS = 30_000;
+const READER_CACHE_LIMIT = 32;
+const readerCache = new Map<string, { value: string; expiresAt: number }>();
+const readerInFlight = new Map<string, Promise<string | null>>();
+
+clearOnLogout(readerCache);
+
+function readCachedMarkdown(cacheKey: string): string | null {
+  const hit = readerCache.get(cacheKey);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    readerCache.delete(cacheKey);
+    return null;
+  }
+  return hit.value;
+}
+
+function writeCachedMarkdown(cacheKey: string, value: string): void {
+  setBoundedCache(readerCache, cacheKey, { value, expiresAt: Date.now() + READER_CACHE_TTL_MS }, READER_CACHE_LIMIT);
+}
+
 /** Reader proxy renders JS-heavy or direct-blocked pages into clean Markdown. */
 async function getReaderMarkdown(path: string, target?: string, ms = 45000): Promise<string | null> {
-  try {
-    const resp = await fetchBounded(
-      `${READER}${path}`,
-      {
-        headers: {
-          Accept: 'text/plain',
-          ...(target ? { 'X-Target-Selector': target } : {}),
-        },
-      },
-      ms,
-    );
-    if (!resp.ok) {
-      Logger.w(`[novels] reader proxy ${resp.status} ${path}`);
-      return null;
+  const cacheKey = `${target ?? ''}|${path}`;
+  const cached = readCachedMarkdown(cacheKey);
+  if (cached) return cached;
+
+  const existing = readerInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<string | null> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const resp = await fetchBounded(
+          `${READER}${path}`,
+          {
+            headers: {
+              Accept: 'text/plain',
+              ...(target ? { 'X-Target-Selector': target } : {}),
+            },
+          },
+          ms,
+        );
+        if (resp.ok) {
+          const text = await resp.text();
+          if (text) writeCachedMarkdown(cacheKey, text);
+          return text;
+        }
+        if (resp.status < 500 && resp.status !== 429) {
+          Logger.w(`[novels] reader proxy ${resp.status} ${path}`);
+          return null;
+        }
+        if (attempt === 1) Logger.w(`[novels] reader proxy ${resp.status} ${path}`);
+      } catch (e) {
+        const timedOut = e instanceof Error && (e.name === 'AbortError' || e.name === 'TimeoutError');
+        if (timedOut || attempt === 1) {
+          Logger.w(`[novels] reader proxy failed ${path}: ${String(e)}`);
+          return null;
+        }
+      }
+      if (attempt === 0) await pause(600);
     }
-    return await resp.text();
-  } catch (e) {
-    Logger.w(`[novels] reader proxy failed ${path}: ${String(e)}`);
     return null;
+  })();
+
+  readerInFlight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    readerInFlight.delete(cacheKey);
   }
 }
 
@@ -108,6 +158,21 @@ function firstMatch(text: string, pattern: RegExp): string {
 function markdownBody(markdown: string): string {
   const contentAt = markdown.indexOf('Markdown Content:');
   return contentAt >= 0 ? markdown.slice(contentAt + 'Markdown Content:'.length) : markdown;
+}
+
+const MIRROR_WATERMARK = /(?:freewebnovel\.com|read latest chapters at|visit\s+freewebnovel|novelfull\.com)/i;
+
+/** Strips raw Markdown syntax (`**bold**`, `_italics_`, escaped brackets) so prose reads like a book. */
+export function cleanMarkdownProse(line: string): string {
+  return line
+    .replace(/\\([\\*_[\]()#`~>-])/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/(^|[\s(["'“‘])_([^_\n]+?)_(?=$|[\s.,!?;:)\]"'”’—–-])/g, '$1$2')
+    .replace(/(^|[\s(["'“‘])\*([^*\n]+?)\*(?=$|[\s.,!?;:)\]"'”’—–-])/g, '$1$2')
+    .replace(/\*\*/g, '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\u200b/g, '')
+    .trim();
 }
 
 interface DdlStory {
@@ -210,13 +275,30 @@ export async function fetchDdlChapters(
   const total = category.count;
   const pages = Math.min(150, Math.max(1, Math.ceil(total / 100)));
   let loaded = 0;
+  const failedPages: number[] = [];
   // Cap concurrency at 3 so long stories (60+ pages) don't trip rate limits.
   const batches = await mapConcurrent(Array.from({ length: pages }, (_, i) => i + 1), 3, async (page) => {
     const rows = await getJson<DdlChapterRow[]>(chapterPageUrl(category.id, page));
-    loaded += rows?.length ?? 0;
+    if (!rows) {
+      failedPages.push(page);
+      return [];
+    }
+    loaded += rows.length;
     onProgress?.(loaded, total);
-    return rows ?? [];
+    return rows;
   });
+
+  if (failedPages.length > 0 && failedPages.length <= 12) {
+    await pause(700);
+    const recovered = await mapConcurrent(failedPages, 2, async (page) => {
+      const rows = await getJson<DdlChapterRow[]>(chapterPageUrl(category.id, page));
+      if (!rows) return [];
+      loaded += rows.length;
+      onProgress?.(loaded, total);
+      return rows;
+    });
+    batches.push(...recovered);
+  }
 
   const seen = new Set<string>();
   const chapters: NovelChapterRef[] = [];
@@ -239,13 +321,22 @@ export async function fetchDdlChapters(
 function htmlToParagraphs(html: string): string[] {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   doc.querySelectorAll('script,style,noscript,iframe,form,button,ins').forEach((node) => node.remove());
-  const paragraphs = Array.from(doc.body.querySelectorAll('p'))
-    .map((node) => (node.textContent ?? '').replace(/\u00a0/g, ' ').trim())
-    .filter((text) => text.length > 0);
+  doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+  const paragraphs: string[] = [];
+  for (const node of Array.from(doc.body.querySelectorAll('p'))) {
+    const raw = (node.textContent ?? '').replace(/\u00a0/g, ' ').replace(/\u200b/g, '');
+    const parts = raw
+      .split(/\n{2,}/)
+      .map((part) => part.replace(/\s*\n\s*/g, ' ').trim())
+      .filter((text) => text.length > 0);
+    paragraphs.push(...parts);
+  }
   if (paragraphs.length > 0) return paragraphs;
   return (doc.body.textContent ?? '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\u200b/g, '')
     .split(/\n{2,}/)
-    .map((line) => line.trim())
+    .map((line) => line.replace(/\s*\n\s*/g, ' ').trim())
     .filter(Boolean);
 }
 
@@ -393,8 +484,10 @@ async function fetchFwnChapter(slug: string, chapterPath: string): Promise<Novel
       continue;
     }
     if (/^!\[/.test(line) || /^\[.*\]\(.*\)$/.test(line)) continue;
-    if (/^\*{3,}$/.test(line)) continue;
-    paragraphs.push(line.replace(/\*\*/g, ''));
+    if (/^\*{3,}$/.test(line) || /^-{3,}$/.test(line)) continue;
+    if (MIRROR_WATERMARK.test(line) && line.length < 180) continue;
+    const cleaned = cleanMarkdownProse(line);
+    if (cleaned) paragraphs.push(cleaned);
   }
   if (paragraphs.join(' ').trim().length < 60) {
     throw new NovelError('empty', 'That chapter is empty.');
@@ -541,7 +634,7 @@ export function parseWebNovelCatalog(markdown: string): NovelChapterRef[] {
 }
 
 export async function fetchWebNovelChapters(bookId: string): Promise<NovelChapterRef[]> {
-  const markdown = await getReaderMarkdown(`${WN}/book/${bookId}/catalog`, '.j_catalog_list', 14000);
+  const markdown = await getReaderMarkdown(`${WN}/book/${bookId}/catalog`, '.j_catalog_list', 9000);
   if (!markdown) throw new NovelError('blocked', 'WebNovel’s chapter list did not load.');
   return parseWebNovelCatalog(markdown);
 }
@@ -578,12 +671,13 @@ export function parseWebNovelChapter(markdown: string, bookId: string, id: strin
       if (!parsedN) parsedN = Number(chHeading[1]);
       continue;
     }
-    if (/^_.+_$/.test(line)) continue;
+    if (/^_\d+_$/.test(line)) continue;
     if (/^\*\*.+\*\*$/.test(line)) {
-      if (!title) title = line.replace(/\*\*/g, '').trim();
+      if (!title) title = cleanMarkdownProse(line);
       continue;
     }
-    paragraphs.push(line.replace(/\*\*/g, ''));
+    const cleaned = cleanMarkdownProse(line);
+    if (cleaned) paragraphs.push(cleaned);
   }
   const joined = paragraphs.join(' ').trim();
   const looksLocked = joined.length < 700 && /unlock|privilege|coin|subscri/i.test(joined);
@@ -645,13 +739,29 @@ export async function getNovelChapters(
   if (AgentMode.demo) return demoChapters(novel.key);
   if (novel.source === 'fwn') return fetchFwnChapters(novel.slug || novel.sourceId);
   if (novel.source === 'wn') {
-    try {
-      return await fetchWebNovelChapters(novel.sourceId);
-    } catch (e) {
-      const mirrored = await fetchMirrorChaptersFor(novel);
-      if (mirrored) return mirrored;
-      throw e;
-    }
+    // WebNovel's catalog often stalls behind Cloudflare; run the mirror lookup
+    // alongside it so stories that exist on the mirror open in ~1-3s instead of
+    // waiting for a catalog timeout.
+    const wnPromise = fetchWebNovelChapters(novel.sourceId);
+    const mirrorPromise = fetchMirrorChaptersFor(novel);
+    const first = await new Promise<NovelChapterRef[] | null>((resolve) => {
+      let settled = false;
+      let pending = 2;
+      const done = (rows: NovelChapterRef[] | null) => {
+        if (settled) return;
+        if (rows && rows.length > 0) {
+          settled = true;
+          resolve(rows);
+          return;
+        }
+        pending -= 1;
+        if (pending === 0) resolve(null);
+      };
+      wnPromise.then(done, () => done(null));
+      mirrorPromise.then(done, () => done(null));
+    });
+    if (first) return first;
+    return await wnPromise;
   }
   return fetchDdlChapters(novel, onProgress);
 }

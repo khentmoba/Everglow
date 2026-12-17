@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { ReaderPaper, withAlpha } from '../../core/theme/colors';
 import { Fonts } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
@@ -350,6 +351,31 @@ export function ReaderChapterDrawer({
   onSelectChapter: (chapter: NovelChapterRef) => void;
   onClose: () => void;
 }) {
+  const PAGE = 200;
+  const activeIdx = filteredChapters.findIndex((item) => item.id === chapterId);
+  const initialStart = activeIdx >= 0 ? Math.max(0, activeIdx - 60) : 0;
+  const [rangeStart, setRangeStart] = useState(initialStart);
+  const [rangeEnd, setRangeEnd] = useState(initialStart + PAGE);
+  const activeRowRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    const start = activeIdx >= 0 && !filter.trim() ? Math.max(0, activeIdx - 60) : 0;
+    setRangeStart(start);
+    setRangeEnd(start + PAGE);
+  }, [activeIdx, filter, descending]);
+
+  useEffect(() => {
+    if (!filter.trim()) {
+      window.requestAnimationFrame(() => {
+        activeRowRef.current?.scrollIntoView({ block: 'center' });
+      });
+    }
+  }, [chapterId, descending, filter]);
+
+  const visibleRows = filteredChapters.slice(rangeStart, rangeEnd);
+  const hasAbove = rangeStart > 0;
+  const hasBelow = rangeEnd < filteredChapters.length;
+
   return (
     <div
       role="dialog"
@@ -439,11 +465,36 @@ export function ReaderChapterDrawer({
           </div>
         </div>
         <div style={{ flex: 1, overflowY: 'auto', padding: '0 18px 18px' }}>
-          {filteredChapters.slice(0, 400).map((item) => {
+          {hasAbove && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={() => setRangeStart((start) => Math.max(0, start - PAGE))}
+              style={{
+                width: '100%',
+                minHeight: 38,
+                marginBottom: 6,
+                borderRadius: 2,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: theme.bg,
+                border: `1px solid ${theme.border}`,
+                color: theme.fg,
+                fontFamily: Fonts.body,
+                fontWeight: 600,
+                fontSize: 12,
+              }}
+            >
+              Show earlier ({Math.min(PAGE, rangeStart)} more)
+            </button>
+          )}
+          {visibleRows.map((item) => {
             const current = item.id === chapterId;
             return (
               <button
                 key={item.id}
+                ref={current ? activeRowRef : undefined}
                 type="button"
                 className="bare-button"
                 onClick={() => onSelectChapter(item)}
@@ -488,6 +539,30 @@ export function ReaderChapterDrawer({
               </button>
             );
           })}
+          {hasBelow && (
+            <button
+              type="button"
+              className="bare-button"
+              onClick={() => setRangeEnd((end) => Math.min(filteredChapters.length, end + PAGE))}
+              style={{
+                width: '100%',
+                minHeight: 38,
+                marginTop: 8,
+                borderRadius: 2,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: theme.bg,
+                border: `1px solid ${theme.border}`,
+                color: theme.fg,
+                fontFamily: Fonts.body,
+                fontWeight: 600,
+                fontSize: 12,
+              }}
+            >
+              Show {Math.min(PAGE, filteredChapters.length - rangeEnd)} more
+            </button>
+          )}
           {filteredChapters.length === 0 && (
             <div style={{ padding: '18px 0', fontSize: 12.5, color: theme.muted }}>No chapter matches that.</div>
           )}
