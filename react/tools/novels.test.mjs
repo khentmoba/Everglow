@@ -78,11 +78,12 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     page.on('pageerror', (e) => pageErrors.push(String(e)));
 
     await page.goto(`${baseUrl}/novels?agent=khentsgdz&hud=0`, { waitUntil: 'domcontentloaded' });
-    await page.getByText('Serial stories, one chapter at a time').waitFor({ timeout: 15_000 });
+    await page.getByText('Latest updates').waitFor({ timeout: 15_000 });
+    assert.equal(await page.getByText(/Paste URL|Import by link|Add a story by link/i).count(), 0);
 
     // Couple user sees Novels in the section switcher menu.
     await page.getByLabel('Switch section').click();
-    assert.equal(await page.getByRole('button', { name: 'Novels' }).isVisible(), true);
+    assert.equal(await page.getByRole('button', { name: 'Novels', exact: true }).isVisible(), true);
     await page.getByLabel('Switch section').click();
 
     // Open a novel, toggle chapter order, read Chapter 1, customize theme, advance to Chapter 2, and open the chapter drawer.
@@ -153,9 +154,13 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByText('CONTINUE READING').waitFor({ timeout: 10_000 });
 
-    await page.getByLabel('Search').click();
+    await page.getByLabel('Search', { exact: true }).click();
+    assert.equal(await page.getByText(/Paste URL|Import by link|Add a story by link/i).count(), 0);
     await page.getByLabel('Search novels').fill('lantern');
     await page.getByRole('button', { name: 'The Lantern Keeper' }).first().waitFor({ timeout: 10_000 });
+
+    await page.getByLabel('Reading').click();
+    await page.getByText('Currently reading').waitFor({ timeout: 10_000 });
 
     await page.getByLabel('Shelf').click();
     await page.getByText('Stories we keep').waitFor({ timeout: 10_000 });
