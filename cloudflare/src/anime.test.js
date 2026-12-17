@@ -39,7 +39,8 @@ import {
   filterTsPmtAudio,
   sealTarget,
   sealedUrl,
-  unwrapFmovProxyUrl,
+  unwrapFramextvSource,
+  framextvCandidates,
   selectAnimeSubtitleTracks,
   selectCinemaSubtitleTracks,
   validateAnimeParams,
@@ -48,7 +49,7 @@ import {
   CINEMA_SERVERS,
   CINEMA_SERVER_IDS,
   cinemaServer,
-  FMOV_ORIGIN,
+  FRAMEXTV_ORIGIN,
   MEGAPLAY_HOSTS,
 } from './anime.js';
 import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, fetchPublicHls, __setTokenVerifierForTests, __resetRevocationBreakerForTests } from './worker.js';
@@ -78,10 +79,11 @@ const CDN = 'https://srv323.truawk.cyou/aes/0/abc/film.mp4/';
 const relayOf = (inner) => `${RELAY}?url=${encodeURIComponent(inner)}`;
 const DIRECT_REFERER = 'https://vidrock.net/';
 const DIRECT_ORIGIN = 'https://vidrock.net';
-const directOf = (inner) =>
-  `/api/proxy?url=${encodeURIComponent(inner)}` +
-  `&referer=${encodeURIComponent(DIRECT_REFERER)}` +
-  `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`;
+const FX_API = 'https://api.framextv.tech/api/stream';
+const FX_RELAY_ORIGIN = 'https://flixer.gd';
+const fxLola = (inner, origin = FX_RELAY_ORIGIN, ref = `${FX_RELAY_ORIGIN}/`) =>
+  `https://lola.hybrows.workers.dev/?origin=${encodeURIComponent(origin)}` +
+  `&ref=${encodeURIComponent(ref)}&url=${encodeURIComponent(inner)}`;
 
 test('validateAnimeParams accepts the sources the app actually offers', () => {
   for (const source of ['megavid', 'megaplay', 'everglow']) {
@@ -124,15 +126,12 @@ test('host predicates match the Node originals', () => {
 
   assert.equal(isAnimeCdnHost('fmov.my'), false);
   assert.equal(isAnimeCdnHost('proxy.vidbolt.xyz'), false);
-    assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['fmov']);
+  assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['framextv']);
 });
 
 test('headers follow the stamped provider, never the URL host', () => {
-  assert.equal(cinemaHeaders('fmov').Origin, FMOV_ORIGIN);
-  assert.equal(cinemaHeaders('fmov').Referer, `${FMOV_ORIGIN}/`);
-  assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Site'], 'same-origin');
-  assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Mode'], 'cors');
-  assert.equal(cinemaHeaders('fmov')['Sec-Fetch-Dest'], 'empty');
+  assert.equal(cinemaHeaders('framextv').Origin, FRAMEXTV_ORIGIN);
+  assert.equal(cinemaHeaders('framextv').Referer, `${FRAMEXTV_ORIGIN}/`);
 });
 
 test('stampParts splits relays and refuses URLs that must never be stamped', () => {
@@ -518,36 +517,46 @@ test('verifyStream accepts a healthy stream and rejects dead playlists', async (
 test('resolveCinema resolves a movie and stamps the player + subtitles', async () => {
   const realFetch = globalThis.fetch;
   const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
+  const seen = [];
   try {
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
       const u = String(url);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603')) {
+      seen.push({ u, headers: init?.headers });
+      if (u.startsWith(`${FX_API}?type=movie&id=603`) && !u.includes('provider=')) {
         return {
-          ok: true, status: 200,
+          ok: true,
+          status: 200,
           json: async () => ({
             success: true,
-            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}index.m3u8`)}`, type: 'hls' }],
-            subtitles: [{ label: 'English', file: 'https://cache.vdrk.site/en.vtt', type: 'vtt' }],
+            provider: 'vega',
+            sources: [{ url: fxLola(inner), type: 'hls', server: 'Vega · Alpha' }],
+            subtitles: [{ label: 'English', url: 'https://subs.framextv.test/en.vtt', lang: 'en', format: 'vtt' }],
           }),
         };
       }
-      if (u.includes('index.m3u8')) {
-        return { ok: true, status: 200, text: async () => `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n` };
+      if (u.startsWith(FX_API)) return { ok: false, status: 404 };
+      if (u === inner) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
-      return segOk;
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') return segOk;
+      return { ok: false, status: 404 };
     };
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
     const src = new URL(out.src);
     assert.equal(src.pathname, '/proxyMegavidHls');
-    assert.equal(await upstreamOf(src), relayOf(`${CDN}index.m3u8`));
+    assert.equal(await upstreamOf(src), inner);
     const sealed = await openSeal(KEY, src.searchParams.get('t'));
-    assert.equal(sealed.p, 'fmov');
-    assert.equal(sealed.r, RELAY);
-    assert.equal(sealed.s, CDN);
+    assert.equal(sealed.p, 'framextv');
+    assert.deepEqual(sealed.h, { referer: `${FX_RELAY_ORIGIN}/`, origin: FX_RELAY_ORIGIN });
     assert.equal(out.title, 'Movie');
+    assert.equal(out.server, 'cine-1');
+    assert.equal(out.servers.length, CINEMA_SERVERS.length);
     assert.equal(out.tracks.length, 1);
     const track = new URL(out.tracks[0].file);
-    assert.equal(await upstreamOf(track), 'https://cache.vdrk.site/en.vtt');
+    assert.equal(await upstreamOf(track), 'https://subs.framextv.test/en.vtt');
+    const apiCall = seen.find((c) => c.u.startsWith(FX_API));
+    assert.equal(apiCall.headers.Origin, FRAMEXTV_ORIGIN);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -556,24 +565,28 @@ test('resolveCinema resolves a movie and stamps the player + subtitles', async (
 test('the Worker answers format=json with the resolved stream for the watch party', async () => {
   const realFetch = globalThis.fetch;
   const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
   try {
     globalThis.fetch = async (url) => {
       const u = String(url);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=core')) {
+      if (u.startsWith(`${FX_API}?type=movie&id=603`) && !u.includes('provider=')) {
         return {
-          ok: true, status: 200,
+          ok: true,
+          status: 200,
           json: async () => ({
             success: true,
-            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}index.m3u8`)}`, type: 'hls' }],
-            subtitles: [{ label: 'English', file: 'https://cache.vdrk.site/en.vtt', type: 'vtt' }],
+            provider: 'vega',
+            sources: [{ url: fxLola(inner), type: 'hls' }],
+            subtitles: [{ label: 'English', url: 'https://subs.framextv.test/en.vtt', lang: 'en', format: 'vtt' }],
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
-      if (u.includes('index.m3u8')) {
-        return { ok: true, status: 200, text: async () => `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n` };
+      if (u.startsWith(FX_API)) return { ok: false, status: 404 };
+      if (u === inner) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
-      return segOk;
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') return segOk;
+      return { ok: false, status: 404 };
     };
     const u = new URL(`${HOST}/proxyAnime`);
     u.searchParams.set('source', 'cinema');
@@ -590,12 +603,13 @@ test('the Worker answers format=json with the resolved stream for the watch part
     assert.equal(body.tracks[0].label, 'English');
     const src = new URL(body.src);
     assert.equal(src.pathname, '/proxyMegavidHls');
-    assert.equal(await upstreamOf(src), relayOf(`${CDN}index.m3u8`));
+    assert.equal(await upstreamOf(src), inner);
     assert.deepEqual(
-      body.servers.map((s) => s.label),
+      body.servers.slice(0, 4).map((s) => s.label),
       ['Reel', 'Matinee', 'Marquee', 'Encore'],
     );
-    assert.equal(body.current, 'cine-3', 'only the fmov core row was allowed to answer');
+    assert.equal(body.servers.length, CINEMA_SERVERS.length);
+    assert.equal(body.current, 'cine-1', 'the Framextv auto pick maps to its row');
     assert.ok(body.servers.every((s) => s.url.includes('format=json')));
   } finally {
     globalThis.fetch = realFetch;
@@ -862,40 +876,42 @@ test('the Worker answers format=json errors as JSON', async () => {
 test('a picker pick resolves the picked row first, and reports which row is playing', async () => {
   const realFetch = globalThis.fetch;
   const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
   const seen = [];
   try {
     globalThis.fetch = async (url) => {
       const u = String(url);
       seen.push(u);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=core')) {
+      if (u.startsWith(FX_API) && u.includes('provider=chorus')) {
         return {
           ok: true,
           status: 200,
           json: async () => ({
             success: true,
-            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}index.m3u8`)}`, type: 'hls' }],
+            provider: 'chorus',
+            sources: [{ url: fxLola(inner), type: 'hls' }],
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
-      if (u.includes('index.m3u8')) {
-        return { ok: true, status: 200, text: async () => `#EXTM3U
-#EXTINF:200,
-/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}
-` };
+      if (u.startsWith(FX_API)) return { ok: false, status: 404 };
+      if (u === inner) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
-      return segOk;
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') return segOk;
+      return { ok: false, status: 404 };
     };
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
       server: 'cine-3',
     });
     assert.equal(out.server, 'cine-3', 'the row she tapped is the row reported back');
     assert.deepEqual(
-      out.servers.map((s) => s.label),
+      out.servers.slice(0, 4).map((s) => s.label),
       ['Reel', 'Matinee', 'Marquee', 'Encore'],
     );
+    assert.equal(out.servers.length, CINEMA_SERVERS.length);
     const sealed = await openSeal(KEY, new URL(out.src).searchParams.get('t'));
-    assert.equal(sealed.p, 'fmov');
+    assert.equal(sealed.p, 'framextv');
+    assert.ok(seen.some((u) => u.includes('provider=chorus')), 'the picked row was requested by provider key');
 
     await assert.rejects(
       resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, { server: 'cine-99' }),
@@ -910,32 +926,36 @@ test('a slow picked row hedges to the other rows after 8s', async () => {
   const realFetch = globalThis.fetch;
   const seen = [];
   const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+  const innerSlow = 'https://cdn.framextv.test/film/slow.m3u8';
+  const innerLive = 'https://cdn.framextv.test/film/live.m3u8';
   try {
     globalThis.fetch = async (url, init) => {
       const u = String(url);
       seen.push(u);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=core')) {
+      if (u.startsWith(FX_API) && u.includes('provider=chorus')) {
         return {
           ok: true,
           status: 200,
           json: async () => ({
             success: true,
-            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}slow.m3u8`)}`, type: 'hls' }],
+            provider: 'chorus',
+            sources: [{ url: fxLola(innerSlow), type: 'hls' }],
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=apex-english')) {
+      if (u.startsWith(FX_API) && u.includes('provider=vega')) {
         return {
           ok: true,
           status: 200,
           json: async () => ({
             success: true,
-            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}live.m3u8`)}`, type: 'hls' }],
+            provider: 'vega',
+            sources: [{ url: fxLola(innerLive), type: 'hls' }],
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
-      if (u.includes('slow.m3u8')) {
+      if (u.startsWith(FX_API)) return { ok: false, status: 404 };
+      if (u === innerSlow) {
         return new Promise((_, reject) => {
           const signal = init?.signal;
           const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -943,15 +963,11 @@ test('a slow picked row hedges to the other rows after 8s', async () => {
           signal?.addEventListener('abort', fail, { once: true });
         });
       }
-      if (u.includes('live.m3u8')) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () =>
-            `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
-        };
+      if (u === innerLive) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
-      return segOk;
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') return segOk;
+      return { ok: false, status: 404 };
     };
     const started = Date.now();
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
@@ -967,92 +983,150 @@ test('a slow picked row hedges to the other rows after 8s', async () => {
   }
 });
 
-test('fmov proxy unwrap accepts only https targets with https source headers', () => {
-  assert.deepEqual(unwrapFmovProxyUrl(directOf(`${CDN}index.m3u8`)), {
-    url: `${CDN}index.m3u8`,
-    referer: DIRECT_REFERER,
-    origin: DIRECT_ORIGIN,
-  });
-  assert.equal(
-    unwrapFmovProxyUrl(
-      `${RELAY}?url=${encodeURIComponent('http://cdn.example/a.m3u8')}` +
-        `&referer=${encodeURIComponent(DIRECT_REFERER)}` +
-        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
-    ),
-    null,
-  );
-  assert.equal(
-    unwrapFmovProxyUrl(
-      `${RELAY}?url=${encodeURIComponent(`${CDN}index.m3u8`)}` +
-        `&referer=${encodeURIComponent('http://vidrock.net/')}` +
-        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
-    ),
-    null,
-  );
-  assert.equal(
-    unwrapFmovProxyUrl(
-      `${RELAY}?url=${encodeURIComponent(`${CDN}index.m3u8`)}` +
-        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
-    ),
-    null,
-  );
-  assert.equal(
-    unwrapFmovProxyUrl(
-      `https://evil.example/api/proxy?url=${encodeURIComponent(`${CDN}index.m3u8`)}` +
-        `&referer=${encodeURIComponent(DIRECT_REFERER)}` +
-        `&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
-    ),
-    null,
-  );
-});
-
-test('a relay 502 falls back to the direct CDN and seals its source headers', async () => {
+test('a slow picked row still wins after every fallback row misses', async () => {
   const realFetch = globalThis.fetch;
-  const master = `${CDN}index.m3u8`;
+  const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+  const inner = 'https://cdn.framextv.test/film/slow-win.m3u8';
   const seen = [];
   try {
-    globalThis.fetch = async (url, init) => {
+    globalThis.fetch = async (url) => {
       const u = String(url);
-      seen.push({ url: u, headers: init?.headers });
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=core')) {
+      seen.push(u);
+      if (u.startsWith(FX_API) && u.includes('provider=chorus')) {
         return {
           ok: true,
           status: 200,
           json: async () => ({
             success: true,
-            sources: [{ url: directOf(master), type: 'hls' }],
+            provider: 'chorus',
+            sources: [{ url: fxLola(inner), type: 'hls' }],
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
-      if (u.startsWith(RELAY)) return { ok: false, status: 502 };
-      if (u === master) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () => '#EXTM3U\n#EXTINF:200,\nseg1.ts\n',
-        };
+      if (u.startsWith(FX_API)) return { ok: false, status: 404 };
+      if (u === inner) {
+        await new Promise((r) => setTimeout(r, 8100));
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
-      if (u === `${CDN}seg1.ts`) {
-        return {
-          ok: true,
-          status: 200,
-          arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer,
-        };
-      }
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') return segOk;
       return { ok: false, status: 404 };
     };
+    const started = Date.now();
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
       server: 'cine-3',
     });
-    assert.equal(out.server, 'cine-3');
+    assert.equal(out.server, 'cine-3', 'the slow picked row still wins after fallbacks miss');
+    assert.ok(Date.now() - started >= 8000);
+    assert.ok(seen.some((u) => u.includes('provider=vega')), 'fallback rows were tried');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('framextv unwraps known relays to the inner URL and its https source headers', () => {
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
+  assert.deepEqual(unwrapFramextvSource(fxLola(inner)), {
+    url: inner,
+    direct: true,
+    headers: { Referer: `${FX_RELAY_ORIGIN}/`, Origin: FX_RELAY_ORIGIN },
+  });
+  assert.deepEqual(
+    unwrapFramextvSource(
+      `https://api.framextv.tech/api/proxy?origin=${encodeURIComponent(FX_RELAY_ORIGIN)}` +
+        `&referer=${encodeURIComponent(`${FX_RELAY_ORIGIN}/`)}&url=${encodeURIComponent(inner)}`,
+    ),
+    { url: inner, direct: true, headers: { Referer: `${FX_RELAY_ORIGIN}/`, Origin: FX_RELAY_ORIGIN } },
+  );
+  // No source headers: a Workers relay still unwraps to its inner target, and
+  // the proxy relay falls back to its sealable single-url form.
+  assert.deepEqual(unwrapFramextvSource(`https://lola.hybrows.workers.dev/?url=${encodeURIComponent(inner)}`), {
+    url: inner,
+    direct: false,
+    headers: null,
+  });
+  assert.deepEqual(
+    unwrapFramextvSource(`https://api.framextv.tech/api/proxy?url=${encodeURIComponent(inner)}`),
+    { url: `https://api.framextv.tech/api/proxy?url=${encodeURIComponent(inner)}`, direct: false, headers: null },
+  );
+  assert.deepEqual(
+    unwrapFramextvSource(
+      `https://lola.hybrows.workers.dev/?origin=${encodeURIComponent('http://flixer.gd')}` +
+        `&ref=${encodeURIComponent(`${FX_RELAY_ORIGIN}/`)}&url=${encodeURIComponent(inner)}`,
+    ),
+    { url: inner, direct: false, headers: null },
+  );
+  // Non-https targets and unknown URL-bearing hosts are refused.
+  assert.equal(
+    unwrapFramextvSource(`https://lola.hybrows.workers.dev/?url=${encodeURIComponent('http://cdn.example/a.m3u8')}`),
+    null,
+  );
+  assert.deepEqual(
+    unwrapFramextvSource(
+      `https://evil.example/api/proxy?url=${encodeURIComponent(inner)}` +
+        `&referer=${encodeURIComponent(DIRECT_REFERER)}&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
+    ),
+    {
+      url:
+        `https://evil.example/api/proxy?url=${encodeURIComponent(inner)}` +
+        `&referer=${encodeURIComponent(DIRECT_REFERER)}&origin=${encodeURIComponent(DIRECT_ORIGIN)}`,
+      direct: false,
+      headers: null,
+    },
+  );
+  // Direct HLS URLs stay direct.
+  assert.deepEqual(unwrapFramextvSource(inner), { url: inner, direct: false, headers: null });
+});
+
+test('framextvCandidates keeps HLS sources, dedupes, and caps the race', () => {
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
+  const sources = [
+    { url: 'https://cdn.framextv.test/movie.mkv', type: 'mp4' },
+    { url: fxLola(inner), type: 'hls' },
+    { url: fxLola(inner), type: 'hls' },
+    { url: inner, type: 'hls' },
+  ];
+  assert.deepEqual(framextvCandidates(sources, FRAMEXTV_ORIGIN, 4), [
+    { url: inner, direct: true, headers: { Referer: `${FX_RELAY_ORIGIN}/`, Origin: FX_RELAY_ORIGIN } },
+    { url: inner, direct: false, headers: null },
+  ]);
+  assert.equal(framextvCandidates(sources, FRAMEXTV_ORIGIN, 1).length, 1);
+});
+
+test('framextv source headers are sent during verification and sealed for playback', async () => {
+  const realFetch = globalThis.fetch;
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
+  const seen = [];
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      seen.push({ url: u, headers: init?.headers });
+      if (u.startsWith(FX_API)) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            provider: 'vega',
+            sources: [{ url: fxLola(inner), type: 'hls' }],
+          }),
+        };
+      }
+      if (u === inner) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
+      }
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') {
+        return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+      }
+      return { ok: false, status: 404 };
+    };
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
+    const master = seen.find((call) => call.url === inner);
+    assert.equal(master.headers.Referer, `${FX_RELAY_ORIGIN}/`);
+    assert.equal(master.headers.Origin, FX_RELAY_ORIGIN);
     const src = new URL(out.src);
-    assert.equal(await upstreamOf(src), master);
+    assert.equal(await upstreamOf(src), inner);
     const sealed = await openSeal(KEY, src.searchParams.get('t'));
-    assert.deepEqual(sealed.h, { referer: DIRECT_REFERER, origin: DIRECT_ORIGIN });
-    const directMaster = seen.find((call) => call.url === master);
-    assert.equal(directMaster.headers.Referer, DIRECT_REFERER);
-    assert.equal(directMaster.headers.Origin, DIRECT_ORIGIN);
+    assert.deepEqual(sealed.h, { referer: `${FX_RELAY_ORIGIN}/`, origin: FX_RELAY_ORIGIN });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1073,7 +1147,7 @@ test('handleProxyHls sends the direct winner sealed Referer and Origin', async (
     const signed = await cinemaProxyUrl(
       `${HOST}/proxyMegavidHls`,
       master,
-      'fmov',
+      'framextv',
       KEY,
       '',
       { headers: { Referer: DIRECT_REFERER, Origin: DIRECT_ORIGIN } },
@@ -1095,100 +1169,99 @@ test('handleProxyHls sends the direct winner sealed Referer and Origin', async (
 test('a dead picked row falls back to another server lane', async () => {
   const realFetch = globalThis.fetch;
   const apiCalls = [];
+  const innerDead = 'https://cdn.framextv.test/film/dead.m3u8';
+  const innerLive = 'https://cdn.framextv.test/film/live.m3u8';
   try {
     globalThis.fetch = async (url) => {
       const u = String(url);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=')) {
-        const source = new URL(u).searchParams.get('source');
-        apiCalls.push(source);
-        if (source === 'apex-english') {
+      if (u.startsWith(FX_API)) {
+        const provider = new URL(u).searchParams.get('provider');
+        apiCalls.push(provider);
+        if (provider === 'chorus') {
           return {
             ok: true,
             status: 200,
             json: async () => ({
               success: true,
-              sources: [{ url: relayOf(`${CDN}live.m3u8`), type: 'hls' }],
+              provider: 'chorus',
+              sources: [{ url: fxLola(innerDead), type: 'hls' }],
             }),
           };
         }
-        if (source === 'core') {
+        if (provider === 'vega') {
           return {
             ok: true,
             status: 200,
             json: async () => ({
               success: true,
-              sources: [{ url: relayOf(`${CDN}dead.m3u8`), type: 'hls' }],
+              provider: 'vega',
+              sources: [{ url: fxLola(innerLive), type: 'hls' }],
             }),
           };
         }
         return { ok: false, status: 404 };
       }
-      if (u.includes('dead.m3u8')) return { ok: false, status: 502 };
-      if (u.includes('live.m3u8')) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () =>
-            `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
-        };
+      if (u === innerDead) return { ok: false, status: 502 };
+      if (u === innerLive) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
-      return {
-        ok: true,
-        status: 200,
-        arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer,
-      };
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') {
+        return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+      }
+      return { ok: false, status: 404 };
     };
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
       server: 'cine-3',
     });
     assert.equal(out.server, 'cine-1', 'the row that actually won is reported');
-    assert.ok(apiCalls.includes('core'), 'the picked row was tried');
-    assert.ok(apiCalls.includes('apex-english'), 'the remaining rows were tried');
+    assert.ok(apiCalls.includes('chorus'), 'the picked row was tried');
+    assert.ok(apiCalls.includes('vega'), 'the fallback rows were tried');
   } finally {
     globalThis.fetch = realFetch;
   }
 });
 
-test('fmov retries a quick 404 once and then resolves', async () => {
+test('a short movie preview is rejected so a full-length row wins', async () => {
   const realFetch = globalThis.fetch;
-  let apiCalls = 0;
+  const innerPreview = 'https://cdn.framextv.test/film/preview.m3u8';
+  const innerFull = 'https://cdn.framextv.test/film/full.m3u8';
+  const seen = [];
   try {
     globalThis.fetch = async (url) => {
       const u = String(url);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=apex')) {
-        apiCalls += 1;
-        if (apiCalls === 1) return { ok: false, status: 404 };
+      seen.push(u);
+      if (u.startsWith(FX_API)) {
+        const provider = new URL(u).searchParams.get('provider');
+        const payload = (name) => ({
+          success: true,
+          provider: name,
+          sources: [{ url: fxLola(name === 'cygnus' ? innerFull : innerPreview), type: 'hls' }],
+        });
+        if (!provider) return { ok: true, status: 200, json: async () => payload('vega') };
+        if (provider === 'vega' || provider === 'cygnus') {
+          return { ok: true, status: 200, json: async () => payload(provider) };
+        }
+        return { ok: false, status: 404 };
+      }
+      if (u === innerPreview) {
+        // ~20-minute sample like the pre-release Avengers: Doomsday streams.
         return {
           ok: true,
           status: 200,
-          json: async () => ({
-            success: true,
-            sources: [{ url: relayOf(`${CDN}index.m3u8`), type: 'hls' }],
-          }),
+          text: async () => '#EXTM3U\n#EXTINF:604,\nseg1.ts\n#EXTINF:604,\nseg2.ts\n',
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/')) return { ok: false, status: 404 };
-      if (u.includes('index.m3u8')) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () =>
-            `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
-        };
+      if (u === innerFull) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
-      return {
-        ok: true,
-        status: 200,
-        arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer,
-      };
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') {
+        return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+      }
+      return { ok: false, status: 404 };
     };
-    const started = Date.now();
-    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
-      server: 'cine-1',
-    });
-    assert.equal(out.server, 'cine-1');
-    assert.equal(apiCalls, 2);
-    assert.ok(Date.now() - started >= 1100, 'the retry waits before trying again');
+    const out = await resolveCinema('movie', 1003596, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
+    assert.equal(out.server, 'cine-4', 'the full-length row wins over the preview');
+    assert.ok(seen.some((u) => u.includes('provider=cygnus')), 'fallback reached the full row');
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1816,15 +1889,16 @@ test('the Worker serves a sealed relayed playlist with that provider headers', a
   };
   try {
     const master = relayOf(`${CDN}master.m3u8`);
-    const signed = await cinemaProxyUrl(`${HOST}/proxyMegavidHls`, master, 'fmov', KEY);
+    const signed = await cinemaProxyUrl(`${HOST}/proxyMegavidHls`, master, 'framextv', KEY);
     const res = await handleProxyHls(new Request(signed), { CDN_STAMP_KEY: KEY });
     assert.equal(res.status, 200);
     assert.equal(seen.url, master);
-    assert.equal(seen.headers.Origin, FMOV_ORIGIN);
+    assert.equal(seen.headers.Origin, FRAMEXTV_ORIGIN);
+    assert.equal(seen.headers.Referer, `${FRAMEXTV_ORIGIN}/`);
     const child = new URL((await res.text()).split('\n').find((l) => l.startsWith('https://')));
     assert.equal(await upstreamOf(child), relayOf(`${CDN}seg1.ts`));
     const sealed = await openSeal(KEY, child.searchParams.get('t'));
-    assert.equal(sealed.p, 'fmov');
+    assert.equal(sealed.p, 'framextv');
     assert.equal(sealed.s, CDN);
   } finally {
     globalThis.fetch = realFetch;
@@ -3529,36 +3603,41 @@ test('resolveCinema races resolve+verify end-to-end without aborting playable pe
   const realFetch = globalThis.fetch;
   const apiCalls = new Map();
   const segOk = { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+  const innerDead = 'https://cdn.framextv.test/film/dead.m3u8';
+  const innerLive = 'https://cdn.framextv.test/film/live.m3u8';
   try {
     globalThis.fetch = async (url, init) => {
       const u = String(url);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=')) {
-        const src = new URL(u).searchParams.get('source');
-        apiCalls.set(src, (apiCalls.get(src) || 0) + 1);
-        if (src === 'apex-english') {
+      if (u.startsWith(FX_API)) {
+        const provider = new URL(u).searchParams.get('provider');
+        if (!provider) return { ok: true, status: 200, json: async () => ({ success: false, error: 'auto miss' }) };
+        apiCalls.set(provider, (apiCalls.get(provider) || 0) + 1);
+        if (provider === 'vega') {
           return {
             ok: true,
             status: 200,
             json: async () => ({
               success: true,
-              sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}dead.m3u8`)}`, type: 'hls' }],
+              provider: 'vega',
+              sources: [{ url: fxLola(innerDead), type: 'hls' }],
             }),
           };
         }
-        if (src === 'apex-hindi') {
+        if (provider === 'drift') {
           await new Promise((r) => setTimeout(r, 25));
           return {
             ok: true,
             status: 200,
             json: async () => ({
               success: true,
-              sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}live.m3u8`)}`, type: 'hls' }],
+              provider: 'drift',
+              sources: [{ url: fxLola(innerLive), type: 'hls' }],
             }),
           };
         }
         return { ok: false, status: 404 };
       }
-      if (u.includes('dead.m3u8')) {
+      if (u === innerDead) {
         await new Promise((resolve, reject) => {
           const t = setTimeout(resolve, 200);
           init?.signal?.addEventListener('abort', () => {
@@ -3568,20 +3647,21 @@ test('resolveCinema races resolve+verify end-to-end without aborting playable pe
         });
         return { ok: false, status: 502 };
       }
-      if (u.includes('live.m3u8')) {
+      if (u === innerLive) {
         return {
           ok: true,
           status: 200,
-          text: async () => `#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`,
+          text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n',
         };
       }
-      return segOk;
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') return segOk;
+      return { ok: false, status: 404 };
     };
     const started = Date.now();
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
     const elapsed = Date.now() - started;
     assert.equal(out.server, 'cine-2');
-    assert.equal(apiCalls.get('apex-hindi'), 1, 'the live row was never aborted and re-fetched');
+    assert.equal(apiCalls.get('drift'), 1, 'the live row was never aborted and re-fetched');
     assert.ok(elapsed < 150, `expected parallel end-to-end win, took ${elapsed}ms`);
     assert.equal(out.prefetched.length, 1);
   } finally {
@@ -3687,26 +3767,26 @@ test('edge cache serves warm /proxyAnime hits, pre-warms playlists, and bypasses
   const pending = [];
   const ctx = { waitUntil: (p) => pending.push(p) };
   let upstreamCount = 0;
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
   try {
     globalThis.caches = cachesObj;
     globalThis.fetch = async (url) => {
       upstreamCount += 1;
       const u = String(url);
-      if (u.startsWith('https://fmov.my/api/stream/movie/603?source=apex')) {
+      if (u.startsWith(FX_API)) {
+        if (u.includes('provider=')) return { ok: false, status: 404 };
         return {
           ok: true,
           status: 200,
           json: async () => ({
             success: true,
-            sources: [{ url: `/api/proxy?url=${encodeURIComponent(`${CDN}index.m3u8`)}`, type: 'hls' }],
+            provider: 'vega',
+            sources: [{ url: fxLola(inner), type: 'hls' }],
           }),
         };
       }
-      if (u.startsWith('https://fmov.my/api/stream/')) {
-        return { ok: false, status: 404 };
-      }
-      if (u.includes('index.m3u8')) {
-        return new Response(`#EXTM3U\n#EXTINF:200,\n/api/proxy?url=${encodeURIComponent(`${CDN}seg1.ts`)}\n`, {
+      if (u === inner) {
+        return new Response('#EXTM3U\n#EXTINF:3000,\nseg1.ts\n', {
           status: 200,
           headers: { 'content-type': 'application/vnd.apple.mpegurl' },
         });

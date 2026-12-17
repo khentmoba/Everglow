@@ -17,7 +17,8 @@ const NO_SOURCE_MARKER = 'no playable stream sources';
 
 const MEGAVID_ORIGIN = 'https://megavid.buzz';
 const MEGAPLAY_ORIGIN = 'https://megaplay.buzz';
-const FMOV_ORIGIN = 'https://fmov.my';
+const FRAMEXTV_ORIGIN = 'https://framextv.fun';
+const FRAMEXTV_API = 'https://api.framextv.tech/api/stream';
 
 const MEGAVID_HOSTS = new Set(['megavid.buzz', 'cdn.api-webs.com', 'megavid.se']);
 const MEGAVID_EXACT_HOSTS = new Set(['cdnx.aniwatchtv.site']);
@@ -32,25 +33,32 @@ const MEGAPLAY_HOSTS = new Set([
   'emeralddrift.space',
 ]);
 
-const CINEMA_PROVIDERS = new Set(['fmov']);
+const CINEMA_PROVIDERS = new Set(['framextv']);
 
 // Ordered by measured reliability from Cloudflare's edge (the network the Worker
 // actually uses), best first. Row 1 is what the player opens on. Measured on a
-// fixed sweep of 3 titles (2 movies, 1 TV) run through wrangler dev --remote:
+// fixed sweep of 6 titles (4 movies, 2 TV) run through wrangler dev --remote:
 // the count is verified, playable streams. Times swing 1-10s per lane, so a
 // tapped row gets 8s alone before the others hedge in (see CINEMA_PICK_HEDGE_MS).
 //
-// Only fmov lanes that play from the edge are listed. Dropped on purpose:
-// `meowtv`/Apex (its CDN is dead), `vidrift`/Orion (the same host and file as
-// `core`), `valence` (its host is gone), `boxmovie`/Cobalt (a 10-second banner ad
-// behind a valid #EXTM3U), `meowtv-dcloud`, `hono`, and `vidbolt` (403 from the
-// edge). vidrock.net and vixsrc.to also serve a broken stream to Cloudflare's
-// edge, so neither is wired: see the PR for the probes.
+// All rows are Framextv providers (Framextv aggregates many upstreams behind one
+// API keyed by TMDB id). fmov.my's domain expired and went to a parking page,
+// which left every old lane returning 404. The rows below are the Framextv
+// providers that answered with playable HLS from the edge; `light`, `glacier`
+// and `direct` are left out because they missed most or all of the sweep.
 const CINEMA_SERVERS = [
-  { id: 'cine-1', label: 'Reel', provider: 'fmov', key: 'apex-english' }, // 3/3
-  { id: 'cine-2', label: 'Matinee', provider: 'fmov', key: 'apex-hindi' }, // 3/3
-  { id: 'cine-3', label: 'Marquee', provider: 'fmov', key: 'core' }, // 3/3
-  { id: 'cine-4', label: 'Encore', provider: 'fmov', key: 'prism' }, // 3/3
+  { id: 'cine-1', label: 'Reel', provider: 'framextv', key: 'vega' },
+  { id: 'cine-2', label: 'Matinee', provider: 'framextv', key: 'drift' },
+  { id: 'cine-3', label: 'Marquee', provider: 'framextv', key: 'chorus' },
+  { id: 'cine-4', label: 'Encore', provider: 'framextv', key: 'cygnus' },
+  { id: 'cine-5', label: 'Premiere', provider: 'framextv', key: 'echo' },
+  { id: 'cine-6', label: 'Projector', provider: 'framextv', key: 'zenith' },
+  { id: 'cine-7', label: 'Overture', provider: 'framextv', key: 'sirius' },
+  { id: 'cine-8', label: 'Curtain', provider: 'framextv', key: 'helios' },
+  { id: 'cine-9', label: 'Spotlight', provider: 'framextv', key: 'vexa' },
+  { id: 'cine-10', label: 'Balcony', provider: 'framextv', key: 'polaris' },
+  { id: 'cine-11', label: 'Lobby', provider: 'framextv', key: 'cobalt' },
+  { id: 'cine-12', label: 'Usher', provider: 'framextv', key: 'krypton' },
 ];
 
 const CINEMA_SERVER_IDS = new Set(CINEMA_SERVERS.map((s) => s.id));
@@ -71,13 +79,17 @@ const CINEMA_PICK_PLAYLIST_MS = 12000;
 // A tapped row gets 8s on its own before the other rows join the race. After that
 // the fastest row wins, so a tap on a lane slower than 8s still lands on another
 // row; the window only stops a fast-but-not-instant tap from being replaced. A
-// dead lane rejects in 1-3s (a 404 is retried once) and falls through at once. A
-// lane that hangs costs its 10s fetch, which leaves the fallbacks 4.5s of the
-// 14.5s budget; the old 2.5s window left them 12s and replaced every tap slower
-// than 2.5s. Measured lane times swing 1-10s, so neither window is free.
+// dead row rejects quickly and falls through at once. A row that hangs costs its
+// 10s fetch, which leaves the fallbacks 4.5s of the 14.5s budget.
 const CINEMA_PICK_HEDGE_MS = 8000;
-const FMOV_RETRY_DELAY_MS = 1200;
-const FMOV_RETRY_FAST_MS = 4000;
+// A movie stream shorter than this is a preview/decoy, not the feature (some
+// providers list a ~20-minute sample for pre-release titles like Avengers:
+// Doomsday). Feature films are ~70+ minutes, so 35 minutes is safely below any
+// real film while rejecting those samples. TV episodes are checked separately.
+const CINEMA_MIN_MOVIE_SECONDS = 35 * 60;
+const FRAMEXTV_SOURCE_LIMIT = 4;
+const FRAMEXTV_FALLBACK_SOURCE_LIMIT = 1;
+const FRAMEXTV_FALLBACK_BATCH = 4;
 const YUME_BUDGET_MS = 12000;
 const YUME_AUTO_SERVER_MS = 4500;
 const YUME_HEDGE_MS = 1800;
@@ -274,12 +286,12 @@ function megaplayHeaders(extra) {
   return makeOriginHeaders(MEGAPLAY_ORIGIN, extra);
 }
 
-function fmovHeaders(extra) {
-  return makeOriginHeaders(FMOV_ORIGIN, extra, true);
+function framextvHeaders(extra) {
+  return makeOriginHeaders(FRAMEXTV_ORIGIN, extra);
 }
 
 function cinemaHeaders(_provider, extra) {
-  return fmovHeaders(extra);
+  return framextvHeaders(extra);
 }
 
 function httpsUrlValue(raw) {
@@ -301,23 +313,52 @@ function sealSourceHeaders(headers) {
   return { referer: referer.href, origin: origin.origin };
 }
 
-function unwrapFmovProxyUrl(raw, base = FMOV_ORIGIN) {
-  let proxy;
+const FRAMEXTV_RELAY_HOSTS = new Set(['lola.hybrows.workers.dev', 'crap.hybrows.workers.dev']);
+
+function framextvSourceHeaders(originRaw, refererRaw) {
+  const origin = httpsUrlValue(originRaw);
+  const referer = httpsUrlValue(refererRaw);
+  if (!origin || !referer) return null;
+  if (origin.pathname !== '/' || origin.search || origin.hash) return null;
+  return { Referer: referer.href, Origin: origin.origin };
+}
+
+/**
+ * Framextv sources arrive as direct HLS URLs, lola/crap Workers relays carrying
+ * `url` + `origin`/`ref`, or api.framextv.tech/api/proxy with `url` + headers.
+ * Unwrap the known relays to their inner URL and source headers so the Worker
+ * seals and rewrites the real CDN URLs instead of nesting relay-in-relay.
+ */
+function unwrapFramextvSource(raw) {
+  let u;
   try {
-    proxy = new URL(String(raw || ''), base);
+    u = new URL(String(raw || ''));
   } catch {
     return null;
   }
-  if (proxy.origin !== FMOV_ORIGIN || proxy.pathname !== '/api/proxy') return null;
-  const targets = proxy.searchParams.getAll('url');
-  const referers = proxy.searchParams.getAll('referer');
-  const origins = proxy.searchParams.getAll('origin');
-  if (targets.length !== 1 || referers.length !== 1 || origins.length !== 1) return null;
-  const target = httpsUrlValue(targets[0]);
-  const referer = httpsUrlValue(referers[0]);
-  const origin = httpsUrlValue(origins[0]);
-  if (!target || !referer || !origin) return null;
-  return { url: target.href, referer: referer.href, origin: origin.origin };
+  if (u.protocol !== 'https:' || u.username || u.password) return null;
+  const host = u.hostname.toLowerCase();
+  const isWorkersRelay = FRAMEXTV_RELAY_HOSTS.has(host);
+  const isProxyRelay = host === 'api.framextv.tech' && u.pathname === '/api/proxy';
+  if (isWorkersRelay || isProxyRelay) {
+    const target = httpsUrlValue(u.searchParams.get('url'));
+    if (!target) return null;
+    const headers = framextvSourceHeaders(
+      u.searchParams.get('origin'),
+      u.searchParams.get('ref') || u.searchParams.get('referer'),
+    );
+    if (headers) return { url: target.href, direct: true, headers };
+    if (isProxyRelay) {
+      return {
+        url: `${u.origin}${u.pathname}?url=${encodeURIComponent(target.href)}`,
+        direct: false,
+        headers: null,
+      };
+    }
+    return { url: target.href, direct: false, headers: null };
+  }
+  if (stampParts(u.href) == null) return null;
+  return { url: u.href, direct: false, headers: null };
 }
 
 function streamHostPrefix(url) {
@@ -396,7 +437,7 @@ async function openSeal(key, token) {
 
 function isRelayHost(hostname) {
   const h = String(hostname || '').toLowerCase();
-  return h === 'fmov.my' || h.endsWith('.fmov.my') || h.endsWith('.workers.dev');
+  return h === 'fmov.my' || h.endsWith('.fmov.my');
 }
 
 function hasUrlParam(absUrl) {
@@ -1373,6 +1414,10 @@ async function verifyStream(masterUrl, headers = megavidHeaders(), signal, opts 
         )
       : [{ url: masterUrl, text: masterText }];
   const first = medias[0];
+  const fullDuration = playlistDuration(first.text);
+  if (opts.minDurationSeconds && fullDuration > 0 && fullDuration < opts.minDurationSeconds) {
+    throw new Error(`${prefix}: playlist too short to be the feature`);
+  }
   const firstParsed = parseMediaPlaylist(first.text, {
     stopAfterSeconds: MIN_MEGAVID_SECONDS,
   });
@@ -1910,7 +1955,7 @@ function selectAnimeSubtitleTracks(rawTracks, baseOrigin = '') {
   return out;
 }
 
-function selectCinemaSubtitleTracks(rawTracks, baseOrigin = FMOV_ORIGIN) {
+function selectCinemaSubtitleTracks(rawTracks, baseOrigin = FRAMEXTV_ORIGIN) {
   if (!Array.isArray(rawTracks)) return [];
   const candidates = [];
   for (const t of rawTracks) {
@@ -1927,9 +1972,10 @@ function selectCinemaSubtitleTracks(rawTracks, baseOrigin = FMOV_ORIGIN) {
     const isVtt = type === 'vtt' || type === 'webvtt' || path.endsWith('.vtt');
     const rawLabel = String(t.label || t.lang || t.language || 'Subtitles').trim();
     const norm = rawLabel.toLowerCase();
+    const rawLang = String(t.lang || t.language || '').trim().toLowerCase();
     let rank = 2;
-    if (norm === 'english' || norm === 'en' || norm === 'eng') rank = 0;
-    else if (/^english\b|^en[-_]/i.test(norm)) rank = 1;
+    if (norm === 'english' || norm === 'en' || norm === 'eng' || rawLang === 'en' || rawLang === 'eng') rank = 0;
+    else if (/^english\b|^en[-_]/i.test(norm) || /^en[-_]/i.test(rawLang)) rank = 1;
     const formatRank = isVtt ? 0 : 1;
     const defaultRank = t.default === true ? 0 : 1;
     const dedupeKey = norm.replace(/\s*\d+$/, '').replace(/\s+/g, ' ').trim();
@@ -1949,30 +1995,25 @@ function selectCinemaSubtitleTracks(rawTracks, baseOrigin = FMOV_ORIGIN) {
   return out;
 }
 
-function fmovCandidates(sources, baseOrigin) {
+function framextvCandidates(sources, baseOrigin = FRAMEXTV_ORIGIN, limit = FRAMEXTV_SOURCE_LIMIT) {
   const out = [];
-  const seenRelay = new Set();
-  const seenDirect = new Set();
+  const seen = new Set();
   for (const s of Array.isArray(sources) ? sources : []) {
-    if (!s || !s.url) continue;
+    if (!s || typeof s.url !== 'string') continue;
     const kind = String(s.type || 'hls').toLowerCase();
-    if (kind !== 'hls' && !String(s.url).includes('.m3u8')) continue;
-    const abs = resolvePlaylistUrl(s.url, baseOrigin);
+    const rawUrl = s.url;
+    const looksHls =
+      kind === 'hls' || /\.m3u8(\?|#|$)/i.test(rawUrl) || rawUrl.includes('/api/playlist/');
+    if (!looksHls) continue;
+    const abs = resolvePlaylistUrl(rawUrl, baseOrigin);
     if (!abs || !abs.startsWith('https://')) continue;
-    if (!seenRelay.has(abs)) {
-      seenRelay.add(abs);
-      out.push({ url: abs, direct: false, headers: null });
-    }
-    const direct = unwrapFmovProxyUrl(abs);
-    if (!direct) continue;
-    const key = `${direct.url}|${direct.referer}|${direct.origin}`;
-    if (seenDirect.has(key)) continue;
-    seenDirect.add(key);
-    out.push({
-      url: direct.url,
-      direct: true,
-      headers: { Referer: direct.referer, Origin: direct.origin },
-    });
+    const candidate = unwrapFramextvSource(abs);
+    if (!candidate) continue;
+    const key = `${candidate.url}|${candidate.headers?.Referer || ''}|${candidate.headers?.Origin || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(candidate);
+    if (out.length >= limit) break;
   }
   return out;
 }
@@ -2040,87 +2081,51 @@ async function firstPlayable(candidates, provider, signal, opts) {
   }
 }
 
-function abortableDelay(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason || new Error('aborted'));
-      return;
-    }
-    let timer;
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason || new Error('aborted'));
-    };
-    timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-function fmovRetryable(error, elapsedMs, signal) {
-  if (!error || signal?.aborted) return false;
-  if (elapsedMs > FMOV_RETRY_FAST_MS) return false;
-  if (typeof error.status === 'number') return error.status === 404 || error.status === 502;
-  return error instanceof TypeError || error.name === 'TypeError';
-}
-
-async function fetchFmovStream(apiPath, srcKey, signal) {
-  const url = `${FMOV_ORIGIN}/api/stream/${apiPath}?source=${srcKey}`;
-  const attempt = async () => {
-    const started = Date.now();
-    try {
-      const data = await fetchT(
-        url,
-        { headers: fmovHeaders({ Accept: 'application/json' }) },
-        10000,
-        signal,
-        async (res) => {
-          if (!res.ok) {
-            const error = new Error(`fmov ${srcKey} ${res.status}`);
-            error.status = res.status;
-            throw error;
-          }
-          return readLimitedJsonCf(res, 1024 * 1024);
-        },
-      );
-      return { data, elapsedMs: Date.now() - started };
-    } catch (error) {
-      return { error, elapsedMs: Date.now() - started };
-    }
-  };
-  const first = await attempt();
-  if (!first.error) return first.data;
-  if (!fmovRetryable(first.error, first.elapsedMs, signal)) throw first.error;
-  await abortableDelay(FMOV_RETRY_DELAY_MS, signal);
-  const second = await attempt();
-  if (second.error) throw second.error;
-  return second.data;
-}
-
-async function resolveFmov(apiPath, srcKey, signal) {
-  const data = await fetchFmovStream(apiPath, srcKey, signal);
-  if (!data || !data.success) throw new Error(`fmov ${srcKey} miss`);
-  const sources =
-    Array.isArray(data.sources) && data.sources.length > 0
-      ? data.sources
-      : data.url
-        ? [{ url: data.url, type: data.type || 'hls' }]
-        : [];
+async function resolveFramextv(mediaType, tmdbId, season, ep, providerKey, signal, opts = {}) {
+  const isTv = mediaType === 'tv';
+  const params = new URLSearchParams({ type: isTv ? 'tv' : 'movie', id: String(tmdbId) });
+  if (isTv) {
+    params.set('season', String(season));
+    params.set('episode', String(ep));
+  }
+  if (providerKey) params.set('provider', providerKey);
+  params.set('codecs', 'hevc');
+  const label = providerKey || 'auto';
+  const data = await fetchT(
+    `${FRAMEXTV_API}?${params.toString()}`,
+    { headers: framextvHeaders({ Accept: 'application/json' }) },
+    10000,
+    signal,
+    async (res) => {
+      if (!res.ok) {
+        const error = new Error(`framextv ${label} ${res.status}`);
+        error.status = res.status;
+        throw error;
+      }
+      return readLimitedJsonCf(res, 2 * 1024 * 1024);
+    },
+  );
+  if (!data || data.success !== true) throw new Error(`framextv ${label} miss`);
+  const provider = String(data.provider || providerKey || '');
+  const candidates = framextvCandidates(
+    data.sources,
+    FRAMEXTV_ORIGIN,
+    opts.candidateLimit || FRAMEXTV_SOURCE_LIMIT,
+  );
+  if (!candidates.length) throw new Error(`framextv ${label}: no playable source`);
   return {
-    key: srcKey,
-    provider: 'fmov',
-    candidates: fmovCandidates(sources, FMOV_ORIGIN),
-    subtitles: Array.isArray(data.subtitles) && data.subtitles.length > 0 ? data.subtitles : data.tracks,
-    baseOrigin: FMOV_ORIGIN,
+    key: providerKey || provider,
+    provider: 'framextv',
+    candidates,
+    subtitles: Array.isArray(data.subtitles) ? data.subtitles : [],
+    baseOrigin: FRAMEXTV_ORIGIN,
   };
 }
 
-// Reliability ranking for the automatic pick. resolveCinema races these and takes
-// the first that verifies, so the fast rows win on their own; the order is the
-// fallback queue once the top ones have missed.
-const CINEMA_SOURCE_ORDER = ['core', 'apex-english', 'apex-hindi', 'prism'];
+// Reliability ranking for the automatic pick. resolveCinema tries Framextv's
+// own pick first and falls back through these rows in batches, so the fast rows
+// win on their own and a dead row costs one batch instead of the whole budget.
+const CINEMA_SOURCE_ORDER = CINEMA_SERVERS.map((s) => s.id);
 
 function cinemaServer(id) {
   return CINEMA_SERVERS.find((s) => s.id === id) || null;
@@ -2148,7 +2153,6 @@ function selectPreferredTsAudioLang(verified, preferredLang) {
 async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts = {}) {
   const isTv = mediaType === 'tv';
   if (!key) throw new Error('cinema: stamp key unavailable');
-  const apiPath = isTv ? `tv/${tmdbId}/${season}/${ep}` : `movie/${tmdbId}`;
   const picked = opts.server ? cinemaServer(opts.server) : null;
   if (opts.server && !picked) throw new Error('cinema: unknown server');
   const preferredLang =
@@ -2156,9 +2160,8 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       ? opts.lang.trim().toLowerCase()
       : '';
   const budgetMs = opts.budgetMs || (picked ? CINEMA_PICK_BUDGET_MS : CINEMA_BUDGET_MS);
-  const pickedKey = picked ? picked.key : '';
   const fallbackOrder = picked
-    ? CINEMA_SOURCE_ORDER.filter((srcKey) => srcKey !== pickedKey)
+    ? CINEMA_SOURCE_ORDER.filter((id) => id !== picked.id)
     : [...CINEMA_SOURCE_ORDER];
   let timer;
   const deadline = new Promise((_, reject) => {
@@ -2173,8 +2176,19 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   let fallbackSubs = null;
   let hedgeTimer = null;
   try {
-    const attempt = async (srcKey, verifyOpts) => {
-      const candidate = await resolveFmov(apiPath, srcKey, budgetCtrl.signal);
+    const attemptRow = async (row, verifyOpts, candidateLimit, signal) => {
+      const candidate = await resolveFramextv(
+        mediaType,
+        tmdbId,
+        season,
+        ep,
+        row ? row.key : '',
+        signal,
+        { candidateLimit },
+      );
+      if (!row && !cinemaServerId(candidate)) {
+        throw new Error(`framextv auto picked an unlisted provider: ${candidate.key}`);
+      }
       if (!fallbackSubs && Array.isArray(candidate.subtitles) && candidate.subtitles.length > 0) {
         const usable = selectCinemaSubtitleTracks(candidate.subtitles, candidate.baseOrigin);
         if (usable.length > 0) {
@@ -2187,8 +2201,8 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       const playable = await firstPlayable(
         candidate.candidates,
         candidate.provider,
-        budgetCtrl.signal,
-        verifyOpts,
+        signal,
+        isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
       );
       return {
         candidate,
@@ -2197,18 +2211,54 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         headers: playable.direct ? playable.headers : null,
       };
     };
+    const raceRows = async (rowIds, verifyOpts, candidateLimit, signal) => {
+      const rows = rowIds.map((id) => cinemaServer(id)).filter(Boolean);
+      if (!rows.length) throw new Error('cinema: no rows to race');
+      const local = new AbortController();
+      const onAbort = () => local.abort();
+      if (signal.aborted) local.abort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+      try {
+        return await Promise.any(
+          rows.map((row) => attemptRow(row, verifyOpts, candidateLimit, local.signal)),
+        );
+      } finally {
+        local.abort();
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+    const raceFallback = async (rowIds, verifyOpts) => {
+      let lastError = null;
+      for (let i = 0; i < rowIds.length; i += FRAMEXTV_FALLBACK_BATCH) {
+        if (budgetCtrl.signal.aborted) throw budgetCtrl.signal.reason || new Error('cinema: aborted');
+        try {
+          return await raceRows(
+            rowIds.slice(i, i + FRAMEXTV_FALLBACK_BATCH),
+            verifyOpts,
+            FRAMEXTV_FALLBACK_SOURCE_LIMIT,
+            budgetCtrl.signal,
+          );
+        } catch (e) {
+          lastError = e;
+        }
+      }
+      throw lastError || new Error('cinema: no playable stream');
+    };
     let winner;
     if (picked) {
-      const pickedAttempt = attempt(pickedKey, { playlistMs: CINEMA_PICK_PLAYLIST_MS });
+      const pickedAttempt = attemptRow(
+        picked,
+        { playlistMs: CINEMA_PICK_PLAYLIST_MS },
+        FRAMEXTV_SOURCE_LIMIT,
+        budgetCtrl.signal,
+      );
       pickedAttempt.catch(() => {});
       const pickedOrFallback = new Promise((resolve, reject) => {
         let fallbackStarted = false;
         const startFallback = () => {
           if (fallbackStarted) return;
           fallbackStarted = true;
-          const attempts = fallbackOrder.map((srcKey) => attempt(srcKey, undefined));
-          for (const a of attempts) a.catch(() => {});
-          Promise.any([pickedAttempt, ...attempts]).then(resolve, reject);
+          Promise.any([pickedAttempt, raceFallback(fallbackOrder, undefined)]).then(resolve, reject);
         };
         pickedAttempt.then(resolve, startFallback);
         if (fallbackOrder.length > 0) {
@@ -2217,9 +2267,15 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       });
       winner = await Promise.race([pickedOrFallback, deadline]);
     } else {
-      const attempts = fallbackOrder.map((srcKey) => attempt(srcKey, undefined));
-      for (const a of attempts) a.catch(() => {});
-      winner = await Promise.race([Promise.any(attempts), deadline]);
+      const autoAttempt = attemptRow(
+        null,
+        undefined,
+        FRAMEXTV_SOURCE_LIMIT,
+        budgetCtrl.signal,
+      );
+      autoAttempt.catch(() => {});
+      const autoOrFallback = autoAttempt.catch(() => raceFallback(fallbackOrder, undefined));
+      winner = await Promise.race([autoOrFallback, deadline]);
     }
     hit = winner.candidate;
     masterUrl = winner.masterUrl;
@@ -2384,13 +2440,13 @@ export {
   makeOriginHeaders,
   megavidHeaders,
   megaplayHeaders,
-  fmovHeaders,
+  framextvHeaders,
   cinemaHeaders,
   MEGAVID_ORIGIN,
   MEGAPLAY_ORIGIN,
   MEGAPLAY_HOSTS,
   MEGAVID_HOSTS,
-  FMOV_ORIGIN,
+  FRAMEXTV_ORIGIN,
   CINEMA_PROVIDERS,
   CINEMA_SERVERS,
   CINEMA_SERVER_IDS,
@@ -2404,7 +2460,8 @@ export {
   stampParts,
   scopedTarget,
   isRelayHost,
-  unwrapFmovProxyUrl,
+  unwrapFramextvSource,
+  framextvCandidates,
   cinemaProxyUrl,
   srtToVtt,
   stripAdCues,
