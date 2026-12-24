@@ -27,7 +27,7 @@ export const NovelColors = {
   error: AppColors.error,
 } as const;
 
-export type NovelSourceId = 'ddl' | 'wn' | 'fwn';
+export type NovelSourceId = 'ddl' | 'wn' | 'fwn' | 'nf';
 
 export interface NovelSourceMeta {
   id: NovelSourceId;
@@ -61,6 +61,14 @@ export const NOVEL_SOURCES: Record<NovelSourceId, NovelSourceMeta> = {
     short: 'Mirror',
     code: 'MIRROR',
     accent: NovelColors.obiSage,
+    note: 'Every chapter reads here.',
+  },
+  nf: {
+    id: 'nf',
+    label: 'NovelFull',
+    short: 'NovelFull',
+    code: 'NF',
+    accent: NovelColors.obiOchre,
     note: 'Every chapter reads here.',
   },
 };
@@ -100,7 +108,7 @@ export function splitNovelKey(key: string): { source: NovelSourceId; sourceId: s
   if (at <= 0) return null;
   const source = key.slice(0, at);
   const sourceId = key.slice(at + 1);
-  if ((source !== 'ddl' && source !== 'wn' && source !== 'fwn') || sourceId.length === 0) return null;
+  if ((source !== 'ddl' && source !== 'wn' && source !== 'fwn' && source !== 'nf') || sourceId.length === 0) return null;
   return { source, sourceId };
 }
 
@@ -112,7 +120,7 @@ export function slugifyTitle(title: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-const CHAPTER_NUMBER = /chapter\s*(\d+(?:\.\d+)?)/i;
+const CHAPTER_NUMBER = /(?:chapter|episode|ep\.?)\s*(\d+(?:\.\d+)?)/i;
 
 /** Chapter numbers live in titles ("Martial Peak – Chapter 122, …") and slugs. */
 export function parseChapterNumber(title: string, slug = ''): number {
@@ -128,7 +136,7 @@ export function parseChapterNumber(title: string, slug = ''): number {
 export function chapterNumberFromId(id: string): number {
   const hash = /#(\d+(?:\.\d+)?)$/.exec(id);
   if (hash) return Number(hash[1]);
-  const slug = /(?:^|[:/])chapter-(\d+(?:\.\d+)?)(?:$|[?#])/i.exec(id);
+  const slug = /(?:^|[:/])(?:chapter|episode)-(\d+(?:\.\d+)?)(?:$|[-.?#/])/i.exec(id);
   return slug ? Number(slug[1]) : 0;
 }
 
@@ -200,7 +208,7 @@ export function sourceFromUrl(raw: string): { source: NovelSourceId; sourceId: s
   }
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
 
-  if (host === 'webnovel.com') {
+  if (host === 'webnovel.com' || host.endsWith('.webnovel.com')) {
     const parts = url.pathname.split('/').filter(Boolean);
     const bookAt = parts.indexOf('book');
     if (bookAt < 0 || !parts[bookAt + 1]) return null;
@@ -226,6 +234,13 @@ export function sourceFromUrl(raw: string): { source: NovelSourceId; sourceId: s
     const slug = novelAt >= 0 ? parts[novelAt + 1] ?? '' : '';
     if (!slug) return null;
     return { source: 'fwn', sourceId: slug, slug };
+  }
+
+  if (host === 'novelfull.net') {
+    const parts = url.pathname.split('/').filter(Boolean);
+    const rawSlug = (parts[0] ?? '').replace(/\.html$/i, '');
+    if (!rawSlug || rawSlug === 'search' || rawSlug === 'genre') return null;
+    return { source: 'nf', sourceId: rawSlug, slug: rawSlug };
   }
 
   return null;

@@ -268,7 +268,7 @@ export function NovelsPage() {
     const pool = query.trim().length >= 2 ? results : browseCatalog;
     const present = new Set<NovelSourceId>(pool.map((item) => item.source));
     if (sourceFilter !== 'all') present.add(sourceFilter);
-    return (['ddl', 'wn', 'fwn'] as const).filter((id) => present.has(id));
+    return (['ddl', 'nf', 'wn', 'fwn'] as const).filter((id) => present.has(id));
   }, [query, results, browseCatalog, sourceFilter]);
 
   const homePane = (

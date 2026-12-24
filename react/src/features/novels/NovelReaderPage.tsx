@@ -73,12 +73,21 @@ function storedLeading(): number {
 }
 
 function externalChapterUrl(novel: NovelSummary, chapterId: string): string {
+  if (chapterId.startsWith('nf:')) {
+    const rest = chapterId.slice(3);
+    const at = rest.indexOf(':');
+    const path = at > 0 ? rest.slice(at + 1) : rest;
+    if (path) return `https://novelfull.net/${path.replace(/^\/+/, '')}`;
+  }
   if (chapterId.startsWith('fwn:')) {
     const rest = chapterId.slice(4);
     const at = rest.indexOf(':');
     const slug = at > 0 ? rest.slice(0, at) : novel.slug;
     const path = at > 0 ? rest.slice(at + 1) : rest;
     if (slug && path) return `https://freewebnovel.com/novel/${slug}/${path}`;
+  }
+  if (novel.source === 'nf' && chapterId) {
+    return `https://novelfull.net/${chapterId.replace(/^\/+/, '')}`;
   }
   if ((novel.source === 'wn' || novel.source === 'fwn') && novel.url && chapterId) {
     return `${novel.url.replace(/\/+$/, '')}/${chapterId.replace(/^\/+/, '')}`;

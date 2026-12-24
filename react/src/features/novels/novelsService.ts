@@ -106,7 +106,7 @@ const activeLocalProgress = () => (AgentMode.demo ? demoProgress : liveEphemeral
 const sortedLocalLibrary = () => [...activeLocalLibrary()].sort((a, b) => b.addedAt.getTime() - a.addedAt.getTime());
 
 const parseSourceId = (raw: unknown): NovelSourceId =>
-  raw === 'wn' || raw === 'fwn' ? raw : 'ddl';
+  raw === 'wn' || raw === 'fwn' || raw === 'nf' ? raw : 'ddl';
 
 /** Uses local in-memory state in demo mode or when no Firebase auth token exists (local agent testing). */
 const isLocalShelf = (): boolean => AgentMode.demo || !auth.currentUser;
