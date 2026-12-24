@@ -46,6 +46,17 @@ function retryFromPreferred<T extends string | number>(state: FailoverState<T>):
   };
 }
 
+export type ContentErrorAction = 'retry-token' | 'auto-switch' | 'show-error';
+
+export function contentErrorAction(
+  status: number | undefined,
+  tokenRetryAttempted: boolean,
+): ContentErrorAction {
+  if (status === 401) return tokenRetryAttempted ? 'show-error' : 'retry-token';
+  if (status === 502 || status === 503 || status === 504) return 'auto-switch';
+  return 'show-error';
+}
+
 export function nextUntriedProvider<T extends string | number>(state: FailoverState<T>): T | null {
   return (
     state.providers.find((p) => p !== state.current && !state.failed.has(p)) ?? null

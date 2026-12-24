@@ -16,6 +16,12 @@ import {
   filterTsPmtAudio,
   validateAnimeParams,
 } from './anime.js';
+import {
+  StreamHealth,
+  createHealthClient,
+  getHealthStatus,
+  runScheduledCanary,
+} from './health.js';
 
 const ALLOWED_ORIGINS = new Set([
   'https://everglow-1c6db.web.app',
@@ -419,6 +425,10 @@ function withFreshCors(headers, cors) {
   return out;
 }
 
+const RESOLVE_FRESH_MS = 90_000;
+const RESOLVE_FRESH_MEGA_MS = 30_000;
+const RESOLVE_STALE_MS = 15 * 60 * 1000;
+
 function resolveCacheKey(params, selfOrigin) {
   const path =
     params.source === 'cinema'
@@ -544,14 +554,14 @@ async function handleProxyAnime(request, env, ctx) {
   if (!workerAuthed) {
     return wantsJson
       ? jsonResponse({ error: 'Authentication required' }, 401, request)
-      : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true, parentOrigin }), 401, request);
+      : htmlResponse(failHtml('Sign-in required', 'Please sign in to Everglow, then try again.', { notify: true, parentOrigin, status: 401 }), 401, request);
   }
   const params = validateAnimeParams(query);
   const notify = true;
   if (params.error) {
     return wantsJson
       ? jsonResponse({ error: params.error }, 400, request)
-      : htmlResponse(failHtml('Bad request', params.error, { notify, parentOrigin }), 400, request);
+      : htmlResponse(failHtml('Bad request', params.error, { notify, parentOrigin, status: 400 }), 400, request);
   }
 
   const base = proxyBase(request);
@@ -560,7 +570,7 @@ async function handleProxyAnime(request, env, ctx) {
     console.warn(`[proxyAnime] ${params.source}: ${msg}`);
     return wantsJson
       ? jsonResponse({ error: msg }, 502, request)
-      : htmlResponse(failHtml('Episode unavailable', msg, { notify, parentOrigin }), 502, request);
+      : htmlResponse(failHtml('Episode unavailable', msg, { notify, parentOrigin, status: 502 }), 502, request);
   };
 
   const edgeCache = getEdgeCache();
@@ -569,12 +579,23 @@ async function handleProxyAnime(request, env, ctx) {
 
   try {
     let out = null;
+    let staleOut = null;
     if (resCacheKey) {
       try {
         const hit = await edgeCache.match(resCacheKey);
         if (hit && hit.ok) {
           const parsed = await hit.json();
-          if (parsed && parsed.src) out = parsed;
+          if (parsed && parsed.src) {
+            const now = Date.now();
+            const resolvedAt = Number(parsed.resolvedAt) || 0;
+            const freshUntil =
+              Number(parsed.freshUntil) || (resolvedAt > 0 ? resolvedAt + RESOLVE_FRESH_MS : 0);
+            if (freshUntil > 0 && now > freshUntil) {
+              if (resolvedAt > 0 && now - resolvedAt <= RESOLVE_STALE_MS) staleOut = parsed;
+            } else {
+              out = parsed;
+            }
+          }
         }
       } catch (e) {
         warnCacheFailure('match', e);
@@ -582,68 +603,87 @@ async function handleProxyAnime(request, env, ctx) {
     }
 
     if (!out) {
-      const resolveOnce = () => {
-        if (params.source === 'yumezone') {
-          return resolveYumeZone(params.anilistId, params.ep, params.audio, params.server, base, key, { malId: params.malId });
-        }
-        if (params.source === 'megavid') {
-          return resolveMegavid(params.anilistId, params.malId, params.ep, params.audio, base, key);
-        }
-        if (params.source === 'megaplay') {
-          return resolveMegaPlay(params.anilistId, params.malId, params.ep, params.audio, base, key);
-        }
-        if (params.source === 'everglow') {
-          return resolveEverglow(params.anilistId, params.malId, params.ep, params.audio, params.server, base, key);
-        }
-        return resolveCinema(params.mediaType, params.tmdbId, params.season, params.ep, base, key, {
-          server: params.server,
-          lang: params.lang,
-        });
-      };
-      const flightKey = resCacheKey ? resCacheKey.url : null;
-      let shared = flightKey ? _inFlightResolves.get(flightKey) : null;
-      let isLeader = false;
-      if (!shared) {
-        shared = resolveOnce();
-        if (flightKey) {
-          _inFlightResolves.set(flightKey, shared);
-          isLeader = true;
-        }
-      }
       try {
-        out = await shared;
-      } finally {
-        if (isLeader && flightKey && _inFlightResolves.get(flightKey) === shared) {
-          _inFlightResolves.delete(flightKey);
+        const healthClient = createHealthClient(env, ctx);
+        const resolveOnce = () => {
+          if (params.source === 'yumezone') {
+            return resolveYumeZone(params.anilistId, params.ep, params.audio, params.server, base, key, { malId: params.malId });
+          }
+          if (params.source === 'megavid') {
+            return resolveMegavid(params.anilistId, params.malId, params.ep, params.audio, base, key);
+          }
+          if (params.source === 'megaplay') {
+            return resolveMegaPlay(params.anilistId, params.malId, params.ep, params.audio, base, key);
+          }
+          if (params.source === 'everglow') {
+            return resolveEverglow(params.anilistId, params.malId, params.ep, params.audio, params.server, base, key);
+          }
+          return resolveCinema(params.mediaType, params.tmdbId, params.season, params.ep, base, key, {
+            server: params.server,
+            lang: params.lang,
+            health: healthClient,
+          });
+        };
+        const flightKey = resCacheKey ? resCacheKey.url : null;
+        let shared = flightKey ? _inFlightResolves.get(flightKey) : null;
+        let isLeader = false;
+        if (!shared) {
+          shared = resolveOnce();
+          if (flightKey) {
+            _inFlightResolves.set(flightKey, shared);
+            isLeader = true;
+          }
         }
-      }
-      if (!out || !out.src) throw new Error('resolver returned no src');
-      if ((isLeader || !flightKey) && edgeCache && key) {
-        prewarmPlaylists(out.prefetched, base, selfOrigin, key, edgeCache, ctx);
-        if (resCacheKey) {
-          const ttl = out.server === 'megaplay' ? 30 : 90;
-          const cachedPayload = {
-            src: out.src,
-            tracks: Array.isArray(out.tracks) ? out.tracks : [],
-            title: out.title,
-            ep: out.ep,
-            server: out.server || '',
-            ...(typeof out.hardsub === 'boolean' ? { hardsub: out.hardsub } : {}),
-            servers: Array.isArray(out.servers) ? out.servers : [],
-          };
-          cachePut(
-            ctx,
-            edgeCache,
-            resCacheKey,
-            new Response(JSON.stringify(cachedPayload), {
-              status: 200,
-              headers: {
-                'Content-Type': 'application/json; charset=utf-8',
-                'Cache-Control': `public, max-age=${ttl}`,
-              },
-            }),
-          );
+        try {
+          out = await shared;
+        } finally {
+          if (isLeader && flightKey && _inFlightResolves.get(flightKey) === shared) {
+            _inFlightResolves.delete(flightKey);
+          }
         }
+        if (!out || !out.src) throw new Error('resolver returned no src');
+        if ((isLeader || !flightKey) && edgeCache && key) {
+          prewarmPlaylists(out.prefetched, base, selfOrigin, key, edgeCache, ctx);
+          if (resCacheKey) {
+            const freshMs = out.server === 'megaplay' ? RESOLVE_FRESH_MEGA_MS : RESOLVE_FRESH_MS;
+            const resolvedAt = Date.now();
+            const cachedPayload = {
+              src: out.src,
+              tracks: Array.isArray(out.tracks) ? out.tracks : [],
+              title: out.title,
+              ep: out.ep,
+              server: out.server || '',
+              ...(typeof out.hardsub === 'boolean' ? { hardsub: out.hardsub } : {}),
+              servers: Array.isArray(out.servers) ? out.servers : [],
+              resolvedAt,
+              freshUntil: resolvedAt + freshMs,
+            };
+            cachePut(
+              ctx,
+              edgeCache,
+              resCacheKey,
+              new Response(JSON.stringify(cachedPayload), {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  'Cache-Control': `public, max-age=${Math.round(RESOLVE_STALE_MS / 1000)}`,
+                },
+              }),
+            );
+          }
+        }
+      } catch (e) {
+        if (!staleOut) throw e;
+        console.warn(
+          '[proxyAnime] serving stale cache:',
+          JSON.stringify({
+            event: 'proxyAnime.stale',
+            source: params.source,
+            server: staleOut.server || '',
+            error: e?.message || String(e),
+          }),
+        );
+        out = staleOut;
       }
     }
     const isCinema = params.source === 'cinema';
@@ -668,7 +708,7 @@ async function handleProxyAnime(request, env, ctx) {
       wantsJson
         ? jsonResponse({ error: 'Stream picker misconfigured' }, 503, request)
         : htmlResponse(
-            failHtml('Episode unavailable', 'Stream picker is misconfigured — contact Khent.', { notify, parentOrigin }),
+            failHtml('Episode unavailable', 'Stream picker is misconfigured — contact Khent.', { notify, parentOrigin, status: 503 }),
             503,
             request,
           );
@@ -1185,14 +1225,55 @@ async function handleProxyHls(request, env, ctx) {
   return mediaResponse;
 }
 
+async function handleDeepHealth(request, env) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders(request) });
+  }
+  const authHeader = request.headers.get('authorization') || '';
+  const bearer = /^Bearer\s+(.+)$/i.exec(authHeader.trim())?.[1]?.trim() || '';
+  const query = Object.fromEntries(new URL(request.url).searchParams);
+  const queryToken = String(query.t || '').trim();
+  const token = bearer || queryToken;
+  const authed = token ? await verifyWorkerToken(token) : false;
+  if (!authed) return jsonResponse({ error: 'Authentication required' }, 401, request);
+  const status = await getHealthStatus(env);
+  return jsonResponse(
+    {
+      ok: true,
+      at: Date.now(),
+      providers: status.providers || {},
+      statuses: status.statuses || {},
+      statusesAt: status.statusesAt || 0,
+      canary: status.canary || null,
+    },
+    200,
+    request,
+  );
+}
+
 export default {
   async fetch(request, env, ctx) {
-    const { pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { pathname } = url;
     if (pathname === '/proxyAnime') return handleProxyAnime(request, env, ctx);
     if (pathname === '/proxyMegavidHls') return handleProxyHls(request, env, ctx);
-    if (pathname === '/health') return new Response('ok', { headers: corsHeaders(request) });
+    if (pathname === '/health') {
+      if (url.searchParams.get('deep') === '1') return handleDeepHealth(request, env);
+      return new Response('ok', { headers: corsHeaders(request) });
+    }
     return new Response('Not found', { status: 404, headers: corsHeaders(request) });
+  },
+  async scheduled(event, env, ctx) {
+    const run = runScheduledCanary(env);
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(run);
+    else await run;
   },
 };
 
-export { handleProxyAnime, handleProxyHls, verifyFirebaseIdToken, fetchPublicHls };
+export {
+  handleProxyAnime,
+  handleProxyHls,
+  verifyFirebaseIdToken,
+  fetchPublicHls,
+  StreamHealth,
+};

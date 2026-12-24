@@ -298,6 +298,91 @@ test('Cinema shows the error card instead of auto-switching when Everglow embed 
   }
 });
 
+test('Cinema auto-switches from Everglow to Celestia on a 502 and preserves the playback position', async () => {
+  const { baseUrl, browser } = await getSharedHarness();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.route('https://everglow-1c6db.web.app/**', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+    });
+    await page.route('https://everglow-stream.khentplaysmoba.workers.dev/**', async (route) => {
+      await route.fulfill({
+        status: 502,
+        contentType: 'text/html',
+        body: `<!doctype html><html><body><script>window.parent.postMessage({type:'animex-content-error',status:502}, '*');</script></body></html>`,
+      });
+    });
+    const wrapperRequest = page.waitForRequest(
+      (req) => req.url().startsWith('https://everglow-1c6db.web.app/embed.html'),
+      { timeout: 10_000 },
+    );
+
+    await page.goto(
+      `${baseUrl}/cinema/video/4348?type=movie&title=Pride%20%26%20Prejudice&start=120&agent=1&hud=0`,
+      { waitUntil: 'domcontentloaded' },
+    );
+
+    const switchedUrl = new URL((await wrapperRequest).url());
+    assert.equal(switchedUrl.searchParams.get('start'), '120', 'the switch carries the playback position');
+    await page.waitForFunction(
+      () => /Celestia/.test(document.querySelector('[data-testid="player-source"]')?.textContent || ''),
+      null,
+      { timeout: 5_000 },
+    );
+    assert.equal(await page.getByText('Retry this source').count(), 0);
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await context.close();
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
+
+test('Cinema auto-switches from Everglow to Celestia when the embed load times out', async () => {
+  const { baseUrl, browser } = await getSharedHarness();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.route('https://everglow-1c6db.web.app/**', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
+    });
+    await page.route('https://everglow-stream.khentplaysmoba.workers.dev/**', async (route) => {
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 25_000);
+        timer.unref?.();
+      });
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' }).catch(() => {});
+    });
+    const wrapperRequest = page.waitForRequest(
+      (req) => req.url().startsWith('https://everglow-1c6db.web.app/embed.html'),
+      { timeout: 25_000 },
+    );
+
+    await page.goto(
+      `${baseUrl}/cinema/video/4348?type=movie&title=Pride%20%26%20Prejudice&start=45&agent=1&hud=0`,
+      { waitUntil: 'domcontentloaded' },
+    );
+
+    const switchedUrl = new URL((await wrapperRequest).url());
+    assert.equal(switchedUrl.searchParams.get('start'), '45', 'the timeout switch carries the playback position');
+    await page.waitForFunction(
+      () => /Celestia/.test(document.querySelector('[data-testid="player-source"]')?.textContent || ''),
+      null,
+      { timeout: 5_000 },
+    );
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await context.close();
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});
+
 test('OfflineVideoHud mounts over cached offline video and drives playback, settings, shortcuts, stats, and lock controls', async () => {
   const { baseUrl, browser } = await getSharedHarness();
   try {

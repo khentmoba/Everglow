@@ -258,12 +258,43 @@ test('playerProtocol decodes progress, scroll, actions, and rejects mismatched o
     }),
     { kind: 'content-error' },
   );
+  assert.deepEqual(
+    decodeInboundPlayerMessage({
+      origin,
+      frameUrl,
+      data: { type: 'animex-content-error', status: 502 },
+      allowContentError: true,
+    }),
+    { kind: 'content-error', status: 502 },
+  );
+  assert.deepEqual(
+    decodeInboundPlayerMessage({
+      origin,
+      frameUrl,
+      data: JSON.stringify({ type: 'animex-content-error', status: 401 }),
+      allowContentError: true,
+    }),
+    { kind: 'content-error', status: 401 },
+  );
 });
 
-test('VideoPlayerPage and AnimeXWatchPage never automatically switch source servers', () => {
+test('contentErrorAction retries 401 once, auto-switches on 5xx, and shows the error otherwise', async () => {
+  const { contentErrorAction } = await import('../src/shared/utils/playerFailover.ts');
+  assert.equal(contentErrorAction(401, false), 'retry-token');
+  assert.equal(contentErrorAction(401, true), 'show-error');
+  assert.equal(contentErrorAction(502, false), 'auto-switch');
+  assert.equal(contentErrorAction(503, false), 'auto-switch');
+  assert.equal(contentErrorAction(504, false), 'auto-switch');
+  assert.equal(contentErrorAction(undefined, false), 'show-error');
+  assert.equal(contentErrorAction(400, false), 'show-error');
+});
+
+test('Cinema only auto-switches on the opt-in failure path; Anime never automatically switches servers', () => {
   const cinema = read('src/features/cinema/VideoPlayerPage.tsx');
   assert.doesNotMatch(cinema, /startContentCheck|tryNextProvider/);
-  assert.match(cinema, /private onIframeLoadError\([\s\S]*?this\.iframeFailed = true;[\s\S]*?\}/);
+  assert.match(cinema, /private onIframeLoadError\([\s\S]*?opts: \{ auto\?: boolean \}/);
+  assert.match(cinema, /this\.onIframeLoadError\('load-error', undefined, \{ auto: true \}\)/);
+  assert.match(cinema, /if \(action === 'auto-switch'\) \{\s*this\.onIframeLoadError\('http-error', extraFailed, \{ auto: true \}\);/);
 
   const anime = read('src/features/anime/AnimeXWatchPage.tsx');
   const onErrorMatch = anime.match(/const handleContentError = \([\s\S]*?\n  \};/);

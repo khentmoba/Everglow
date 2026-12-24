@@ -198,6 +198,27 @@ class AuthService {
     return true;
   }
 
+  async refreshMediaToken(): Promise<string | null> {
+    if (this.isAgentSession || AgentMode.isActive.value) return null;
+    try {
+      const { auth } = await this.ensureFirebaseAuth();
+      const user = auth.currentUser;
+      if (!user) return null;
+      const token = await withGetTimeout(
+        user.getIdToken(true),
+        'auth media token refresh',
+        15_000,
+        true,
+      );
+      if (auth.currentUser?.uid !== user.uid) return null;
+      if (token) setCachedMediaToken(token);
+      return token || null;
+    } catch (e) {
+      Logger.w(`[AuthService] media token refresh failed: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  }
+
   async waitForAuthReady(timeoutMs = 2500): Promise<void> {
     if (this.isAgentSession || this.isOfflineMode || this.hasResolvedAuthState) return;
     void this.ensureFirebaseAuth();

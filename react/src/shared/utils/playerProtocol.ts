@@ -28,7 +28,7 @@ export type InboundPlayerMessage =
   | { kind: 'progress'; positionSeconds: number; durationSeconds: number; episode?: number }
   | { kind: 'action'; action: 'next-episode' | 'episodes' | 'exit-theater' | 'audio'; audio?: 'sub' | 'dub' }
   | { kind: 'pref'; key: 'autoNext'; value: boolean }
-  | { kind: 'content-error' }
+  | { kind: 'content-error'; status?: number }
   | { kind: 'episode-changed'; season: number; episode: number }
   | { kind: 'loaded-metadata'; durationSeconds: number };
 
@@ -185,11 +185,17 @@ export function decodeInboundPlayerMessage(opts: DecodeInboundOptions): InboundP
 
   if (
     opts.allowContentError !== false &&
-    (data === PLAYER_MESSAGE_TYPES.contentError ||
-      decoded === PLAYER_MESSAGE_TYPES.contentError ||
-      obj?.type === PLAYER_MESSAGE_TYPES.embedFailed)
+    (data === PLAYER_MESSAGE_TYPES.contentError || decoded === PLAYER_MESSAGE_TYPES.contentError)
   ) {
     return { kind: 'content-error' };
+  }
+  if (
+    opts.allowContentError !== false &&
+    obj &&
+    (obj.type === PLAYER_MESSAGE_TYPES.contentError || obj.type === PLAYER_MESSAGE_TYPES.embedFailed)
+  ) {
+    const status = isFiniteNum(obj.status) ? Math.trunc(obj.status) : undefined;
+    return status ? { kind: 'content-error', status } : { kind: 'content-error' };
   }
 
   if (opts.allowEverglowProgress) {
