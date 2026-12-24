@@ -1,6 +1,7 @@
 // Flutter's floating SnackBar with Everglow's theme, as a tiny global queue.
 import { useEffect, useState } from 'react';
 import { AppColors, Derived } from '../../core/theme/colors';
+import { CssCurves, orZero } from '../../core/theme/motion';
 import { ValueNotifier, useValue } from '../../core/system/store';
 
 type SnackAction = { label: string; onPressed: () => void };
@@ -46,7 +47,8 @@ export function SnackBarHost() {
         // that explains what just happened is useless behind the panel.
         zIndex: 1600,
         opacity: visible ? 1 : 0,
-        transition: 'opacity 250ms linear',
+        transform: visible ? 'none' : 'translateY(10px)',
+        transition: `opacity ${orZero(220)}ms ease, transform ${orZero(220)}ms ${CssCurves.easeOutStrong}`,
       }}
     >
       <div

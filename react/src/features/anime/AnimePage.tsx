@@ -305,7 +305,7 @@ export function AnimePage() {
               </span>
               <button
                 type="button"
-                className="bare-button"
+                className="bare-button eg-press"
                 onClick={() => setLibraryRetryKey((k) => k + 1)}
                 style={{
                   padding: '8px 14px',
@@ -324,10 +324,11 @@ export function AnimePage() {
             </div>
           )}
           {page === 'home' ? (
-            <AnimeXHomePage nav={navActions} />
+            <div key="home" className="eg-view-enter"><AnimeXHomePage nav={navActions} /></div>
           ) : (
             <LazyTabBoundary key={page} label="This section didn't load" accent={AnimeXTokens.accent}>
               <Suspense fallback={null}>
+                <div key={page} className="eg-view-enter">
                 {page === 'browse' ? (
                   <AnimeXBrowsePage nav={navActions} initialPreset={browsePreset} />
                 ) : page === 'schedule' ? (
@@ -345,6 +346,7 @@ export function AnimePage() {
                 ) : (
                   <AnimeXDownloadsPage nav={navActions} />
                 )}
+                </div>
               </Suspense>
             </LazyTabBoundary>
           )}

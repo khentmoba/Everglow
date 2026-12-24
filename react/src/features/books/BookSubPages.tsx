@@ -690,9 +690,9 @@ export function BookListPage() {
             <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: '18px 14px' }}>
               {Array.from({ length: 9 }, (_, i) => (
                 <div key={i}>
-                  <div className="skeleton-pulse" style={{ width: '100%', aspectRatio: '2 / 3', borderRadius: 10, background: AppColors.shimmerBase }} />
-                  <div className="skeleton-pulse" style={{ height: 11, borderRadius: 5, background: AppColors.shimmerBase, marginTop: 10, width: '85%' }} />
-                  <div className="skeleton-pulse" style={{ height: 9, borderRadius: 5, background: AppColors.shimmerBase, marginTop: 6, width: '60%' }} />
+                  <div className="eg-shimmer" style={{ width: '100%', aspectRatio: '2 / 3', borderRadius: 10 }} />
+                  <div className="eg-shimmer" style={{ height: 11, borderRadius: 5, marginTop: 10, width: '85%' }} />
+                  <div className="eg-shimmer" style={{ height: 9, borderRadius: 5, marginTop: 6, width: '60%' }} />
                 </div>
               ))}
             </div>

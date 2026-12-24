@@ -834,7 +834,7 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
         {queryText && (
           <button
             type="button"
-            className="bare-button"
+            className="bare-button eg-press"
             onClick={() => {
               setQueryText('');
             }}
@@ -857,7 +857,7 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
             <button
               key={key}
               type="button"
-              className="bare-button"
+              className="bare-button eg-press"
               onClick={() => {
                 setQueryText('');
                 setMode(key);
@@ -893,7 +893,7 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
               <button
                 key={genre}
                 type="button"
-                className="bare-button"
+                className="bare-button eg-press"
                 onClick={() => nav.onPresetBrowse({ genre })}
                 style={{
                   flexShrink: 0,

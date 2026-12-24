@@ -18,7 +18,7 @@ export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string 
     <div style={{ position: 'relative' }}>
       <button
         type="button"
-        className="bare-button"
+        className="bare-button eg-press"
         aria-label="Switch section"
         onClick={() => setOpen((v) => !v)}
         style={{
@@ -36,6 +36,7 @@ export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string 
       </button>
       {open && (
         <div
+          className="eg-panel-enter"
           style={{
             position: 'absolute',
             right: 0,
@@ -64,7 +65,7 @@ export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string 
             <button
               key={route}
               type="button"
-              className="bare-button"
+              className="bare-button eg-press"
               onMouseEnter={() => prefetchRoute(route)}
               onTouchStart={() => prefetchRoute(route)}
               onClick={() => {

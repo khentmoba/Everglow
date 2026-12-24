@@ -40,7 +40,7 @@ export function ShelfIconButton({
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button eg-press"
       aria-label={label}
       title={tooltip}
       disabled={!enabled}
@@ -58,7 +58,6 @@ export function ShelfIconButton({
         alignItems: 'center',
         justifyContent: 'center',
         cursor: enabled ? 'pointer' : 'default',
-        transition: 'box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1)',
       }}
     >
       <Icon name={icon} size={size * 0.45} color={withAlpha(AppColors.roseQuartz, enabled ? 1 : 0.5)} />

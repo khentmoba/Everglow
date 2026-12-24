@@ -212,7 +212,7 @@ export function CinemaSearchTab({
           {query && (
             <button
               type="button"
-              className="bare-button"
+              className="bare-button eg-press"
               aria-label="Clear search"
               title="Clear search"
               onClick={() => {
@@ -237,7 +237,7 @@ export function CinemaSearchTab({
 
       {state.results.length > 0 && !state.searching && (
         <div
-          className="no-scrollbar"
+          className="no-scrollbar eg-panel-enter"
           style={{ margin: `10px ${h}px 4px`, padding: '2px 0', display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto', overflowY: 'hidden' }}
         >
           {chips.map((c) => (
@@ -250,11 +250,19 @@ export function CinemaSearchTab({
 
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         {state.searching ? (
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <CircularProgress size={28} strokeWidth={2.5} color={NetflixColors.accent} />
+          <div className="eg-panel-enter" style={{ padding: `20px ${h}px`, display: 'flex', flexDirection: 'column', gap: 16 }} aria-busy="true" aria-label="Searching titles">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <CircularProgress size={18} strokeWidth={2.5} color={NetflixColors.accent} />
+              <span style={{ ...AppTypography.outfitWhite, fontSize: 13, color: NetflixColors.textSecondary }}>Searching titles…</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: `repeat(${isDesktop ? 5 : 3}, minmax(0, 1fr))`, gap: 10 }}>
+              {Array.from({ length: isDesktop ? 10 : 6 }).map((_, i) => (
+                <div key={i} className="eg-shimmer" style={{ aspectRatio: '2 / 3', borderRadius: 6 }} />
+              ))}
+            </div>
           </div>
         ) : !query.trim() ? (
-          <div>
+          <div className="eg-view-enter">
             {trendingGlobal.length > 0 && (
               <div style={{ padding: `20px ${h}px 14px` }}>
                 <div
@@ -285,7 +293,7 @@ export function CinemaSearchTab({
             <div style={{ height: 120 }} />
           </div>
         ) : (
-          <div>
+          <div className="eg-view-enter">
             {filtered.length === 0 && !state.failed && (
               <div style={{ height: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 32px' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>

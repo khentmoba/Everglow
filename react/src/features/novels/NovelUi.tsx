@@ -211,7 +211,7 @@ export function NovelCover({
 
   if (!onOpen) return <div style={surface}>{content}</div>;
   return (
-    <button type="button" className="bare-button" aria-label={novel.title} onClick={onOpen} style={surface}>
+    <button type="button" className="bare-button eg-card-press" aria-label={novel.title} onClick={onOpen} style={surface}>
       {content}
     </button>
   );

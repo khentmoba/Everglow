@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-24T07:22:31.839Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-830/dashboard-phone.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "d2bb838743692d4c0e72b8b2ffd92e63dd96fba896dd1e619ca864decfee720c"
+    },
+    {
+      "out": "docs/pr-proof/pr-830/cinema-phone.png",
+      "route": "/cinema?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "752958491d242c3b58bfcf3b38d62df2210689bc5724bbef4189380a6f675077"
+    },
+    {
+      "out": "docs/pr-proof/pr-830/books-phone.png",
+      "route": "/books?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "01bdec6a3d1b70d9f10c67a0046565a26560ada472c19096ce74689c16d77375"
+    },
+    {
+      "out": "docs/pr-proof/pr-830/anime-phone.png",
+      "route": "/anime?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "1e2942fded3634373bbc1e18021d37823fe33cae62d8d394f16005c4e8ab6a6d"
+    },
+    {
+      "out": "docs/pr-proof/pr-830/novels-phone.png",
+      "route": "/novels?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "d884b26115300384cfa0f508a92013655506f8ef4db4d2833713b4f3282ca512"
+    }
+  ]
+}
