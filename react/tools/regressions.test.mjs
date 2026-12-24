@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test, { after } from 'node:test';
+import test, { after, describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -71,8 +71,27 @@ async function startDistServer() {
   return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
 }
 
+function createScopedBrowser(browser) {
+  const created = new Set();
+  return new Proxy(browser, {
+    get(target, prop, receiver) {
+      if (prop === 'newContext') {
+        return async (...args) => {
+          const ctx = await target.newContext(...args);
+          created.add(ctx);
+          ctx.once('close', () => created.delete(ctx));
+          return ctx;
+        };
+      }
+      if (prop === 'contexts') return () => [...created];
+      const val = Reflect.get(target, prop, receiver);
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+}
+
 let sharedHarnessPromise = null;
-function getSharedHarness() {
+async function getSharedHarness() {
   if (!sharedHarnessPromise) {
     sharedHarnessPromise = (async () => {
       const { server, baseUrl } = await startDistServer();
@@ -87,7 +106,8 @@ function getSharedHarness() {
       }
     })();
   }
-  return sharedHarnessPromise;
+  const harness = await sharedHarnessPromise;
+  return { server: harness.server, baseUrl: harness.baseUrl, browser: createScopedBrowser(harness.browser) };
 }
 
 after(async () => {
@@ -108,6 +128,7 @@ async function collapseHud(page) {
   }
 }
 
+describe('regressions browser', { concurrency: process.env.CI ? 2 : 4 }, () => {
 test('Dashboard RandomizerCard toggles AI mode, spins roulette, and renders CelebrationDialog', async () => {
   const { baseUrl, browser } = await getSharedHarness();
   try {
@@ -982,4 +1003,5 @@ test('Everglow 2026 Wrapped opens from Dashboard, steps through story slides, an
   } finally {
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
+});
 });

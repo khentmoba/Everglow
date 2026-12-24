@@ -3,7 +3,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test, { after } from 'node:test';
+import test, { after, describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import {
@@ -78,8 +78,34 @@ async function serveDist() {
   return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
 
+function createScopedBrowser(browser) {
+  const created = new Set();
+  const trackContext = (ctx) => {
+    created.add(ctx);
+    ctx.once('close', () => created.delete(ctx));
+    return ctx;
+  };
+  return new Proxy(browser, {
+    get(target, prop, receiver) {
+      if (prop === 'newContext') {
+        return async (...args) => trackContext(await target.newContext(...args));
+      }
+      if (prop === 'newPage') {
+        return async (...args) => {
+          const page = await target.newPage(...args);
+          trackContext(page.context());
+          return page;
+        };
+      }
+      if (prop === 'contexts') return () => [...created];
+      const val = Reflect.get(target, prop, receiver);
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
+  });
+}
+
 let sharedHarnessPromise = null;
-function getSharedHarness(executablePath) {
+async function getSharedHarness(executablePath) {
   if (!sharedHarnessPromise) {
     sharedHarnessPromise = (async () => {
       const { server, baseUrl } = await serveDist();
@@ -94,7 +120,8 @@ function getSharedHarness(executablePath) {
       }
     })();
   }
-  return sharedHarnessPromise;
+  const harness = await sharedHarnessPromise;
+  return { server: harness.server, baseUrl: harness.baseUrl, browser: createScopedBrowser(harness.browser) };
 }
 
 after(async () => {
@@ -235,6 +262,7 @@ test('l-shaped tap zones and true LRU map eviction behave accurately', () => {
   assert.equal(cache.get('a'), 10);
 });
 
+describe('manga reader browser', { concurrency: process.env.CI ? 2 : 4 }, () => {
 test('Celestial manga reader works end-to-end in Chrome on phone and tablet', async (t) => {
   const executablePath = findChrome();
   if (!executablePath || !existsSync(join(DIST, 'index.html'))) {
@@ -1691,4 +1719,5 @@ test('Webtoon append-trim collapses old chapter in place with zero scrollTop shi
   } finally {
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
+});
 });
