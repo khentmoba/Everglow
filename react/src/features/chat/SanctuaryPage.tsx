@@ -91,7 +91,6 @@ function mergeMessages(server: ChatMessage[], optimistic: ChatMessage[]): { merg
 export function SanctuaryPage() {
   const auth = useAuth();
   const currentUser = auth.currentUser ?? 'unknown';
-  const [text, setText, clearDraft] = useDraft('chat:sanctuary');
   const [optimistic, setOptimistic] = useState<ChatMessage[]>([]);
   const [authChecked, setAuthChecked] = useState(false);
   const [authError, setAuthError] = useState<AuthError | null>(null);
@@ -367,28 +366,28 @@ export function SanctuaryPage() {
     setOptimistic((list) => list.filter((m) => m.id !== id));
   }, []);
 
-  const sendMessage = () => {
-    const words = text.trim();
-    if (words === '') return;
-    const tempId = `optimistic_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-    setOptimistic((list) => [
-      ...list,
-      {
-        id: tempId,
-        clientId: tempId,
-        sender: currentUser,
-        senderUid: auth.uid ?? 'anonymous',
-        text: words,
-        timestamp: new Date(),
-        isOptimistic: true,
-      },
-    ]);
-    clearDraft();
-    chatService.sendMessage(words, currentUser, auth.uid ?? 'anonymous', tempId).catch((e) => {
-      Logger.e('Sanctuary send failed', e);
-      markFailed(tempId, true);
-    });
-  };
+  const sendMessage = useCallback(
+    (words: string) => {
+      const tempId = `optimistic_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+      setOptimistic((list) => [
+        ...list,
+        {
+          id: tempId,
+          clientId: tempId,
+          sender: currentUser,
+          senderUid: auth.uid ?? 'anonymous',
+          text: words,
+          timestamp: new Date(),
+          isOptimistic: true,
+        },
+      ]);
+      chatService.sendMessage(words, currentUser, auth.uid ?? 'anonymous', tempId).catch((e) => {
+        Logger.e('Sanctuary send failed', e);
+        markFailed(tempId, true);
+      });
+    },
+    [auth.uid, currentUser, markFailed],
+  );
 
   const retryMessage = useCallback(
     (msg: ChatMessage) => {
@@ -401,7 +400,7 @@ export function SanctuaryPage() {
     [auth.uid, markFailed],
   );
 
-  const canSend = authChecked && authError == null && text.trim() !== '';
+  const canSendReady = authChecked && authError == null;
   // The live window is the newest 50; a full window means older history may
   // exist. Once a page has loaded, keep offering more until a short page
   // says the beginning has been reached.
@@ -647,7 +646,7 @@ export function SanctuaryPage() {
             </FadeInPlain>
           )}
         </div>
-        <InputArea text={text} onChange={setText} canSend={canSend} onSend={sendMessage} />
+        <InputArea ready={canSendReady} onSend={sendMessage} />
       </div>
     </div>
   );
@@ -980,16 +979,14 @@ function MessageActions({ onCopy }: { onCopy: () => void }) {
 
 /** The input bar: a silk pill holding a 1–4 line field and IconButton.filled. */
 function InputArea({
-  text,
-  onChange,
-  canSend,
+  ready,
   onSend,
 }: {
-  text: string;
-  onChange: (t: string) => void;
-  canSend: boolean;
-  onSend: () => void;
+  ready: boolean;
+  onSend: (words: string) => void;
 }) {
+  const [text, setText, clearDraft] = useDraft('chat:sanctuary');
+  const canSend = ready && text.trim() !== '';
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const el = field.current;
@@ -997,6 +994,12 @@ function InputArea({
     el.style.height = '0px';
     el.style.height = `${Math.min(Math.max(el.scrollHeight, 52), 4 * 24 + 28)}px`;
   }, [text]);
+  const handleSend = () => {
+    const words = text.trim();
+    if (!ready || words === '') return;
+    clearDraft();
+    onSend(words);
+  };
   return (
     <div style={{ padding: '8px 16px 16px' }}>
       <div
@@ -1014,7 +1017,7 @@ function InputArea({
           value={text}
           maxLength={1000}
           rows={1}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => setText(e.target.value)}
           placeholder="Leave a little love..."
           className="money-input"
           style={
@@ -1045,7 +1048,7 @@ function InputArea({
             className="bare-button"
             aria-label="Send message"
             disabled={!canSend}
-            onClick={onSend}
+            onClick={handleSend}
             style={{
               width: 48,
               height: 48,
