@@ -195,6 +195,7 @@ class PlayerController {
   private restoreDone: Promise<void> = Promise.resolve();
   private failover: FailoverState<string> = createFailoverState<string>([], null);
   private mediaTokenWaiting = false;
+  private refreshingMediaToken = false;
   private tokenRetryAttempted = false;
 
   isFullscreen = false;
@@ -305,6 +306,7 @@ class PlayerController {
 
   private onMediaTokenChanged() {
     if (!this.mounted || this.isOfflinePlayback || AgentMode.demo) return;
+    if (this.refreshingMediaToken) return;
     if (this.selectedProvider.id !== 'everglow-embed') return;
     if (this.mediaTokenWaiting && cachedMediaToken()) {
       // Recover from a possible earlier failover so the freshly navigated
@@ -773,8 +775,7 @@ class PlayerController {
   }
 
   private autoSwitchProvider(provider: VideoSourceConfig) {
-    ++this.restoreRevision;
-    this.resolvedStartSeconds = this.positionSeconds;
+    if (this.positionSeconds > 0) this.resolvedStartSeconds = this.positionSeconds;
     this.cancelUpNext();
     this.tokenRetryAttempted = false;
     this.durationSeconds = 0;
@@ -803,11 +804,17 @@ class PlayerController {
         return;
       }
       this.tokenRetryAttempted = true;
+      this.refreshingMediaToken = true;
       this.setState(() => {
         this.isLoading = true;
         this.iframeFailed = false;
       });
-      const token = await authService.refreshMediaToken();
+      let token: string | null = null;
+      try {
+        token = await authService.refreshMediaToken();
+      } finally {
+        this.refreshingMediaToken = false;
+      }
       if (!this.mounted || this.selectedProvider.id !== providerId) return;
       if (token) {
         this.restartLoadTimer();

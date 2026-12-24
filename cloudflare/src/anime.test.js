@@ -4060,6 +4060,20 @@ test('deep health requires auth and reports provider health plus the canary resu
   };
   const unauth = await workerDefault.fetch(new Request(`${HOST}/health?deep=1`), env, {});
   assert.equal(unauth.status, 401);
+  const preflight = await workerDefault.fetch(
+    new Request(`${HOST}/health?deep=1`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://everglow-1c6db.web.app',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'authorization',
+      },
+    }),
+    env,
+    {},
+  );
+  assert.equal(preflight.status, 204);
+  assert.match(preflight.headers.get('access-control-allow-headers') || '', /Authorization/);
   const res = await workerDefault.fetch(
     new Request(`${HOST}/health?deep=1`, { headers: AUTH_HEADERS }),
     env,

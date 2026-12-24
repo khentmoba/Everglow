@@ -243,15 +243,7 @@ async function fetchVidnestProvider(config, mediaType, tmdbId, season, ep, signa
     viaProxy = true;
   }
   const plain = await decryptVidnestPayload(text);
-  const streams = extractVidnestStreams(plain);
-  if (!viaProxy) return streams;
-  // Stream CDNs can also reject Cloudflare egress directly, so keep the
-  // playlist and segment fetches on the same Framextv proxy path.
-  return streams.map((s) => {
-    const raw = s.url.startsWith('/') ? `${VIDNEST_ORIGIN}${s.url}` : s.url;
-    if (!/^https:\/\//i.test(raw)) return s;
-    return { ...s, url: `${VIDNEST_PROXY}?url=${encodeURIComponent(raw)}`, headers: null };
-  });
+  return { streams: extractVidnestStreams(plain), viaProxy };
 }
 
 async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) {
@@ -265,9 +257,24 @@ async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) 
   try {
     const result = await Promise.any(
       VIDNEST_PROVIDERS.map(async (config) => {
-        const streams = await fetchVidnestProvider(config, mediaType, tmdbId, season, ep, local.signal);
-        const candidates = vidnestCandidates(streams, limit);
-        if (!candidates.length) throw new Error(`vidnest ${config.key}: no hls source`);
+        const { streams, viaProxy } = await fetchVidnestProvider(
+          config,
+          mediaType,
+          tmdbId,
+          season,
+          ep,
+          local.signal,
+        );
+        const rawCandidates = vidnestCandidates(streams, limit);
+        if (!rawCandidates.length) throw new Error(`vidnest ${config.key}: no hls source`);
+        const candidates = viaProxy
+          ? rawCandidates.map((candidate) => {
+              const params = new URLSearchParams({ url: candidate.url });
+              if (candidate.headers?.Referer) params.set('ref', candidate.headers.Referer);
+              if (candidate.headers?.Origin) params.set('origin', candidate.headers.Origin);
+              return { url: `${VIDNEST_PROXY}?${params.toString()}`, direct: false, headers: null };
+            })
+          : rawCandidates;
         return {
           key: 'vidnest',
           provider: 'vidnest',

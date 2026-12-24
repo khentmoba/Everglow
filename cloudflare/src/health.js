@@ -8,15 +8,27 @@ const HEALTH_ORIGIN = 'https://health.everglow.internal';
 const CANARY_CASES = [
   {
     name: 'movie 1003596',
-    run: (base, key) => resolveCinema('movie', 1003596, 1, 1, base, key, { budgetMs: 14500 }),
+    run: (base, key, opts = {}) =>
+      resolveCinema('movie', 1003596, 1, 1, base, key, {
+        budgetMs: 14500,
+        providerStatuses: opts.providerStatuses,
+      }),
   },
   {
     name: 'movie 603',
-    run: (base, key) => resolveCinema('movie', 603, 1, 1, base, key, { budgetMs: 14500 }),
+    run: (base, key, opts = {}) =>
+      resolveCinema('movie', 603, 1, 1, base, key, {
+        budgetMs: 14500,
+        providerStatuses: opts.providerStatuses,
+      }),
   },
   {
     name: 'tv 1399 s1e1',
-    run: (base, key) => resolveCinema('tv', 1399, 1, 1, base, key, { budgetMs: 14500 }),
+    run: (base, key, opts = {}) =>
+      resolveCinema('tv', 1399, 1, 1, base, key, {
+        budgetMs: 14500,
+        providerStatuses: opts.providerStatuses,
+      }),
   },
   {
     name: 'anime 21 ep1',
@@ -53,13 +65,13 @@ export function formatCanaryMessage(result, { recovered = false } = {}) {
   return (failed ? `${head}\n${failed}` : head).slice(0, 1800);
 }
 
-export async function runCanaryCases(env) {
+export async function runCanaryCases(env, opts = {}) {
   const key = env?.CDN_STAMP_KEY || '';
   const cases = [];
   for (const item of CANARY_CASES) {
     const startedAt = Date.now();
     try {
-      const out = await item.run(CANARY_BASE, key);
+      const out = await item.run(CANARY_BASE, key, opts);
       cases.push({
         name: item.name,
         ok: Boolean(out && out.src),
@@ -148,23 +160,38 @@ export class StreamHealth {
     }
     if (url.pathname === '/canary' && request.method === 'POST') {
       return this.serializedCanary(async () => {
+        let statuses = {};
         try {
-          const statuses = await fetchFramextvProviderStatuses();
+          statuses = await fetchFramextvProviderStatuses();
           await this.state.storage.put('statuses', statuses);
           await this.state.storage.put('statusesAt', Date.now());
         } catch {
           // Keep the previous status snapshot; canary results still report playback.
+          statuses = (await this.state.storage.get('statuses')) || {};
         }
-        const result = await runCanaryCases(this.env);
+        const result = await runCanaryCases(this.env, { providerStatuses: statuses });
         const prev = (await this.state.storage.get('canary')) || null;
         const wasOk = prev ? prev.ok !== false : true;
         const lastAlertAt = Number(await this.state.storage.get('canaryAlertAt')) || 0;
         const shouldAlert =
           !result.ok && (wasOk || result.at - lastAlertAt >= CANARY_ALERT_COOLDOWN_MS);
         const recovered = result.ok && Boolean(prev && prev.ok === false);
-        if (shouldAlert) await this.state.storage.put('canaryAlertAt', result.at);
         await this.state.storage.put('canary', result);
         return json({ result, shouldAlert, recovered });
+      });
+    }
+    if (url.pathname === '/alerted' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        body = {};
+      }
+      const at = Number(body?.at) || Date.now();
+      return this.serializedCanary(async () => {
+        const prev = Number(await this.state.storage.get('canaryAlertAt')) || 0;
+        if (at > prev) await this.state.storage.put('canaryAlertAt', at);
+        return json({ ok: true });
       });
     }
     return json({ error: 'Not found' }, 404);
@@ -281,6 +308,24 @@ export async function postDiscordAlert(env, content) {
   }
 }
 
+async function markCanaryAlerted(stub, at) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1500);
+  try {
+    const res = await stub.fetch(`${HEALTH_ORIGIN}/alerted`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ at }),
+      signal: ctrl.signal,
+    });
+    if (!res || !res.ok) console.warn(`[canary] could not record alert time: HTTP ${res ? res.status : 'none'}`);
+  } catch (e) {
+    console.warn('[canary] could not record alert time:', e?.message || e);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function runScheduledCanary(env) {
   const stub = getHealthStub(env);
   if (!stub) {
@@ -302,7 +347,8 @@ export async function runScheduledCanary(env) {
     const result = payload?.result;
     if (!result) return null;
     if (payload.shouldAlert) {
-      await postDiscordAlert(env, formatCanaryMessage(result));
+      const sent = await postDiscordAlert(env, formatCanaryMessage(result));
+      if (sent) await markCanaryAlerted(stub, result.at);
     } else if (payload.recovered) {
       await postDiscordAlert(env, formatCanaryMessage(result, { recovered: true }));
     } else if (!result.ok) {

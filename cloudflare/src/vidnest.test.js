@@ -99,6 +99,49 @@ test('resolveVidnest returns the first provider that answers with a playable HLS
   }
 });
 
+test('resolveVidnest validates raw streams before wrapping them through the proxy', async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://api.framextv.tech/api/proxy?')) {
+        const target = new URL(u).searchParams.get('url') || '';
+        if (target.includes('/flixhq/movie/603')) {
+          return new Response(
+            await encryptEnvelope({
+              streams: [
+                { url: 'https://cdn.vidnest.test/movie/master.txt' },
+                { url: 'https://www.youtube.com/watch?v=1', type: 'hls' },
+                {
+                  url: 'https://cdn.vidnest.test/with.m3u8',
+                  type: 'hls',
+                  headers: {
+                    Referer: 'https://pwcloud.animanga.fun/',
+                    Origin: 'https://pwcloud.animanga.fun',
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('no', { status: 502 });
+      }
+      return new Response('blocked', { status: 403 });
+    };
+    const out = await resolveVidnest('movie', 603, 1, 1, undefined, { candidateLimit: 4 });
+    assert.equal(out.candidates.length, 2, 'youtube is rejected before proxy wrapping');
+    assert.equal(out.candidates[0].url, 'https://api.framextv.tech/api/proxy?url=https%3A%2F%2Fcdn.vidnest.test%2Fmovie%2Fmaster.txt');
+    assert.equal(out.candidates[0].direct, false);
+    assert.equal(out.candidates[0].headers, null);
+    assert.match(out.candidates[1].url, /^https:\/\/api\.framextv\.tech\/api\/proxy\?url=https%3A%2F%2Fcdn\.vidnest\.test%2Fwith\.m3u8&ref=https%3A%2F%2Fpwcloud\.animanga\.fun%2F&origin=https%3A%2F%2Fpwcloud\.animanga\.fun$/);
+    assert.equal(out.candidates[1].direct, false);
+    assert.equal(out.candidates[1].headers, null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('resolveVidnest falls back to the Framextv proxy when direct vidnest requests are blocked', async () => {
   const realFetch = globalThis.fetch;
   const seen = [];

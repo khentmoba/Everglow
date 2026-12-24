@@ -82,14 +82,11 @@ test('formatCanaryMessage lists failing cases and a recovery message', () => {
   assert.match(formatCanaryMessage(result, { recovered: true }), /recovered: 3\/4/);
 });
 
-test('runScheduledCanary posts a Discord alert on failure and a recovery message', async () => {
+test('runScheduledCanary posts a Discord alert on failure and records the alert only after success', async () => {
   const realFetch = globalThis.fetch;
   const alerts = [];
   try {
-    globalThis.fetch = async (url, init) => {
-      alerts.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
-      return new Response(null, { status: 204 });
-    };
+    const stubCalls = [];
     const failingPayload = {
       result: {
         ok: false,
@@ -102,7 +99,14 @@ test('runScheduledCanary posts a Discord alert on failure and a recovery message
     };
     const env = {
       DISCORD_WEBHOOK_URL: 'https://discord.test/hook',
-      STREAM_HEALTH: fakeNamespace(async () => new Response(JSON.stringify(failingPayload), { status: 200 })),
+      STREAM_HEALTH: fakeNamespace(async (url, init) => {
+        stubCalls.push(`${init?.method || 'GET'} ${String(url).split('/').pop()}`);
+        return new Response(JSON.stringify(failingPayload), { status: 200 });
+      }),
+    };
+    globalThis.fetch = async (url, init) => {
+      alerts.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
+      return new Response(null, { status: 204 });
     };
     const out = await runScheduledCanary(env);
     assert.equal(out.shouldAlert, true);
@@ -110,6 +114,12 @@ test('runScheduledCanary posts a Discord alert on failure and a recovery message
     assert.equal(alerts[0].url, 'https://discord.test/hook');
     assert.match(alerts[0].body.content, /Everglow canary failing/);
     assert.match(alerts[0].body.content, /movie 1003596/);
+    assert.ok(stubCalls.includes('POST alerted'), 'alert time recorded after webhook succeeds');
+
+    stubCalls.length = 0;
+    globalThis.fetch = async () => new Response('down', { status: 503 });
+    await runScheduledCanary(env);
+    assert.ok(!stubCalls.includes('POST alerted'), 'failed webhook does not start the 6h cooldown');
 
     const recoveredPayload = {
       result: { ok: true, passed: 4, total: 4, cases: [] },
@@ -117,12 +127,31 @@ test('runScheduledCanary posts a Discord alert on failure and a recovery message
       recovered: true,
     };
     env.STREAM_HEALTH = fakeNamespace(async () => new Response(JSON.stringify(recoveredPayload), { status: 200 }));
+    const recoveredAlerts = [];
+    globalThis.fetch = async (url, init) => {
+      recoveredAlerts.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
+      return new Response(null, { status: 204 });
+    };
     await runScheduledCanary(env);
-    assert.equal(alerts.length, 2);
-    assert.match(alerts[1].body.content, /Everglow canary recovered/);
+    assert.equal(recoveredAlerts.length, 1);
+    assert.match(recoveredAlerts[0].body.content, /Everglow canary recovered/);
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('StreamHealth records /alerted timestamps and preserves stored statuses when refresh fails', async () => {
+  const state = fakeState();
+  const health = new StreamHealth(state, { CDN_STAMP_KEY: 'k' });
+  const res = await health.fetch(
+    new Request('https://health.everglow.internal/alerted', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ at: 12345 }),
+    }),
+  );
+  assert.equal(res.status, 200);
+  assert.equal(state.store.get('canaryAlertAt'), 12345);
 });
 
 test('createHealthClient snapshots and records through the Durable Object binding', async () => {

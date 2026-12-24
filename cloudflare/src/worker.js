@@ -1226,6 +1226,9 @@ async function handleProxyHls(request, env, ctx) {
 }
 
 async function handleDeepHealth(request, env) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: corsHeaders(request) });
+  }
   const authHeader = request.headers.get('authorization') || '';
   const bearer = /^Bearer\s+(.+)$/i.exec(authHeader.trim())?.[1]?.trim() || '';
   const query = Object.fromEntries(new URL(request.url).searchParams);
