@@ -140,7 +140,6 @@ export function NovelReaderPage() {
   const progressState = useSourceState(() => watchNovelProgress(userName), [userName], []);
   const shelfItem = shelf.find((item) => item.key === key) ?? null;
   const savedProgress = progressForNovel(progressState.value, key);
-  const progressReady = !progressState.loading && !progressState.error;
   const onShelf = shelfItem != null;
 
   useEffect(() => {
@@ -229,16 +228,24 @@ export function NovelReaderPage() {
         window.requestAnimationFrame(() => {
           const node = scrollRef.current;
           if (!node) return;
+          if (saveTimer.current) {
+            window.clearTimeout(saveTimer.current);
+            saveTimer.current = null;
+          }
+          userScrolledRef.current = false;
           if (clamped > 0) {
             const scrollable = node.scrollHeight - node.clientHeight;
             if (scrollable > 24) {
               node.scrollTop = Math.round(clamped * scrollable);
               lastScrollTopRef.current = node.scrollTop;
+              percentRef.current = clamped;
               restoredChapterRef.current = chapterId;
               return;
             }
           }
           node.scrollTo({ top: 0 });
+          lastScrollTopRef.current = 0;
+          percentRef.current = 0;
         });
       })
       .catch((e) => {
@@ -324,19 +331,14 @@ export function NovelReaderPage() {
 
   useEffect(() => {
     if (state !== 'ready' || !chapter) return;
-    // Wait until saved progress has loaded before writing 0 on open, so a fast
-    // cached chapter load on refresh never clobbers Firestore progress.
-    if (progressReady && savedProgress?.chapterId !== chapter.id) {
-      persistProgress(percentRef.current, chapter);
-    }
+    // Only a chapter the reader actually moved through becomes the saved spot;
+    // opening another chapter to peek must not erase where she left off.
     const flush = () => {
       if (saveTimer.current) {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = null;
       }
-      if (userScrolledRef.current || (progressReady && savedProgress?.chapterId !== chapter.id)) {
-        persistProgress(percentRef.current, chapter);
-      }
+      if (userScrolledRef.current) persistProgress(percentRef.current, chapter);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush();
@@ -348,7 +350,7 @@ export function NovelReaderPage() {
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [state, chapter, persistProgress, progressReady, savedProgress?.chapterId]);
+  }, [state, chapter, persistProgress]);
 
   const onScroll = () => {
     const node = scrollRef.current;
@@ -369,17 +371,26 @@ export function NovelReaderPage() {
       setChromeVisible(true);
     }
 
+    if (!userScrolledRef.current) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => persistProgress(percentRef.current, chapter), 1200);
   };
 
   const goTo = useCallback(
-    (target: NovelChapterRef | null) => {
+    (target: NovelChapterRef | null, resumePercent?: number) => {
       if (!target) return;
+      if (typeof resumePercent === 'number') {
+        userScrolledRef.current = false;
+        if (saveTimer.current) {
+          window.clearTimeout(saveTimer.current);
+          saveTimer.current = null;
+        }
+      }
       const nextRoute = novelReaderLink(key, target.id, {
         novel: novel ?? undefined,
         chapterN: target.n,
         chapterTitle: target.title,
+        percent: resumePercent,
       });
       setDrawer(false);
       setSettingsOpen(false);
@@ -453,6 +464,23 @@ export function NovelReaderPage() {
   const progressPercent = chapters.length > 0 && position > 0 ? position / chapters.length : 0;
   const effectiveChrome = state !== 'ready' || chromeVisible;
 
+  const leftOffRef = useMemo<NovelChapterRef | null>(() => {
+    if (!savedProgress) return null;
+    return (
+      chapters.find((item) => item.id === savedProgress.chapterId) ??
+      (savedProgress.chapterN > 0 ? chapters.find((item) => item.n === savedProgress.chapterN) : undefined) ?? {
+        id: savedProgress.chapterId,
+        n: savedProgress.chapterN,
+        title: savedProgress.chapterTitle,
+      }
+    );
+  }, [chapters, savedProgress]);
+  const leftOffId = leftOffRef?.id ?? savedProgress?.chapterId ?? '';
+  const awayFromLeftOff = Boolean(
+    savedProgress && chapterId && savedProgress.chapterId !== chapterId && leftOffId !== chapterId,
+  );
+  const leftOffPercent = Math.round((savedProgress?.percent ?? 0) * 100);
+
   const handleProseTap = (event: React.MouseEvent) => {
     if (state !== 'ready') return;
     const sel = window.getSelection?.()?.toString() ?? '';
@@ -500,7 +528,13 @@ export function NovelReaderPage() {
         chromeVisible={effectiveChrome}
         novelKey={key}
         title={novel?.title ?? 'Novel'}
-        subtitle={position > 0 ? `Chapter ${position} of ${chapters.length}` : sourceMeta.short}
+        subtitle={
+          position > 0
+            ? `Chapter ${position} of ${chapters.length}${
+                state === 'ready' && chapterProgress > 0 ? ` · ${Math.round(chapterProgress * 100)}%` : ''
+              }`
+            : sourceMeta.short
+        }
         settingsOpen={settingsOpen}
         onToggleSettings={() => setSettingsOpen((open) => !open)}
         onOpenDrawer={() => {
@@ -509,6 +543,48 @@ export function NovelReaderPage() {
         }}
       />
 
+      {awayFromLeftOff && savedProgress && leftOffRef && (
+        <button
+          type="button"
+          className="bare-button"
+          aria-label={`Return to where you left off: ${
+            leftOffRef.n || savedProgress.chapterN ? `Chapter ${leftOffRef.n || savedProgress.chapterN} at ` : ''
+          }${leftOffPercent}%`}
+          onClick={() => goTo(leftOffRef, savedProgress.percent)}
+          style={{
+            position: 'absolute',
+            top: 'calc(62px + env(safe-area-inset-top, 0px))',
+            left: 0,
+            right: 0,
+            zIndex: 7,
+            minHeight: 38,
+            padding: '0 16px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            background: theme.surface,
+            borderBottom: `1px solid ${theme.border}`,
+            color: theme.fg,
+            fontFamily: Fonts.body,
+            fontSize: 12,
+            textAlign: 'left',
+            transform: effectiveChrome ? 'translateY(0)' : 'translateY(-115%)',
+            opacity: effectiveChrome ? 1 : 0,
+            transition: 'transform 220ms ease, opacity 200ms ease',
+            pointerEvents: effectiveChrome ? 'auto' : 'none',
+          }}
+        >
+          <Icon name="bookmark" size={15} color={theme.accent} />
+          <span style={{ fontWeight: 700, color: theme.accent, whiteSpace: 'nowrap' }}>LEFT OFF</span>
+          <span className="ellipsis" style={{ flex: 1, minWidth: 0, color: theme.muted }}>
+            {(leftOffRef.n || savedProgress.chapterN) ? `Ch. ${leftOffRef.n || savedProgress.chapterN} · ` : ''}
+            {leftOffPercent}%
+          </span>
+          <span style={{ fontWeight: 700, color: theme.accent, whiteSpace: 'nowrap' }}>Resume</span>
+          <Icon name="chevron_right" size={16} color={theme.accent} />
+        </button>
+      )}
+
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -516,7 +592,7 @@ export function NovelReaderPage() {
         style={{
           position: 'absolute',
           inset: 0,
-          paddingTop: 'calc(76px + env(safe-area-inset-top, 0px))',
+          paddingTop: `calc(${awayFromLeftOff ? 106 : 76}px + env(safe-area-inset-top, 0px))`,
           paddingBottom: 96,
           overflowY: 'auto',
           overflowX: 'hidden',
@@ -791,6 +867,20 @@ export function NovelReaderPage() {
           filteredChapters={filteredChapters}
           totalCount={chapters.length}
           chapterId={chapterId}
+          leftOff={
+            savedProgress && leftOffRef
+              ? {
+                  chapterId: leftOffRef.id,
+                  chapterN: leftOffRef.n || savedProgress.chapterN,
+                  percent: leftOffPercent,
+                }
+              : undefined
+          }
+          onResumeLeftOff={
+            awayFromLeftOff && savedProgress && leftOffRef
+              ? () => goTo(leftOffRef, savedProgress.percent)
+              : undefined
+          }
           filter={filter}
           descending={drawerDescending}
           isTablet={isTablet}

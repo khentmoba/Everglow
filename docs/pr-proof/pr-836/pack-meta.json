@@ -1,0 +1,38 @@
+{
+  "generatedAt": "2026-12-24T12:20:30.720Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-836/novels-home-phone.png",
+      "route": "/novels?agent=clair&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "6a9a7670c0dd5d816b4e52b0851e15d101e136b9675e4cd444124b53328b1911"
+    },
+    {
+      "out": "docs/pr-proof/pr-836/novels-detail-phone.png",
+      "route": "/novels/detail?key=ddl%3Ademo-1&agent=clair&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "abe9ebfc0b476d8567a216b7ef326e35491bee4f1444cbd23f547f6d18a19dfe"
+    },
+    {
+      "out": "docs/pr-proof/pr-836/novels-reader-left-off-phone.png",
+      "route": "/novels/reader?key=ddl%3Ademo-1&chapter=ddl%3Ademo-1%235&agent=clair&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "2e4a6f263bfbcf40f7e9fbe4b7af92f6bab120242fea834f8ee736a7e2e81a56"
+    }
+  ]
+}

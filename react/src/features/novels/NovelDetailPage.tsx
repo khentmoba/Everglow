@@ -395,6 +395,25 @@ export function NovelDetailPage() {
                     </a>
                   )}
                 </div>
+                {savedProgress && (
+                  <div
+                    style={{
+                      marginTop: 9,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 11.5,
+                      color: NovelColors.muted,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    <Icon name="bookmark" size={13} color={NovelColors.persimmon} />
+                    <span>
+                      Left off at {savedProgress.chapterN ? `Chapter ${savedProgress.chapterN}` : 'your last chapter'}
+                      {savedProgress.percent > 0 ? ` · ${Math.round(savedProgress.percent * 100)}%` : ''}
+                    </span>
+                  </div>
+                )}
               </div>
             </section>
 
@@ -597,7 +616,7 @@ export function NovelDetailPage() {
                                   fontSize: 10,
                                 }}
                               >
-                                Reading
+                                Reading{isCurrent && savedProgress.percent > 0 ? ` · ${Math.round(savedProgress.percent * 100)}%` : ''}
                               </span>
                             ) : (
                               <Icon name="chevron_right" size={16} color={NovelColors.dim} />

@@ -148,6 +148,7 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     // Return to Novels home and verify Continue Reading restores Chapter 2 and scroll position.
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByText(/Continue chapter 2/).waitFor({ timeout: 10_000 });
+    assert.match((await page.getByText(/Left off at Chapter 2/).first().textContent()) ?? '', /%/);
     await page.goBack();
     await page.getByText('CONTINUE READING').waitFor({ timeout: 10_000 });
     await page.getByRole('button', { name: /Continue reading/i }).click();
@@ -160,8 +161,41 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
         return Boolean(node && node.scrollTop > 10);
       }, null, { timeout: 5_000 });
     }
+
+    // Reader shows where we left off and returns there in one tap after reading another chapter.
+    await page.getByRole('button', { name: 'Go to next chapter' }).click();
+    await page.getByText(/Chapter 3 of 24/).waitFor({ timeout: 10_000 });
+    const leftOffBtn = page.getByRole('button', { name: /Return to where you left off/ }).first();
+    await leftOffBtn.waitFor({ timeout: 5_000 });
+    assert.match((await leftOffBtn.textContent()) ?? '', /Ch\. 2/);
+    // Start scrolling the peeked chapter, then immediately resume before its debounced save fires.
+    await page.evaluate(() => {
+      const article = document.querySelector('article');
+      let node = article?.parentElement;
+      while (node && node.scrollHeight <= node.clientHeight + 24) node = node.parentElement;
+      if (node) {
+        node.scrollTop = 8;
+        node.dispatchEvent(new Event('scroll'));
+      }
+    });
+    await leftOffBtn.click();
+    await page.getByText(/Chapter 2 of 24/).waitFor({ timeout: 10_000 });
+    if (scrolledTo > 24) {
+      await page.waitForFunction(() => {
+        const article = document.querySelector('article');
+        let node = article?.parentElement;
+        while (node && node.scrollHeight <= node.clientHeight + 24) node = node.parentElement;
+        return Boolean(node && node.scrollTop > 10);
+      }, null, { timeout: 5_000 });
+    }
+    await page.getByRole('button', { name: 'Chapters' }).click();
+    await page.getByRole('dialog', { name: 'Chapter list' }).waitFor({ timeout: 5_000 });
+    assert.equal((await page.getByText(/Left off · \d+%/).count()) > 0, true);
+    await page.getByRole('button', { name: 'Close chapters' }).click();
+
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByText('CONTINUE READING').waitFor({ timeout: 10_000 });
+    assert.equal(await page.getByText('Ch. 2 · 45%').first().isVisible(), true);
 
     await page.getByLabel('Search', { exact: true }).click();
     assert.equal(await page.getByText(/Paste URL|Import by link|Add a story by link/i).count(), 0);
