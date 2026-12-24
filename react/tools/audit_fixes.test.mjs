@@ -59,6 +59,38 @@ test('offline photos: non-HTTP URLs are not counted as saved', async () => {
   }
 });
 
+test('offline photos: already-cached URLs skip network fetch on incremental resync', async () => {
+  const cached = new Set(['https://cdn.example/photo1.jpg', 'https://cdn.example/photo2.jpg']);
+  const fetched = [];
+  globalThis.caches = {
+    open: async () => ({
+      put: async (key) => { cached.add(key); },
+      keys: async () => [...cached].map((url) => ({ url })),
+    }),
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    fetched.push(String(url));
+    return { ok: true, status: 200 };
+  };
+  try {
+    let progressCalls = 0;
+    const saved = await OfflinePhotos.save(
+      [
+        'https://cdn.example/photo1.jpg',
+        'https://cdn.example/photo2.jpg',
+        'https://cdn.example/photo3.jpg',
+      ],
+      () => { progressCalls += 1; },
+    );
+    assert.equal(saved, 3, 'all 3 photos (2 cached + 1 new) count as saved');
+    assert.equal(progressCalls, 3, 'progress fires for cached and newly fetched photos');
+    assert.deepEqual(fetched, ['https://cdn.example/photo3.jpg'], 'only the uncached photo is fetched');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('global chat: retry with the same clientId does not duplicate', async () => {
   gcState.docExists = false;
   gcState.setDocCalls.length = 0;

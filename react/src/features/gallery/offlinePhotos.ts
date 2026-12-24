@@ -82,6 +82,12 @@ export const OfflinePhotos = {
 
   async save(urls: string[], onProgress?: (done: number) => void): Promise<number> {
     const cache = await caches.open(cacheName);
+    let existingKeys: Set<string>;
+    try {
+      existingKeys = new Set((await cache.keys()).map((req) => req.url));
+    } catch {
+      existingKeys = new Set();
+    }
     let saved = 0;
     let done = 0;
     let nextIndex = 0;
@@ -91,6 +97,12 @@ export const OfflinePhotos = {
         // the service worker serves, so they are not kept: count progress
         // but never `saved`, or the dialog claims success for photos that
         // still fail offline.
+        onProgress?.(++done);
+        return;
+      }
+      const key = stripMediaToken(url);
+      if (existingKeys.has(key)) {
+        saved++;
         onProgress?.(++done);
         return;
       }
@@ -111,7 +123,8 @@ export const OfflinePhotos = {
           clearTimeout(timer);
         }
         if (!res || !res.ok) throw new Error(`Offline photo fetch failed (${res?.status ?? 'no response'})`);
-        await cache.put(stripMediaToken(url), boundedBody(res, controller));
+        await cache.put(key, boundedBody(res, controller));
+        existingKeys.add(key);
         saved++;
       } catch (e) {
         Logger.e(`Offline photos: could not keep ${safeUrlPath(url)}`, e);
