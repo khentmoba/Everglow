@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import vm from 'node:vm';
 
 import {
@@ -45,6 +45,8 @@ import {
   selectCinemaSubtitleTracks,
   validateAnimeParams,
   verifyStream,
+  isPlaceholderStream,
+  __resetDefaultHealthForTests,
   CINEMA_PROVIDERS,
   CINEMA_SERVERS,
   CINEMA_SERVER_IDS,
@@ -52,10 +54,13 @@ import {
   FRAMEXTV_ORIGIN,
   MEGAPLAY_HOSTS,
 } from './anime.js';
-import { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, fetchPublicHls, __setTokenVerifierForTests, __resetRevocationBreakerForTests } from './worker.js';
+import workerDefault, { handleProxyHls, handleProxyAnime, verifyFirebaseIdToken, fetchPublicHls, __setTokenVerifierForTests, __resetRevocationBreakerForTests } from './worker.js';
 
 __setTokenVerifierForTests(async (token) => token === 'test-token');
 const AUTH_HEADERS = { Authorization: 'Bearer test-token' };
+beforeEach(() => {
+  __resetDefaultHealthForTests();
+});
 import { yumeSig } from './yumezone.js';
 
 const KEY = 'demo-cdn-key';
@@ -126,7 +131,7 @@ test('host predicates match the Node originals', () => {
 
   assert.equal(isAnimeCdnHost('fmov.my'), false);
   assert.equal(isAnimeCdnHost('proxy.vidbolt.xyz'), false);
-  assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['framextv']);
+  assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['framextv', 'vidnest']);
 });
 
 test('headers follow the stamped provider, never the URL host', () => {
@@ -421,6 +426,25 @@ test('failHtml notifies only when asked, and stays marker-clean for Anime', () =
   for (const code of [...scoped.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) {
     new vm.Script(code);
   }
+});
+
+test('failHtml carries the HTTP status in the content-error message for failover', () => {
+  const html = failHtml('Sign-in required', 'Please sign in', {
+    notify: true,
+    parentOrigin: 'https://everglow-1c6db.web.app',
+    status: 401,
+  });
+  assert.ok(html.includes('animex-content-error'));
+  assert.ok(html.includes('"status":401'));
+  for (const code of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1])) {
+    new vm.Script(code);
+  }
+  const plain = failHtml('Episode unavailable', 'No stream found', {
+    notify: true,
+    parentOrigin: 'https://everglow-1c6db.web.app',
+  });
+  assert.ok(plain.includes('"animex-content-error"'));
+  assert.ok(!plain.includes('"status"'));
 });
 
 test('hlsPlayerHtml escapes, keeps the failover marker out, and its script runs', () => {
@@ -1163,6 +1187,149 @@ test('framextv API requests carry browser fetch metadata so the bumper placehold
     assert.ok(out.src);
     assert.equal(apiHeaders['Sec-Fetch-Mode'], 'cors');
     assert.equal(apiHeaders['Sec-Fetch-Dest'], 'empty');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('placeholder bumper streams are rejected before verification and never fetched', async () => {
+  assert.equal(isPlaceholderStream('https://edge2.framextv.app/bumper.m3u8'), true);
+  assert.equal(isPlaceholderStream('https://edge1.framextv.app/bumper.m3u8?x=1'), true);
+  assert.equal(isPlaceholderStream('https://edge2.framextv.app/film/index.m3u8'), false);
+  assert.equal(isPlaceholderStream('https://evil.example/bumper.m3u8'), false);
+  assert.deepEqual(
+    framextvCandidates([{ url: 'https://edge2.framextv.app/bumper.m3u8', type: 'hls' }], FRAMEXTV_ORIGIN, 4),
+    [],
+  );
+
+  const realFetch = globalThis.fetch;
+  let bumperFetched = false;
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith(FX_API)) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            provider: 'vega',
+            sources: [{ url: 'https://edge2.framextv.app/bumper.m3u8', type: 'hls' }],
+          }),
+        };
+      }
+      if (u.includes('promox.vidnest.fun')) return { ok: false, status: 502 };
+      if (u.includes('bumper.m3u8')) bumperFetched = true;
+      return { ok: false, status: 404 };
+    };
+    await assert.rejects(
+      resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, { budgetMs: 1500 }),
+      /no playable stream/,
+    );
+    assert.equal(bumperFetched, false, 'the bumper playlist must not be verified');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('resolveCinema falls back to the vidnest resolver when Framextv has no playable source', async () => {
+  const realFetch = globalThis.fetch;
+  const inner = 'https://cdn.vidnest.test/film.m3u8';
+  const seen = [];
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      seen.push(u);
+      if (u.startsWith(FX_API)) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            provider: 'vega',
+            sources: [{ url: 'https://edge2.framextv.app/bumper.m3u8', type: 'hls' }],
+          }),
+        };
+      }
+      if (u.includes('promox.vidnest.fun/flixhq/movie/603')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ streams: [{ url: inner, type: 'hls' }] }),
+        };
+      }
+      if (u.includes('promox.vidnest.fun')) return { ok: false, status: 502 };
+      if (u === inner) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
+      }
+      if (u === 'https://cdn.vidnest.test/seg1.ts') {
+        return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+      }
+      return { ok: false, status: 404 };
+    };
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
+    assert.equal(out.server, '', 'hidden fallback has no picker row');
+    const sealed = await openSeal(KEY, new URL(out.src).searchParams.get('t'));
+    assert.equal(sealed.p, 'vidnest');
+    assert.ok(seen.some((u) => u.includes('promox.vidnest.fun/flixhq/movie/603')));
+    assert.equal(out.servers.length, CINEMA_SERVERS.length);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('resolveCinema uses provider status and health to order fallback rows and records attempts', async () => {
+  const realFetch = globalThis.fetch;
+  const inner = 'https://cdn.framextv.test/film/live.m3u8';
+  const calls = [];
+  const recorded = [];
+  const now = Date.now();
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith(FX_API)) {
+        const provider = new URL(u).searchParams.get('provider');
+        calls.push(provider || 'auto');
+        if (provider === 'drift') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              success: true,
+              provider: 'drift',
+              sources: [{ url: fxLola(inner), type: 'hls' }],
+            }),
+          };
+        }
+        return { ok: false, status: 404 };
+      }
+      if (u === inner) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
+      }
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') {
+        return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+      }
+      return { ok: false, status: 404 };
+    };
+    const health = {
+      snapshot: async () => ({
+        providers: {
+          vega: { ok: 0, fail: 2, lastFailAt: now, openUntil: now + 60000 },
+          drift: { ok: 1, fail: 0, lastOkAt: now - 1000, lastFailAt: 0, openUntil: 0 },
+        },
+        statuses: { sirius: 'down' },
+      }),
+      record: (provider, ok, ms) => {
+        recorded.push({ provider, ok, ms });
+      },
+    };
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, { health });
+    assert.equal(out.server, 'cine-2');
+    assert.equal(calls[0], 'auto');
+    assert.ok(calls.includes('drift'));
+    assert.ok(!calls.includes('sirius'), 'down status row is skipped');
+    assert.ok(!calls.includes('vega'), 'open circuit row is skipped');
+    assert.ok(recorded.some((r) => r.provider === 'drift' && r.ok === true));
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -1941,9 +2108,13 @@ test('the Worker serves a sealed relayed playlist with that provider headers', a
   }
 });
 
-test('every Cinema provider has a picker row, so "current" can never point at nothing', () => {
+test('every picker-backed Cinema provider has a row, so "current" can never point at nothing', () => {
   for (const provider of CINEMA_PROVIDERS) {
     const rows = CINEMA_SERVERS.filter((s) => s.provider === provider);
+    if (provider === 'vidnest') {
+      assert.equal(rows.length, 0, 'vidnest is a hidden fallback with no picker row');
+      continue;
+    }
     assert.ok(rows.length > 0, `${provider} has no row in the picker`);
   }
   for (const id of CINEMA_SERVER_IDS) {
@@ -3795,6 +3966,112 @@ function mockEdgeCaches() {
   };
   return { store, cachesObj: { default: def } };
 }
+
+test('a stale cached resolution is served when the fresh resolve fails', async () => {
+  const realFetch = globalThis.fetch;
+  const realCaches = globalThis.caches;
+  const { cachesObj, store } = mockEdgeCaches();
+  const pending = [];
+  const ctx = { waitUntil: (p) => pending.push(p) };
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
+  try {
+    globalThis.caches = cachesObj;
+    let mode = 'ok';
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (mode === 'fail') return { ok: false, status: 502 };
+      if (u.startsWith(FX_API)) {
+        if (u.includes('provider=')) return { ok: false, status: 404 };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            provider: 'vega',
+            sources: [{ url: fxLola(inner), type: 'hls' }],
+          }),
+        };
+      }
+      if (u === inner) {
+        return new Response('#EXTM3U\n#EXTINF:3000,\nseg1.ts\n', {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        });
+      }
+      return new Response(new Uint8Array([0x47, 1, 2, 3]), {
+        status: 200,
+        headers: { 'content-type': 'video/mp2t' },
+      });
+    };
+
+    const url = `${HOST}/proxyAnime?source=cinema&type=movie&tmdbId=603&format=json`;
+    const r1 = await handleProxyAnime(new Request(url, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY }, ctx);
+    assert.equal(r1.status, 200);
+    await Promise.all(pending.splice(0));
+    const body1 = await r1.json();
+    assert.ok(store.size > 0);
+
+    const ageCache = async (ageMs) => {
+      for (const [key, res] of store) {
+        if (!key.includes('/resolve/')) continue;
+        const payload = await res.clone().json();
+        if (!payload.src) continue;
+        payload.resolvedAt = Date.now() - ageMs;
+        payload.freshUntil = Date.now() - ageMs + 1000;
+        store.set(
+          key,
+          new Response(JSON.stringify(payload), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+        );
+      }
+    };
+
+    await ageCache(5 * 60 * 1000);
+    mode = 'fail';
+    const r2 = await handleProxyAnime(new Request(url, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY }, ctx);
+    assert.equal(r2.status, 200, 'stale last-known-good result is served');
+    const body2 = await r2.json();
+    assert.equal(body2.src, body1.src);
+
+    await ageCache(20 * 60 * 1000);
+    const r3 = await handleProxyAnime(new Request(url, { headers: AUTH_HEADERS }), { CDN_STAMP_KEY: KEY }, ctx);
+    assert.equal(r3.status, 502, 'stale result past 15 minutes is not served');
+  } finally {
+    globalThis.fetch = realFetch;
+    globalThis.caches = realCaches;
+  }
+});
+
+test('deep health requires auth and reports provider health plus the canary result', async () => {
+  const statusPayload = {
+    providers: { vega: { ok: 2, fail: 0, avgMs: 120 } },
+    statuses: { vega: 'available' },
+    statusesAt: 123,
+    canary: { ok: true, passed: 4, total: 4, cases: [] },
+  };
+  const env = {
+    CDN_STAMP_KEY: KEY,
+    STREAM_HEALTH: {
+      idFromName: (name) => name,
+      get: () => ({ fetch: async () => new Response(JSON.stringify(statusPayload), { status: 200 }) }),
+    },
+  };
+  const unauth = await workerDefault.fetch(new Request(`${HOST}/health?deep=1`), env, {});
+  assert.equal(unauth.status, 401);
+  const res = await workerDefault.fetch(
+    new Request(`${HOST}/health?deep=1`, { headers: AUTH_HEADERS }),
+    env,
+    {},
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.providers, statusPayload.providers);
+  assert.deepEqual(body.canary, statusPayload.canary);
+  const plain = await workerDefault.fetch(new Request(`${HOST}/health`), env, {});
+  assert.equal(await plain.text(), 'ok');
+});
 
 test('edge cache serves warm /proxyAnime hits, pre-warms playlists, and bypasses Range/206', async () => {
   const realFetch = globalThis.fetch;

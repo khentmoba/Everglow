@@ -14,6 +14,7 @@ egress; on Firebase that is ~$0.76 per movie, here it is $0.
 | `/proxyAnime?source=cinema\|megaplay\|everglow\|megavid\|yumezone&…` | Resolves the title and serves our HLS player page |
 | `/proxyMegavidHls?t=<sealed token>[&r=\|&rr=&rq=]` | Streams playlists (rewritten), segments, keys, subtitles |
 | `/health` | `ok` |
+| `/health?deep=1` | Auth-gated JSON: provider health, Framextv statuses, last canary result |
 
 `format=json` on `/proxyAnime` answers `{src, tracks, title, ep, servers, current}`
 instead of the page. `servers` is the player's own picker list; an empty list is
@@ -103,6 +104,13 @@ English audio is noise. YumeZone subtitle tracks are therefore not served.
 - **DNS-based SSRF checks** — Workers have no resolver. The sealed tokens and
   host allowlists already pin every URL to one we handed out.
 - **Per-IP rate limiting** — two viewers. Add Durable Objects if that changes.
+
+## Cinema reliability
+
+- **Framextv first, vidnest fallback.** Framextv requests carry browser fetch metadata (without `Sec-Fetch-Mode` it serves a 15-second bumper placeholder, which is also rejected explicitly). If Framextv has no playable source, the Worker resolves HLS through vidnest (`promox.vidnest.fun`) and keeps playlists/segments on the Framextv proxy because Cloudflare egress IPs are rate-limited directly.
+- **Provider health.** A Durable Object (`STREAM_HEALTH`) stores per-provider success/failure counts, latency, and a 5-minute circuit after 2 consecutive failures. Rows marked `down` or `unavailable` by Framextv and rows with an open circuit are skipped in fallback ordering; recently successful rows go first. `resolveCinema` emits structured `cinema.attempt` JSON logs.
+- **Canary and alerting.** A 30-minute Cron Trigger asks the Durable Object to resolve Doomsday, The Matrix, a TV episode, and an anime episode, refresh Framextv provider statuses, and store the result. A failing or recovered canary posts to `DISCORD_WEBHOOK_URL` (set with `wrangler secret put DISCORD_WEBHOOK_URL`; failure alerts repeat at most every 6 hours).
+- **Stale cache.** Resolution cache entries stay fresh for 90 seconds (30 for MegaPlay) and remain as last-known-good for 15 minutes. If a fresh resolve fails, the Worker serves the stale result instead of returning 502.
 
 ## Deploy
 

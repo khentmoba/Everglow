@@ -8,6 +8,12 @@ import {
   yumeServerOrder,
   yumeSources,
 } from './yumezone.js';
+import {
+  createMemoryHealthClient,
+  providerStatusMap,
+  rankCinemaRows,
+} from './reliability.js';
+import { resolveVidnest } from './vidnest.js';
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -19,6 +25,8 @@ const MEGAVID_ORIGIN = 'https://megavid.buzz';
 const MEGAPLAY_ORIGIN = 'https://megaplay.buzz';
 const FRAMEXTV_ORIGIN = 'https://framextv.fun';
 const FRAMEXTV_API = 'https://api.framextv.tech/api/stream';
+const FRAMEXTV_PROVIDERS_API = 'https://api.framextv.tech/api/providers';
+const VIDNEST_HEDGE_MS = 2500;
 
 const MEGAVID_HOSTS = new Set(['megavid.buzz', 'cdn.api-webs.com', 'megavid.se']);
 const MEGAVID_EXACT_HOSTS = new Set(['cdnx.aniwatchtv.site']);
@@ -33,7 +41,7 @@ const MEGAPLAY_HOSTS = new Set([
   'emeralddrift.space',
 ]);
 
-const CINEMA_PROVIDERS = new Set(['framextv']);
+const CINEMA_PROVIDERS = new Set(['framextv', 'vidnest']);
 
 // Ordered by measured reliability from Cloudflare's edge (the network the Worker
 // actually uses), best first. Row 1 is what the player opens on. Measured on a
@@ -290,7 +298,16 @@ function framextvHeaders(extra, includeFetchMetadata = false) {
   return makeOriginHeaders(FRAMEXTV_ORIGIN, extra, includeFetchMetadata);
 }
 
-function cinemaHeaders(_provider, extra) {
+function cinemaHeaders(provider, extra) {
+  if (provider === 'vidnest') {
+    const out = { 'User-Agent': DESKTOP_UA, Accept: '*/*' };
+    const src = extra || {};
+    const referer = src.Referer ?? src.referer;
+    const origin = src.Origin ?? src.origin;
+    if (referer) out.Referer = referer;
+    if (origin) out.Origin = origin;
+    return out;
+  }
   return framextvHeaders(extra);
 }
 
@@ -1995,6 +2012,17 @@ function selectCinemaSubtitleTracks(rawTracks, baseOrigin = FRAMEXTV_ORIGIN) {
   return out;
 }
 
+function isPlaceholderStream(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ''));
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    return (host === 'framextv.app' || host.endsWith('.framextv.app')) && path === '/bumper.m3u8';
+  } catch {
+    return false;
+  }
+}
+
 function framextvCandidates(sources, baseOrigin = FRAMEXTV_ORIGIN, limit = FRAMEXTV_SOURCE_LIMIT) {
   const out = [];
   const seen = new Set();
@@ -2007,8 +2035,9 @@ function framextvCandidates(sources, baseOrigin = FRAMEXTV_ORIGIN, limit = FRAME
     if (!looksHls) continue;
     const abs = resolvePlaylistUrl(rawUrl, baseOrigin);
     if (!abs || !abs.startsWith('https://')) continue;
+    if (isPlaceholderStream(abs)) continue;
     const candidate = unwrapFramextvSource(abs);
-    if (!candidate) continue;
+    if (!candidate || isPlaceholderStream(candidate.url)) continue;
     const key = `${candidate.url}|${candidate.headers?.Referer || ''}|${candidate.headers?.Origin || ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -2079,6 +2108,27 @@ async function firstPlayable(candidates, provider, signal, opts) {
     localCtrl.abort();
     if (signal) signal.removeEventListener('abort', onAbort);
   }
+}
+
+async function fetchFramextvProviderStatuses(signal) {
+  const data = await fetchT(
+    FRAMEXTV_PROVIDERS_API,
+    { headers: framextvHeaders({ Accept: 'application/json' }, true) },
+    2500,
+    signal,
+    async (res) => {
+      if (!res.ok) throw new Error(`framextv providers ${res.status}`);
+      return readLimitedJsonCf(res, 256 * 1024);
+    },
+  );
+  return providerStatusMap(data?.providers);
+}
+
+const defaultHealthClient = createMemoryHealthClient();
+
+/** Test seam only: clears in-memory provider health between direct resolver tests. */
+function __resetDefaultHealthForTests() {
+  defaultHealthClient.__reset();
 }
 
 async function resolveFramextv(mediaType, tmdbId, season, ep, providerKey, signal, opts = {}) {
@@ -2162,10 +2212,33 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
     typeof opts.lang === 'string' && /^[a-z]{2,3}$/i.test(opts.lang.trim())
       ? opts.lang.trim().toLowerCase()
       : '';
+  const healthClient = opts.health || defaultHealthClient;
+  let healthSnap = opts.healthSnapshot || null;
+  if (!healthSnap) {
+    try {
+      healthSnap = await healthClient.snapshot();
+    } catch {
+      healthSnap = null;
+    }
+  }
+  const healthMap = healthSnap?.providers || {};
+  const statuses = opts.providerStatuses || healthSnap?.statuses || {};
+  const rankedRows = rankCinemaRows(CINEMA_SERVERS, { health: healthMap, statuses, now: Date.now() });
+  const rankedIds = rankedRows.map((row) => row.id);
   const budgetMs = opts.budgetMs || (picked ? CINEMA_PICK_BUDGET_MS : CINEMA_BUDGET_MS);
-  const fallbackOrder = picked
-    ? CINEMA_SOURCE_ORDER.filter((id) => id !== picked.id)
-    : [...CINEMA_SOURCE_ORDER];
+  const fallbackOrder = picked ? rankedIds.filter((id) => id !== picked.id) : rankedIds;
+  const recordHealth = (provider, ok, ms) => {
+    if (!provider) return;
+    try {
+      const pending = healthClient.record(provider, ok, ms);
+      if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+    } catch {}
+  };
+  const logAttempt = (fields) => {
+    try {
+      console.log(JSON.stringify({ event: 'cinema.attempt', ...fields }));
+    } catch {}
+  };
   let timer;
   const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error('cinema: timed out')), budgetMs);
@@ -2178,41 +2251,99 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   let playableHeaders = null;
   let fallbackSubs = null;
   let hedgeTimer = null;
+  let vidnestTimer = null;
   try {
     const attemptRow = async (row, verifyOpts, candidateLimit, signal) => {
-      const candidate = await resolveFramextv(
-        mediaType,
-        tmdbId,
-        season,
-        ep,
-        row ? row.key : '',
-        signal,
-        { candidateLimit },
-      );
-      if (!row && !cinemaServerId(candidate)) {
-        throw new Error(`framextv auto picked an unlisted provider: ${candidate.key}`);
-      }
-      if (!fallbackSubs && Array.isArray(candidate.subtitles) && candidate.subtitles.length > 0) {
-        const usable = selectCinemaSubtitleTracks(candidate.subtitles, candidate.baseOrigin);
-        if (usable.length > 0) {
-          fallbackSubs = {
-            tracks: usable,
-            provider: candidate.provider,
-          };
+      const rowKey = row ? row.key : '';
+      const startedAt = Date.now();
+      try {
+        const candidate = await resolveFramextv(
+          mediaType,
+          tmdbId,
+          season,
+          ep,
+          row ? row.key : '',
+          signal,
+          { candidateLimit },
+        );
+        if (!row && !cinemaServerId(candidate)) {
+          throw new Error(`framextv auto picked an unlisted provider: ${candidate.key}`);
         }
+        if (!fallbackSubs && Array.isArray(candidate.subtitles) && candidate.subtitles.length > 0) {
+          const usable = selectCinemaSubtitleTracks(candidate.subtitles, candidate.baseOrigin);
+          if (usable.length > 0) {
+            fallbackSubs = {
+              tracks: usable,
+              provider: candidate.provider,
+            };
+          }
+        }
+        const playable = await firstPlayable(
+          candidate.candidates,
+          candidate.provider,
+          signal,
+          isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
+        );
+        const ms = Date.now() - startedAt;
+        const providerKey = rowKey || candidate.key;
+        recordHealth(providerKey, true, ms);
+        logAttempt({ row: row ? row.id : 'auto', provider: providerKey, ok: true, ms });
+        return {
+          candidate,
+          masterUrl: playable.masterUrl,
+          verified: playable.verified,
+          headers: playable.direct ? playable.headers : null,
+        };
+      } catch (e) {
+        const aborted = Boolean(signal?.aborted || e?.name === 'AbortError');
+        const ms = Date.now() - startedAt;
+        if (rowKey && !aborted) recordHealth(rowKey, false, ms);
+        logAttempt({
+          row: row ? row.id : 'auto',
+          provider: rowKey,
+          ok: false,
+          ms,
+          aborted,
+          error: e?.message || String(e),
+        });
+        throw e;
       }
-      const playable = await firstPlayable(
-        candidate.candidates,
-        candidate.provider,
-        signal,
-        isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
-      );
-      return {
-        candidate,
-        masterUrl: playable.masterUrl,
-        verified: playable.verified,
-        headers: playable.direct ? playable.headers : null,
-      };
+    };
+    const attemptVidnest = async (verifyOpts, signal) => {
+      const startedAt = Date.now();
+      try {
+        const candidate = await resolveVidnest(mediaType, tmdbId, season, ep, signal, {
+          candidateLimit: FRAMEXTV_SOURCE_LIMIT,
+        });
+        const playable = await firstPlayable(
+          candidate.candidates,
+          candidate.provider,
+          signal,
+          isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
+        );
+        const ms = Date.now() - startedAt;
+        recordHealth('vidnest', true, ms);
+        logAttempt({ row: 'vidnest', provider: 'vidnest', ok: true, ms });
+        return {
+          candidate,
+          masterUrl: playable.masterUrl,
+          verified: playable.verified,
+          headers: playable.direct ? playable.headers : null,
+        };
+      } catch (e) {
+        const aborted = Boolean(signal?.aborted || e?.name === 'AbortError');
+        const ms = Date.now() - startedAt;
+        if (!aborted) recordHealth('vidnest', false, ms);
+        logAttempt({
+          row: 'vidnest',
+          provider: 'vidnest',
+          ok: false,
+          ms,
+          aborted,
+          error: e?.message || String(e),
+        });
+        throw e;
+      }
     };
     const raceRows = async (rowIds, verifyOpts, candidateLimit, signal) => {
       const rows = rowIds.map((id) => cinemaServer(id)).filter(Boolean);
@@ -2277,8 +2408,27 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         budgetCtrl.signal,
       );
       autoAttempt.catch(() => {});
-      const autoOrFallback = autoAttempt.catch(() => raceFallback(fallbackOrder, undefined));
-      winner = await Promise.race([autoOrFallback, deadline]);
+      const framextvPath = autoAttempt.catch(() => raceFallback(fallbackOrder, undefined));
+      let vidnestStarted = false;
+      let resolveVidnest;
+      let rejectVidnest;
+      const vidnestPath = new Promise((resolve, reject) => {
+        resolveVidnest = resolve;
+        rejectVidnest = reject;
+      });
+      vidnestPath.catch(() => {});
+      const startVidnest = () => {
+        if (vidnestStarted) return;
+        vidnestStarted = true;
+        if (vidnestTimer) {
+          clearTimeout(vidnestTimer);
+          vidnestTimer = null;
+        }
+        attemptVidnest(undefined, budgetCtrl.signal).then(resolveVidnest, rejectVidnest);
+      };
+      vidnestTimer = setTimeout(startVidnest, VIDNEST_HEDGE_MS);
+      framextvPath.catch(() => startVidnest());
+      winner = await Promise.race([Promise.any([framextvPath, vidnestPath]), deadline]);
     }
     hit = winner.candidate;
     masterUrl = winner.masterUrl;
@@ -2288,6 +2438,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
     throw new Error('cinema: no playable stream', { cause: e });
   } finally {
     if (hedgeTimer) clearTimeout(hedgeTimer);
+    if (vidnestTimer) clearTimeout(vidnestTimer);
     budgetCtrl.abort();
     clearTimeout(timer);
     clearTimeout(budgetTimer);
@@ -2334,7 +2485,11 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   };
 }
 
-function failHtml(title, detail, { notify = false, parentOrigin = '' } = {}) {
+function failHtml(title, detail, { notify = false, parentOrigin = '', status = 0 } = {}) {
+  const code = Number.isInteger(status) && status > 0 ? status : 0;
+  const payload = code
+    ? JSON.stringify({ type: 'animex-content-error', status: code })
+    : '"animex-content-error"';
   return (
     '<!DOCTYPE html><html><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -2347,7 +2502,9 @@ function failHtml(title, detail, { notify = false, parentOrigin = '' } = {}) {
     '<p style="font-size:12px">' + NO_SOURCE_MARKER + ' — try another server.</p></div>' +
     (notify && parentOrigin
       ? '<script>(function(){try{if(window.parent&&window.parent!==window){' +
-        'window.parent.postMessage("animex-content-error",' +
+        'window.parent.postMessage(' +
+        payload +
+        ',' +
         JSON.stringify(parentOrigin) +
         ');}}catch(e){}' +
         'try{if(window.EverglowPlayer&&window.EverglowPlayer.postMessage){' +
@@ -2450,6 +2607,10 @@ export {
   MEGAPLAY_HOSTS,
   MEGAVID_HOSTS,
   FRAMEXTV_ORIGIN,
+  FRAMEXTV_PROVIDERS_API,
+  fetchFramextvProviderStatuses,
+  isPlaceholderStream,
+  __resetDefaultHealthForTests,
   CINEMA_PROVIDERS,
   CINEMA_SERVERS,
   CINEMA_SERVER_IDS,
