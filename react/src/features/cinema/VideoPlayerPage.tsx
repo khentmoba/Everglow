@@ -16,6 +16,7 @@ import { boxShadow, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { fetchAniZipTmdbId } from '../../shared/utils/catalogProxy';
 import {
+  contentErrorAction,
   createFailoverState,
   nextAlternativeProvider as nextAlternativeInLadder,
   stepFailover,
@@ -194,6 +195,7 @@ class PlayerController {
   private restoreDone: Promise<void> = Promise.resolve();
   private failover: FailoverState<string> = createFailoverState<string>([], null);
   private mediaTokenWaiting = false;
+  private tokenRetryAttempted = false;
 
   isFullscreen = false;
   hostHidden = false;
@@ -347,7 +349,7 @@ class PlayerController {
       this.saveWatchProgress();
       this.sendCinemaPlayerState();
     };
-    const onError = () => this.onIframeLoadError();
+    const onError = () => this.onIframeLoadError('load-error', undefined, { auto: true });
     this.iframe.addEventListener('load', onLoad);
     this.iframe.addEventListener('error', onError);
     this.unsubscribers.push(() => {
@@ -426,6 +428,7 @@ class PlayerController {
     if (!this.mounted) return;
     const list = this.selectableProviders;
     if (!list.length || !this.iframeFailed) return;
+    this.tokenRetryAttempted = false;
     this.failover = stepFailover(this.failover, {
       type: 'providers-changed',
       providers: list.map((p) => p.id),
@@ -455,7 +458,7 @@ class PlayerController {
 
   private startLoadTimer() {
     this.loadTimer = window.setTimeout(() => {
-      if (this.mounted && this.isLoading) this.onIframeLoadError();
+      if (this.mounted && this.isLoading) this.onIframeLoadError('load-error', undefined, { auto: true });
     }, LOAD_TIMEOUT);
   }
 
@@ -731,18 +734,37 @@ class PlayerController {
 
   // --- provider switching ---
 
-  private onIframeLoadError(reason: FailoverReason = 'load-error', extraFailed?: readonly string[]) {
+  private onIframeLoadError(
+    reason: FailoverReason = 'load-error',
+    extraFailed?: readonly string[],
+    opts: { auto?: boolean } = {},
+  ) {
     this.clearLoadTimer();
     if (!this.mounted) return;
     this.cancelUpNext();
-    this.failover = stepFailover(
+    const failed = stepFailover(
       {
         ...this.failover,
         providers: this.selectableProviders.map((p) => p.id),
         current: this.selectedProvider.id,
       },
       { type: 'failed', reason, extraFailed },
-    ).state;
+    );
+    this.failover = failed.state;
+    if (opts.auto) {
+      const nextId = failed.state.providers.find(
+        (p) => p !== failed.state.current && !failed.state.failed.has(p),
+      );
+      if (nextId != null) {
+        const switched = stepFailover(failed.state, { type: 'try-another' });
+        const provider = switched.action.type === 'switch' ? this.providerById(switched.action.provider) : null;
+        if (provider) {
+          this.failover = switched.state;
+          this.autoSwitchProvider(provider);
+          return;
+        }
+      }
+    }
     this.setState(() => {
       this.isLoading = false;
       this.iframeFailed = true;
@@ -750,11 +772,67 @@ class PlayerController {
     this.syncExitButton();
   }
 
+  private autoSwitchProvider(provider: VideoSourceConfig) {
+    ++this.restoreRevision;
+    this.resolvedStartSeconds = this.positionSeconds;
+    this.cancelUpNext();
+    this.tokenRetryAttempted = false;
+    this.durationSeconds = 0;
+    this.playbackPosition.value = { position: this.positionSeconds, duration: 0 };
+    this.durationWarning = null;
+    this.durationWarningDismissed = false;
+    this.setState(() => {
+      this.selectedProvider = provider;
+      this.isLoading = true;
+      this.iframeFailed = false;
+    });
+    this.restartLoadTimer();
+    this.applySandbox(provider);
+    this.loadProvider(provider);
+    this.persistPlayerMemory();
+    this.syncExitButton();
+  }
+
+  private async handleContentError(status?: number) {
+    const providerId = this.selectedProvider.id;
+    const extraFailed = providerId === 'everglow-shell' ? ['flux-cinesrc'] : undefined;
+    const action = contentErrorAction(status, this.tokenRetryAttempted);
+    if (action === 'retry-token') {
+      if (providerId !== 'everglow-embed') {
+        this.onIframeLoadError('content-error', extraFailed);
+        return;
+      }
+      this.tokenRetryAttempted = true;
+      this.setState(() => {
+        this.isLoading = true;
+        this.iframeFailed = false;
+      });
+      const token = await authService.refreshMediaToken();
+      if (!this.mounted || this.selectedProvider.id !== providerId) return;
+      if (token) {
+        this.restartLoadTimer();
+        this.navigateToProvider(this.selectedProvider);
+        return;
+      }
+      this.setState(() => {
+        this.isLoading = false;
+      });
+      this.onIframeLoadError('content-error', extraFailed);
+      return;
+    }
+    if (action === 'auto-switch') {
+      this.onIframeLoadError('http-error', extraFailed, { auto: true });
+      return;
+    }
+    this.onIframeLoadError('content-error', extraFailed);
+  }
+
   selectProvider(provider: VideoSourceConfig, retry = false) {
     if (provider.id === this.selectedProvider.id && !retry) return;
     ++this.restoreRevision;
     this.resolvedStartSeconds = this.positionSeconds;
     this.cancelUpNext();
+    this.tokenRetryAttempted = false;
     this.failover = stepFailover(
       {
         ...this.failover,
@@ -839,6 +917,7 @@ class PlayerController {
     ++this.restoreRevision;
     void this.writer.flush();
     this.resetUpNextForNewEpisode();
+    this.tokenRetryAttempted = false;
     this.positionSeconds = 0;
     this.durationSeconds = 0;
     this.playbackPosition.value = { position: 0, duration: 0 };
@@ -1259,7 +1338,7 @@ class PlayerController {
           if (this.mounted) cinemaPreferences.setAutoplayNext(msg.value);
           break;
         case 'content-error':
-          this.onIframeLoadError('content-error', id === 'everglow-shell' ? ['flux-cinesrc'] : undefined);
+          void this.handleContentError(msg.status);
           break;
         case 'progress':
           if (this.mounted) this.onPlaybackTick(Math.round(msg.positionSeconds), Math.round(msg.durationSeconds));
