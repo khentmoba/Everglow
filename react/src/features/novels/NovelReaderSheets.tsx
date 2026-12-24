@@ -330,6 +330,8 @@ export function ReaderChapterDrawer({
   filteredChapters,
   totalCount,
   chapterId,
+  leftOff,
+  onResumeLeftOff,
   filter,
   descending,
   isTablet,
@@ -343,6 +345,8 @@ export function ReaderChapterDrawer({
   filteredChapters: NovelChapterRef[];
   totalCount: number;
   chapterId: string;
+  leftOff?: { chapterId: string; chapterN: number; percent: number } | null;
+  onResumeLeftOff?: () => void;
   filter: string;
   descending: boolean;
   isTablet: boolean;
@@ -404,6 +408,29 @@ export function ReaderChapterDrawer({
       >
         <div style={{ padding: '14px 18px 10px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <div style={{ flex: 1, fontFamily: Fonts.display, fontSize: 21, fontWeight: 700 }}>Chapters</div>
+          {leftOff && onResumeLeftOff && leftOff.chapterId !== chapterId && (
+            <button
+              type="button"
+              className="bare-button"
+              aria-label="Return to where you left off"
+              onClick={onResumeLeftOff}
+              style={{
+                minHeight: 30,
+                padding: '0 9px',
+                borderRadius: 2,
+                background: withAlpha(theme.accent, 0.16),
+                border: `1px solid ${theme.accent}`,
+                color: theme.accent,
+                fontFamily: Fonts.body,
+                fontWeight: 700,
+                fontSize: 11,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Left off · {leftOff.chapterN ? `Ch. ${leftOff.chapterN} · ` : ''}
+              {leftOff.percent}%
+            </button>
+          )}
           {chapters.length > 1 && (
             <button
               type="button"
@@ -491,6 +518,7 @@ export function ReaderChapterDrawer({
           )}
           {visibleRows.map((item) => {
             const current = item.id === chapterId;
+            const isLeftOff = Boolean(leftOff && item.id === leftOff.chapterId);
             return (
               <button
                 key={item.id}
@@ -505,7 +533,7 @@ export function ReaderChapterDrawer({
                   alignItems: 'center',
                   gap: 10,
                   padding: '8px 6px',
-                  background: current ? withAlpha(theme.accent, 0.14) : 'transparent',
+                  background: current || isLeftOff ? withAlpha(theme.accent, 0.14) : 'transparent',
                   borderBottom: `1px solid ${withAlpha(theme.fg, 0.08)}`,
                   textAlign: 'left',
                 }}
@@ -517,7 +545,7 @@ export function ReaderChapterDrawer({
                     fontVariantNumeric: 'tabular-nums',
                     fontSize: 11,
                     fontWeight: 700,
-                    color: current ? theme.accent : theme.muted,
+                    color: current || isLeftOff ? theme.accent : theme.muted,
                   }}
                 >
                   {item.n ? String(item.n).padStart(2, '0') : '·'}
@@ -527,8 +555,8 @@ export function ReaderChapterDrawer({
                     flex: 1,
                     minWidth: 0,
                     fontSize: 13,
-                    fontWeight: current ? 600 : 400,
-                    color: current ? theme.accent : theme.fg,
+                    fontWeight: current || isLeftOff ? 600 : 400,
+                    color: current || isLeftOff ? theme.accent : theme.fg,
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
                     textOverflow: 'ellipsis',
@@ -536,6 +564,20 @@ export function ReaderChapterDrawer({
                 >
                   {item.title}
                 </span>
+                {isLeftOff && leftOff && (
+                  <span
+                    style={{
+                      flexShrink: 0,
+                      fontFamily: Fonts.body,
+                      fontWeight: 700,
+                      fontSize: 10,
+                      fontVariantNumeric: 'tabular-nums',
+                      color: theme.accent,
+                    }}
+                  >
+                    Left off · {leftOff.percent}%
+                  </span>
+                )}
               </button>
             );
           })}

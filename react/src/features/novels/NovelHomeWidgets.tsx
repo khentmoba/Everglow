@@ -63,7 +63,7 @@ export function ContinueReadingBanner({
                 color: NovelColors.muted,
               }}
             >
-              {resume.chapterN ? `Ch. ${resume.chapterN}` : `${pct}%`}
+              {resume.chapterN ? `Ch. ${resume.chapterN}${resume.percent > 0 ? ` · ${pct}%` : ''}` : `${pct}%`}
             </span>
           </div>
           <div
