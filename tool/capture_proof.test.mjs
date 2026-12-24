@@ -26,8 +26,10 @@ test('parseArgs validates required flags and supports --help and --pack', () => 
   assert.equal(parsed.viewport, 'tablet');
   assert.equal(parsed.out, 'docs/pr-proof/pr-1/a.png');
   assert.equal(parsed.wait, 500);
-  const packParsed = parseArgs(['--pack', 'shots.json']);
+  const packParsed = parseArgs(['--pack', 'shots.json', '--concurrency', '2']);
   assert.equal(packParsed.pack, 'shots.json');
+  assert.equal(packParsed.concurrency, 2);
+  assert.throws(() => parseArgs(['--pack', 'shots.json', '--concurrency', '0']), /Invalid --concurrency/);
 });
 
 test('normalizeShot validates pack entries and normalizes routes', () => {

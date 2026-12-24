@@ -27,6 +27,7 @@ Options:
   --dist <dir>         Built web dist directory (default: react/dist)
   --selector <css>     Optional CSS selector to wait for before capturing
   --wait <ms>          Extra settle wait after mount in ms (default: 1200)
+  --concurrency <n>    Parallel browser tabs for --pack captures (default: 4)
   --full-page          Capture full scroll height (inner scroll containers included)
   --no-agent           Do not auto-append agent=1&hud=0 or block passcode-screen captures
   --allow-duplicates   Allow byte-identical screenshots within a --pack run
@@ -103,6 +104,7 @@ export function parseArgs(argv) {
     dist: 'react/dist',
     selector: '',
     wait: 1200,
+    concurrency: 4,
     fullPage: false,
     noAgent: false,
     allowDuplicates: false,
@@ -123,10 +125,14 @@ export function parseArgs(argv) {
     else if (a === '--dist') opts.dist = argv[++i] ?? 'react/dist';
     else if (a === '--selector') opts.selector = argv[++i] ?? '';
     else if (a === '--wait') opts.wait = Number(argv[++i] ?? 1200);
+    else if (a === '--concurrency') opts.concurrency = Number(argv[++i] ?? 4);
     else throw new Error(`Unknown argument: ${a}`);
   }
   if (!opts.help) {
     if (!Number.isFinite(opts.wait) || opts.wait < 0) throw new Error(`Invalid --wait: ${opts.wait}`);
+    if (!Number.isInteger(opts.concurrency) || opts.concurrency < 1) {
+      throw new Error(`Invalid --concurrency: ${opts.concurrency}`);
+    }
     if (!opts.pack) {
       if (!opts.route) throw new Error('Missing required --route (e.g. --route "/books?agent=1&hud=0").');
       if (!opts.out) throw new Error('Missing required --out (e.g. --out docs/pr-proof/pr-123/shot.png).');
@@ -144,17 +150,18 @@ export function loadPack(packPath, defaults = {}) {
   return rawShots.map((item) => normalizeShot(item, defaults));
 }
 
-async function captureOne(cdp, port, shot) {
+async function captureOne(cdp, port, shot, sessionId = null) {
+  const cdpOpts = sessionId ? { sessionId } : {};
   const vp = parseViewport(shot.viewport);
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: vp.width,
     height: vp.height,
     deviceScaleFactor: vp.deviceScaleFactor,
     mobile: vp.mobile,
-  });
+  }, cdpOpts);
 
   const url = `http://127.0.0.1:${port}${shot.route}`;
-  await cdp.send('Page.navigate', { url });
+  await cdp.send('Page.navigate', { url }, cdpOpts);
 
   const deadline = Date.now() + 15_000;
   let mounted = false;
@@ -165,7 +172,7 @@ async function captureOne(cdp, port, shot) {
       const sel = ${JSON.stringify(shot.selector)};
       const selOk = !sel || Boolean(document.querySelector(sel));
       return Boolean(root && root.childElementCount > 0 && text.length > 0 && selOk);
-    })()`);
+    })()`, cdpOpts);
     if (ready) {
       mounted = true;
       break;
@@ -176,7 +183,7 @@ async function captureOne(cdp, port, shot) {
     throw new Error(`Timed out waiting for ${shot.route}${shot.selector ? ` (selector: ${shot.selector})` : ''} to mount.`);
   }
   if (shot.selector) {
-    await cdp.eval(`document.querySelector(${JSON.stringify(shot.selector)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    await cdp.eval(`document.querySelector(${JSON.stringify(shot.selector)})?.scrollIntoView({ block: 'center', behavior: 'instant' })`, cdpOpts);
   }
   if (shot.wait > 0) await sleep(shot.wait);
 
@@ -184,7 +191,7 @@ async function captureOne(cdp, port, shot) {
     const gate = await cdp.eval(`(() => ({
       hasPasscodeSelector: Boolean(document.querySelector('[aria-label="Passcode entry for Khent and Clair"], [aria-label="Passcode progress"], [aria-label="Switch to passcode door"]')),
       bodyText: (document.body?.innerText || '').slice(0, 800),
-    }))()`);
+    }))()`, cdpOpts);
     if (isPasscodeGate(gate)) {
       throw new Error(
         `Refusing to save proof of the passcode/sign-in gate for ${shot.route}. Use an agent-mode route (or pass --no-agent if intentionally capturing the gateway).`,
@@ -215,7 +222,7 @@ async function captureOne(cdp, port, shot) {
         mode: container && container.scrollHeight > doc.scrollHeight ? 'container' : docScrollable ? 'document' : 'viewport',
         containerHeight: container?.scrollHeight ?? 0,
       };
-    })()`);
+    })()`, cdpOpts);
     if (layout.mode === 'container' && layout.containerHeight > 0) {
       grownHeight = Math.min(Math.max(layout.containerHeight, vp.height), 16384);
       await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -223,7 +230,7 @@ async function captureOne(cdp, port, shot) {
         height: grownHeight,
         deviceScaleFactor: vp.deviceScaleFactor,
         mobile: vp.mobile,
-      });
+      }, cdpOpts);
       // Rewind the container and let the newly-revealed zones mount/paint.
       await cdp.eval(`(() => {
         const candidates = [...document.querySelectorAll('*')].filter((el) => {
@@ -233,12 +240,12 @@ async function captureOne(cdp, port, shot) {
         });
         const target = candidates.find((el) => el.scrollHeight === ${JSON.stringify(layout.containerHeight)}) ?? candidates[0];
         if (target) target.scrollTop = 0;
-      })()`);
+      })()`, cdpOpts);
       await sleep(Math.max(shot.wait, 1200));
       grewViewport = true;
     }
   }
-  const img = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: shot.fullPage && !grewViewport });
+  const img = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: shot.fullPage && !grewViewport }, cdpOpts);
   const pngBuf = Buffer.from(img.result.data, 'base64');
   const sha256 = createHash('sha256').update(pngBuf).digest('hex');
   // Report the grown viewport in metadata so the log/pack-meta match the PNG.
@@ -263,9 +270,43 @@ async function capture(opts) {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     const port = server.address().port;
-    const captured = [];
-    for (const shot of shots) {
-      captured.push(await captureOne(cdp, port, shot));
+    const workers = Math.min(opts.concurrency ?? 4, shots.length);
+    const sessions = [null];
+    const extraTargets = [];
+    for (let i = 1; i < workers; i++) {
+      const created = await cdp.send('Target.createTarget', { url: 'about:blank' });
+      const targetId = created.result.targetId;
+      extraTargets.push(targetId);
+      const attached = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+      const sid = attached.result.sessionId;
+      await cdp.send('Page.enable', {}, { sessionId: sid });
+      await cdp.send('Runtime.enable', {}, { sessionId: sid });
+      sessions.push(sid);
+    }
+
+    const captured = new Array(shots.length);
+    let nextIdx = 0;
+    let firstError = null;
+    try {
+      await Promise.all(
+        sessions.map(async (sid) => {
+          while (!firstError) {
+            const idx = nextIdx++;
+            if (idx >= shots.length) break;
+            try {
+              captured[idx] = await captureOne(cdp, port, shots[idx], sid);
+            } catch (err) {
+              if (!firstError) firstError = err;
+              break;
+            }
+          }
+        }),
+      );
+      if (firstError) throw firstError;
+    } finally {
+      for (const targetId of extraTargets) {
+        await cdp.send('Target.closeTarget', { targetId }).catch(() => {});
+      }
     }
     const results = captured.map((c) => c.result);
     if (opts.pack && !opts.allowDuplicates) {
