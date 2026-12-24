@@ -128,7 +128,7 @@ async function collapseHud(page) {
   }
 }
 
-describe('regressions browser', { concurrency: 4 }, () => {
+describe('regressions browser', { concurrency: process.env.CI ? 2 : 4 }, () => {
 test('Dashboard RandomizerCard toggles AI mode, spins roulette, and renders CelebrationDialog', async () => {
   const { baseUrl, browser } = await getSharedHarness();
   try {

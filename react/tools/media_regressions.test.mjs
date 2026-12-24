@@ -115,7 +115,7 @@ async function withDistServer(fn) {
   }
 }
 
-describe('media regressions browser', { concurrency: 4 }, () => {
+describe('media regressions browser', { concurrency: process.env.CI ? 2 : 4 }, () => {
 
 test('Dashboard: Living Archive images, Jukebox artwork, carousels, and scroll restoration work', async () => {
   await withDistServer(async (baseUrl, browser) => {
