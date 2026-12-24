@@ -9,9 +9,9 @@ on:
     branches: [main]
 
 jobs:
-  deploy:
+  prepare_web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,13 +27,14 @@ jobs:
         working-directory: react
         run: npm ci
 
-      - name: Typecheck React app
-        id: test-react
-        working-directory: react
-        run: npm run typecheck
+      - uses: actions/cache@v4
+        with:
+          path: react/node_modules/.cache
+          key: deploy-react-cache-${{ hashFiles('react/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            deploy-react-cache-${{ hashFiles('react/package-lock.json') }}-
 
-      - name: Build web
-        id: build-web
+      - name: Typecheck & build web (parallel)
         env:
           VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
           VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
@@ -43,14 +44,66 @@ jobs:
             echo "FCM_VAPID_KEY and SPOTIFY_CLIENT_ID secrets are required for the production client build."
             exit 1
           fi
-          npm run build:vite
+          set +e
+          npm run typecheck > "$RUNNER_TEMP/typecheck.log" 2>&1 &
+          pid_tsc=$!
+          npm run build:vite > "$RUNNER_TEMP/build.log" 2>&1 &
+          pid_build=$!
 
-      - name: Install firebase-tools
-        run: npm install -g firebase-tools@15
+          wait "$pid_tsc"; rc_tsc=$?
+          wait "$pid_build"; rc_build=$?
+
+          echo "::group::Typecheck React app (exit $rc_tsc)"
+          cat "$RUNNER_TEMP/typecheck.log"
+          echo "::endgroup::"
+          echo "::group::Build web (exit $rc_build)"
+          cat "$RUNNER_TEMP/build.log"
+          echo "::endgroup::"
+
+          if [ "$rc_tsc" -ne 0 ] || [ "$rc_build" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Upload web bundle for Hosting deploy
+        uses: actions/upload-artifact@v4
+        with:
+          name: hosting-dist
+          path: react/dist
+          include-hidden-files: true
+          retention-days: 1
+          compression-level: 1
+
+  deploy_backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
 
       - name: Install functions dependencies
         working-directory: functions
         run: npm ci
+
+      - name: Cache firebase-tools@15
+        id: firebase-cli-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.firebase-cli
+          key: firebase-tools-15-${{ runner.os }}-node22
+
+      - name: Install firebase-tools
+        if: steps.firebase-cli-cache.outputs.cache-hit != 'true'
+        run: npm install --prefix "$HOME/.firebase-cli" firebase-tools@15
+
+      - name: Expose firebase-tools on PATH
+        run: echo "$HOME/.firebase-cli/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Test functions
         working-directory: functions
@@ -127,11 +180,28 @@ jobs:
           GOOGLE_APPLICATION_CREDENTIALS="$HOME"/firebase-sa.json \
           firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project everglow-1c6db --force
 
-      # Login changes require matching server handlers and security rules.
-      # Never publish a new client against a failed backend deployment.
+  # Login changes require matching server handlers and security rules.
+  # Never publish a new client against a failed backend deployment.
+  deploy_hosting:
+    needs: [prepare_web, deploy_backend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            firebase.json
+          sparse-checkout-cone-mode: false
+
+      - name: Download built web bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: hosting-dist
+          path: react/dist
+
       - name: Deploy to Firebase Hosting
         id: hosting
-        if: steps.backend.outcome == 'success' && steps.test-react.outcome == 'success' && steps.build-web.outcome == 'success'
         uses: FirebaseExtended/action-hosting-deploy@v0.9.0
         env:
           NODE_OPTIONS: '--no-warnings'
