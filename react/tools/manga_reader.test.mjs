@@ -262,7 +262,8 @@ test('l-shaped tap zones and true LRU map eviction behave accurately', () => {
   assert.equal(cache.get('a'), 10);
 });
 
-describe('manga reader browser', { concurrency: process.env.CI ? 2 : 4 }, () => {
+const INTRA_CONCURRENCY = Number(process.env.EVERGLOW_INTRA_CONCURRENCY) || (process.env.CI ? 2 : 4);
+describe('manga reader browser', { concurrency: INTRA_CONCURRENCY }, () => {
 test('Celestial manga reader works end-to-end in Chrome on phone and tablet', async (t) => {
   const executablePath = findChrome();
   if (!executablePath || !existsSync(join(DIST, 'index.html'))) {

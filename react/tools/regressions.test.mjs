@@ -128,7 +128,8 @@ async function collapseHud(page) {
   }
 }
 
-describe('regressions browser', { concurrency: process.env.CI ? 2 : 4 }, () => {
+const INTRA_CONCURRENCY = Number(process.env.EVERGLOW_INTRA_CONCURRENCY) || (process.env.CI ? 2 : 4);
+describe('regressions browser', { concurrency: INTRA_CONCURRENCY }, () => {
 test('Dashboard RandomizerCard toggles AI mode, spins roulette, and renders CelebrationDialog', async () => {
   const { baseUrl, browser } = await getSharedHarness();
   try {
