@@ -10,6 +10,7 @@ export type AnniversaryCounter = {
 };
 
 export const ANNIVERSARY_DATE = new Date(2026, 1, 14);
+export const OFFICIAL_DATE = new Date(2026, 8, 26);
 
 export function calculateAnniversary(startDate: Date, now: Date): AnniversaryCounter {
   if (now.getTime() < startDate.getTime()) {
@@ -42,4 +43,9 @@ export function calculateAnniversary(startDate: Date, now: Date): AnniversaryCou
 
 export function totalDaysSinceAnniversary(now: Date): number {
   return Math.floor((now.getTime() - ANNIVERSARY_DATE.getTime()) / 86_400_000);
+}
+
+export function totalDaysSinceOfficial(now: Date): number {
+  if (now.getTime() < OFFICIAL_DATE.getTime()) return 0;
+  return Math.floor((now.getTime() - OFFICIAL_DATE.getTime()) / 86_400_000);
 }

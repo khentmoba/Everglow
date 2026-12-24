@@ -1,0 +1,82 @@
+{
+  "generatedAt": "2026-12-24T13:13:34.387Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-837/dashboard-phone.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "4767a6a7014f9164490a63f377583175dc8cc1965005d815419f5c8c80e363c5"
+    },
+    {
+      "out": "docs/pr-proof/pr-837/wrapped-time-phone.png",
+      "route": "/wrapped?slide=1&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "77353fb6fc697f8fb0ae946bebc6ce2e305830ac61b849d32a2c651e3f06dda7"
+    },
+    {
+      "out": "docs/pr-proof/pr-837/wrapped-cinema-phone.png",
+      "route": "/wrapped?slide=3&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "2ef313a644b265d3079426dde31f6b1bb6cddb321cc511c9791ae05c6e711d0a"
+    },
+    {
+      "out": "docs/pr-proof/pr-837/wrapped-music-phone.png",
+      "route": "/wrapped?slide=4&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "342225314255954b22e042c36a5876d6da2bbe2127e9b8f800971aa6af9fd954"
+    },
+    {
+      "out": "docs/pr-proof/pr-837/wrapped-persona-phone.png",
+      "route": "/wrapped?slide=11&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "880e2f34169cd90ecb1dc1b7f0f0f1d01d288d7cb55089f15838bd5341a9064b"
+    },
+    {
+      "out": "docs/pr-proof/pr-837/wrapped-finale-phone.png",
+      "route": "/wrapped?slide=12&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "af4849954aa9ae6440e5556906e2da4c1e50c3b8c9991d1f46256f7abc8a728f"
+    },
+    {
+      "out": "docs/pr-proof/pr-837/wrapped-persona-tablet.png",
+      "route": "/wrapped?slide=11&agent=1&hud=0",
+      "viewport": {
+        "width": 820,
+        "height": 1180,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "c49f00ab6a93f2761c0eeb83e16e6503bc102cc01a06dedb79a2bcc72ede7479"
+    }
+  ]
+}

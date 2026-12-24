@@ -501,6 +501,8 @@ export function App() {
         <Route element={<RootLayout />}>
           <Route path="/" element={<LazyPages.GatewayPage />} />
           <Route path="/dashboard" element={<LazyPages.DashboardPage />} />
+          <Route path="/wrapped" element={<LazyPages.WrappedPage />} />
+          <Route path="/wrapped/2026" element={<LazyPages.WrappedPage />} />
           <Route path="/letterbox" element={<LazyPages.LetterboxArchivePage />} />
           <Route path="/desktop-app" element={<LazyPages.DesktopAppPage />} />
           <Route path="/cinema" element={<LazyPages.CinemaPage />} />

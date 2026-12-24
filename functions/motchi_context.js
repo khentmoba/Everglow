@@ -158,8 +158,12 @@ function getProactiveContext(nowMs = Date.now()) {
   const parts = [`Today is ${phtDateLabel(nowMs)} (Philippine time).`];
 
   const annivDays = daysUntil(1, 14);
-  if (annivDays > 0) parts.push(`💕 Anniversary in ${annivDays} days (Feb 14)`);
-  else if (annivDays === 0) parts.push(`💕 ANNIVERSARY TODAY!`);
+  if (annivDays > 0 && annivDays <= 30) parts.push(`💕 Anniversary in ${annivDays} days (Feb 14)`);
+  else if (annivDays === 0) parts.push(`💕 ANNIVERSARY TODAY (Feb 14)!`);
+
+  const officialDays = daysUntil(8, 26);
+  if (officialDays > 0 && officialDays <= 30) parts.push(`💍 Official anniversary in ${officialDays} days (Sep 26)`);
+  else if (officialDays === 0) parts.push(`💍 OFFICIAL ANNIVERSARY TODAY (Sep 26)!`);
 
   const toKhent = daysUntil(9, 26);
   const toClair = daysUntil(1, 21);

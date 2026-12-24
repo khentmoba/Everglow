@@ -56,6 +56,7 @@ function lazyNamed<T extends Record<string, unknown>, K extends keyof T>(
 export const routeLoaders = {
   gateway: () => import('../../features/entry/GatewayPage'),
   dashboard: () => import('../../features/dashboard/DashboardPage'),
+  wrapped: () => import('../../features/wrapped/WrappedPage'),
   letterbox: () => import('../../features/dashboard/LetterboxArchivePage'),
   desktopApp: () => import('../../features/dashboard/DesktopAppPage'),
   cinema: () => import('../../features/cinema/CinemaPage'),
@@ -109,6 +110,7 @@ export const routeLoaders = {
 export const LazyPages = {
   GatewayPage: lazyNamed(routeLoaders.gateway, 'GatewayPage'),
   DashboardPage: lazyNamed(routeLoaders.dashboard, 'DashboardPage'),
+  WrappedPage: lazyNamed(routeLoaders.wrapped, 'WrappedPage'),
   LetterboxArchivePage: lazyNamed(routeLoaders.letterbox, 'LetterboxArchivePage'),
   DesktopAppPage: lazyNamed(routeLoaders.desktopApp, 'DesktopAppPage'),
   CinemaPage: lazyNamed(routeLoaders.cinema, 'CinemaPage'),
@@ -164,6 +166,8 @@ export const LazyPages = {
 const ROUTE_PREFETCH_MAP: Record<string, () => Promise<unknown>> = {
   '/': routeLoaders.gateway,
   '/dashboard': routeLoaders.dashboard,
+  '/wrapped': routeLoaders.wrapped,
+  '/wrapped/2026': routeLoaders.wrapped,
   '/letterbox': routeLoaders.letterbox,
   '/desktop-app': routeLoaders.desktopApp,
   '/cinema': routeLoaders.cinema,
