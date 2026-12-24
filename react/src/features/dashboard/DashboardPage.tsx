@@ -180,6 +180,7 @@ import { OnThisDayCard } from './OnThisDayCard';
 import { QuickActionTile, type QuickAction } from './QuickActionTile';
 import { TonightCard } from './TonightCard';
 import { UpcomingCountdowns } from './UpcomingCountdowns';
+import { WrappedDashboardCard } from '../wrapped/WrappedDashboardCard';
 
 const DASHBOARD_GLOWS: RadialGlow[] = [
   { color: AppColors.deepRose, alignment: [-0.7, -0.85], size: 0.9, opacity: 0.16 },
@@ -317,6 +318,11 @@ export function DashboardPage() {
           {/* Slim Level & XP Ribbon */}
           <div style={{ padding: `12px ${hPad}px 0` }}>
             <XpProgressSection uid={auth.uid} />
+          </div>
+
+          {/* Seasonal 2026 Wrapped Card (couple-only) */}
+          <div style={{ padding: `14px ${hPad}px 0` }}>
+            <WrappedDashboardCard />
           </div>
 
           {/* Quick Spaces Grid */}

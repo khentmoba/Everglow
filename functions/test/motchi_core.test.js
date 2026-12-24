@@ -243,6 +243,10 @@ test('getProactiveContext always leads with the PHT date', () => {
   assert.ok(bday.includes("Mama's birthday TODAY!"));
   const anniv = getProactiveContext(Date.parse('2026-02-10T01:00:00Z'));
   assert.ok(anniv.includes('Anniversary in 4 days'));
+  const officialSoon = getProactiveContext(Date.parse('2026-09-20T01:00:00Z'));
+  assert.ok(officialSoon.includes('Official anniversary in 6 days (Sep 26)'));
+  const officialToday = getProactiveContext(Date.parse('2026-09-26T01:00:00Z'));
+  assert.ok(officialToday.includes('OFFICIAL ANNIVERSARY TODAY (Sep 26)!'));
 });
 
 test('selectBlockKeys avoids filler except for vague personal questions', () => {

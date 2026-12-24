@@ -935,3 +935,51 @@ test('Dashboard restores scroll position after returning from Cinema and shelf h
     for (const c of browser.contexts()) await c.close().catch(() => {});
   }
 });
+
+test('Everglow 2026 Wrapped opens from Dashboard, steps through story slides, and stays couple-only', async () => {
+  const { baseUrl, browser } = await getSharedHarness();
+  try {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(`${baseUrl}/dashboard?agent=clair&hud=0`, { waitUntil: 'domcontentloaded' });
+    const card = page.locator('button[aria-label="Open Everglow 2026 Wrapped"]');
+    await card.waitFor({ timeout: 15_000 });
+    await card.click();
+
+    await page.waitForSelector('text=2026 Wrapped', { timeout: 15_000 });
+    const nextBtn = page.locator('button', { hasText: 'Next' });
+    await nextBtn.click();
+    await page.waitForSelector('text=days of us in 2026', { timeout: 5_000 });
+    await nextBtn.click();
+    await page.waitForSelector('text=messages in our sanctuary', { timeout: 5_000 });
+    await nextBtn.click();
+    await page.waitForSelector('text=Movies, Shows & Anime', { timeout: 5_000 });
+    await nextBtn.click();
+    await page.waitForSelector('text=songs across both playlists', { timeout: 5_000 });
+    await page.locator('button', { hasText: 'Khent' }).click();
+    await page.waitForSelector("text=Khent's Top Tracks", { timeout: 5_000 });
+
+    const tabs = page.locator('[role="tab"]');
+    const tabCount = await tabs.count();
+    assert.ok(tabCount >= 12, `expected full 2026 Wrapped deck with archetype slide, got ${tabCount} slides`);
+    await tabs.nth(tabCount - 2).click();
+    await page.waitForSelector('text=Your 2026 Archetype', { timeout: 5_000 });
+    await page.locator('button[aria-label="Send love reaction"]').click();
+    await tabs.nth(tabCount - 1).click();
+    await page.waitForSelector('text=Everglow 2026 Keepsake', { timeout: 5_000 });
+    await page.waitForSelector('button:has-text("Save Keepsake Poster")', { timeout: 5_000 });
+    await page.locator('button', { hasText: 'Replay' }).click();
+    await page.waitForSelector('text=Our very first year together', { timeout: 5_000 });
+
+    await page.goto(`${baseUrl}/wrapped?agent=cinema&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForURL(/\/cinema/, { timeout: 15_000 });
+
+    assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
+    await context.close();
+  } finally {
+    for (const c of browser.contexts()) await c.close().catch(() => {});
+  }
+});

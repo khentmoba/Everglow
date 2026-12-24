@@ -11,6 +11,7 @@ import {
   ANNIVERSARY_DATE,
   calculateAnniversary,
   totalDaysSinceAnniversary,
+  totalDaysSinceOfficial,
   type AnniversaryCounter,
 } from './anniversaryCounter';
 
@@ -22,8 +23,9 @@ export function AnniversaryMetrics() {
   const now = new Date(minuteKey * 60_000);
   const counter = calculateAnniversary(ANNIVERSARY_DATE, now);
   const totalDays = totalDaysSinceAnniversary(now);
+  const officialDays = totalDaysSinceOfficial(now);
 
-  return <KeepsakeClock counter={counter} totalDays={totalDays} />;
+  return <KeepsakeClock counter={counter} totalDays={totalDays} officialDays={officialDays} />;
 }
 
 function LiveSecondsUnit() {
@@ -217,7 +219,15 @@ function HeroDaysNumber({ value, label }: { value: number; label: string }) {
   );
 }
 
-function KeepsakeClock({ counter, totalDays }: { counter: AnniversaryCounter; totalDays: number }) {
+function KeepsakeClock({
+  counter,
+  totalDays,
+  officialDays,
+}: {
+  counter: AnniversaryCounter;
+  totalDays: number;
+  officialDays: number;
+}) {
   const inYears = counter.years > 0;
   const heroValue = inYears ? counter.years : totalDays;
   const heroLabel = inYears ? (counter.years === 1 ? 'year together' : 'years together') : 'days together';
@@ -298,7 +308,9 @@ function KeepsakeClock({ counter, totalDays }: { counter: AnniversaryCounter; to
                   marginTop: 2,
                 }}
               >
-                Time together · {milestoneTag}
+                {officialDays > 0
+                  ? `${milestoneTag} · Official Sep 26 (${officialDays}d)`
+                  : `Time together · ${milestoneTag}`}
               </span>
             </div>
           </div>
