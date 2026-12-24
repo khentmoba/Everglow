@@ -5,7 +5,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test, { after } from 'node:test';
+import test, { after, describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { isEditableTarget, resolveEverglowPlayerKey } from '../src/shared/widgets/everglowPlayerKeys.ts';
@@ -123,10 +123,12 @@ test('resolveEverglowPlayerKey maps media keys, accepts expanded shortcuts, and 
   assert.equal(isEditableTarget(null), false);
 });
 
+describe('player browser', { concurrency: 4 }, () => {
 test('Cinema player page renders accessible EpisodeNavigator, Provider sheet, and relays player bridge messages', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -224,17 +226,18 @@ test('Cinema player page renders accessible EpisodeNavigator, Provider sheet, an
     );
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
 });
 
 test('Cinema stays on a loaded Everglow embed instead of auto-switching when playback has not started', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
+    await page.clock.install();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
 
@@ -253,23 +256,23 @@ test('Cinema stays on a loaded Everglow embed instead of auto-switching when pla
     await embedLoaded;
     await page.waitForSelector('[data-testid="player-source"]', { timeout: 10_000 });
 
-    await page.waitForTimeout(23_000);
+    await page.clock.runFor(23_000);
     assert.ok(
       await page.evaluate(() => Boolean(document.querySelector('iframe')?.src.includes('everglow-stream.khentplaysmoba.workers.dev'))),
       'a loaded embed must stay on Everglow instead of auto-switching',
     );
     assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Everglow/);
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
 });
 
 test('Cinema shows the error card instead of auto-switching when Everglow embed posts animex-content-error', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -292,16 +295,16 @@ test('Cinema shows the error card instead of auto-switching when Everglow embed 
     await page.waitForSelector('text=Retry this source', { timeout: 5_000 });
     assert.match(await page.locator('[data-testid="player-source"]').innerText(), /Everglow/);
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
 });
 
 test('Cinema auto-switches from Everglow to Celestia on a 502 and preserves the playback position', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -335,17 +338,19 @@ test('Cinema auto-switches from Everglow to Celestia on a 502 and preserves the 
     );
     assert.equal(await page.getByText('Retry this source').count(), 0);
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
 });
 
 test('Cinema auto-switches from Everglow to Celestia when the embed load times out', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
+  let releasePendingEmbed = null;
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
+    await page.clock.install();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
 
@@ -354,20 +359,21 @@ test('Cinema auto-switches from Everglow to Celestia when the embed load times o
     });
     await page.route('https://everglow-stream.khentplaysmoba.workers.dev/**', async (route) => {
       await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 25_000);
-        timer.unref?.();
+        releasePendingEmbed = resolve;
       });
       await route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' }).catch(() => {});
     });
     const wrapperRequest = page.waitForRequest(
       (req) => req.url().startsWith('https://everglow-1c6db.web.app/embed.html'),
-      { timeout: 25_000 },
+      { timeout: 10_000 },
     );
 
     await page.goto(
       `${baseUrl}/cinema/video/4348?type=movie&title=Pride%20%26%20Prejudice&start=45&agent=1&hud=0`,
       { waitUntil: 'domcontentloaded' },
     );
+    await page.waitForSelector('iframe', { timeout: 10_000 });
+    await page.clock.runFor(25_000);
 
     const switchedUrl = new URL((await wrapperRequest).url());
     assert.equal(switchedUrl.searchParams.get('start'), '45', 'the timeout switch carries the playback position');
@@ -377,16 +383,17 @@ test('Cinema auto-switches from Everglow to Celestia when the embed load times o
       { timeout: 5_000 },
     );
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    releasePendingEmbed?.();
+    await context?.close().catch(() => {});
   }
 });
 
 test('OfflineVideoHud mounts over cached offline video and drives playback, settings, shortcuts, stats, and lock controls', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
   try {
-    const context = await browser.newContext({ viewport: { width: 960, height: 720 } });
+    context = await browser.newContext({ viewport: { width: 960, height: 720 } });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -508,16 +515,16 @@ test('OfflineVideoHud mounts over cached offline video and drives playback, sett
     await page.locator('button[aria-label="Settings"]').waitFor({ state: 'visible', timeout: 5_000 });
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
 });
 
 test('Cinema movie player keeps server switcher reachable on phone portrait, landscape, and theater mode', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -587,9 +594,8 @@ test('Cinema movie player keeps server switcher reachable on phone portrait, lan
     );
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
 });
 
@@ -608,8 +614,9 @@ test('checkMovieStreamDuration detects decoy clips and wrong-movie runtime misma
 
 test('Cinema movie player warns on runtime mismatch and short decoy clips with 1-tap switch instead of auto-switching', async () => {
   const { baseUrl, browser } = await getSharedHarness();
+  let context;
   try {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
@@ -664,8 +671,8 @@ test('Cinema movie player warns on runtime mismatch and short decoy clips with 1
     assert.ok(!switchedUrl.searchParams.get('start') || switchedUrl.searchParams.get('start') === '0', `expected start=0 or unset after decoy switch, got ${switchedUrl.toString()}`);
 
     assert.deepEqual(errors, [], `unexpected page errors: ${errors.join('; ')}`);
-    await context.close();
   } finally {
-    for (const c of browser.contexts()) await c.close().catch(() => {});
+    await context?.close().catch(() => {});
   }
+});
 });
