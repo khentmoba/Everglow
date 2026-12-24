@@ -225,3 +225,141 @@ test('rankAndMergeMultiSourceCatalog keeps the fuzzy winner on top and dedupes',
   // the two Solo Leveling source hits collapse into one canonical entry
   assert.equal(merged.filter((m) => m.title === 'Solo Leveling').length, 1);
 });
+
+test('rankAndMergeMultiSourceCatalog picks the source with complete chapters instead of a truncated MangaDex card', () => {
+  const mdOnePiece = makeManga('md-a2c1d849', 'One Piece', ['ONE PIECE'], {
+    source: 'mangadex',
+    latestChapter: { id: 'c763', num: '763', title: 'Chapter 763' },
+    authors: ['Eiichiro Oda'],
+    genres: [{ slug: 'action', name: 'Action', count: 0, description: '' }],
+    externalLinks: { officialEnglishUrl: 'https://mangaplus.shueisha.co.jp/', anilistId: '30013' },
+  });
+  const mkOnePiece = makeManga('one-piece.49', 'One Piece', [], {
+    source: 'mangakatana',
+    latestChapter: { id: 'c1202', num: '1202', title: 'Chapter 1202' },
+    chapterCount: 1202,
+  });
+  const merged = rankAndMergeMultiSourceCatalog({
+    query: 'One Piece',
+    katanaItems: [mkOnePiece],
+    mangadexItems: [mdOnePiece],
+    comickItems: [],
+    batoItems: [],
+  });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].slug, 'one-piece.49');
+  assert.equal(merged[0].source, 'mangakatana');
+  assert.equal(merged[0].latestChapter?.num, '1202');
+  assert.equal(merged[0].externalLinks?.officialEnglishUrl, 'https://mangaplus.shueisha.co.jp/');
+  assert.deepEqual(merged[0].authors, ['Eiichiro Oda']);
+});
+
+test('rankAndMergeMultiSourceCatalog prefers MangaKatana over ComicK/Bato even with a minor .5 chapter edge', () => {
+  const ckSolo = makeManga('ck-71gMd0vF', 'Solo Leveling', [], {
+    source: 'comick',
+    latestChapter: { id: 'c200.5', num: '200.5', title: 'Chapter 200.5' },
+    chapterCount: 200.5,
+  });
+  const mdSolo = makeManga('md-ade0306c', 'Solo Leveling', ['Na Honjaman Level Up'], {
+    source: 'mangadex',
+    externalLinks: { anilistId: '105398' },
+  });
+  const mkSolo = makeManga('solo-leveling.21708', 'Solo Leveling', [], {
+    source: 'mangakatana',
+    latestChapter: { id: 'c200', num: '200', title: 'Chapter 200' },
+    chapterCount: 200,
+  });
+  const merged = rankAndMergeMultiSourceCatalog({
+    query: 'Solo Leveling',
+    katanaItems: [mkSolo],
+    mangadexItems: [mdSolo],
+    comickItems: [ckSolo],
+    batoItems: [],
+  });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].slug, 'solo-leveling.21708');
+  assert.equal(merged[0].source, 'mangakatana');
+});
+
+test('rankAndMergeMultiSourceCatalog keeps MangaDex when it genuinely has substantially more chapters', () => {
+  const mdRare = makeManga('md-rare-uuid', 'Rare Series', [], {
+    source: 'mangadex',
+    latestChapter: { id: 'c120', num: '120', title: 'Chapter 120' },
+    chapterCount: 120,
+  });
+  const mkRare = makeManga('rare-series.1', 'Rare Series', [], {
+    source: 'mangakatana',
+    latestChapter: { id: 'c10', num: '10', title: 'Chapter 10' },
+    chapterCount: 10,
+  });
+  const merged = rankAndMergeMultiSourceCatalog({
+    query: 'Rare Series',
+    katanaItems: [mkRare],
+    mangadexItems: [mdRare],
+    comickItems: [],
+    batoItems: [],
+  });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].slug, 'md-rare-uuid');
+  assert.equal(merged[0].source, 'mangadex');
+  assert.equal(merged[0].latestChapter?.num, '120');
+});
+
+test('fetchKatanaCatalog preserves exact-match MangaKatana search redirects to series detail pages', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    status: 200,
+    text: async () => `
+      <html>
+        <head><link rel="canonical" href="https://mangakatana.com/manga/martial-peak.20405" /></head>
+        <body>
+          <div data-id="20405"></div>
+          <h1 class="heading">Martial Peak</h1>
+          <div class="d-cell-small value status completed">completed</div>
+          <div class="d-cell-small label">Genres:</div>
+          <div><a href="https://mangakatana.com/genre/manhua">Manhua</a></div>
+          <table>
+            <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/martial-peak.20405/c3846">Chapter 3846 [END]</a></div></td><td><div class="update_time">Sep-05-2025</div></td></tr>
+            <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/martial-peak.20405/c1">Chapter 1</a></div></td><td><div class="update_time">Jan-01-2019</div></td></tr>
+          </table>
+        </body>
+      </html>`,
+  }));
+  const res = await fetchKatanaCatalog({ mode: 'search', query: 'Martial Peak', force: true });
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].slug, 'martial-peak.20405');
+  assert.equal(res.items[0].source, 'mangakatana');
+  assert.equal(res.items[0].title, 'Martial Peak');
+  assert.equal(res.items[0].latestChapter?.num, '3846');
+  assert.equal(res.items[0].chapterCount, 3846);
+  assert.equal(res.items[0].chapters.length, 2);
+});
+
+test('fetchKatanaCatalog ignores the First Chapter (fc) link when setting latestChapter and chapterCount', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    status: 200,
+    text: async () => `
+      <html><body>
+        Search results
+        <div class="item">
+          <div class="media"><a href="https://mangakatana.com/manga/one-piece.49"><img src="https://i1.mangakatana.com/token/op/cover.jpg"></a><div class="status ongoing">Ongoing</div></div>
+          <div class="text">
+            <h3 class="title"><a href="https://mangakatana.com/manga/one-piece.49">One Piece</a><span> - Update chapter 1202</span></h3>
+            <div class="date">Dec-18-2026</div>
+            <a href="https://mangakatana.com/manga/one-piece.49/fc">First Chapter</a>
+            <div class="chapters">
+              <div class="uk-grid"><div class="uk-width-8-10"><div class="chapter"><a href="https://mangakatana.com/manga/one-piece.49/c1202">Chapter 1202: I Want to Live</a></div></div><div class="uk-width-2-10"><div class="update_time">Dec-18-2026</div></div></div>
+              <div class="uk-grid"><div class="uk-width-8-10"><div class="chapter"><a href="https://mangakatana.com/manga/one-piece.49/c1201">Chapter 1201: Shuri</a></div></div><div class="uk-width-2-10"><div class="update_time">Dec-05-2026</div></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="widget-title">End</div>
+      </body></html>`,
+  }));
+  const res = await fetchKatanaCatalog({ mode: 'search', query: 'One Piece', force: true });
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].latestChapter?.id, 'c1202');
+  assert.equal(res.items[0].latestChapter?.num, '1202');
+  assert.equal(res.items[0].chapterCount, 1202);
+});

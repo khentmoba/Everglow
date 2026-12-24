@@ -564,12 +564,6 @@ function parseExpandedItem(block: string): KatanaManga | null {
     genres.push({ slug: gm[1], name: unescapeHtml(gm[2].trim()), count: 0, description: '' });
   }
 
-  const chRe = new RegExp(`<a href="https://mangakatana\\.com/manga/[^"]*/(${CH_PAT})"[^>]*>([^<]*)</a>`);
-  const chM = chRe.exec(block);
-  const latestChapter = chM
-    ? { id: chM[1], num: katanaChapterNumFromId(chM[1]), title: unescapeHtml(chM[2].trim()) }
-    : undefined;
-
   // Same as Flutter's `_reExpandedChapters`: a chapter only counts when its
   // update time sits next to it.
   const recentChapters: KatanaChapter[] = [];
@@ -586,6 +580,29 @@ function parseExpandedItem(block: string): KatanaManga | null {
       title: unescapeHtml(rm[2].trim()),
       updateAt: parseKatanaDate(rm[3] ?? ''),
     });
+  }
+
+  // MangaKatana item cards place a "First Chapter" (`/fc`) link before the
+  // actual latest chapter list; prefer the newest real chapter row instead.
+  let latestChapter: KatanaChapter | undefined =
+    recentChapters.find((c) => c.id !== 'fc') ?? recentChapters[0];
+  if (!latestChapter) {
+    const chRe = new RegExp(`<a href="https?://mangakatana\\.com/manga/[^"]*/(${CH_PAT})"[^>]*>([^<]*)</a>`, 'g');
+    let chM: RegExpExecArray | null;
+    let firstLink: KatanaChapter | undefined;
+    while ((chM = chRe.exec(block))) {
+      const candidate: KatanaChapter = {
+        id: chM[1],
+        num: katanaChapterNumFromId(chM[1]),
+        title: unescapeHtml(chM[2].trim()),
+      };
+      if (!firstLink) firstLink = candidate;
+      if (candidate.id !== 'fc') {
+        latestChapter = candidate;
+        break;
+      }
+    }
+    if (!latestChapter) latestChapter = firstLink;
   }
 
   const demographic = genres.find((g) => ['shounen', 'seinen', 'shoujo', 'josei'].includes(g.slug))?.name;
@@ -1736,15 +1753,7 @@ export async function fetchKatanaCatalog(opts: {
     }
     return { items: [], page, hasNext: false, hasPrev: page > 1, error: 'Could not load catalog right now.' };
   }
-  const blocks =
-    opts.mode === 'search'
-      ? (() => {
-          const start = html.indexOf('Search results');
-          const end = start >= 0 ? html.indexOf('widget-title', start + 20) : -1;
-          return start >= 0 ? blocksOfClass(html, 'item', start, end) : [];
-        })()
-      : blocksOfClass(html, 'item');
-  let parsedItems = applyClientFilters(items(blocks));
+  let parsedItems = applyClientFilters(parseKatanaSearchItems(html, opts.mode === 'search'));
   // Bounded Katana retry: when upstream search returns nothing, retry
   // once with the simplified query (first ~3 significant tokens) before
   // giving up. The retry goes through fetchHtml's own URL cache, so repeat
@@ -1759,10 +1768,7 @@ export async function fetchKatanaCatalog(opts: {
       });
       const retryHtml = await fetchHtml(`${BASE_URL}${pagePath}?${retryParams.toString()}`);
       if (retryHtml) {
-        const retryStart = retryHtml.indexOf('Search results');
-        const retryEnd = retryStart >= 0 ? retryHtml.indexOf('widget-title', retryStart + 20) : -1;
-        const retryBlocks = retryStart >= 0 ? blocksOfClass(retryHtml, 'item', retryStart, retryEnd) : [];
-        const retryItems = applyClientFilters(items(retryBlocks));
+        const retryItems = applyClientFilters(parseKatanaSearchItems(retryHtml, true));
         if (retryItems.length > 0) parsedItems = retryItems;
       }
     }
@@ -2111,6 +2117,23 @@ export async function fetchKatanaSuggestions(queryText: string, searchBy = 'm_na
   return merged.slice(0, 8);
 }
 
+const MANGADEX_FEED_PAGE_LIMIT = 500;
+const MANGADEX_FEED_MAX_PAGES = 10;
+const COMICK_CHAPTER_PAGE_LIMIT = 100;
+const COMICK_CHAPTER_MAX_PAGES = 50;
+
+type MangaDexFeedItem = {
+  id?: string;
+  attributes?: { chapter?: string; title?: string; publishAt?: string; translatedLanguage?: string };
+  relationships?: Array<{ type?: string; attributes?: { name?: string } }>;
+};
+
+function parseMangaDexFeedUrl(mangaId: string, offset: number): string {
+  return `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(
+    `/manga/${mangaId}/feed?translatedLanguage[]=en&order[chapter]=desc&limit=${MANGADEX_FEED_PAGE_LIMIT}&offset=${offset}&includes[]=scanlation_group`,
+  )}`;
+}
+
 async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | null> {
   try {
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -2137,11 +2160,7 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
 
     let feedRespPromise: Promise<Response | null> | null = null;
     if (mangaId) {
-      feedRespPromise = fetchBounded(
-        `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(`/manga/${mangaId}/feed?translatedLanguage[]=en&order[chapter]=desc&limit=100&includes[]=scanlation_group`)}`,
-        { headers },
-        10_000,
-      ).catch(() => null);
+      feedRespPromise = fetchBounded(parseMangaDexFeedUrl(mangaId, 0), { headers }, 10_000).catch(() => null);
       // fetchBounded splits header/idle-body budgets: a slow-drip detail
       // body must complete instead of throwing into the outer catch (null).
       const resp = await fetchBounded(
@@ -2154,8 +2173,12 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
         mangaData = json.data;
       }
     } else {
-      const guessTitle = slug.replace(/\.\d+$/, '').replace(/[-_]+/g, ' ').trim();
-      if (!guessTitle) return null;
+      const guessTitle = slug
+        .replace(/^(?:md|ck|bt)-/i, '')
+        .replace(/\.\d+$/, '')
+        .replace(/[-_]+/g, ' ')
+        .trim();
+      if (!guessTitle || /^\d+$/.test(guessTitle)) return null;
       const resp = await fetchBounded(
         `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(`/manga?title=${encodeURIComponent(guessTitle)}&limit=1&includes[]=cover_art&includes[]=author&includes[]=artist&includes[]=manga&contentRating[]=safe&contentRating[]=suggestive`)}`,
         { headers },
@@ -2192,12 +2215,7 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
       .filter((g): g is KatanaGenre => g !== null);
 
     const feedResp = await (
-      feedRespPromise ??
-      fetchBounded(
-        `${PROXY_MANGADEX_URL}?path=${encodeURIComponent(`/manga/${mangaId}/feed?translatedLanguage[]=en&order[chapter]=desc&limit=100&includes[]=scanlation_group`)}`,
-        { headers },
-        10_000,
-      ).catch(() => null)
+      feedRespPromise ?? fetchBounded(parseMangaDexFeedUrl(mangaId, 0), { headers }, 10_000).catch(() => null)
     );
     const chapters: KatanaChapter[] = [];
     if (feedResp && feedResp.ok) {
@@ -2205,22 +2223,46 @@ async function fetchMangaDexDetailFallback(slug: string): Promise<KatanaManga | 
       // before the manga fetch, so its body can time out mid-read on flaky
       // data — the fully loaded detail must survive with chapters loading
       // behind it instead of returning null.
-      let feedJson: {
-        data?: Array<{
-          id?: string;
-          attributes?: { chapter?: string; title?: string; publishAt?: string; translatedLanguage?: string };
-          relationships?: Array<{ type?: string; attributes?: { name?: string } }>;
-        }>;
-      };
+      let feedJson: { total?: number; data?: MangaDexFeedItem[] };
       try {
         feedJson = (await feedResp.json()) as typeof feedJson;
       } catch (feedErr) {
         Logger.e('KatanaService: MangaDex feed body read failed, returning detail without chapters', feedErr);
         feedJson = {};
       }
+      const allFeedItems: MangaDexFeedItem[] = [...(feedJson.data ?? [])];
+      const total = typeof feedJson.total === 'number' ? feedJson.total : allFeedItems.length;
+      const firstPageSize = feedJson.data?.length ?? 0;
+      const remainingOffsets: number[] = [];
+      if (firstPageSize > 0 && total > allFeedItems.length) {
+        const maxTotal = Math.min(total, MANGADEX_FEED_PAGE_LIMIT * MANGADEX_FEED_MAX_PAGES);
+        for (let offset = firstPageSize; offset < maxTotal; offset += MANGADEX_FEED_PAGE_LIMIT) {
+          remainingOffsets.push(offset);
+        }
+      }
+      for (let i = 0; i < remainingOffsets.length; i += 4) {
+        const batch = remainingOffsets.slice(i, i + 4);
+        const batchPages = await Promise.all(
+          batch.map(async (offset) => {
+            try {
+              const r = await fetchBounded(parseMangaDexFeedUrl(mangaId, offset), { headers }, 10_000);
+              if (!r.ok) return [] as MangaDexFeedItem[];
+              const j = (await r.json()) as { data?: MangaDexFeedItem[] };
+              return j.data ?? [];
+            } catch (pageErr) {
+              Logger.w(`KatanaService: MangaDex feed page offset=${offset} failed: ${String(pageErr)}`);
+              return [] as MangaDexFeedItem[];
+            }
+          }),
+        );
+        for (const pageItems of batchPages) {
+          allFeedItems.push(...pageItems);
+        }
+      }
+
       const seenNumGroups = new Set<string>();
       const primarySeenNums = new Set<string>();
-      for (const ch of feedJson.data ?? []) {
+      for (const ch of allFeedItems) {
         const num = ch.attributes?.chapter ?? '';
         if (!num) continue;
         const groupName = ch.relationships?.find((r) => r.type === 'scanlation_group')?.attributes?.name;
@@ -2343,27 +2385,36 @@ async function fetchComickDetailFallback(slug: string): Promise<KatanaManga | nu
     // Isolate the chapters leg: a slow/failed chapters fetch must not throw
     // away the already-loaded comic. On failure return the comic with empty
     // chapters instead of null.
-    let chResp: Response | null = null;
-    try {
-      chResp = await fetchBounded(
-        `${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${comic.hid || hid}/chapters?lang=en&limit=100`)}`,
-        { headers },
-        10_000,
-      );
-    } catch (chErr) {
-      Logger.e('KatanaService: ComicK chapters fetch failed, returning detail without chapters', chErr);
-    }
+    type ComickChapterItem = { hid?: string; chap?: string | number; title?: string; created_at?: string; group_name?: string[]; lang?: string };
     const chapters: KatanaChapter[] = [];
-    if (chResp && chResp.ok) {
-      let chJson: { chapters?: Array<{ hid?: string; chap?: string | number; title?: string; created_at?: string; group_name?: string[]; lang?: string }> };
+    const seen = new Set<string>();
+    const comicHid = comic.hid || hid;
+    let totalExpected: number | undefined;
+    let rawCollected = 0;
+    for (let page = 1; page <= COMICK_CHAPTER_MAX_PAGES; page++) {
+      let chResp: Response | null = null;
+      try {
+        chResp = await fetchBounded(
+          `${PROXY_COMICK_URL}?path=${encodeURIComponent(`comic/${comicHid}/chapters?lang=en&limit=${COMICK_CHAPTER_PAGE_LIMIT}&page=${page}`)}`,
+          { headers },
+          10_000,
+        );
+      } catch (chErr) {
+        Logger.e('KatanaService: ComicK chapters fetch failed, returning partial chapters', chErr);
+        break;
+      }
+      if (!chResp || !chResp.ok) break;
+      let chJson: { total?: number; chapters?: ComickChapterItem[] };
       try {
         chJson = (await chResp.json()) as typeof chJson;
       } catch (chErr) {
-        Logger.e('KatanaService: ComicK chapters body read failed, returning detail without chapters', chErr);
-        chJson = {};
+        Logger.e('KatanaService: ComicK chapters body read failed, returning partial chapters', chErr);
+        break;
       }
-      const seen = new Set<string>();
-      for (const ch of chJson.chapters ?? []) {
+      const pageItems = chJson.chapters ?? [];
+      if (typeof chJson.total === 'number') totalExpected = chJson.total;
+      rawCollected += pageItems.length;
+      for (const ch of pageItems) {
         const num = ch.chap != null ? String(ch.chap).trim() : '';
         if (!num || seen.has(num)) continue;
         seen.add(num);
@@ -2376,6 +2427,8 @@ async function fetchComickDetailFallback(slug: string): Promise<KatanaManga | nu
           language: ch.lang || 'en',
         });
       }
+      if (pageItems.length < COMICK_CHAPTER_PAGE_LIMIT) break;
+      if (totalExpected !== undefined && rawCollected >= totalExpected) break;
     }
     const ckLinks = comic.links ?? {};
     return {
@@ -2467,40 +2520,19 @@ async function fetchBatoDetailFallback(slug: string): Promise<KatanaManga | null
   }
 }
 
-export async function fetchKatanaDetail(slug: string, options?: { force?: boolean }): Promise<KatanaManga | null> {
-  if (!slug) return null;
-  if (!options?.force) {
-    const cached = getCachedKatanaDetail(slug);
-    if (cached) return cached;
-    const pending = detailInFlight.get(slug);
-    if (pending) return pending;
-  }
-  const work = (async (): Promise<KatanaManga | null> => {
-  if (!AgentMode.demo) {
-    if (slug.startsWith('md-')) return fetchMangaDexDetailFallback(slug);
-    if (slug.startsWith('ck-')) return (await fetchComickDetailFallback(slug)) ?? fetchMangaDexDetailFallback(slug);
-    if (slug.startsWith('bt-')) return (await fetchBatoDetailFallback(slug)) ?? fetchMangaDexDetailFallback(slug);
-  }
-  const html = await fetchHtml(`${BASE_URL}/manga/${slug}`);
-  if (!html) {
-    if (AgentMode.demo) {
-      const baseSlug = slug.replace(/^(md-|ck-|bt-)/, '');
-      const catalog = buildDemoCatalog();
-      const found = catalog.find((m) => m.slug === slug || m.slug === baseSlug) ?? catalog[0] ?? null;
-      if (!found) return null;
-      const inferredSource: KatanaManga['source'] = slug.startsWith('md-')
-        ? 'mangadex'
-        : slug.startsWith('ck-')
-          ? 'comick'
-          : slug.startsWith('bt-')
-            ? 'bato'
-            : found.source ?? 'mangakatana';
-      return { ...found, slug, source: inferredSource };
-    }
-    return fetchMangaDexDetailFallback(slug);
-  }
+function extractKatanaCanonicalSlug(html: string): string | null {
+  const canonicalM =
+    /<link[^>]*rel="canonical"[^>]*href="https?:\/\/mangakatana\.com\/manga\/([^"/?#]+)"/i.exec(html) ??
+    /<meta[^>]*property="og:url"[^>]*content="https?:\/\/mangakatana\.com\/manga\/([^"/?#]+)"/i.exec(html);
+  if (canonicalM) return canonicalM[1];
+  const chSlugM = /href="https?:\/\/mangakatana\.com\/manga\/([^"/?#]+)\/(?:(?:v\d+)?c[^"/]+|fc)"/i.exec(html);
+  return chSlugM ? chSlugM[1] : null;
+}
+
+function parseKatanaDetailHtml(html: string, slug: string): KatanaManga | null {
   const idM = /data-id="(\d+)"/.exec(html);
   const titleM = /<h1 class="heading">([^<]+)<\/h1>/.exec(html);
+  if (!titleM && !idM) return null;
   const statusM = /class="d-cell-small value status (ongoing|completed)"/.exec(html);
   const updateM = /class="d-cell-small value updateAt">([^<]+)<\/div>/.exec(html);
   const altM =
@@ -2532,31 +2564,37 @@ export async function fetchKatanaDetail(slug: string, options?: { force?: boolea
 
   const genres: KatanaGenre[] = [];
   const genreBlock = /<div class="d-cell-small label">Genres:<\/div>.*?<\/div>/s.exec(html)?.[0] ?? html;
-  const gRe = /href="https:\/\/mangakatana\.com\/genre\/([a-z0-9-]+)"[^>]*>([^<]+)<\/a>/g;
+  const gRe = /href="https?:\/\/mangakatana\.com\/genre\/([a-z0-9-]+)"[^>]*>([^<]+)<\/a>/g;
   let gm: RegExpExecArray | null;
   while ((gm = gRe.exec(genreBlock))) {
     genres.push({ slug: gm[1], name: unescapeHtml(gm[2].trim()), count: 0, description: '' });
   }
 
   const chapters: KatanaChapter[] = [];
-  const rowRe = /<tr data-jump="[^"]*">.*?<\/tr>/gs;
-  const idRe = new RegExp(`href="https://mangakatana\\.com/manga/[^"]*/(${CH_PAT})"`);
-  let row: RegExpExecArray | null;
-  while ((row = rowRe.exec(html))) {
-    const block = row[0];
+  const dataJumpRows = html.match(/<tr data-jump="[^"]*">.*?<\/tr>/gs);
+  const rowBlocks =
+    dataJumpRows && dataJumpRows.length > 0
+      ? dataJumpRows
+      : (html.match(/<tr[^>]*>[\s\S]*?<div class="chapter">[\s\S]*?<\/tr>/g) ?? []);
+  const idRe = new RegExp(`href="https?://mangakatana\\.com/manga/[^"]*/(${CH_PAT})"`);
+  for (const block of rowBlocks) {
     const idHit = idRe.exec(block);
     if (!idHit) continue;
     const titleHit = /<div class="chapter"><a[^>]*>([^<]*)<\/a>/.exec(block);
+    const timeHit = /<div class="update_time">([^<]*)<\/div>/.exec(block);
     chapters.push({
       id: idHit[1],
       num: katanaChapterNumFromId(idHit[1]),
       title: unescapeHtml(titleHit?.[1]?.trim() ?? `Chapter ${idHit[1]}`),
+      updateAt: timeHit ? parseKatanaDate(timeHit[1].trim()) : undefined,
       isNew: block.includes('class="new"'),
       scanlationGroup: 'MangaKatana',
       language: 'en',
     });
   }
 
+  const latestChapter = chapters[0];
+  const parsedChCount = latestChapter ? Math.floor(extractChapterNumber(latestChapter.num || latestChapter.title)) : 0;
   const detailUpdateText = updateM?.[1]?.trim() ?? '';
   return {
     slug,
@@ -2570,15 +2608,69 @@ export async function fetchKatanaDetail(slug: string, options?: { force?: boolea
     altNames,
     authors,
     artists,
+    latestChapter,
     recentChapters: chapters.slice(0, 3),
     chapters,
+    chapterCount: parsedChCount > 0 ? parsedChCount : undefined,
+    updateAt: latestChapter?.updateAt,
     releaseDay: deriveReleaseDay(detailUpdateText, chapters.slice(0, 3)),
+    source: 'mangakatana',
   };
+}
+
+function parseKatanaSearchItems(html: string, isSearch: boolean): KatanaManga[] {
+  if (!isSearch) return items(blocksOfClass(html, 'item'));
+  const start = html.indexOf('Search results');
+  if (start >= 0) {
+    const end = html.indexOf('widget-title', start + 20);
+    return items(blocksOfClass(html, 'item', start, end));
+  }
+  const redirectedSlug = extractKatanaCanonicalSlug(html);
+  if (!redirectedSlug) return [];
+  const detail = parseKatanaDetailHtml(html, redirectedSlug);
+  return detail ? [detail] : [];
+}
+
+export async function fetchKatanaDetail(slug: string, options?: { force?: boolean }): Promise<KatanaManga | null> {
+  if (!slug) return null;
+  const isExternalSlug = /^(md-|ck-|bt-)/i.test(slug);
+  if (!options?.force) {
+    const cached = getCachedKatanaDetail(slug);
+    if (cached) return cached;
+    const pending = detailInFlight.get(slug);
+    if (pending) return pending;
+  }
+  const work = (async (): Promise<KatanaManga | null> => {
+  if (!AgentMode.demo) {
+    if (slug.startsWith('md-')) return fetchMangaDexDetailFallback(slug);
+    if (slug.startsWith('ck-')) return (await fetchComickDetailFallback(slug)) ?? fetchMangaDexDetailFallback(slug);
+    if (slug.startsWith('bt-')) return (await fetchBatoDetailFallback(slug)) ?? fetchMangaDexDetailFallback(slug);
+  }
+  const html = await fetchHtml(`${BASE_URL}/manga/${slug}`);
+  if (!html) {
+    if (AgentMode.demo) {
+      const baseSlug = slug.replace(/^(md-|ck-|bt-)/, '');
+      const catalog = buildDemoCatalog();
+      const found = catalog.find((m) => m.slug === slug || m.slug === baseSlug) ?? catalog[0] ?? null;
+      if (!found) return null;
+      const inferredSource: KatanaManga['source'] = slug.startsWith('md-')
+        ? 'mangadex'
+        : slug.startsWith('ck-')
+          ? 'comick'
+          : slug.startsWith('bt-')
+            ? 'bato'
+            : found.source ?? 'mangakatana';
+      return { ...found, slug, source: inferredSource };
+    }
+    return fetchMangaDexDetailFallback(slug);
+  }
+  return parseKatanaDetailHtml(html, slug);
   })();
   detailInFlight.set(slug, work);
   try {
     const out = await work;
-    if (out && detailInFlight.get(slug) === work) {
+    const isDegradedFallback = !isExternalSlug && out?.source !== 'mangakatana';
+    if (out && !isDegradedFallback && detailInFlight.get(slug) === work) {
       setBoundedCache(detailCache, slug, { savedAt: Date.now(), detail: out }, 50);
       writeSessionCache(SESSION_DETAIL_PREFIX, slug, out, 24);
     }
