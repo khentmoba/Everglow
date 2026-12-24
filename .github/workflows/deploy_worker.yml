@@ -65,6 +65,17 @@ jobs:
             exit 0
           fi
           printf '%s' "$T3_CANARY_WEBHOOK_URL" | npx wrangler secret put T3_CANARY_WEBHOOK_URL
+      - name: Sync TMDB API key secret
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          if [ -z "$TMDB_API_KEY" ]; then
+            echo "TMDB_API_KEY repo secret is not set; skipping Worker secret sync."
+            exit 0
+          fi
+          printf '%s' "$TMDB_API_KEY" | npx wrangler secret put TMDB_API_KEY
       - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

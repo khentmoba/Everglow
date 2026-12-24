@@ -622,6 +622,7 @@ async function handleProxyAnime(request, env, ctx) {
             server: params.server,
             lang: params.lang,
             health: healthClient,
+            tmdbApiKey: env.TMDB_API_KEY || '',
           });
         };
         const flightKey = resCacheKey ? resCacheKey.url : null;

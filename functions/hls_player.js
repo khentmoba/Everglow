@@ -533,6 +533,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     '</div>\n' +
     '<div id="q-menu" role="menu" aria-label="Video quality" hidden></div>\n' +
     '<div id="cc-menu" role="menu" aria-label="Subtitles and audio" hidden></div>\n' +
+    '<input type="file" id="sub-file" accept=".srt,.vtt,text/vtt,application/x-subrip,text/plain" hidden>\n' +
     '<div id="sp-menu" role="menu" aria-label="Playback speed" hidden></div>\n' +
     '<div id="more-menu" role="menu" aria-label="Player settings" hidden></div>\n' +
     '<div id="sv-menu" role="menu" aria-label="Stream mirrors" hidden></div>\n' +
@@ -598,6 +599,8 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'var volX=document.getElementById("vol-x");' +
     'var btnCc=document.getElementById("btn-cc");' +
     'var ccMenu=document.getElementById("cc-menu");' +
+    'var subFileInput=document.getElementById("sub-file");' +
+    'var customTracks=[];' +
     'var btnSpeed=document.getElementById("btn-speed");' +
     'var spMenu=document.getElementById("sp-menu");' +
     'var btnMore=document.getElementById("btn-more");' +
@@ -676,7 +679,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'if(typeof o.cc==="boolean")prefs.cc=o.cc;' +
     'if(typeof o.lang==="number"&&o.lang>=0)prefs.lang=Math.floor(o.lang);' +
     'if(typeof o.langLabel==="string")prefs.langLabel=o.langLabel.trim().toLowerCase().slice(0,64);' +
-    'if(typeof o.delay==="number"&&isFinite(o.delay))prefs.delay=Math.max(-10,Math.min(10,o.delay));' +
+    'if(typeof o.delay==="number"&&isFinite(o.delay))prefs.delay=Math.max(-30,Math.min(30,o.delay));' +
     'if(typeof o.size==="number")prefs.size=Math.max(0,Math.min(2,Math.floor(o.size)));' +
     'if(typeof o.subBg==="number")prefs.subBg=Math.max(0,Math.min(2,Math.floor(o.subBg)));' +
     'if(typeof o.subColor==="number")prefs.subColor=Math.max(0,Math.min(2,Math.floor(o.subColor)));' +
@@ -1140,8 +1143,10 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'if(!/track\\s+\\d+$/i.test(s)){s=s.replace(/([A-Za-z])\\d+$/,"$1");}' +
     'return s;}' +
     'function trackEls(){return v.querySelectorAll?v.querySelectorAll("track"):[];}' +
-    'function trackCount(){var n=v.textTracks?v.textTracks.length:0;var e=trackEls();return e.length>n?e.length:n;}' +
-    'function trackLabel(i){var tt=v.textTracks&&v.textTracks[i];if(tt&&tt.label)return cleanTrackLabel(tt.label);' +
+    'function domTrackCount(){var n=v.textTracks?v.textTracks.length:0;var e=trackEls();return e.length>n?e.length:n;}' +
+    'function trackCount(){return domTrackCount()+customTracks.length;}' +
+    'function trackLabel(i){var dc=domTrackCount();if(i>=dc&&customTracks[i-dc])return customTracks[i-dc].label;' +
+    'var tt=v.textTracks&&v.textTracks[i];if(tt&&tt.label)return cleanTrackLabel(tt.label);' +
     'var el=trackEls()[i];var lb=el&&(el.label||(el.getAttribute&&el.getAttribute("label")));return cleanTrackLabel(lb)||("Track "+(i+1));}' +
     'function pickDefaultSubTrack(){var n=trackCount();if(n<=0)return 0;' +
     'var want=String(prefs.langLabel||"").trim().toLowerCase();if(!want)return 0;' +
@@ -1177,7 +1182,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'if(restoreFocus&&lastMenuBtn&&lastMenuBtn.focus){try{lastMenuBtn.focus();}catch(e){}}lastMenuBtn=null;}' +
     'function fmtDelay(d){if(!d)return"0.0s";return(d>0?"+":"")+d.toFixed(1)+"s";}' +
     'function setDelay(next){if(!isFinite(next))return;' +
-    'prefs.delay=Math.round(Math.max(-10,Math.min(10,next))*10)/10;' +
+    'prefs.delay=Math.round(Math.max(-30,Math.min(30,next))*10)/10;' +
     'savePrefs();renderCues();buildCcMenu();}' +
     'function setSize(next){prefs.size=Math.max(0,Math.min(2,next));' +
     'savePrefs();applySubSize();buildCcMenu();}' +
@@ -1189,6 +1194,16 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'savePrefs();applySubSize();buildCcMenu();}' +
     'function setCc(on){ccOn=!!on;prefs.cc=ccOn;savePrefs();' +
     'if(btnCc)btnCc.classList.toggle("on",ccOn);syncCues();buildCcMenu();}' +
+    'function loadCustomSubText(name,txt){var parsed=parseVtt(txt);if(!parsed.length)return false;' +
+    'var clean=String(name||"Subtitles").replace(/\\.(srt|vtt|txt)$/i,"").trim().slice(0,28)||"Subtitles";' +
+    'customTracks.push({label:"Custom \u2022 "+clean,cues:parsed});' +
+    'subPick=domTrackCount()+customTracks.length-1;ccOn=true;prefs.cc=true;savePrefs();' +
+    'if(btnCc)btnCc.classList.toggle("on",true);syncCues();buildCcMenu();return true;}' +
+    'function openSubFilePicker(){if(subFileInput&&subFileInput.click){try{subFileInput.value="";}catch(e){}subFileInput.click();}}' +
+    'if(subFileInput&&subFileInput.addEventListener){subFileInput.addEventListener("change",function(){' +
+    'var f=subFileInput.files&&subFileInput.files[0];if(!f)return;' +
+    'if(typeof f.text==="function"){f.text().then(function(txt){loadCustomSubText(f.name,txt);}).catch(function(){});}' +
+    'else if(typeof FileReader==="function"){var fr=new FileReader();fr.onload=function(){loadCustomSubText(f.name,String(fr.result||""));};fr.readAsText(f);}});}' +
     'function buildCcMenu(){var n=trackCount(),hasAud=audioTracks.length>1;' +
     'if(btnCc){btnCc.hidden=(!isCinema&&n===0&&!hasAud);btnCc.classList.toggle("on",ccOn&&n>0);}' +
     'if(!isCinema&&n===0&&!hasAud){if(ccMenu)ccMenu.hidden=true;placeSubs();return;}' +
@@ -1196,13 +1211,16 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'if(!ccMenu)return;ccMenu.innerHTML="";' +
     'addMenuHeader(ccMenu,hasAud?(n>0?"Subtitles & Audio":"Audio track"):"Subtitles");' +
     'if(n===0&&!hasAud){var em=document.createElement("div");em.className="cc-h";em.style.textTransform="none";em.style.letterSpacing="0";em.style.fontSize="11px";em.textContent="No subtitles on this server.";ccMenu.appendChild(em);' +
-    'if(servers.length>1){var swr=ccRow();swr.appendChild(ccBtn("Switch server",false,function(){openOnlyMenu(svMenu,btnSv,buildSvMenu);}));ccMenu.appendChild(swr);}return;}' +
+    'if(subFileInput||servers.length>1){var er=ccRow();if(subFileInput)er.appendChild(ccBtn("Load .srt / .vtt",false,openSubFilePicker));' +
+    'if(servers.length>1)er.appendChild(ccBtn("Switch server",false,function(){openOnlyMenu(svMenu,btnSv,buildSvMenu);}));ccMenu.appendChild(er);}return;}' +
     'var twoCol=n>1||(n>0&&hasAud);' +
     'var c1=ccMenu,c2=ccMenu;' +
     'if(twoCol){var grid=document.createElement("div");grid.className="more-grid";c1=mkCol();c2=mkCol();grid.appendChild(c1);grid.appendChild(c2);ccMenu.appendChild(grid);}' +
     'if(n>0){c1.appendChild(ccHead("Captions"));' +
     'var capRow=ccRow();capRow.appendChild(ccBtn("Off",!ccOn,function(){setCc(false);}));' +
-    'capRow.appendChild(ccBtn("On",ccOn,function(){setCc(true);}));c1.appendChild(capRow);}' +
+    'capRow.appendChild(ccBtn("On",ccOn,function(){setCc(true);}));' +
+    'if(subFileInput)capRow.appendChild(ccBtn("Load .srt",false,openSubFilePicker));c1.appendChild(capRow);}' +
+    'else if(subFileInput){c1.appendChild(ccHead("Captions"));var lr=ccRow();lr.appendChild(ccBtn("Load .srt / .vtt",false,openSubFilePicker));c1.appendChild(lr);}' +
     'if(n>1){c1.appendChild(ccHead("Language"));' +
     'var fi=null;' +
     'if(n>6&&document.createElement){fi=document.createElement("input");fi.type="search";fi.className="cc-filter";fi.placeholder="Filter languages\u2026";if(fi.setAttribute)fi.setAttribute("aria-label","Filter subtitle languages");fi.value=ccQuery;c1.appendChild(fi);}' +
@@ -1295,7 +1313,10 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     '}).catch(function(){if(vft&&typeof clearTimeout==="function")clearTimeout(vft);if(seq===cueFetchSeq){cueFails[pick]=(cueFails[pick]||0)+1;}if(cueFetching===pick)cueFetching=-1;});}' +
     'function readCues(){var n=trackCount();if(!n)return;' +
     'var pick=subPick;if(pick<0||pick>=n)pick=0;' +
-    'if(cueTrack===pick&&cueList.length)return;var out=[];' +
+    'if(cueTrack===pick&&cueList.length)return;' +
+    'var dc=domTrackCount();' +
+    'if(pick>=dc&&customTracks[pick-dc]){cueList=customTracks[pick-dc].cues;cueTrack=pick;return;}' +
+    'var out=[];' +
     'try{var cs=v.textTracks&&v.textTracks[pick]&&v.textTracks[pick].cues;' +
     'if(cs){for(var j=0;j<cs.length;j++){var c=cs[j];' +
     'if(!c||typeof c.startTime!=="number"||typeof c.endTime!=="number")continue;' +
