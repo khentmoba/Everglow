@@ -5,7 +5,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test, { after, describe } from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -114,8 +114,6 @@ async function withDistServer(fn) {
     await Promise.all([...created].map((c) => c.close().catch(() => {})));
   }
 }
-
-describe('media regressions browser', { concurrency: process.env.CI ? 2 : 4 }, () => {
 
 test('Dashboard: Living Archive images, Jukebox artwork, carousels, and scroll restoration work', async () => {
   await withDistServer(async (baseUrl, browser) => {
@@ -426,5 +424,4 @@ test('Cinema: Top 10 shows 1-10 at 2:3 aspect, hover preview allows wheel scroll
 
     await context.close();
   });
-});
 });
