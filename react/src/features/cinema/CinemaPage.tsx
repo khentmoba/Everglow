@@ -467,7 +467,7 @@ export function CinemaPage() {
             </span>
             <button
               type="button"
-              className="bare-button"
+              className="bare-button eg-press"
               onClick={() => setWatchlistRetryKey((k) => k + 1)}
               style={{
                 padding: '8px 14px',
@@ -526,6 +526,7 @@ export function CinemaPage() {
         )}
         <LazyTabBoundary key={currentTab} label="This tab didn't load">
           <Suspense fallback={null}>
+            <div key={currentTab} className="eg-view-enter">
             {currentTab === 1 && (
               <CinemaSearchTab
                 width={width}
@@ -561,6 +562,7 @@ export function CinemaPage() {
               />
             )}
             {currentTab === 5 && <CinemaDownloadsTab width={width} onBrowseCinema={() => handleNavSelect(0)} />}
+            </div>
           </Suspense>
         </LazyTabBoundary>
         <div style={{ height: 100 }} />

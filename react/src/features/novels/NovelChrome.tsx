@@ -146,7 +146,7 @@ export function NovelHeader({
             <MediaSectionMenuButton currentRoute="/novels" />
             <button
               type="button"
-              className="bare-button"
+              className="bare-button eg-press"
               onClick={() => onSelectTab('shelf')}
               style={{
                 height: 38,
@@ -196,7 +196,7 @@ export function NovelHeader({
                   <button
                     key={item.key}
                     type="button"
-                    className="bare-button"
+                    className="bare-button eg-press"
                     aria-label={item.ariaLabel}
                     aria-current={active ? 'page' : undefined}
                     onClick={() => onSelectTab(item.key)}
@@ -251,7 +251,7 @@ export function NovelHeader({
           <div style={{ flex: 1 }} />
           <button
             type="button"
-            className="bare-button"
+            className="bare-button eg-press"
             aria-label="Open search"
             onClick={() => onSelectTab('search')}
             style={{
@@ -324,7 +324,7 @@ export function NovelBottomBar({
           <button
             key={tab.key}
             type="button"
-            className="bare-button"
+            className="bare-button eg-press"
             aria-label={tab.ariaLabel}
             aria-current={isActive ? 'page' : undefined}
             onClick={() => onSelectTab(tab.key)}
@@ -338,7 +338,7 @@ export function NovelBottomBar({
               position: 'relative',
             }}
           >
-            <div style={{ position: 'relative', padding: '2px 10px', display: 'grid', placeItems: 'center' }}>
+            <div key={isActive ? 'on' : 'off'} className={isActive ? 'eg-nav-pop' : undefined} style={{ position: 'relative', padding: '2px 10px', display: 'grid', placeItems: 'center' }}>
               <Icon name={tab.icon} size={20} color={isActive ? NovelColors.persimmon : NovelColors.dim} />
               {tab.badge != null && tab.badge > 0 && (
                 <span

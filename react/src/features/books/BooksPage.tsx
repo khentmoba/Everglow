@@ -166,7 +166,7 @@ function ShimmerHome() {
   const { width } = useViewport();
   const big = width >= 700;
   const block = (h: number, r: number, w?: number) => (
-    <div className="skeleton-pulse" style={{ height: h, width: w ?? '100%', borderRadius: r, background: AppColors.shimmerBase }} />
+    <div className="eg-shimmer" style={{ height: h, width: w ?? '100%', borderRadius: r }} />
   );
   return (
     <div style={{ overflow: 'hidden' }}>
@@ -1000,7 +1000,7 @@ export function BooksPage() {
                   <button
                     key={fmt}
                     type="button"
-                    className="bare-button"
+                    className="bare-button eg-press"
                     aria-pressed={active}
                     onClick={() => setSearchFormat(active ? '' : fmt)}
                     style={{
@@ -1019,7 +1019,7 @@ export function BooksPage() {
                   </button>
                 );
               })}
-              <button type="button" className="bare-button" onClick={() => setAdvOpen(true)} style={{ height: 44, padding: '0 14px', borderRadius: 18, background: withAlpha(BookColors.card, 0.8), border: `1px solid ${withAlpha(BookColors.rose, 0.12)}`, color: BookColors.white, fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <button type="button" className="bare-button eg-press" onClick={() => setAdvOpen(true)} style={{ height: 44, padding: '0 14px', borderRadius: 18, background: withAlpha(BookColors.card, 0.8), border: `1px solid ${withAlpha(BookColors.rose, 0.12)}`, color: BookColors.white, fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Icon name="tune" size={14} color={BookColors.deepRose} /> Filters
                 {(searchLang !== 'All' || appliedAdv.title || appliedAdv.author || appliedAdv.publisher || appliedAdv.isbn || appliedAdv.yearFrom || appliedAdv.yearTo || appliedAdv.exact || Boolean(searchFormat)) && (
                   <span style={{ minWidth: 18, height: 18, padding: '0 5px', borderRadius: 9, background: BookColors.deepRose, color: '#FFF', fontSize: 10, display: 'grid', placeItems: 'center' }}>on</span>
@@ -1072,13 +1072,13 @@ export function BooksPage() {
 
             <div style={{ marginTop: 18 }}>
               {searching ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="eg-panel-enter" style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-busy="true" aria-label="Searching books">
                   {Array.from({ length: 4 }, (_, i) => (
                     <div key={i} style={{ display: 'flex', gap: 12, padding: 12, borderRadius: 16, background: withAlpha(BookColors.card, 0.5) }}>
-                      <div className="skeleton-pulse" style={{ width: 58, height: 87, borderRadius: 8, background: AppColors.shimmerBase, flexShrink: 0 }} />
+                      <div className="eg-shimmer" style={{ width: 58, height: 87, borderRadius: 8, flexShrink: 0 }} />
                       <div style={{ flex: 1 }}>
-                        <div className="skeleton-pulse" style={{ height: 12, borderRadius: 5, background: AppColors.shimmerBase, width: '75%' }} />
-                        <div className="skeleton-pulse" style={{ height: 10, borderRadius: 5, background: AppColors.shimmerBase, width: '50%', marginTop: 8 }} />
+                        <div className="eg-shimmer" style={{ height: 12, borderRadius: 5, width: '75%' }} />
+                        <div className="eg-shimmer" style={{ height: 10, borderRadius: 5, width: '50%', marginTop: 8 }} />
                       </div>
                     </div>
                   ))}
@@ -1127,12 +1127,12 @@ export function BooksPage() {
                   <div style={{ fontSize: 12, color: BookColors.muted, marginBottom: 10 }}>
                     {searchResults.length} of {searchTotal || searchResults.length} books
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: isTablet ? 'repeat(2, minmax(0, 1fr))' : '1fr', gap: 10 }}>
-                    {searchResults.map((r) => (
+                  <div className="eg-view-enter" style={{ display: 'grid', gridTemplateColumns: isTablet ? 'repeat(2, minmax(0, 1fr))' : '1fr', gap: 10 }}>
+                    {searchResults.map((r, idx) => (
                     <button
                       key={r.workKey || r.title}
                       type="button"
-                      className="bare-button"
+                      className="bare-button eg-stagger-item eg-card-press"
                       aria-label={r.author ? `Open ${r.title} by ${r.author}` : `Open ${r.title}`}
                       onClick={() => (progressMap.get(r.workKey)?.scroll ? openReader(searchResultToBookItem(r)) : openDetails(r))}
                       style={{
@@ -1144,6 +1144,7 @@ export function BooksPage() {
                         gap: 12,
                         alignItems: 'center',
                         cursor: 'pointer',
+                        ['--eg-idx' as string]: idx,
                       }}
                     >
                       <BookCover width={58} imageUrl={r.coverUrl} title={r.title} author={r.author} radius={8} />

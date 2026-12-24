@@ -47,7 +47,7 @@ export function EverglowScaffold({
       >
         {header}
         <div style={{ flex: 1, minHeight: 0, display: 'flex', justifyContent: 'center' }}>
-          <div style={{ width: '100%', maxWidth, height: '100%', display: 'flex', flexDirection: 'column' }}>{children}</div>
+          <div className="eg-view-enter" style={{ width: '100%', maxWidth, height: '100%', display: 'flex', flexDirection: 'column' }}>{children}</div>
         </div>
       </div>
       {floatingActionButton && (
@@ -74,7 +74,7 @@ export function ExtendedFab({ icon, label, onPressed }: { icon: string; label: s
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button eg-press"
       onClick={onPressed}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => {

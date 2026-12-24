@@ -317,7 +317,7 @@ export function NovelsPage() {
             <button
               key={genre}
               type="button"
-              className="bare-button"
+              className="bare-button eg-press"
               onClick={() => submitSearch(genre)}
               style={{
                 flexShrink: 0,
@@ -402,14 +402,14 @@ export function NovelsPage() {
         />
 
         {homeLoading && fresh.length === 0 && (
-          <div style={{ padding: '0 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ padding: '0 18px', display: 'flex', flexDirection: 'column', gap: 10 }} aria-busy="true" aria-label="Loading latest updates">
             {Array.from({ length: 4 }, (_, i) => (
               <div
                 key={i}
+                className="eg-shimmer"
                 style={{
                   height: 48,
                   borderRadius: 2,
-                  background: NovelColors.surface,
                   border: `1px solid ${NovelColors.hairline}`,
                 }}
               />
@@ -678,13 +678,20 @@ export function NovelsPage() {
       ) : (
         <div style={{ marginTop: 14 }}>
           {searching && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: NovelColors.muted }}>
-              <Icon name="hourglass_top" size={16} color={NovelColors.persimmon} />
-              Searching the library…
+            <div className="eg-panel-enter" style={{ display: 'flex', flexDirection: 'column', gap: 10 }} aria-busy="true" aria-label="Searching novels">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: NovelColors.muted }}>
+                <span className="eg-search-pulse" style={{ display: 'inline-flex' }}>
+                  <Icon name="hourglass_top" size={16} color={NovelColors.persimmon} />
+                </span>
+                Searching the library…
+              </div>
+              {Array.from({ length: 4 }, (_, i) => (
+                <div key={i} className="eg-shimmer" style={{ height: 56, borderRadius: 2, border: `1px solid ${NovelColors.hairline}` }} />
+              ))}
             </div>
           )}
           {!searching && filteredResults.length > 0 && (
-            <div style={{ borderTop: `1px solid ${NovelColors.hairline}` }}>
+            <div className="eg-view-enter" style={{ borderTop: `1px solid ${NovelColors.hairline}` }}>
               {filteredResults.map((novel) => (
                 <NovelResultRow
                   key={novel.key}
@@ -882,10 +889,12 @@ export function NovelsPage() {
         onSearchSubmit={submitSearch}
       />
       <div ref={scrollRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
-        {tab === 'home' && homePane}
-        {tab === 'search' && searchPane}
-        {tab === 'reading' && readingPane}
-        {tab === 'shelf' && shelfPane}
+        <div key={tab} className="eg-view-enter">
+          {tab === 'home' && homePane}
+          {tab === 'search' && searchPane}
+          {tab === 'reading' && readingPane}
+          {tab === 'shelf' && shelfPane}
+        </div>
       </div>
       {!isTablet && (
         <NovelBottomBar

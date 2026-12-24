@@ -44,7 +44,7 @@ export function EverglowPillNav({
           <button
             key={item.label}
             type="button"
-            className="bare-button"
+            className="bare-button eg-press"
             aria-label={item.label}
             aria-pressed={selected}
             onClick={() => onTap(i)}
@@ -56,15 +56,16 @@ export function EverglowPillNav({
               background: selected ? withAlpha(AppColors.deepRose, 0.15) : 'transparent',
               display: 'flex',
               alignItems: 'center',
-              transition: 'background 220ms cubic-bezier(0.23, 1, 0.32, 1)',
             }}
           >
-            <Icon
-              name={selected ? item.activeIcon : item.icon}
-              variant={selected ? 'round' : (item.iconVariant ?? 'outlined')}
-              size={22}
-              color={selected ? AppColors.roseQuartz : Derived.textMuted}
-            />
+            <span key={selected ? 'on' : 'off'} className={selected ? 'eg-nav-pop' : undefined} style={{ display: 'inline-flex' }}>
+              <Icon
+                name={selected ? item.activeIcon : item.icon}
+                variant={selected ? 'round' : (item.iconVariant ?? 'outlined')}
+                size={22}
+                color={selected ? AppColors.roseQuartz : Derived.textMuted}
+              />
+            </span>
             {selected && (
               <>
                 <div style={{ width: 8 }} />

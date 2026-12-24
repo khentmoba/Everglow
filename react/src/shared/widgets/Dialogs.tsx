@@ -210,7 +210,7 @@ export function DialogPanel({
   children: ReactNode;
 }) {
   return (
-    <div style={{ ...dialogBox(background, radius, border), width: '100%', maxHeight: '100%', overflowY: 'auto' }}>
+    <div className="eg-dialog-enter" style={{ ...dialogBox(background, radius, border), width: '100%', maxHeight: '100%', overflowY: 'auto' }}>
       {children}
     </div>
   );
@@ -244,7 +244,7 @@ export function AlertDialog({
   const box = radius == null ? dialogBox(background) : dialogBox(background, radius, false);
   if (borderColor) box.border = `1px solid ${borderColor}`;
   return (
-    <div style={{ ...box, maxWidth: 560 }}>
+    <div className="eg-dialog-enter" style={{ ...box, maxWidth: 560 }}>
       {title != null && (
         <div
           style={{

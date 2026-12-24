@@ -19,40 +19,39 @@ export function CinemaHomeSkeleton({
     width: w,
     height: h,
     borderRadius: h / 2,
-    background: 'rgba(255,255,255,0.08)',
     ...extra,
   });
   return (
     <div aria-busy="true" aria-label="Loading Cinema">
       <div style={{ height: heroHeight, background: NetflixColors.surface, padding: '0 16px', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-        <div style={bar('32%', 12)} />
+        <div className="eg-shimmer" style={bar('32%', 12)} />
         <div style={{ height: 14 }} />
-        <div style={bar('68%', 32)} />
+        <div className="eg-shimmer" style={bar('68%', 32)} />
         <div style={{ height: 12 }} />
-        <div style={bar('84%', 10)} />
+        <div className="eg-shimmer" style={bar('84%', 10)} />
         <div style={{ height: 18 }} />
         <div style={{ display: 'flex', gap: 10, marginBottom: 40 }}>
-          <div style={bar(104, 40)} />
-          <div style={bar(120, 40)} />
+          <div className="eg-shimmer" style={bar(104, 40)} />
+          <div className="eg-shimmer" style={bar(120, 40)} />
         </div>
       </div>
       {/* Four rails is what Home usually settles on, so the page does not grow
           under the reader when the data lands. */}
       {[0, 1, 2, 3].map((rail) => (
         <div key={rail} style={{ padding: '26px 16px 0' }}>
-          <div style={bar(160, 16)} />
+          <div className="eg-shimmer" style={bar(160, 16)} />
           <div style={{ height: 10 }} />
-          <div style={bar(230, 10, { background: 'rgba(255,255,255,0.05)' })} />
+          <div className="eg-shimmer" style={bar(230, 10)} />
           <div style={{ height: 12 }} />
           <div style={{ display: 'flex', gap: 8, overflow: 'hidden' }}>
             {Array.from({ length: isDesktop ? 7 : 4 }).map((_, i) => (
               <div
                 key={i}
+                className="eg-shimmer"
                 style={{
                   width: cardWidth,
                   height: cardWidth * 1.5,
                   borderRadius: 6,
-                  background: 'rgba(255,255,255,0.06)',
                   flexShrink: 0,
                 }}
               />

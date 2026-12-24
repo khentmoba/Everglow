@@ -101,7 +101,7 @@ export function NetflixPill({
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button eg-press"
       aria-pressed={selected}
       onClick={onTap}
       onMouseEnter={() => setHovered(true)}
@@ -1474,7 +1474,7 @@ export function NetflixBottomNav({
           <button
             key={item.label}
             type="button"
-            className="bare-button"
+            className="bare-button eg-press"
             onClick={() => (item.isAnimeLink ? onAnimeTap() : onSelect(item.tab, item.browseOptionId))}
             style={{
               flex: 1,
@@ -1486,7 +1486,9 @@ export function NetflixBottomNav({
               gap: 3,
             }}
           >
-            <Icon name={active ? item.activeIcon : item.icon} variant={active ? 'round' : 'outlined'} size={23} color={color} />
+            <span key={active ? 'on' : 'off'} className={active ? 'eg-nav-pop' : undefined} style={{ display: 'inline-flex' }}>
+              <Icon name={active ? item.activeIcon : item.icon} variant={active ? 'round' : 'outlined'} size={23} color={color} />
+            </span>
             <span
               style={{
                 ...AppTypography.outfitHeading,

@@ -1,6 +1,5 @@
 // Port of lib/shared/widgets/everglow/everglow_segmented_control.dart.
 import { AppColors, withAlpha } from '../../core/theme/colors';
-import { AppMotion, CssCurves, orZero } from '../../core/theme/motion';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from './Icon';
@@ -18,7 +17,6 @@ export function EverglowSegmentedControl({
   onChanged: (i: number) => void;
   activeColor?: string;
 }) {
-  const t = `${orZero(AppMotion.fast)}ms ${CssCurves.easeOutStrong}`;
   return (
     <div
       style={{
@@ -35,7 +33,7 @@ export function EverglowSegmentedControl({
           <button
             key={item.label}
             type="button"
-            className="bare-button"
+            className="bare-button eg-press"
             aria-pressed={sel}
             aria-label={item.label}
             onClick={() => onChanged(i)}
@@ -47,7 +45,6 @@ export function EverglowSegmentedControl({
               borderRadius: 14,
               background: sel ? withAlpha(activeColor, 0.16) : 'transparent',
               border: `1px solid ${sel ? withAlpha(activeColor, 0.42) : 'transparent'}`,
-              transition: `background ${t}, border-color ${t}`,
               boxSizing: 'border-box',
               display: 'flex',
               alignItems: 'center',

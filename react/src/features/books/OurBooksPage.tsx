@@ -242,10 +242,10 @@ export function OurBooksPage() {
             )}
             {[0, 1, 2].map((i) => (
               <div key={i} style={{ display: 'flex', gap: 14, padding: 14, borderRadius: 18, background: withAlpha(AppColors.roseQuartz, 0.04) }}>
-                <div className="skeleton-pulse" style={{ width: 72, height: 108, borderRadius: 10, background: withAlpha(AppColors.roseQuartz, 0.1), flexShrink: 0 }} />
+                <div className="eg-shimmer" style={{ width: 72, height: 108, borderRadius: 10, flexShrink: 0 }} />
                 <div style={{ flex: 1 }}>
-                  <div className="skeleton-pulse" style={{ height: 13, borderRadius: 6, background: withAlpha(AppColors.roseQuartz, 0.1), width: '70%' }} />
-                  <div className="skeleton-pulse" style={{ height: 10, borderRadius: 6, background: withAlpha(AppColors.roseQuartz, 0.1), width: '45%', marginTop: 10 }} />
+                  <div className="eg-shimmer" style={{ height: 13, borderRadius: 6, width: '70%' }} />
+                  <div className="eg-shimmer" style={{ height: 10, borderRadius: 6, width: '45%', marginTop: 10 }} />
                 </div>
               </div>
             ))}

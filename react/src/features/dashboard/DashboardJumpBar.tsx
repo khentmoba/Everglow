@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
-import { CssCurves, orZero } from '../../core/theme/motion';
 import { linear } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
@@ -48,7 +47,7 @@ function JumpChip({
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button eg-press"
       aria-label={item.jumpAriaLabel}
       aria-current={active ? 'location' : undefined}
       onMouseEnter={() => setHovered(true)}
@@ -64,7 +63,6 @@ function JumpChip({
             ? withAlpha(item.hue, 0.1)
             : 'transparent',
         boxShadow: active ? `inset 0 0 0 1px ${withAlpha(item.hue, 0.4)}` : 'none',
-        transition: `background ${orZero(150)}ms ${CssCurves.easeOutStrong}, box-shadow ${orZero(150)}ms ${CssCurves.easeOutStrong}`,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
