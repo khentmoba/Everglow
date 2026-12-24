@@ -8,8 +8,8 @@
     "serve": "firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions",
     "test": "node --test",
-    "lint": "eslint .",
-    "verify": "npm run lint -- --max-warnings=0 && npm test && node --check index.js && node eval_gate.js",
+    "lint": "eslint . --cache --cache-location node_modules/.cache/.eslintcache",
+    "verify": "node verify.js",
     "lint:fix": "eslint . --fix"
   },
   "engines": {
