@@ -9,7 +9,7 @@
     "build:vite": "vite build",
     "typecheck": "tsc -b",
     "lint": "eslint src --max-warnings=50 --cache --cache-location node_modules/.cache/.eslintcache",
-    "test": "node tools/check_dist.mjs && node --experimental-strip-types --test tools/*.test.mjs",
+    "test": "node tools/check_dist.mjs && node tools/run_tests.mjs",
     "test:one": "node tools/check_dist.mjs && node --experimental-strip-types --test",
     "preview": "vite preview --open=false"
   },

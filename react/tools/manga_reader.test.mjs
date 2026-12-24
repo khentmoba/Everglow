@@ -746,10 +746,10 @@ test('Appended next chapter eager-loads page 1 first and stays pinned to page 1 
     t.skip('No Chromium/Chrome executable or react/dist found');
     return;
   }
-  const { server, baseUrl } = await serveDist();
-  const browser = await chromium.launch({ executablePath: chrome, headless: true, args: ['--mute-audio', '--no-sandbox'] });
+  const { baseUrl, browser } = await getSharedHarness(chrome);
+  const context = await browser.newContext({ viewport: { width: 412, height: 892 } });
   try {
-    const page = await browser.newPage({ viewport: { width: 412, height: 892 } });
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
 
@@ -825,8 +825,7 @@ test('Appended next chapter eager-loads page 1 first and stays pinned to page 1 
     assert.match(state.live, /Chapter 43.*1 \/ 6/, `Expected Chapter 43 page 1 / 6 with short top pages, got: ${state.live}`);
     assert.deepEqual(errors, [], `Expected zero page errors, got: ${errors.join('; ')}`);
   } finally {
-    await browser.close();
-    server.close();
+    await context.close().catch(() => {});
   }
 });
 
