@@ -1,6 +1,6 @@
 // End-to-end browser verification for the Novels section (browse, search, detail, reader, progress, and guest guard).
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -9,6 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
+const FIREBASE_JSON = fileURLToPath(new URL('../../firebase.json', import.meta.url));
+const PROD_CSP =
+  JSON.parse(readFileSync(FIREBASE_JSON, 'utf8'))
+    .hosting?.headers?.find((h) => h.source === '**')
+    ?.headers?.find((h) => h.key === 'Content-Security-Policy')?.value ?? '';
 const TYPES = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -55,7 +60,11 @@ async function withDistServer(fn) {
       const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       let file = join(DIST, path);
       if (!existsSync(file) || !statSync(file).isFile()) file = join(DIST, 'index.html');
-      res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+      res.writeHead(200, {
+        'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        ...(PROD_CSP ? { 'Content-Security-Policy': PROD_CSP } : {}),
+      });
       createReadStream(file).pipe(res);
     });
     s.listen(0, '127.0.0.1', () => done(s));
@@ -180,6 +189,86 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     assert.equal(await page.getByRole('button', { name: 'Novels' }).count(), 0);
 
     assert.deepEqual(pageErrors, []);
+    await context.close();
+  });
+});
+
+test('Novels: production CSP allows live Divine Dao Library and NovelFull (Return of the Mount Hua Sect)', async () => {
+  assert.ok(PROD_CSP.includes('connect-src'), 'firebase.json must define a connect-src CSP directive');
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await context.newPage();
+    await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => {
+      window.__cspViolations = [];
+      document.addEventListener('securitypolicyviolation', (e) => {
+        window.__cspViolations.push({ directive: e.effectiveDirective, blockedURI: e.blockedURI });
+      });
+    });
+
+    const results = await page.evaluate(async () => {
+      const fetchText = async (url, headers = { Accept: 'text/plain' }) => {
+        const resp = await fetch(url, { headers });
+        const text = resp.ok ? await resp.text() : '';
+        return { ok: resp.ok, status: resp.status, text };
+      };
+
+      const ddl = await fetchText(
+        'https://www.divinedaolibrary.com/wp-json/wp/v2/fcn_story?per_page=1&_fields=id,slug,title',
+        { Accept: 'application/json' },
+      );
+
+      // Search NovelFull for "return of mount hua sect", load full chapter list, and read Chapter 1.
+      const search = await fetchText('https://r.jina.ai/https://novelfull.net/search?keyword=return+of+mount+hua+sect');
+      const slugMatch = /\(https:\/\/novelfull\.net\/([a-z0-9-]+)\.html(?:\s+"[^"]*")?\)/.exec(search.text);
+      const slug = slugMatch ? slugMatch[1] : '';
+
+      let novelId = '';
+      let chapterCount = 0;
+      let chapter1Path = '';
+      let chapter1Text = '';
+
+      if (slug) {
+        const bookHtml = await fetchText(`https://r.jina.ai/https://novelfull.net/${slug}.html`, {
+          Accept: 'text/plain',
+          'X-Return-Format': 'html',
+        });
+        novelId = /data-novel-id="(\d+)"/.exec(bookHtml.text)?.[1] ?? '';
+        if (novelId) {
+          const opts = await fetchText(
+            `https://r.jina.ai/https://novelfull.net/ajax-chapter-option?novelId=${novelId}`,
+            { Accept: 'text/plain', 'X-Return-Format': 'html' },
+          );
+          const matches = [...opts.text.matchAll(/<option[^>]*value="([^"]+)"[^>]*>([^<]+)<\/option>/gi)];
+          chapterCount = matches.length;
+          const ch1 = matches.find((m) => /chapter\s+1\b/i.test(m[2])) ?? matches[0];
+          chapter1Path = ch1 ? ch1[1].replace(/^\/+/, '') : '';
+          if (chapter1Path) {
+            const chResp = await fetchText(`https://r.jina.ai/https://novelfull.net/${chapter1Path}`);
+            chapter1Text = chResp.text;
+          }
+        }
+      }
+
+      return {
+        ddlOk: ddl.ok,
+        searchOk: search.ok,
+        slug,
+        novelId,
+        chapterCount,
+        chapter1Path,
+        chapter1Len: chapter1Text.length,
+        hasProse: /Mount Hua Sect/i.test(chapter1Text) && /Chung Myung/i.test(chapter1Text),
+      };
+    });
+
+    const violations = await page.evaluate(() => window.__cspViolations);
+    assert.deepEqual(violations, [], `Production CSP blocked novel sources: ${JSON.stringify(violations)}`);
+    assert.equal(results.ddlOk, true, `DDL fetch failed: ${JSON.stringify(results)}`);
+    assert.equal(results.searchOk, true, `NovelFull search failed: ${JSON.stringify(results)}`);
+    assert.equal(results.slug, 'return-of-the-mount-hua-sect', `Expected Return of the Mount Hua Sect slug: ${JSON.stringify(results)}`);
+    assert.ok(results.chapterCount > 1000, `Expected >1000 chapters, got ${results.chapterCount}`);
+    assert.equal(results.hasProse, true, `Expected readable Mount Hua Sect Chapter 1 prose: ${JSON.stringify(results)}`);
     await context.close();
   });
 });
