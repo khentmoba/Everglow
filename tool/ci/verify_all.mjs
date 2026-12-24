@@ -5,6 +5,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDist } from '../../react/tools/check_dist.mjs';
 
 const BROWSER_ONLY_TOOL_TESTS = new Set(['tool/ci/agent_smoke.test.mjs']);
 
@@ -194,11 +195,12 @@ async function main() {
   const args = new Set(process.argv.slice(2));
   if (args.has('--help') || args.has('-h')) {
     console.log(
-      'Usage: node tool/ci/verify_all.mjs [--quick] [--changed] [--install] [--tool-tests]\n' +
-        '  --quick       Skip headless browser tests (react test + agent_smoke)\n' +
-        '  --changed     Skip functions/cloudflare checks when those directories have no changes vs origin/main\n' +
-        '  --install     Run npm ci in parallel for any package missing node_modules before checking\n' +
-        '  --tool-tests  Run only discovered tool/*.test.mjs and tool/ci/*.test.mjs unit tests',
+      'Usage: node tool/ci/verify_all.mjs [--quick] [--changed] [--install] [--force-build] [--tool-tests]\n' +
+        '  --quick        Skip headless browser tests (react test + agent_smoke)\n' +
+        '  --changed      Skip functions/cloudflare checks when those directories have no changes vs origin/main\n' +
+        '  --install      Run npm ci in parallel for any package missing node_modules before checking\n' +
+        '  --force-build  Always run vite build even when react/dist matches the current source fingerprint\n' +
+        '  --tool-tests   Run only discovered tool/*.test.mjs and tool/ci/*.test.mjs unit tests',
     );
     process.exit(0);
   }
@@ -220,6 +222,7 @@ async function main() {
   const quick = args.has('--quick');
   const changedOnly = args.has('--changed');
   const autoInstall = args.has('--install');
+  const forceBuild = args.has('--force-build') || Boolean(process.env.CI);
   const scopes = changedOnly ? selectScopes(listChangedFiles()) : { functions: true, cloudflare: true };
   const npmCmd = process.platform === 'win32' ? 'cmd.exe' : 'npm';
   const npmArgs = (...a) => (process.platform === 'win32' ? ['/d', '/s', '/c', 'npm', ...a] : a);
@@ -250,20 +253,34 @@ async function main() {
     }
   }
 
-  // Phase 1: run typecheck -> vite build -> regression guards (needs react/dist) alongside independent checks.
-  const typecheckAndBuild = (async () => {
-    const tc = await runStepAsync('react typecheck', npmCmd, npmArgs('--prefix', 'react', 'run', 'typecheck'));
-    printStepResult(tc);
-    if (tc.status !== 0) return [tc];
-    const build = await runStepAsync('react build', npmCmd, npmArgs('--prefix', 'react', 'run', 'build:vite'));
-    printStepResult(build);
-    if (build.status !== 0) return [tc, build];
+  // Phase 1: run vite build -> regression guards (needs react/dist) in parallel with typecheck, lint, and backend checks.
+  // Skip vite build locally when react/dist already matches the exact SHA-256 source fingerprint.
+  const buildAndGuards = (async () => {
+    const results = [];
+    const distFresh = !forceBuild && checkDist(resolve('react')) === null;
+    if (distFresh) {
+      const skipped = {
+        label: 'react build (cached)',
+        status: 0,
+        ms: 0,
+        output: '[dist] OK: react/dist matches the current source fingerprint; skipping vite build.\n',
+      };
+      printStepResult(skipped);
+      results.push(skipped);
+    } else {
+      const build = await runStepAsync('react build', npmCmd, npmArgs('--prefix', 'react', 'run', 'build:vite'));
+      printStepResult(build);
+      results.push(build);
+      if (build.status !== 0) return results;
+    }
     const guards = await runStepAsync('regression guards', process.execPath, ['tool/ci/run_checks.mjs']);
     printStepResult(guards);
-    return [tc, build, guards];
+    results.push(guards);
+    return results;
   })();
 
   const parallelStatic = [
+    ['react typecheck', npmCmd, npmArgs('--prefix', 'react', 'run', 'typecheck')],
     ['react lint', npmCmd, npmArgs('--prefix', 'react', 'run', 'lint')],
     ['tool unit tests', process.execPath, ['--test', '--test-reporter=dot', ...toolUnitTests]],
     ['verify-gate rules', process.execPath, ['--experimental-strip-types', '--test', '--test-reporter=dot', '.pi/extensions/everglow_verify_gate/rules.test.ts']],
@@ -277,22 +294,33 @@ async function main() {
     return res;
   });
 
-  const [buildChain, ...staticResults] = await Promise.all([typecheckAndBuild, ...staticPromises]);
+  const [buildChain, ...staticResults] = await Promise.all([buildAndGuards, ...staticPromises]);
   const phase1Failed = [...buildChain, ...staticResults].find((r) => r.status !== 0);
   if (phase1Failed) {
     console.error(`\n[verify_all] FAILED at: ${phase1Failed.label}`);
     process.exit(phase1Failed.status);
   }
 
-  // Phase 2: browser suites after react/dist is built (run sequentially to avoid Chrome CPU contention).
+  // Phase 2: browser suites after react/dist is built. Run react browser tests first
+  // to avoid Chrome CPU contention, then run the two lightweight CDP smoke steps in parallel.
   if (!quick) {
-    const browserSteps = [
-      ['react browser tests', npmCmd, npmArgs('--prefix', 'react', 'test')],
-      ['agent smoke unit test', process.execPath, ['--test', '--test-reporter=dot', 'tool/ci/agent_smoke.test.mjs']],
-      ['agent smoke', process.execPath, ['tool/agent_smoke.mjs', 'react/dist']],
-    ];
-    for (const [label, cmd, cmdArgs] of browserSteps) {
-      const res = await runStepAsync(label, cmd, cmdArgs, BROWSER_STEP_TIMEOUT_MS);
+    const reactBrowser = await runStepAsync(
+      'react browser tests',
+      npmCmd,
+      npmArgs('--prefix', 'react', 'test'),
+      BROWSER_STEP_TIMEOUT_MS,
+    );
+    printStepResult(reactBrowser);
+    if (reactBrowser.status !== 0) {
+      console.error(`\n[verify_all] FAILED at: ${reactBrowser.label}`);
+      process.exit(reactBrowser.status);
+    }
+
+    const smokeResults = await Promise.all([
+      runStepAsync('agent smoke unit test', process.execPath, ['--test', '--test-reporter=dot', 'tool/ci/agent_smoke.test.mjs'], BROWSER_STEP_TIMEOUT_MS),
+      runStepAsync('agent smoke', process.execPath, ['tool/agent_smoke.mjs', 'react/dist'], BROWSER_STEP_TIMEOUT_MS),
+    ]);
+    for (const res of smokeResults) {
       printStepResult(res);
       if (res.status !== 0) {
         console.error(`\n[verify_all] FAILED at: ${res.label}`);
