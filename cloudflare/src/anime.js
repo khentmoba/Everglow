@@ -14,6 +14,7 @@ import {
   rankCinemaRows,
 } from './reliability.js';
 import { resolveVidnest } from './vidnest.js';
+import { MEOWTV_SERVERS, resolveMeowtvServer } from './meowtv.js';
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -41,7 +42,7 @@ const MEGAPLAY_HOSTS = new Set([
   'emeralddrift.space',
 ]);
 
-const CINEMA_PROVIDERS = new Set(['framextv', 'vidnest']);
+const CINEMA_PROVIDERS = new Set(['framextv', 'vidnest', 'meowtv']);
 
 // Ordered by measured reliability from Cloudflare's edge (the network the Worker
 // actually uses), best first. Row 1 is what the player opens on. Measured on a
@@ -299,7 +300,7 @@ function framextvHeaders(extra, includeFetchMetadata = false) {
 }
 
 function cinemaHeaders(provider, extra) {
-  if (provider === 'vidnest') {
+  if (provider === 'vidnest' || provider === 'meowtv') {
     const out = { 'User-Agent': DESKTOP_UA, Accept: '*/*' };
     const src = extra || {};
     const referer = src.Referer ?? src.referer;
@@ -2345,6 +2346,68 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         throw e;
       }
     };
+    const attemptMeowtv = async (verifyOpts, signal) => {
+      const startedAt = Date.now();
+      const local = new AbortController();
+      const onAbort = () => local.abort();
+      if (signal) {
+        if (signal.aborted) local.abort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try {
+        const result = await Promise.any(
+          MEOWTV_SERVERS.map(async (server) => {
+            const candidate = await resolveMeowtvServer(
+              server,
+              mediaType,
+              tmdbId,
+              season,
+              ep,
+              local.signal,
+              { candidateLimit: FRAMEXTV_SOURCE_LIMIT, preferredLang },
+            );
+            const playable = await firstPlayable(
+              candidate.candidates,
+              candidate.provider,
+              local.signal,
+              isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
+            );
+            return {
+              candidate,
+              masterUrl: playable.masterUrl,
+              verified: playable.verified,
+              headers: playable.direct ? playable.headers : null,
+            };
+          }),
+        );
+        const ms = Date.now() - startedAt;
+        recordHealth('meowtv', true, ms);
+        logAttempt({ row: 'meowtv', provider: 'meowtv', ok: true, ms });
+        return result;
+      } catch (e) {
+        const aborted = Boolean(signal?.aborted || e?.name === 'AbortError');
+        const ms = Date.now() - startedAt;
+        if (!aborted) recordHealth('meowtv', false, ms);
+        logAttempt({
+          row: 'meowtv',
+          provider: 'meowtv',
+          ok: false,
+          ms,
+          aborted,
+          error: 'meowtv: no playable source',
+        });
+        throw new Error('meowtv: no playable source', { cause: e });
+      } finally {
+        local.abort();
+        if (signal) signal.removeEventListener('abort', onAbort);
+      }
+    };
+    const attemptIndependent = (verifyOpts, signal) =>
+      Promise.any([attemptVidnest(verifyOpts, signal), attemptMeowtv(verifyOpts, signal)]);
+    const isOriginDownError = (e) => {
+      const status = Number(e?.status);
+      return status >= 520 && status <= 530;
+    };
     const raceRows = async (rowIds, verifyOpts, candidateLimit, signal) => {
       const rows = rowIds.map((id) => cinemaServer(id)).filter(Boolean);
       if (!rows.length) throw new Error('cinema: no rows to race');
@@ -2374,6 +2437,8 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
           );
         } catch (e) {
           lastError = e;
+          const errs = Array.isArray(e?.errors) ? e.errors : [e];
+          if (errs.length > 0 && errs.every(isOriginDownError)) break;
         }
       }
       throw lastError || new Error('cinema: no playable stream');
@@ -2389,14 +2454,21 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       pickedAttempt.catch(() => {});
       const pickedOrFallback = new Promise((resolve, reject) => {
         let fallbackStarted = false;
-        const startFallback = () => {
+        const startFallback = (err) => {
           if (fallbackStarted) return;
           fallbackStarted = true;
-          Promise.any([pickedAttempt, raceFallback(fallbackOrder, undefined)]).then(resolve, reject);
+          const fallbacks = isOriginDownError(err)
+            ? [pickedAttempt, attemptIndependent(undefined, budgetCtrl.signal)]
+            : [
+                pickedAttempt,
+                raceFallback(fallbackOrder, undefined),
+                attemptIndependent(undefined, budgetCtrl.signal),
+              ];
+          Promise.any(fallbacks).then(resolve, reject);
         };
         pickedAttempt.then(resolve, startFallback);
         if (fallbackOrder.length > 0) {
-          hedgeTimer = setTimeout(startFallback, CINEMA_PICK_HEDGE_MS);
+          hedgeTimer = setTimeout(() => startFallback(), CINEMA_PICK_HEDGE_MS);
         }
       });
       winner = await Promise.race([pickedOrFallback, deadline]);
@@ -2408,7 +2480,10 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         budgetCtrl.signal,
       );
       autoAttempt.catch(() => {});
-      const framextvPath = autoAttempt.catch(() => raceFallback(fallbackOrder, undefined));
+      const framextvPath = autoAttempt.catch((err) => {
+        if (isOriginDownError(err)) throw err;
+        return raceFallback(fallbackOrder, undefined);
+      });
       let vidnestStarted = false;
       let resolveVidnest;
       let rejectVidnest;
@@ -2424,7 +2499,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
           clearTimeout(vidnestTimer);
           vidnestTimer = null;
         }
-        attemptVidnest(undefined, budgetCtrl.signal).then(resolveVidnest, rejectVidnest);
+        attemptIndependent(undefined, budgetCtrl.signal).then(resolveVidnest, rejectVidnest);
       };
       vidnestTimer = setTimeout(startVidnest, VIDNEST_HEDGE_MS);
       framextvPath.catch(() => startVidnest());
