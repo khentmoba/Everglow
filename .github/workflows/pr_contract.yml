@@ -22,6 +22,8 @@ jobs:
         with:
           # A PR checkout is the merge commit; its first parent is the base.
           fetch-depth: 2
+          sparse-checkout: |
+            tool/ci
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

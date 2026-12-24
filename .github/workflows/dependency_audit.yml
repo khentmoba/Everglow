@@ -9,15 +9,34 @@ permissions:
   contents: read
 
 jobs:
-  audit:
+  audit_functions:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            functions/package.json
+            functions/package-lock.json
+          sparse-checkout-cone-mode: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - working-directory: functions
         run: npm audit --omit=dev --audit-level=moderate
+
+  audit_react:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            react/package.json
+            react/package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - working-directory: react
         run: npm audit --omit=dev --audit-level=moderate

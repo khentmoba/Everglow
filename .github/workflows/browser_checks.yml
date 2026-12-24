@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  browser:
+  build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -30,7 +30,45 @@ jobs:
           VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
           VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
         run: npm --prefix react run build
-      - if: inputs.suite == 'all' || inputs.suite == 'shell'
-        run: npm --prefix react test
-      - if: inputs.suite == 'all' || inputs.suite == 'smoke'
-        run: node tool/agent_smoke.mjs react/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-checks-dist
+          path: react/dist
+          include-hidden-files: true
+          retention-days: 1
+          compression-level: 1
+
+  shell:
+    needs: build
+    if: inputs.suite == 'all' || inputs.suite == 'shell'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-checks-dist
+          path: react/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: react/package-lock.json
+      - run: npm --prefix react ci
+      - run: npm --prefix react test
+
+  smoke:
+    needs: build
+    if: inputs.suite == 'all' || inputs.suite == 'smoke'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-checks-dist
+          path: react/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node tool/agent_smoke.mjs react/dist
