@@ -130,6 +130,7 @@ test('resolveVidnest validates raw streams before wrapping them through the prox
       return new Response('blocked', { status: 403 });
     };
     const out = await resolveVidnest('movie', 603, 1, 1, undefined, { candidateLimit: 4 });
+    assert.equal(out.provider, 'framextv');
     assert.equal(out.candidates.length, 2, 'youtube is rejected before proxy wrapping');
     assert.equal(out.candidates[0].url, 'https://api.framextv.tech/api/proxy?url=https%3A%2F%2Fcdn.vidnest.test%2Fmovie%2Fmaster.txt');
     assert.equal(out.candidates[0].direct, false);
@@ -162,6 +163,8 @@ test('resolveVidnest falls back to the Framextv proxy when direct vidnest reques
       return new Response('blocked', { status: 403 });
     };
     const out = await resolveVidnest('movie', 603, 1, 1, undefined, { candidateLimit: 4 });
+    assert.equal(out.provider, 'framextv', 'proxied streams send the Framextv proxy Origin/Referer headers');
+    assert.equal(out.key, 'vidnest');
     assert.match(out.candidates[0].url, /^https:\/\/api\.framextv\.tech\/api\/proxy\?url=/);
     assert.match(out.candidates[0].url, /cdn\.vidnest\.test%2Fproxied\.m3u8/);
     const proxyCall = seen.find((u) => u.startsWith('https://api.framextv.tech/api/proxy?'));

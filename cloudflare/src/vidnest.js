@@ -277,7 +277,7 @@ async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) 
           : rawCandidates;
         return {
           key: 'vidnest',
-          provider: 'vidnest',
+          provider: viaProxy ? 'framextv' : 'vidnest',
           candidates,
           subtitles: [],
           baseOrigin: VIDNEST_ORIGIN,
