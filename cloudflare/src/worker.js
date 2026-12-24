@@ -199,8 +199,9 @@ async function loadFirebaseJwks(force = false) {
       _jwksExpiresAt = Date.now() + 60_000;
       return _jwksKeys;
     }
-    clearTimeout(headerTimer);
     throw e;
+  } finally {
+    clearTimeout(headerTimer);
   }
 }
 
@@ -344,13 +345,17 @@ async function isTokenNotRevoked(rawToken, payload) {
     // alone (not a real outage), skipping revocation for that request.
     const controller = new AbortController();
     const headerTimer = setTimeout(() => controller.abort(), 5000);
-    const res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken: rawToken }),
-      signal: controller.signal,
-    });
-    clearTimeout(headerTimer);
+    let res;
+    try {
+      res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: rawToken }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(headerTimer);
+    }
     if (!res.ok) return noteOutage();
     const bodyText = await readLimitedText(res, 8000, 8000).catch(() => null);
     const body = bodyText == null ? null : JSON.parse(bodyText);
@@ -871,11 +876,18 @@ async function fetchPublicHls(initialTarget, initialHeaders, timeoutMs = 25_000,
   }
 }
 
-function raceTimeout(promise, deadlineMs) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(upstreamReadTimeout()), deadlineMs)),
-  ]);
+async function raceTimeout(promise, deadlineMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(upstreamReadTimeout()), deadlineMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function wrapIdleReader(reader, deadlineMs, prefixChunks = []) {
