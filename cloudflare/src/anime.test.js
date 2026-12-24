@@ -2282,7 +2282,7 @@ function runPlayerDom({ tracks = [], trackEls = [], store = new Map(), finePoint
   const els = { v, 'sub-txt': el(), 'sub-box': el(), boot: el(), 'hud-title': el(), 'hud-ep': el(),
     tapw: Object.assign(el(), { hidden: true }), tap: el(),
     dead: Object.assign(el(), { hidden: true }),
-    'btn-cc': el(), 'cc-menu': Object.assign(el(), { hidden: true }),
+    'btn-cc': el(), 'cc-menu': Object.assign(el(), { hidden: true }), 'sub-file': Object.assign(el(), { hidden: true }),
     'btn-play': el(), 'btn-vol': el(), 'vol-w': el(), 'vol-x': Object.assign(el(), { hidden: true }),
     'btn-speed': el(), 'btn-pip': el(), 'vol-range': el(),
     's-buf': el(), 's-hover': el(), 's-fill': el(), 's-thumb': el(),
@@ -5061,4 +5061,95 @@ test('resolveCinema short-circuits Framextv 521 origin outage and resolves via M
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('resolveCinema prepends Everglow OpenSubtitles tracks ahead of host subtitles when tmdbApiKey is set', async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const longPlaylist = ['#EXTM3U', '#EXT-X-TARGETDURATION:600'];
+    for (let i = 0; i < 6; i++) longPlaylist.push('#EXTINF:600.0,', `seg-${i}.ts`);
+    longPlaylist.push('#EXT-X-ENDLIST');
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('api.themoviedb.org/3/movie/1003596/external_ids')) {
+        return new Response(JSON.stringify({ imdb_id: 'tt21357150' }), { status: 200 });
+      }
+      if (u.includes('rest.opensubtitles.org/search/imdbid-21357150/sublanguageid-eng')) {
+        return new Response(
+          JSON.stringify([
+            {
+              IDSubtitleFile: '1962833515',
+              SubFormat: 'srt',
+              SubLanguageID: 'eng',
+              SubHearingImpaired: '0',
+              SubDownloadsCnt: '68940',
+              SubFileName: 'Avengers.Doomsday.2026.srt',
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (u.startsWith('https://api.framextv.tech/api/stream')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            provider: 'cygnus',
+            sources: [{ url: 'https://cdn.example.test/doomsday/index.m3u8', type: 'hls' }],
+            subtitles: [{ label: 'English', url: 'https://subs.host.test/en.vtt', lang: 'en', format: 'vtt' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u === 'https://cdn.example.test/doomsday/index.m3u8') {
+        return new Response(longPlaylist.join('\n'), {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        });
+      }
+      if (u.startsWith('https://cdn.example.test/doomsday/seg-')) {
+        const ts = new Uint8Array(188);
+        ts[0] = 0x47;
+        return new Response(ts, { status: 206, headers: { 'content-type': 'video/mp2t' } });
+      }
+      throw new Error(`unexpected fetch ${u}`);
+    };
+    const out = await resolveCinema('movie', 1003596, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
+      tmdbApiKey: 'test-tmdb-key',
+      budgetMs: 8000,
+    });
+    assert.equal(out.tracks[0].label, 'Everglow • English');
+    assert.equal(out.tracks[1].label, 'English');
+    assert.equal(
+      await upstreamOf(new URL(out.tracks[0].file)),
+      'https://subs5.strem.io/en/download/subencoding-utf8/src-api/file/1962833515',
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('hlsPlayerHtml loads a custom .srt file via #sub-file and renders its cues', async () => {
+  const { els, v } = runPlayerDom({
+    kind: 'cinema',
+    tracks: [],
+    trackEls: [],
+    current: 'cine-1',
+    servers: [{ id: 'cine-1', label: 'Reel', url: 'https://w/p?server=cine-1' }],
+  });
+  assert.ok(els['sub-file'], 'hidden file input exists');
+  els['sub-file'].files = [
+    {
+      name: 'Doomsday.fixed.srt',
+      text: async () => '1\r\n00:00:05,000 --> 00:00:10,000\r\nCustom subtitle line\r\n',
+    },
+  ];
+  els['sub-file'].dispatch('change');
+  await new Promise((r) => setTimeout(r, 10));
+  v.currentTime = 7;
+  v.dispatch('timeupdate');
+  assert.equal(els['sub-txt'].textContent, 'Custom subtitle line');
+  els['btn-cc'].dispatch('click');
+  const walk = (n) => (n ? [n, ...(n.children || []).flatMap(walk)] : []);
+  const texts = walk(els['cc-menu']).map((n) => n.textContent || '');
+  assert.ok(texts.some((t) => t.includes('Load .srt')), 'CC menu exposes Load .srt button');
 });

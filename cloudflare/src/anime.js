@@ -15,6 +15,7 @@ import {
 } from './reliability.js';
 import { resolveVidnest } from './vidnest.js';
 import { MEOWTV_SERVERS, resolveMeowtvServer } from './meowtv.js';
+import { fetchEverglowSubtitles } from './subtitles.js';
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -1252,6 +1253,14 @@ async function rewriteScopedPlaylist(
 
 function resolveProviderProfile(provider, hostname = '', sealedHeaders = null) {
   const normalized = provider || 'megavid';
+  if (normalized === 'everglow-subs') {
+    return {
+      provider: 'everglow-subs',
+      rewriteProvider: 'everglow-subs',
+      headers: { 'User-Agent': DESKTOP_UA, Accept: '*/*' },
+      rewriteHeaders: null,
+    };
+  }
   if (CINEMA_PROVIDERS.has(normalized)) {
     return {
       provider: normalized,
@@ -2253,6 +2262,13 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   let fallbackSubs = null;
   let hedgeTimer = null;
   let vidnestTimer = null;
+  const everglowSubsPromise =
+    opts.tmdbApiKey || opts.imdbId
+      ? fetchEverglowSubtitles(mediaType, tmdbId, season, ep, {
+          tmdbApiKey: opts.tmdbApiKey,
+          imdbId: opts.imdbId,
+        }).catch(() => [])
+      : null;
   try {
     const attemptRow = async (row, verifyOpts, candidateLimit, signal) => {
       const rowKey = row ? row.key : '';
@@ -2520,12 +2536,34 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   }
 
   const audioLang = selectPreferredTsAudioLang(verified, preferredLang);
-  let selectedSubs = selectCinemaSubtitleTracks(hit.subtitles, hit.baseOrigin);
+  let everglowSubs = [];
+  if (everglowSubsPromise) {
+    let subGraceTimer;
+    try {
+      everglowSubs = await Promise.race([
+        everglowSubsPromise,
+        new Promise((resolve) => {
+          subGraceTimer = setTimeout(() => resolve([]), 1200);
+        }),
+      ]);
+    } catch {
+      everglowSubs = [];
+    } finally {
+      clearTimeout(subGraceTimer);
+    }
+  }
+  let hostSubs = selectCinemaSubtitleTracks(hit.subtitles, hit.baseOrigin);
   let subProvider = hit.provider;
-  if (!selectedSubs.length && fallbackSubs) {
-    selectedSubs = fallbackSubs.tracks;
+  if (!hostSubs.length && fallbackSubs) {
+    hostSubs = fallbackSubs.tracks;
     subProvider = fallbackSubs.provider;
   }
+  const mergedSubs = [
+    ...everglowSubs.map((t) => ({ file: t.file, label: t.label, provider: 'everglow-subs' })),
+    ...hostSubs.map((t) => ({ file: t.file, label: t.label, provider: subProvider })),
+  ]
+    .filter((t) => t.file && t.file.startsWith('https://'))
+    .slice(0, 12);
   const [src, ...rawTracks] = await Promise.all([
     cinemaProxyUrl(
       proxyBase,
@@ -2535,12 +2573,10 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       audioLang,
       playableHeaders ? { headers: playableHeaders } : {},
     ),
-    ...selectedSubs
-      .filter((t) => t.file.startsWith('https://'))
-      .map(async (t) => ({
-        ...t,
-        file: await cinemaProxyUrl(proxyBase, t.file, subProvider, key, '', { isSub: true }),
-      })),
+    ...mergedSubs.map(async (t) => ({
+      file: await cinemaProxyUrl(proxyBase, t.file, t.provider, key, '', { isSub: true }),
+      label: t.label,
+    })),
   ]);
   const tracks = rawTracks.filter((t) => t.file);
   if (!src) throw new Error('cinema: master URL cannot be stamped');
