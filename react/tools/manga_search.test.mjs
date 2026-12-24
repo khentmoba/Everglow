@@ -363,3 +363,84 @@ test('fetchKatanaCatalog ignores the First Chapter (fc) link when setting latest
   assert.equal(res.items[0].latestChapter?.num, '1202');
   assert.equal(res.items[0].chapterCount, 1202);
 });
+
+test('rankAndMergeMultiSourceCatalog deduplicates romaji MangaDex titles against English MangaKatana titles via altNames', () => {
+  const mdOrv = makeManga('md-9a414441', 'Jeonjijeok Dokja Sijeom', ["Omniscient Reader's Viewpoint", 'ORV'], {
+    source: 'mangadex',
+    latestChapter: { id: 'c262', num: '262', title: 'Chapter 262' },
+    chapterCount: 262,
+  });
+  const mkOrv = makeManga('omniscient-readers-viewpoint.24674', "Omniscient Reader's Viewpoint", [], {
+    source: 'mangakatana',
+    latestChapter: { id: 'c321', num: '321', title: 'Chapter 321' },
+    chapterCount: 321,
+  });
+  const mdMartial = makeManga('md-b1461071', 'Wǔ Liàn Diānfēng', ['Martial Peak'], {
+    source: 'mangadex',
+  });
+  const mkMartial = makeManga('martial-peak.20405', 'Martial Peak', [], {
+    source: 'mangakatana',
+    latestChapter: { id: 'c3846', num: '3846', title: 'Chapter 3846' },
+    chapterCount: 3846,
+  });
+
+  const mergedOrv = rankAndMergeMultiSourceCatalog({
+    query: 'Omniscient Reader',
+    katanaItems: [mkOrv],
+    mangadexItems: [mdOrv],
+    comickItems: [],
+    batoItems: [],
+  });
+  assert.equal(mergedOrv.length, 1);
+  assert.equal(mergedOrv[0].slug, 'omniscient-readers-viewpoint.24674');
+  assert.equal(mergedOrv[0].source, 'mangakatana');
+
+  const mergedMartial = rankAndMergeMultiSourceCatalog({
+    query: 'Martial Peak',
+    katanaItems: [mkMartial],
+    mangadexItems: [mdMartial],
+    comickItems: [],
+    batoItems: [],
+  });
+  assert.equal(mergedMartial.length, 1);
+  assert.equal(mergedMartial[0].slug, 'martial-peak.20405');
+  assert.equal(mergedMartial[0].source, 'mangakatana');
+});
+
+test('rankAndMergeMultiSourceCatalog merges hits that share any creator across authors and artists regardless of order', () => {
+  const mdOrv = makeManga('md-9a414441', "Omniscient Reader's Viewpoint", ['Jeonjijeok Dokja Sijeom'], {
+    source: 'mangadex',
+    authors: ['singNsong', 'UMI'],
+    artists: ['Sleepy-C'],
+    latestChapter: { id: 'c262', num: '262', title: 'Chapter 262' },
+    chapterCount: 262,
+  });
+  const mkOrv = makeManga('omniscient-readers-viewpoint.24674', "Omniscient Reader's Viewpoint", [], {
+    source: 'mangakatana',
+    authors: ['Sleepy-C (REDICE STUDIO)', 'Sing N Song (싱숑)'],
+    latestChapter: { id: 'c321', num: '321', title: 'Chapter 321' },
+    chapterCount: 321,
+  });
+  const merged = rankAndMergeMultiSourceCatalog({
+    query: "Omniscient Reader's Viewpoint",
+    katanaItems: [mkOrv],
+    mangadexItems: [mdOrv],
+    comickItems: [],
+    batoItems: [],
+  });
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].slug, 'omniscient-readers-viewpoint.24674');
+  assert.equal(merged[0].source, 'mangakatana');
+
+  // Short 2-char creator names (e.g. "Li") must not substring-match unrelated creators (e.g. "Alice").
+  const aLi = makeManga('md-short-a', 'Same Title', [], { source: 'mangadex', authors: ['Li'] });
+  const bAlice = makeManga('same-title.1', 'Same Title', [], { source: 'mangakatana', authors: ['Alice'] });
+  const separate = rankAndMergeMultiSourceCatalog({
+    query: 'Same Title',
+    katanaItems: [bAlice],
+    mangadexItems: [aLi],
+    comickItems: [],
+    batoItems: [],
+  });
+  assert.equal(separate.length, 2);
+});

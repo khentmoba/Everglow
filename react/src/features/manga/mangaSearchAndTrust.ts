@@ -256,11 +256,32 @@ function normalizeAuthorToken(authors?: string[]): string {
     .trim();
 }
 
-function hasConflictingMetadata(a: KatanaManga, b: KatanaManga): boolean {
-  const authorA = normalizeAuthorToken(a.authors);
-  const authorB = normalizeAuthorToken(b.authors);
-  if (authorA && authorB && authorA !== authorB && !authorA.includes(authorB) && !authorB.includes(authorA)) {
-    return true;
+function normalizeCreatorTokens(item: Pick<KatanaManga, 'authors' | 'artists'>): string[] {
+  const raw = [...(item.authors ?? []), ...(item.artists ?? [])];
+  const tokens: string[] = [];
+  for (const name of raw) {
+    const base = name
+      .replace(/\([^)]*\)/g, ' ')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '')
+      .trim();
+    if (base.length >= 2) tokens.push(base);
+    const full = name.toLowerCase().replace(/[^a-z0-9]+/g, '').trim();
+    if (full.length >= 2 && full !== base) tokens.push(full);
+  }
+  return Array.from(new Set(tokens));
+}
+
+export function hasConflictingMetadata(a: KatanaManga, b: KatanaManga): boolean {
+  const creatorsA = normalizeCreatorTokens(a);
+  const creatorsB = normalizeCreatorTokens(b);
+  if (creatorsA.length > 0 && creatorsB.length > 0) {
+    const sharesCreator = creatorsA.some((ta) =>
+      creatorsB.some(
+        (tb) => ta === tb || (ta.length >= 4 && tb.length >= 4 && (ta.includes(tb) || tb.includes(ta))),
+      ),
+    );
+    if (!sharesCreator) return true;
   }
   const demoA = (a.demographic ?? '').trim().toLowerCase();
   const demoB = (b.demographic ?? '').trim().toLowerCase();
@@ -384,11 +405,28 @@ export function rankAndMergeMultiSourceCatalog(args: {
     const normTitle = normalizeCanonicalTitle(item.title);
     const yearQual = extractYearQualifier(item.title, item.slug);
     const baseTitleKey = normTitle ? (yearQual ? `${normTitle}:${yearQual}` : normTitle) : item.slug;
+    const altTitleKeys = Array.from(
+      new Set(
+        (item.altNames ?? [])
+          .map((alt) => normalizeCanonicalTitle(alt))
+          .filter((k) => k.length >= 4 && k !== normTitle)
+          .map((k) => (yearQual ? `${k}:${yearQual}` : k)),
+      ),
+    );
 
     let titleKey = baseTitleKey;
     let existing = itemTrackerKey ? byTrackerKey.get(itemTrackerKey) : undefined;
     if (!existing) {
-      const titleHit = byTitleKey.get(baseTitleKey);
+      let titleHit = byTitleKey.get(baseTitleKey);
+      if (!titleHit) {
+        for (const altKey of altTitleKeys) {
+          const hit = byTitleKey.get(altKey);
+          if (hit) {
+            titleHit = hit;
+            break;
+          }
+        }
+      }
       if (titleHit) {
         const hitExt = titleHit.item.externalLinks;
         const hitTrackerKey =
@@ -418,6 +456,9 @@ export function rankAndMergeMultiSourceCatalog(args: {
       mergedEntries.push(created);
       if (itemTrackerKey) byTrackerKey.set(itemTrackerKey, created);
       byTitleKey.set(titleKey, created);
+      for (const altKey of altTitleKeys) {
+        if (!byTitleKey.has(altKey)) byTitleKey.set(altKey, created);
+      }
       continue;
     }
 
@@ -453,6 +494,9 @@ export function rankAndMergeMultiSourceCatalog(args: {
     }
     if (!byTitleKey.has(titleKey)) {
       byTitleKey.set(titleKey, existing);
+    }
+    for (const altKey of altTitleKeys) {
+      if (!byTitleKey.has(altKey)) byTitleKey.set(altKey, existing);
     }
   }
 

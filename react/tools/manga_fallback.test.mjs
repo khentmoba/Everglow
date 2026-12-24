@@ -13,6 +13,7 @@ const {
   getCachedMangaDexCatalog,
   getCachedKatanaDetail,
   fetchKatanaDetail,
+  fetchKatanaChapterPages,
 } = await import('../src/features/manga/katanaService.ts');
 
 test('katanaCdnFallback unwraps proxied MangaKatana cover URLs, rotates shards, and falls back from webp to jpg', () => {
@@ -418,4 +419,217 @@ test('fetchKatanaDetail parses MangaKatana source, latestChapter, chapterCount, 
   assert.equal(fresh.latestChapter?.num, '200');
   assert.equal(fresh.chapterCount, 200);
   assert.ok(fresh.chapters[0].updateAt instanceof Date);
+});
+
+test('searchMangaDexCatalog prefers English altTitles for romaji manhwa/manhua and keeps romaji in altNames', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => ({
+      total: 1,
+      data: [
+        {
+          id: '32d76d19-8a05-4db0-9fc2-e0b0648fe9d0',
+          attributes: {
+            title: { 'ko-ro': 'Na Honjaman Level-Up' },
+            altTitles: [{ en: 'Solo Leveling' }, { ko: '나 혼자만 레벨업' }],
+            status: 'completed',
+            tags: [],
+          },
+          relationships: [],
+        },
+      ],
+    }),
+  }));
+
+  const res = await searchMangaDexCatalog({ query: 'solo-en-alt-probe', page: 1, force: true });
+  assert.equal(res.items.length, 1);
+  assert.equal(res.items[0].title, 'Solo Leveling');
+  assert.ok(res.items[0].altNames.includes('Na Honjaman Level-Up'));
+});
+
+test('fetchKatanaDetail enriches incomplete or externalUrl-only md- entries with MangaKatana chapters and routes reader pages to the mirror', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    const decoded = decodeURIComponent(u);
+    if (u.includes('proxyMangaDex') && decoded.includes('/manga/orv-md-uuid?')) {
+      return {
+        ok: true,
+        json: async () => ({
+          data: {
+            id: 'orv-md-uuid',
+            attributes: {
+              title: { 'ko-ro': 'Jeonjijeok Dokja Sijeom' },
+              altTitles: [{ en: "Omniscient Reader's Viewpoint" }],
+              status: 'ongoing',
+              tags: [],
+            },
+            relationships: [],
+          },
+        }),
+      };
+    }
+    if (u.includes('proxyMangaDex') && decoded.includes('/feed')) {
+      return {
+        ok: true,
+        json: async () => ({
+          total: 2,
+          data: [
+            {
+              id: 'ext-1',
+              attributes: {
+                chapter: '15',
+                title: 'External Only',
+                externalUrl: 'https://www.webtoons.com/example',
+                pages: 0,
+                translatedLanguage: 'en',
+              },
+              relationships: [],
+            },
+            {
+              id: 'ext-2',
+              attributes: {
+                chapter: '14',
+                title: 'Readable',
+                pages: 20,
+                translatedLanguage: 'en',
+              },
+              relationships: [],
+            },
+          ],
+        }),
+      };
+    }
+    if (u.includes('proxyFetchHtml') && decoded.includes('search=')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `
+          <html>
+            <head><link rel="canonical" href="https://mangakatana.com/manga/omniscient-readers-viewpoint.24674" /></head>
+            <body>
+              <div data-id="24674"></div>
+              <h1 class="heading">Omniscient Reader&#39;s Viewpoint</h1>
+              <div class="d-cell-small value status ongoing">ongoing</div>
+              <table>
+                <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/omniscient-readers-viewpoint.24674/c321">Chapter 321</a></div></td><td><div class="update_time">Dec-18-2026</div></td></tr>
+                <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/omniscient-readers-viewpoint.24674/c150">Chapter 150</a></div></td><td><div class="update_time">Jan-01-2024</div></td></tr>
+                <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/omniscient-readers-viewpoint.24674/c1">Chapter 1</a></div></td><td><div class="update_time">Jan-01-2021</div></td></tr>
+              </table>
+            </body>
+          </html>`,
+      };
+    }
+    if (u.includes('proxyFetchHtml') && decoded.includes('/manga/omniscient-readers-viewpoint.24674/c150')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => "<html><script>var thzq=['https://i1.mangakatana.com/orv/150/1.jpg','https://i1.mangakatana.com/orv/150/2.jpg'];</script></html>",
+      };
+    }
+    return { ok: false, status: 404 };
+  });
+
+  const detail = await fetchKatanaDetail('md-orv-md-uuid', { force: true });
+  assert.ok(detail);
+  assert.equal(detail.slug, 'md-orv-md-uuid');
+  assert.equal(detail.title, "Omniscient Reader's Viewpoint");
+  assert.equal(detail.katanaSlug, 'omniscient-readers-viewpoint.24674');
+  assert.equal(detail.chapters.length, 3);
+  assert.equal(detail.latestChapter?.num, '321');
+
+  const pages = await fetchKatanaChapterPages('md-orv-md-uuid', 'c150');
+  assert.deepEqual(pages, [
+    'https://i1.mangakatana.com/orv/150/1.jpg',
+    'https://i1.mangakatana.com/orv/150/2.jpg',
+  ]);
+});
+
+test('fetchKatanaDetail does not downgrade an md- entry when MangaDex has more readable chapters than MangaKatana', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    const decoded = decodeURIComponent(u);
+    if (u.includes('proxyMangaDex') && decoded.includes('/manga/md-more-chapters?')) {
+      return {
+        ok: true,
+        json: async () => ({
+          data: {
+            id: 'md-more-chapters',
+            attributes: { title: { en: 'Unique Indie Manga' }, status: 'ongoing', tags: [] },
+            relationships: [],
+          },
+        }),
+      };
+    }
+    if (u.includes('proxyMangaDex') && decoded.includes('/feed')) {
+      return {
+        ok: true,
+        json: async () => ({
+          total: 3,
+          data: [
+            { id: 'c3', attributes: { chapter: '3', pages: 18, translatedLanguage: 'en' }, relationships: [] },
+            { id: 'c2', attributes: { chapter: '2', pages: 18, translatedLanguage: 'en' }, relationships: [] },
+            { id: 'c1', attributes: { chapter: '1', pages: 18, translatedLanguage: 'en' }, relationships: [] },
+          ],
+        }),
+      };
+    }
+    if (u.includes('proxyFetchHtml') && decoded.includes('search=')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `
+          <html>
+            <head><link rel="canonical" href="https://mangakatana.com/manga/unique-indie-manga.1" /></head>
+            <body>
+              <div data-id="1"></div>
+              <h1 class="heading">Unique Indie Manga</h1>
+              <table>
+                <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/unique-indie-manga.1/c1">Chapter 1</a></div></td><td><div class="update_time">Jan-01-2025</div></td></tr>
+              </table>
+            </body>
+          </html>`,
+      };
+    }
+    return { ok: false, status: 404 };
+  });
+
+  const detail = await fetchKatanaDetail('md-md-more-chapters', { force: true });
+  assert.ok(detail);
+  assert.equal(detail.chapters.length, 3);
+  assert.equal(detail.katanaSlug, undefined);
+});
+
+test('fetchKatanaDetail retries once when MangaKatana returns HTTP 200 with an empty body', async (t) => {
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('proxyFetchHtml') && decodeURIComponent(u).includes('/manga/retry-series.77')) {
+      attempts += 1;
+      if (attempts === 1) {
+        return { ok: true, status: 200, text: async () => '' };
+      }
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `
+          <html>
+            <body>
+              <div data-id="77"></div>
+              <h1 class="heading">Retry Series</h1>
+              <table>
+                <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/retry-series.77/c50">Chapter 50</a></div></td><td><div class="update_time">Dec-18-2026</div></td></tr>
+              </table>
+            </body>
+          </html>`,
+      };
+    }
+    return { ok: false, status: 404 };
+  });
+
+  const detail = await fetchKatanaDetail('retry-series.77', { force: true });
+  assert.ok(detail);
+  assert.equal(attempts, 2);
+  assert.equal(detail.source, 'mangakatana');
+  assert.equal(detail.chapters.length, 1);
+  assert.equal(detail.latestChapter?.num, '50');
 });
