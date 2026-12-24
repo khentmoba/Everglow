@@ -65,27 +65,31 @@ export function formatCanaryMessage(result, { recovered = false } = {}) {
   return (failed ? `${head}\n${failed}` : head).slice(0, 1800);
 }
 
-export async function runCanaryCases(env, opts = {}) {
+async function runOneCanaryCase(item, env, opts = {}) {
   const key = env?.CDN_STAMP_KEY || '';
+  const startedAt = Date.now();
+  try {
+    const out = await item.run(CANARY_BASE, key, opts);
+    return {
+      name: item.name,
+      ok: Boolean(out && out.src),
+      ms: Date.now() - startedAt,
+      server: out?.server || '',
+    };
+  } catch (e) {
+    return {
+      name: item.name,
+      ok: false,
+      ms: Date.now() - startedAt,
+      error: e?.message || String(e),
+    };
+  }
+}
+
+export async function runCanaryCases(env, opts = {}) {
   const cases = [];
   for (const item of CANARY_CASES) {
-    const startedAt = Date.now();
-    try {
-      const out = await item.run(CANARY_BASE, key, opts);
-      cases.push({
-        name: item.name,
-        ok: Boolean(out && out.src),
-        ms: Date.now() - startedAt,
-        server: out?.server || '',
-      });
-    } catch (e) {
-      cases.push({
-        name: item.name,
-        ok: false,
-        ms: Date.now() - startedAt,
-        error: e?.message || String(e),
-      });
-    }
+    cases.push(await runOneCanaryCase(item, env, opts));
   }
   const passed = cases.filter((c) => c.ok).length;
   return {
@@ -156,6 +160,63 @@ export class StreamHealth {
         this.health = next;
         await this.state.storage.put('providers', next);
         return json({ ok: true });
+      });
+    }
+    if (url.pathname === '/canary/prepare' && request.method === 'POST') {
+      return this.serializedCanary(async () => {
+        let statuses = {};
+        try {
+          statuses = await fetchFramextvProviderStatuses();
+          await this.state.storage.put('statuses', statuses);
+          await this.state.storage.put('statusesAt', Date.now());
+        } catch {
+          statuses = (await this.state.storage.get('statuses')) || {};
+        }
+        return json({ statuses, count: CANARY_CASES.length });
+      });
+    }
+    if (url.pathname === '/canary/case' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: 'Bad JSON' }, 400);
+      }
+      const index = Number(body?.index);
+      const item = Number.isInteger(index) ? CANARY_CASES[index] : null;
+      if (!item) return json({ error: 'Invalid canary case index' }, 400);
+      const statuses =
+        body?.statuses && typeof body.statuses === 'object'
+          ? body.statuses
+          : (await this.state.storage.get('statuses')) || {};
+      const result = await runOneCanaryCase(item, this.env, { providerStatuses: statuses });
+      return json({ result });
+    }
+    if (url.pathname === '/canary/finish' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: 'Bad JSON' }, 400);
+      }
+      const cases = Array.isArray(body?.cases) ? body.cases : [];
+      return this.serializedCanary(async () => {
+        const passed = cases.filter((c) => c && c.ok).length;
+        const result = {
+          at: Date.now(),
+          ok: cases.length === CANARY_CASES.length && passed === cases.length,
+          passed,
+          total: CANARY_CASES.length,
+          cases,
+        };
+        const prev = (await this.state.storage.get('canary')) || null;
+        const wasOk = prev ? prev.ok !== false : true;
+        const lastAlertAt = Number(await this.state.storage.get('canaryAlertAt')) || 0;
+        const shouldAlert =
+          !result.ok && (wasOk || result.at - lastAlertAt >= CANARY_ALERT_COOLDOWN_MS);
+        const recovered = result.ok && Boolean(prev && prev.ok === false);
+        await this.state.storage.put('canary', result);
+        return json({ result, shouldAlert, recovered });
       });
     }
     if (url.pathname === '/canary' && request.method === 'POST') {
@@ -326,24 +387,69 @@ async function markCanaryAlerted(stub, at) {
   }
 }
 
+async function stubJson(stub, path, body, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await stub.fetch(`${HEALTH_ORIGIN}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+    if (!res || !res.ok) return { ok: false, status: res ? res.status : 'none', data: null };
+    return { ok: true, status: res.status, data: await res.json() };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function runScheduledCanary(env) {
   const stub = getHealthStub(env);
   if (!stub) {
     console.warn('[canary] STREAM_HEALTH binding unavailable');
     return null;
   }
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 90_000);
   try {
-    const res = await stub.fetch(`${HEALTH_ORIGIN}/canary`, {
-      method: 'POST',
-      signal: ctrl.signal,
-    });
-    if (!res || !res.ok) {
-      console.warn(`[canary] run failed: HTTP ${res ? res.status : 'none'}`);
+    const prep = await stubJson(stub, '/canary/prepare', {}, 15_000);
+    if (!prep.ok || !prep.data) {
+      console.warn(`[canary] prepare failed: HTTP ${prep.status}`);
       return null;
     }
-    const payload = await res.json();
+    const statuses = prep.data.statuses || {};
+    const count = Number.isInteger(prep.data.count) ? prep.data.count : CANARY_CASES.length;
+    const cases = [];
+    // Run each case in its own Durable Object invocation so all 4 do not share
+    // one 50-subrequest Worker/DO budget (which tripped tv 1399 & anime 21).
+    for (let index = 0; index < count; index++) {
+      const startedAt = Date.now();
+      try {
+        const res = await stubJson(stub, '/canary/case', { index, statuses }, 25_000);
+        if (res.ok && res.data?.result) {
+          cases.push(res.data.result);
+        } else {
+          cases.push({
+            name: CANARY_CASES[index]?.name || `case ${index}`,
+            ok: false,
+            ms: Date.now() - startedAt,
+            error: `canary case failed: HTTP ${res.status}`,
+          });
+        }
+      } catch (e) {
+        cases.push({
+          name: CANARY_CASES[index]?.name || `case ${index}`,
+          ok: false,
+          ms: Date.now() - startedAt,
+          error: e?.message || String(e),
+        });
+      }
+    }
+    const fin = await stubJson(stub, '/canary/finish', { cases }, 10_000);
+    if (!fin.ok || !fin.data) {
+      console.warn(`[canary] finish failed: HTTP ${fin.status}`);
+      return null;
+    }
+    const payload = fin.data;
     const result = payload?.result;
     if (!result) return null;
     if (payload.shouldAlert) {
@@ -358,7 +464,5 @@ export async function runScheduledCanary(env) {
   } catch (e) {
     console.warn('[canary] scheduled run failed:', e?.message || e);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }

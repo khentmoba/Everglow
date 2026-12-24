@@ -100,8 +100,23 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
     const env = {
       DISCORD_WEBHOOK_URL: 'https://discord.test/hook',
       STREAM_HEALTH: fakeNamespace(async (url, init) => {
-        stubCalls.push(`${init?.method || 'GET'} ${String(url).split('/').pop()}`);
-        return new Response(JSON.stringify(failingPayload), { status: 200 });
+        const path = new URL(String(url)).pathname;
+        stubCalls.push(`${init?.method || 'GET'} ${path}`);
+        if (path === '/canary/prepare') {
+          return new Response(JSON.stringify({ statuses: {}, count: 1 }), { status: 200 });
+        }
+        if (path === '/canary/case') {
+          return new Response(
+            JSON.stringify({
+              result: { name: 'movie 1003596', ok: false, error: 'cinema: no playable stream' },
+            }),
+            { status: 200 },
+          );
+        }
+        if (path === '/canary/finish') {
+          return new Response(JSON.stringify(failingPayload), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
       }),
     };
     globalThis.fetch = async (url, init) => {
@@ -110,23 +125,38 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
     };
     const out = await runScheduledCanary(env);
     assert.equal(out.shouldAlert, true);
+    assert.deepEqual(
+      stubCalls.filter((c) => c.includes('/canary')),
+      ['POST /canary/prepare', 'POST /canary/case', 'POST /canary/finish'],
+    );
     assert.equal(alerts.length, 1);
     assert.equal(alerts[0].url, 'https://discord.test/hook');
     assert.match(alerts[0].body.content, /Everglow canary failing/);
     assert.match(alerts[0].body.content, /movie 1003596/);
-    assert.ok(stubCalls.includes('POST alerted'), 'alert time recorded after webhook succeeds');
+    assert.ok(stubCalls.includes('POST /alerted'), 'alert time recorded after webhook succeeds');
 
     stubCalls.length = 0;
     globalThis.fetch = async () => new Response('down', { status: 503 });
     await runScheduledCanary(env);
-    assert.ok(!stubCalls.includes('POST alerted'), 'failed webhook does not start the 6h cooldown');
+    assert.ok(!stubCalls.includes('POST /alerted'), 'failed webhook does not start the 6h cooldown');
 
     const recoveredPayload = {
       result: { ok: true, passed: 4, total: 4, cases: [] },
       shouldAlert: false,
       recovered: true,
     };
-    env.STREAM_HEALTH = fakeNamespace(async () => new Response(JSON.stringify(recoveredPayload), { status: 200 }));
+    env.STREAM_HEALTH = fakeNamespace(async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/canary/prepare') {
+        return new Response(JSON.stringify({ statuses: {}, count: 1 }), { status: 200 });
+      }
+      if (path === '/canary/case') {
+        return new Response(JSON.stringify({ result: { name: 'movie 1003596', ok: true } }), {
+          status: 200,
+        });
+      }
+      return new Response(JSON.stringify(recoveredPayload), { status: 200 });
+    });
     const recoveredAlerts = [];
     globalThis.fetch = async (url, init) => {
       recoveredAlerts.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
@@ -138,6 +168,54 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('StreamHealth validates /canary/case index and computes alert/recovery in /canary/finish', async () => {
+  const state = fakeState();
+  const health = new StreamHealth(state, { CDN_STAMP_KEY: 'k' });
+  const bad = await health.fetch(
+    new Request('https://health.everglow.internal/canary/case', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ index: 99 }),
+    }),
+  );
+  assert.equal(bad.status, 400);
+
+  const failCases = [
+    { name: 'movie 1003596', ok: true },
+    { name: 'movie 603', ok: true },
+    { name: 'tv 1399 s1e1', ok: false, error: 'cinema: no playable stream' },
+    { name: 'anime 21 ep1', ok: true },
+  ];
+  const finFail = await (
+    await health.fetch(
+      new Request('https://health.everglow.internal/canary/finish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cases: failCases }),
+      }),
+    )
+  ).json();
+  assert.equal(finFail.result.ok, false);
+  assert.equal(finFail.result.passed, 3);
+  assert.equal(finFail.shouldAlert, true);
+  assert.equal(finFail.recovered, false);
+
+  const okCases = failCases.map((c) => ({ name: c.name, ok: true }));
+  const finOk = await (
+    await health.fetch(
+      new Request('https://health.everglow.internal/canary/finish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cases: okCases }),
+      }),
+    )
+  ).json();
+  assert.equal(finOk.result.ok, true);
+  assert.equal(finOk.result.passed, 4);
+  assert.equal(finOk.shouldAlert, false);
+  assert.equal(finOk.recovered, true);
 });
 
 test('StreamHealth records /alerted timestamps and preserves stored statuses when refresh fails', async () => {
