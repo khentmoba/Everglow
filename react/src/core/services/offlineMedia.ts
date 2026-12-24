@@ -594,55 +594,82 @@ function forceReleaseObjectUrl(url: string): void {
   if (dedupeKey != null && objectUrlByKey.get(dedupeKey) === url) objectUrlByKey.delete(dedupeKey);
 }
 
-/** Delete every Cache Storage entry whose key belongs to one download item. */
-async function deleteItemCacheKeys(cacheName: string, itemId: string): Promise<void> {
+const CACHE_DELETE_CONCURRENCY = 16;
+
+function matchesAnyItemKey(url: string, targetIds: Set<string>): boolean {
+  const slash = url.lastIndexOf('/');
+  const rawTail = slash >= 0 ? url.slice(slash + 1) : url;
+  if (targetIds.has(rawTail)) return true;
+  let decoded = rawTail;
+  try {
+    decoded = decodeURIComponent(rawTail);
+  } catch {
+    /* malformed escapes: fall back to the raw key */
+  }
+  if (targetIds.has(decoded)) return true;
+  for (const sep of ['_tmp_p_', '_part_', '_p_']) {
+    const idx = decoded.lastIndexOf(sep);
+    if (idx > 0 && targetIds.has(decoded.slice(0, idx))) return true;
+  }
+  return false;
+}
+
+/** Delete every Cache Storage entry whose key belongs to any of the given download items in one scan. */
+async function deleteItemsCacheKeys(cacheName: string, targetIds: Set<string>): Promise<void> {
+  if (targetIds.size === 0) return;
   const cache = await caches.open(cacheName).catch((e) => {
-    Logger.e(`OfflineMediaStorage: could not open ${cacheName} to delete ${itemId} parts`, e);
+    Logger.e(`OfflineMediaStorage: could not open ${cacheName} to delete cached parts`, e);
     return null;
   });
   if (!cache) return;
   const keys = await cache.keys().catch((e) => {
-    Logger.e(`OfflineMediaStorage: could not list ${cacheName} keys to delete ${itemId} parts`, e);
+    Logger.e(`OfflineMediaStorage: could not list ${cacheName} keys to delete cached parts`, e);
     return [] as Request[];
   });
-  // `_tmp_p_` covers CBZ staging keys from a crash-killed import (the
-  // quota-failure path cleans its own tmp keys; a dead tab cannot).
-  const needles = [
-    `/${itemId}_part_`,
-    `/${itemId}_p_`,
-    `/${itemId}_tmp_p_`,
-    `/${encodeURIComponent(itemId)}_part_`,
-    `/${encodeURIComponent(itemId)}_p_`,
-    `/${encodeURIComponent(itemId)}_tmp_p_`,
-  ];
+  const toRemove: Request[] = [];
   for (const req of keys) {
-    // Cache keys are `${origin}/offline-{media,manga}/${encodeURIComponent(key)}`:
-    // match on the decoded key tail too, so part/page indexes above any probed
-    // range are removed (completed items lose resumeBytes, so probing by
-    // stored size or a fixed count orphans parts beyond the probe range).
-    let tail = req.url;
-    try {
-      tail = decodeURIComponent(req.url);
-    } catch {
-      /* malformed escapes: fall back to the raw URL */
-    }
-    if (needles.some((n) => tail.includes(n) || req.url.includes(n))) {
-      await cache.delete(req).catch((e) => {
-        Logger.e(`OfflineMediaStorage: could not delete cache entry for ${itemId} part`, e);
-      });
-    }
+    if (matchesAnyItemKey(req.url, targetIds)) toRemove.push(req);
+  }
+  for (let i = 0; i < toRemove.length; i += CACHE_DELETE_CONCURRENCY) {
+    await Promise.all(
+      toRemove.slice(i, i + CACHE_DELETE_CONCURRENCY).map((req) =>
+        cache.delete(req).catch((e) => {
+          Logger.e(`OfflineMediaStorage: could not delete cache entry from ${cacheName}`, e);
+        }),
+      ),
+    );
   }
 }
 
+async function deleteItemsBlobs(items: OfflineMediaItem[], opts?: { dropEntireMangaCache?: boolean }) {
+  if (items.length === 0) return;
+  const mediaIds = new Set<string>();
+  const mangaIds = new Set<string>();
+  for (const item of items) {
+    mediaIds.add(item.id);
+    if (item.blobKey) mediaIds.add(item.blobKey);
+    if (item.type === 'manga') {
+      mangaIds.add(item.id);
+      if (item.blobKey) mangaIds.add(item.blobKey);
+    }
+  }
+  if (opts?.dropEntireMangaCache && typeof caches !== 'undefined') {
+    await Promise.all([
+      caches.delete(MANGA_CACHE).catch((e) => {
+        Logger.e('OfflineMediaStorage: could not delete manga cache', e);
+      }),
+      deleteItemsCacheKeys(MEDIA_CACHE, mediaIds),
+    ]);
+    return;
+  }
+  await Promise.all([
+    deleteItemsCacheKeys(MEDIA_CACHE, mediaIds),
+    mangaIds.size > 0 ? deleteItemsCacheKeys(MANGA_CACHE, mangaIds) : Promise.resolve(),
+  ]);
+}
+
 async function deleteItemBlobs(item: OfflineMediaItem) {
-  await deleteBlob(item.id, item.type === 'manga');
-  if (item.blobKey && item.blobKey !== item.id) await deleteBlob(item.blobKey, item.type === 'manga');
-  // Resumable partials + manga pages: enumerate the cache instead of probing
-  // low indexes. Completed items no longer carry resumeBytes, and older
-  // installs may hold dozens of 16 MB parts (or pages beyond a shrunk
-  // pageUrls list) that a fixed probe would orphan in Cache Storage forever.
-  await deleteItemCacheKeys(MEDIA_CACHE, item.id);
-  if (item.type === 'manga') await deleteItemCacheKeys(MANGA_CACHE, item.id);
+  await deleteItemsBlobs([item]);
 }
 
 // --- Service ------------------------------------------------------------------
@@ -1403,6 +1430,26 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     await deleteItemBlobs(item);
   }
 
+  async deleteDownloads(ids: string[]) {
+    if (ids.length === 0) return;
+    const uniqueIds = new Set(ids);
+    const items: OfflineMediaItem[] = [];
+    const next = { ...this.value };
+    for (const id of uniqueIds) {
+      this.activeControllers.get(id)?.abort();
+      this.activeControllers.delete(id);
+      this.mangaProxyMap.delete(id);
+      const item = next[id];
+      if (!item) continue;
+      items.push(item);
+      delete next[id];
+    }
+    if (items.length === 0) return;
+    this.value = next;
+    this.save();
+    await deleteItemsBlobs(items);
+  }
+
   async clearAll(type?: OfflineMediaType) {
     if (type == null) {
       for (const ctrl of this.activeControllers.values()) ctrl.abort();
@@ -1423,11 +1470,10 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
         this.mangaProxyMap.delete(item.id);
         delete next[item.id];
       }
+      if (type === 'manga') this.mangaCacheHandle = null;
       this.value = next;
       this.save();
-      for (const item of toDelete) {
-        await deleteItemBlobs(item);
-      }
+      await deleteItemsBlobs(toDelete, { dropEntireMangaCache: type === 'manga' });
     }
   }
 
@@ -1517,7 +1563,12 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
 
   private async verifyMangaChapterCacheUncached(
     itemId: string,
-    opts?: { cache?: Cache | null; persist?: boolean },
+    opts?: {
+      cache?: Cache | null;
+      keySet?: Set<string> | null;
+      persist?: boolean;
+      pendingPatches?: Map<string, Partial<OfflineMediaItem>>;
+    },
   ): Promise<{ totalPages: number; cachedPages: number; missingPages: number; isComplete: boolean }> {
     this.init();
     const item = this.value[itemId];
@@ -1528,39 +1579,52 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     if (totalPages === 0) {
       return { totalPages: 0, cachedPages: 0, missingPages: 0, isComplete: false };
     }
-    // Batch path passes one shared handle; single-chapter calls open it lazily.
-    const cache = opts?.cache ?? (await this.openMangaCache());
     let cachedPages = 0;
-    for (let i = 1; i <= totalPages; i++) {
-      const raw = item.pageUrls[i - 1] ?? '';
-      let hit = this.isBundledOrInlinePageUrl(raw);
-      if (!hit && cache) {
-        try {
-          const res = await cache.match(cacheKey(`${itemId}_p_${i}`, true));
-          if (res) {
-            const len = Number(res.headers.get('content-length')) || 0;
-            hit = len > 0 || (await res.clone().blob()).size > 0;
-          }
-        } catch {
-          hit = false;
+    if (opts?.keySet) {
+      const keySet = opts.keySet;
+      for (let i = 1; i <= totalPages; i++) {
+        const raw = item.pageUrls[i - 1] ?? '';
+        if (this.isBundledOrInlinePageUrl(raw) || keySet.has(cacheKey(`${itemId}_p_${i}`, true))) {
+          cachedPages += 1;
         }
       }
-      if (hit) cachedPages += 1;
+    } else {
+      const cache = opts?.cache ?? (await this.openMangaCache());
+      const probePage = async (i: number): Promise<boolean> => {
+        const raw = item.pageUrls[i - 1] ?? '';
+        if (this.isBundledOrInlinePageUrl(raw)) return true;
+        if (!cache) return false;
+        try {
+          const res = await cache.match(cacheKey(`${itemId}_p_${i}`, true));
+          if (!res) return false;
+          const len = Number(res.headers.get('content-length')) || 0;
+          return len > 0 || (await res.clone().blob()).size > 0;
+        } catch {
+          return false;
+        }
+      };
+      let nextPage = 1;
+      const runProbe = async () => {
+        while (nextPage <= totalPages) {
+          const i = nextPage++;
+          if (await probePage(i)) cachedPages += 1;
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(8, totalPages) }, () => runProbe()));
     }
     const missingPages = Math.max(0, totalPages - cachedPages);
     const prevMissing = item.cacheMissingPages ?? 0;
     const prevVerified = item.verifiedCachedPages;
     if (prevMissing !== missingPages || prevVerified !== cachedPages) {
-      if (
-        this.putIfPresent(itemId, {
-          verifiedCachedPages: cachedPages,
-          cacheMissingPages: missingPages,
-          cacheVerifiedAt: new Date().toISOString(),
-        })
-      ) {
-        // Batch verification saves once at the end (persist: false) instead of
-        // stringifying the whole registry per changed chapter.
-        if (opts?.persist !== false) this.save();
+      const patch: Partial<OfflineMediaItem> = {
+        verifiedCachedPages: cachedPages,
+        cacheMissingPages: missingPages,
+        cacheVerifiedAt: new Date().toISOString(),
+      };
+      if (opts?.pendingPatches) {
+        opts.pendingPatches.set(itemId, patch);
+      } else if (this.putIfPresent(itemId, patch) && opts?.persist !== false) {
+        this.save();
       }
     }
     return {
@@ -1577,12 +1641,6 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     missingPages: number;
   }> {
     this.init();
-    // Skip chapters verified in the last 24h: Cache Storage eviction is
-    // rare, and re-walking every page of every chapter at startup (the old
-    // sequential scan) competed with first paint. Startup/mount callers
-    // keep the skip; explicit user taps (Downloads "Verify") pass
-    // `force: true` so a same-day eviction is still reported honestly.
-    // Single-chapter verifies via verifyMangaChapterCache never skip.
     const DAY_MS = 24 * 60 * 60 * 1000;
     const now = Date.now();
     const chapters = Object.values(this.value).filter((i) => {
@@ -1593,26 +1651,75 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     });
     if (chapters.length === 0) return { checked: 0, evictedChapters: 0, missingPages: 0 };
     const cache = await this.openMangaCache();
+    let keySet: Set<string> | null = null;
+    if (cache) {
+      try {
+        const keys = await cache.keys();
+        keySet = new Set(keys.map((req) => req.url));
+      } catch {
+        keySet = null;
+      }
+    }
     let evictedChapters = 0;
     let missingPages = 0;
-    let changed = false;
-    // Bounded concurrency (4 chapters) over one shared cache handle; saves
-    // once at the end rather than once per changed chapter.
-    let next = 0;
-    const worker = async () => {
-      while (next < chapters.length) {
-        const ch = chapters[next++]!;
-        const res = await this.verifyMangaChapterCacheUncached(ch.id, { cache, persist: false });
-        if (res.missingPages > 0) {
-          evictedChapters += 1;
-          missingPages += res.missingPages;
+    const pendingPatches = new Map<string, Partial<OfflineMediaItem>>();
+    if (keySet) {
+      for (const ch of chapters) {
+        const totalPages = ch.pageUrls.length;
+        if (totalPages === 0) continue;
+        let cachedPages = 0;
+        for (let i = 1; i <= totalPages; i++) {
+          const raw = ch.pageUrls[i - 1] ?? '';
+          if (this.isBundledOrInlinePageUrl(raw) || keySet.has(cacheKey(`${ch.id}_p_${i}`, true))) {
+            cachedPages += 1;
+          }
         }
-        const item = this.value[ch.id];
-        if (item && (item.cacheMissingPages ?? 0) !== (ch.cacheMissingPages ?? 0)) changed = true;
+        const missing = Math.max(0, totalPages - cachedPages);
+        if (missing > 0) {
+          evictedChapters += 1;
+          missingPages += missing;
+        }
+        const prevMissing = ch.cacheMissingPages ?? 0;
+        if (prevMissing !== missing || ch.verifiedCachedPages !== cachedPages) {
+          pendingPatches.set(ch.id, {
+            verifiedCachedPages: cachedPages,
+            cacheMissingPages: missing,
+            cacheVerifiedAt: new Date().toISOString(),
+          });
+        }
       }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, chapters.length) }, () => worker()));
-    if (changed) this.save();
+    } else {
+      let next = 0;
+      const worker = async () => {
+        while (next < chapters.length) {
+          const ch = chapters[next++]!;
+          const res = await this.verifyMangaChapterCacheUncached(ch.id, {
+            cache,
+            persist: false,
+            pendingPatches,
+          });
+          if (res.missingPages > 0) {
+            evictedChapters += 1;
+            missingPages += res.missingPages;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, chapters.length) }, () => worker()));
+    }
+    if (pendingPatches.size > 0) {
+      const nextValue = { ...this.value };
+      let applied = false;
+      for (const [id, patch] of pendingPatches) {
+        const cur = nextValue[id];
+        if (!cur) continue;
+        nextValue[id] = { ...cur, ...patch };
+        applied = true;
+      }
+      if (applied) {
+        this.value = nextValue;
+        this.save();
+      }
+    }
     return {
       checked: chapters.length,
       evictedChapters,

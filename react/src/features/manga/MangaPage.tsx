@@ -6648,7 +6648,7 @@ export function MangaPage() {
                   ))
                 }
                 onDeleteMany={(ids: string[]) => {
-                  void Promise.all(ids.map((id: string) => offlineMedia.deleteDownload(id)));
+                  void offlineMedia.deleteDownloads(ids);
                 }}
                 onClearAll={() =>
                   void showDialog<void>((close) => (
