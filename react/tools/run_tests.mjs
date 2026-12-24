@@ -81,12 +81,12 @@ for (const name of allTests) {
   else unitTests.push(`tools/${name}`);
 }
 
-function runSuite(label, files, extraArgs = []) {
+function runSuite(label, files, extraArgs = [], extraEnv = {}) {
   if (files.length === 0) return 0;
   const res = spawnSync(
     process.execPath,
     ['--experimental-strip-types', '--test', ...extraArgs, ...files],
-    { cwd: REACT_ROOT, stdio: 'inherit' },
+    { cwd: REACT_ROOT, stdio: 'inherit', env: { ...process.env, ...extraEnv } },
   );
   if (res.error) {
     console.error(`[react/test] failed to spawn ${label}: ${res.error.message}`);
@@ -102,12 +102,19 @@ if (!browserOnly && (!shard || shard.index === 1)) {
 
 if (!unitOnly) {
   const selectedBrowser = shard ? selectShard(browserTests, shard) : browserTests;
+  const intraEnv =
+    shard && selectedBrowser.length <= 2 && !process.env.EVERGLOW_INTRA_CONCURRENCY
+      ? { EVERGLOW_INTRA_CONCURRENCY: '4' }
+      : {};
   if (shard) {
     console.log(`[react/test] shard ${shard.index}/${shard.total}: ${selectedBrowser.join(', ') || '(empty)'}`);
   }
-  const browserStatus = runSuite('browser tests', selectedBrowser, [
-    `--test-concurrency=${browserConcurrency}`,
-  ]);
+  const browserStatus = runSuite(
+    'browser tests',
+    selectedBrowser,
+    [`--test-concurrency=${browserConcurrency}`],
+    intraEnv,
+  );
   process.exit(browserStatus);
 }
 
