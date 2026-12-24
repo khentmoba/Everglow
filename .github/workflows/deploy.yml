@@ -34,7 +34,7 @@ jobs:
           restore-keys: |
             deploy-react-cache-${{ hashFiles('react/package-lock.json') }}-
 
-      - name: Typecheck & build web (parallel)
+      - name: Build web
         env:
           VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
           VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
