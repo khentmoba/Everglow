@@ -1132,6 +1132,42 @@ test('framextv source headers are sent during verification and sealed for playba
   }
 });
 
+test('framextv API requests carry browser fetch metadata so the bumper placeholder is not served', async () => {
+  const realFetch = globalThis.fetch;
+  const inner = 'https://cdn.framextv.test/film/index.m3u8';
+  let apiHeaders = null;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.startsWith(FX_API)) {
+        apiHeaders = init?.headers;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            success: true,
+            provider: 'vega',
+            sources: [{ url: fxLola(inner), type: 'hls' }],
+          }),
+        };
+      }
+      if (u === inner) {
+        return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
+      }
+      if (u === 'https://cdn.framextv.test/film/seg1.ts') {
+        return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([0x47, 0, 0, 0]).buffer };
+      }
+      return { ok: false, status: 404 };
+    };
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY);
+    assert.ok(out.src);
+    assert.equal(apiHeaders['Sec-Fetch-Mode'], 'cors');
+    assert.equal(apiHeaders['Sec-Fetch-Dest'], 'empty');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('handleProxyHls sends the direct winner sealed Referer and Origin', async () => {
   const realFetch = globalThis.fetch;
   const master = `${CDN}index.m3u8`;
