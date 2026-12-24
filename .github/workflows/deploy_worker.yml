@@ -43,39 +43,33 @@ jobs:
         env:
           FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_EVERGLOW_1C6DB }}
         run: node scripts/smoke.mjs --url https://everglow-stream.khentplaysmoba.workers.dev --save "$RUNNER_TEMP/smoke-before.json"
-      - name: Sync Discord webhook secret
+      - name: Sync Worker secrets (parallel)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_STATUS_WEBHOOK_URL || secrets.DISCORD_WEBHOOK_URL }}
-        run: |
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
-            echo "DISCORD_STATUS_WEBHOOK_URL / DISCORD_WEBHOOK_URL repo secret is not set; skipping Worker secret sync."
-            exit 0
-          fi
-          printf '%s' "$DISCORD_WEBHOOK_URL" | npx wrangler secret put DISCORD_WEBHOOK_URL
-      - name: Sync T3 canary webhook secret
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           T3_CANARY_WEBHOOK_URL: ${{ secrets.T3_CANARY_WEBHOOK_URL }}
-        run: |
-          if [ -z "$T3_CANARY_WEBHOOK_URL" ]; then
-            echo "T3_CANARY_WEBHOOK_URL repo secret is not set; skipping Worker secret sync."
-            exit 0
-          fi
-          printf '%s' "$T3_CANARY_WEBHOOK_URL" | npx wrangler secret put T3_CANARY_WEBHOOK_URL
-      - name: Sync TMDB API key secret
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
-          if [ -z "$TMDB_API_KEY" ]; then
-            echo "TMDB_API_KEY repo secret is not set; skipping Worker secret sync."
-            exit 0
-          fi
-          printf '%s' "$TMDB_API_KEY" | npx wrangler secret put TMDB_API_KEY
+          set +e
+          pids=()
+          sync_secret() {
+            local name="$1"
+            local val="$2"
+            if [ -z "$val" ]; then
+              echo "$name repo secret is not set; skipping Worker secret sync."
+              return 0
+            fi
+            printf '%s' "$val" | npx wrangler secret put "$name"
+          }
+          sync_secret DISCORD_WEBHOOK_URL "$DISCORD_WEBHOOK_URL" & pids+=($!)
+          sync_secret T3_CANARY_WEBHOOK_URL "$T3_CANARY_WEBHOOK_URL" & pids+=($!)
+          sync_secret TMDB_API_KEY "$TMDB_API_KEY" & pids+=($!)
+          failed=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || failed=1
+          done
+          exit "$failed"
       - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

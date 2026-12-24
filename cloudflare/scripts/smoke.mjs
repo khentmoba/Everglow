@@ -179,24 +179,28 @@ async function plays(origin, query, bounds = {}, deadlineAt = 0) {
 export async function collect(origin, log = console.log, {deadlineMs = OVERALL_DEADLINE_MS} = {}) {
   const deadlineAt = Date.now() + deadlineMs;
   smokeAuthFailed = false;
-  const results = [];
-  for (const c of CASES) {
+  const entries = await Promise.all(CASES.map(async (c) => {
+    const lines = [];
     if (Date.now() >= deadlineAt) {
-      log(`${c.name.padEnd(16)} FAIL (overall deadline exceeded)`);
-      results.push({name: c.name, played: false, why: 'overall deadline exceeded', rows: []});
-      continue;
+      lines.push(`${c.name.padEnd(16)} FAIL (overall deadline exceeded)`);
+      return {lines, result: {name: c.name, played: false, why: 'overall deadline exceeded', rows: []}};
     }
     const first = await plays(origin, c.query, c, deadlineAt);
     const servers = first.body?.servers || [];
     const tag = first.ok ? 'plays' : `${isUpstreamOutageReason(first.why) ? 'UPSTREAM' : 'FAIL'} (${first.why})`;
-    log(`${c.name.padEnd(16)} ${tag}  rows=${servers.length}`);
+    lines.push(`${c.name.padEnd(16)} ${tag}  rows=${servers.length}`);
     const rows = await Promise.all(servers.map(async (s) => {
       const r = await plays(origin, {...c.query, server: s.id}, c, deadlineAt);
       const rTag = r.ok ? 'plays' : `${isUpstreamOutageReason(r.why) ? 'upstream' : 'no'} (${r.why})`;
-      log(`  ${String(s.id).padEnd(12)} ${String(s.label || '').padEnd(10)} ${rTag}`);
+      lines.push(`  ${String(s.id).padEnd(12)} ${String(s.label || '').padEnd(10)} ${rTag}`);
       return {id: s.id, played: r.ok, why: r.ok ? undefined : r.why};
     }));
-    results.push({name: c.name, played: first.ok, why: first.ok ? undefined : first.why, rows});
+    return {lines, result: {name: c.name, played: first.ok, why: first.ok ? undefined : first.why, rows}};
+  }));
+  const results = [];
+  for (const {lines, result} of entries) {
+    for (const line of lines) log(line);
+    results.push(result);
   }
   // Tag every result when auth was unavailable so judge()/compare() can
   // never classify a run of 401s as an upstream outage.
