@@ -5,7 +5,7 @@ import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
-import test from 'node:test';
+import test, { after, describe } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
@@ -50,26 +50,72 @@ function findChrome() {
   return undefined;
 }
 
+let sharedHarnessPromise = null;
+function getSharedHarness() {
+  if (!sharedHarnessPromise) {
+    sharedHarnessPromise = (async () => {
+      const server = await new Promise((done) => {
+        const s = createServer((req, res) => {
+          const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+          let file = join(DIST, path);
+          if (!existsSync(file) || !statSync(file).isFile()) file = join(DIST, 'index.html');
+          res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
+          createReadStream(file).pipe(res);
+        });
+        s.listen(0, '127.0.0.1', () => done(s));
+      });
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      try {
+        const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio', '--no-sandbox'] });
+        return { server, baseUrl, browser };
+      } catch (err) {
+        server.closeAllConnections?.();
+        server.close();
+        sharedHarnessPromise = null;
+        throw err;
+      }
+    })();
+  }
+  return sharedHarnessPromise;
+}
+
+after(async () => {
+  const pending = sharedHarnessPromise;
+  sharedHarnessPromise = null;
+  if (!pending) return;
+  const harness = await pending.catch(() => null);
+  if (!harness) return;
+  await harness.browser.close().catch(() => {});
+  harness.server.closeAllConnections?.();
+  harness.server.close();
+});
+
 async function withDistServer(fn) {
-  const server = await new Promise((done) => {
-    const s = createServer((req, res) => {
-      const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-      let file = join(DIST, path);
-      if (!existsSync(file) || !statSync(file).isFile()) file = join(DIST, 'index.html');
-      res.writeHead(200, { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store' });
-      createReadStream(file).pipe(res);
-    });
-    s.listen(0, '127.0.0.1', () => done(s));
+  const { baseUrl, browser } = await getSharedHarness();
+  const created = new Set();
+  const scopedBrowser = new Proxy(browser, {
+    get(target, prop, receiver) {
+      if (prop === 'newContext') {
+        return async (...args) => {
+          const ctx = await target.newContext(...args);
+          created.add(ctx);
+          ctx.once('close', () => created.delete(ctx));
+          return ctx;
+        };
+      }
+      if (prop === 'contexts') return () => [...created];
+      const val = Reflect.get(target, prop, receiver);
+      return typeof val === 'function' ? val.bind(target) : val;
+    },
   });
-  const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  const browser = await chromium.launch({ headless: true, executablePath: findChrome(), args: ['--mute-audio', '--no-sandbox'] });
   try {
-    await fn(baseUrl, browser);
+    await fn(baseUrl, scopedBrowser);
   } finally {
-    await browser.close();
-    server.close();
+    await Promise.all([...created].map((c) => c.close().catch(() => {})));
   }
 }
+
+describe('media regressions browser', { concurrency: 4 }, () => {
 
 test('Dashboard: Living Archive images, Jukebox artwork, carousels, and scroll restoration work', async () => {
   await withDistServer(async (baseUrl, browser) => {
@@ -380,4 +426,5 @@ test('Cinema: Top 10 shows 1-10 at 2:3 aspect, hover preview allows wheel scroll
 
     await context.close();
   });
+});
 });
