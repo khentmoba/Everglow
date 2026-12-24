@@ -286,8 +286,8 @@ function megaplayHeaders(extra) {
   return makeOriginHeaders(MEGAPLAY_ORIGIN, extra);
 }
 
-function framextvHeaders(extra) {
-  return makeOriginHeaders(FRAMEXTV_ORIGIN, extra);
+function framextvHeaders(extra, includeFetchMetadata = false) {
+  return makeOriginHeaders(FRAMEXTV_ORIGIN, extra, includeFetchMetadata);
 }
 
 function cinemaHeaders(_provider, extra) {
@@ -2093,7 +2093,10 @@ async function resolveFramextv(mediaType, tmdbId, season, ep, providerKey, signa
   const label = providerKey || 'auto';
   const data = await fetchT(
     `${FRAMEXTV_API}?${params.toString()}`,
-    { headers: framextvHeaders({ Accept: 'application/json' }) },
+    // Framextv serves a 15-second bumper placeholder unless the request looks
+    // like a browser CORS fetch (Sec-Fetch-Mode). Workers fetch omits that
+    // header by default, so send the fetch metadata explicitly.
+    { headers: framextvHeaders({ Accept: 'application/json' }, true) },
     10000,
     signal,
     async (res) => {
