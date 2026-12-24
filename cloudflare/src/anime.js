@@ -112,9 +112,12 @@ const dec = new TextDecoder();
 async function fetchT(url, init, ms, outer, consume) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
-  const onAbort = () => ctrl.abort();
+  const onAbort = () => {
+    clearTimeout(timer);
+    ctrl.abort();
+  };
   if (outer) {
-    if (outer.aborted) ctrl.abort();
+    if (outer.aborted) onAbort();
     else outer.addEventListener('abort', onAbort, { once: true });
   }
   let res;
@@ -140,12 +143,18 @@ async function fetchT(url, init, ms, outer, consume) {
 
 async function readLimitedTextCf(res, maxBytes, idleDeadlineMs = 25_000) {
   if (!res.body || typeof res.body.getReader !== 'function') {
-    const text = await Promise.race([
-      res.text(),
-      new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('Upstream read timed out')), idleDeadlineMs);
-      }),
-    ]);
+    let timer;
+    let text;
+    try {
+      text = await Promise.race([
+        res.text(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Upstream read timed out')), idleDeadlineMs);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
     if (enc.encode(text).byteLength > maxBytes) throw new Error('Upstream response exceeded size limit');
     return text;
   }
@@ -1318,12 +1327,18 @@ async function fetchSegmentHead(url, timeoutMs, label, headers = megavidHeaders(
       // deadline: a stalled segment body must fail, not hang verifyStream.
       const SEGMENT_HEAD_IDLE_MS = 15_000;
       if (!res.body) {
-        const buf = await Promise.race([
-          res.arrayBuffer(),
-          new Promise((_, reject) => {
-            setTimeout(() => reject(new Error(`${prefix} ${label} timed out`)), SEGMENT_HEAD_IDLE_MS);
-          }),
-        ]);
+        let timer;
+        let buf;
+        try {
+          buf = await Promise.race([
+            res.arrayBuffer(),
+            new Promise((_, reject) => {
+              timer = setTimeout(() => reject(new Error(`${prefix} ${label} timed out`)), SEGMENT_HEAD_IDLE_MS);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
         if (!buf.byteLength) throw new Error(`${prefix} ${label} is empty`);
         return new Uint8Array(buf.slice(0, 1024));
       }
@@ -2236,6 +2251,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   const rankedRows = rankCinemaRows(CINEMA_SERVERS, { health: healthMap, statuses, now: Date.now() });
   const rankedIds = rankedRows.map((row) => row.id);
   const budgetMs = opts.budgetMs || (picked ? CINEMA_PICK_BUDGET_MS : CINEMA_BUDGET_MS);
+  const pickHedgeMs = opts.pickHedgeMs ?? CINEMA_PICK_HEDGE_MS;
   const fallbackOrder = picked ? rankedIds.filter((id) => id !== picked.id) : rankedIds;
   const recordHealth = (provider, ok, ms) => {
     if (!provider) return;
@@ -2484,7 +2500,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         };
         pickedAttempt.then(resolve, startFallback);
         if (fallbackOrder.length > 0) {
-          hedgeTimer = setTimeout(() => startFallback(), CINEMA_PICK_HEDGE_MS);
+          hedgeTimer = setTimeout(() => startFallback(), pickHedgeMs);
         }
       });
       winner = await Promise.race([pickedOrFallback, deadline]);

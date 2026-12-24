@@ -996,10 +996,11 @@ test('a slow picked row hedges to the other rows after 8s', async () => {
     const started = Date.now();
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
       server: 'cine-3',
+      pickHedgeMs: 120,
     });
     const elapsed = Date.now() - started;
     assert.equal(out.server, 'cine-1', 'the row that actually played is reported');
-    assert.ok(elapsed >= 7900, `the hedge waited for the picked row (${elapsed}ms)`);
+    assert.ok(elapsed >= 100, `the hedge waited for the picked row (${elapsed}ms)`);
     assert.ok(seen.some((u) => u.includes('slow.m3u8')), 'the picked row was tried first');
     assert.ok(seen.some((u) => u.includes('live.m3u8')), 'the other rows were tried after the hedge');
   } finally {
@@ -1029,7 +1030,7 @@ test('a slow picked row still wins after every fallback row misses', async () =>
       }
       if (u.startsWith(FX_API)) return { ok: false, status: 404 };
       if (u === inner) {
-        await new Promise((r) => setTimeout(r, 8100));
+        await new Promise((r) => setTimeout(r, 180));
         return { ok: true, status: 200, text: async () => '#EXTM3U\n#EXTINF:3000,\nseg1.ts\n' };
       }
       if (u === 'https://cdn.framextv.test/film/seg1.ts') return segOk;
@@ -1038,9 +1039,10 @@ test('a slow picked row still wins after every fallback row misses', async () =>
     const started = Date.now();
     const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
       server: 'cine-3',
+      pickHedgeMs: 120,
     });
     assert.equal(out.server, 'cine-3', 'the slow picked row still wins after fallbacks miss');
-    assert.ok(Date.now() - started >= 8000);
+    assert.ok(Date.now() - started >= 150);
     assert.ok(seen.some((u) => u.includes('provider=vega')), 'fallback rows were tried');
   } finally {
     globalThis.fetch = realFetch;
@@ -2341,7 +2343,12 @@ function runPlayerDom({ tracks = [], trackEls = [], store = new Map(), finePoint
     addEventListener(e, h) { (this.listeners[e] ||= []).push(h); },
     dispatch(e, data) { for (const h of this.listeners[e] || []) h(data); },
   };
-  const ctx = { window: win, Hls, URLSearchParams, Date, setTimeout, clearTimeout, document: doc, fetch: fetchImpl || (() => Promise.reject(new Error('no fetch'))) };
+  const vmSetTimeout = (fn, ms, ...args) => {
+    const t = setTimeout(fn, ms, ...args);
+    t?.unref?.();
+    return t;
+  };
+  const ctx = { window: win, Hls, URLSearchParams, Date, setTimeout: vmSetTimeout, clearTimeout, document: doc, fetch: fetchImpl || (() => Promise.reject(new Error('no fetch'))) };
   vm.createContext(ctx);
   new vm.Script(code).runInContext(ctx);
   for (const h of v.listeners.loadedmetadata || []) h();
