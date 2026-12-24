@@ -14,21 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  changes:
+  tool_and_worker:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    outputs:
-      app: ${{ steps.select.outputs.app }}
-      browser: ${{ steps.select.outputs.browser }}
-      web: ${{ steps.select.outputs.web }}
-      backend: ${{ steps.select.outputs.backend }}
-      security: ${{ steps.select.outputs.security }}
-      audit: ${{ steps.select.outputs.audit }}
-      rules: ${{ steps.rulesfiles.outputs.rules }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -42,6 +32,167 @@ jobs:
       # Every PR runs the Worker's tests: a merge deploys it (deploy_worker.yml).
       - name: Streaming Worker tests
         run: node --test "cloudflare/src/*.test.js" "cloudflare/scripts/*.test.mjs"
+
+  web_build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: react/package-lock.json
+      - working-directory: react
+        run: npm ci
+      - name: Build web
+        env:
+          VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
+          VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
+        working-directory: react
+        run: |
+          if [ -z "$VITE_FCM_VAPID_KEY" ] || [ -z "$VITE_SPOTIFY_CLIENT_ID" ]; then
+            echo "::warning::FCM_VAPID_KEY/SPOTIFY_CLIENT_ID secret is empty; the production deploy would fail its client-key guard."
+          fi
+          npm run build:vite
+      - name: Regression guards (including docs/release consistency)
+        run: node tool/ci/run_checks.mjs
+      - name: Upload built dist for parallel browser shards
+        uses: actions/upload-artifact@v4
+        with:
+          name: react-dist
+          path: react/dist
+          include-hidden-files: true
+          retention-days: 1
+          compression-level: 1
+
+  web_checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: react/package-lock.json
+      - working-directory: react
+        run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: react/node_modules/.cache
+          key: web-checks-cache-${{ hashFiles('react/package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            web-checks-cache-${{ hashFiles('react/package-lock.json') }}-
+      - working-directory: react
+        run: npm audit --omit=dev --audit-level=moderate
+      - name: Typecheck, lint & pure-JS unit tests (parallel)
+        working-directory: react
+        run: |
+          set +e
+          npm run typecheck > "$RUNNER_TEMP/typecheck.log" 2>&1 &
+          pid_tsc=$!
+          npm run lint > "$RUNNER_TEMP/lint.log" 2>&1 &
+          pid_lint=$!
+          node tools/run_tests.mjs --unit-only > "$RUNNER_TEMP/unit.log" 2>&1 &
+          pid_unit=$!
+
+          wait "$pid_tsc"; rc_tsc=$?
+          wait "$pid_lint"; rc_lint=$?
+          wait "$pid_unit"; rc_unit=$?
+
+          echo "::group::Typecheck (exit $rc_tsc)"
+          cat "$RUNNER_TEMP/typecheck.log"
+          echo "::endgroup::"
+          echo "::group::Lint (exit $rc_lint)"
+          cat "$RUNNER_TEMP/lint.log"
+          echo "::endgroup::"
+          echo "::group::Unit tests (exit $rc_unit)"
+          cat "$RUNNER_TEMP/unit.log"
+          echo "::endgroup::"
+
+          if [ "$rc_tsc" -ne 0 ] || [ "$rc_lint" -ne 0 ] || [ "$rc_unit" -ne 0 ]; then
+            exit 1
+          fi
+
+  browser_tests:
+    name: browser_tests (${{ matrix.shard }}/4)
+    needs: web_build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: react-dist
+          path: react/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: react/package-lock.json
+      - working-directory: react
+        run: npm ci
+      - name: React shell & offline SW tests (shard ${{ matrix.shard }}/4)
+        env:
+          CHROME_PATH: /opt/google/chrome/chrome
+        working-directory: react
+        run: node tools/check_dist.mjs && node tools/run_tests.mjs --browser-only --shard ${{ matrix.shard }}/4
+
+  agent_smoke:
+    needs: web_build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: react-dist
+          path: react/dist
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Smoke-test every agent destination in the release app
+        env:
+          CHROME_PATH: /opt/google/chrome/chrome
+        run: |
+          "$CHROME_PATH" --version
+          set +e
+          node tool/agent_smoke.mjs react/dist > "$RUNNER_TEMP/smoke.log" 2>&1 &
+          pid_smoke=$!
+          node --test tool/ci/agent_smoke.test.mjs > "$RUNNER_TEMP/smoke_test.log" 2>&1 &
+          pid_test=$!
+
+          wait "$pid_smoke"; rc_smoke=$?
+          wait "$pid_test"; rc_test=$?
+
+          echo "::group::Agent smoke (exit $rc_smoke)"
+          cat "$RUNNER_TEMP/smoke.log"
+          echo "::endgroup::"
+          echo "::group::Agent smoke unit test (exit $rc_test)"
+          cat "$RUNNER_TEMP/smoke_test.log"
+          echo "::endgroup::"
+
+          if [ "$rc_smoke" -ne 0 ] || [ "$rc_test" -ne 0 ]; then
+            exit 1
+          fi
+
+  functions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
       - id: select
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -59,79 +210,18 @@ jobs:
           else
             echo "rules=false" >> "$GITHUB_OUTPUT"
           fi
-
-  web_build:
-    needs: changes
-    if: needs.changes.outputs.app == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.browser == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: react/package-lock.json
-      - working-directory: react
-        run: npm ci
-      - working-directory: react
-        run: npm audit --omit=dev --audit-level=moderate
-      - working-directory: react
-        run: npm run typecheck
-      - working-directory: react
-        run: npm run lint
-      - name: Build web
-        env:
-          VITE_FCM_VAPID_KEY: ${{ secrets.FCM_VAPID_KEY }}
-          VITE_SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
-        working-directory: react
-        run: |
-          if [ -z "$VITE_FCM_VAPID_KEY" ] || [ -z "$VITE_SPOTIFY_CLIENT_ID" ]; then
-            echo "::warning::FCM_VAPID_KEY/SPOTIFY_CLIENT_ID secret is empty; the production deploy would fail its client-key guard."
-          fi
-          npm run build:vite
-      - name: Regression guards (including docs/release consistency)
-        run: node tool/ci/run_checks.mjs
-      - name: React shell & offline SW tests
-        if: needs.changes.outputs.browser == 'true' || needs.changes.outputs.web == 'true'
-        env:
-          CHROME_PATH: /opt/google/chrome/chrome
-        working-directory: react
-        run: npm test
-      - name: Smoke-test every agent destination in the release app
-        if: needs.changes.outputs.web == 'true' || needs.changes.outputs.browser == 'true'
-        env:
-          CHROME_PATH: /opt/google/chrome/chrome
-        run: |
-          "$CHROME_PATH" --version
-          node tool/agent_smoke.mjs react/dist
-          node --test tool/ci/agent_smoke.test.mjs
-
-  functions:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.security == 'true' || needs.changes.outputs.rules == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: functions/package-lock.json
-      - if: needs.changes.outputs.backend == 'true'
-        working-directory: functions
+      - working-directory: functions
         run: npm ci
       # Shared with production: includes audit on every PR, even frontend/docs.
       - working-directory: functions
         run: npm run verify
-      - if: needs.changes.outputs.security == 'true' || needs.changes.outputs.rules == 'true'
+      - if: steps.select.outputs.security == 'true' || steps.rulesfiles.outputs.rules == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - name: Test couple privacy rules in emulators
-        if: needs.changes.outputs.security == 'true' || needs.changes.outputs.rules == 'true'
+        if: steps.select.outputs.security == 'true' || steps.rulesfiles.outputs.rules == 'true'
         run: >-
           npx --yes firebase-tools@15 emulators:exec --only firestore,storage
           --config firebase.emulators.json --project demo-everglow
