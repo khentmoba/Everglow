@@ -2364,7 +2364,7 @@ export function MangaPage() {
               backgroundRepeat: 'no-repeat',
             }}
           >
-            <div style={{ maxWidth: 1380, margin: '0 auto' }}>
+            <div key={detailSlug ? `detail:${detailSlug}` : tab} className="katana-view-enter" style={{ maxWidth: 1380, margin: '0 auto' }}>
             {bookmarksState.error != null && (
               <KatanaErrorBanner
                 message="Your library couldn't load just now. Saved series may be missing."
@@ -7109,6 +7109,7 @@ export function MangaPage() {
                             }}
                           >
                             <span
+                              className={st.status === 'loading' ? 'katana-search-pulse' : undefined}
                               style={{
                                 width: 7,
                                 height: 7,
@@ -7161,7 +7162,7 @@ export function MangaPage() {
                         { key: 'comick' as const, label: 'ComicK', items: comickSourceItems, accent: KatanaColors.link },
                         { key: 'bato' as const, label: 'Bato.to', items: batoSourceItems, accent: KatanaColors.green },
                       ]
-                    ).map((group) => {
+                    ).map((group, groupIdx) => {
                       const srcState = multiSourceStream[group.key];
                       const badgeText =
                         srcState.status === 'loading'
@@ -7170,7 +7171,12 @@ export function MangaPage() {
                             ? 'Unreachable'
                             : `${group.items.length} ${group.items.length === 1 ? 'match' : 'matches'}`;
                       return (
-                      <section key={group.key} aria-label={`${group.label} search results`}>
+                      <section
+                        key={group.key}
+                        aria-label={`${group.label} search results`}
+                        className="katana-stagger-item"
+                        style={{ ['--k-idx' as string]: groupIdx }}
+                      >
                         <KatanaSectionHeader
                           title={group.label}
                           badge={badgeText}
