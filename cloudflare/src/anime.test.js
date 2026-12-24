@@ -131,7 +131,7 @@ test('host predicates match the Node originals', () => {
 
   assert.equal(isAnimeCdnHost('fmov.my'), false);
   assert.equal(isAnimeCdnHost('proxy.vidbolt.xyz'), false);
-  assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['framextv', 'vidnest']);
+  assert.deepEqual([...CINEMA_PROVIDERS].sort(), ['framextv', 'meowtv', 'vidnest']);
 });
 
 test('headers follow the stamped provider, never the URL host', () => {
@@ -2111,8 +2111,8 @@ test('the Worker serves a sealed relayed playlist with that provider headers', a
 test('every picker-backed Cinema provider has a row, so "current" can never point at nothing', () => {
   for (const provider of CINEMA_PROVIDERS) {
     const rows = CINEMA_SERVERS.filter((s) => s.provider === provider);
-    if (provider === 'vidnest') {
-      assert.equal(rows.length, 0, 'vidnest is a hidden fallback with no picker row');
+    if (provider === 'vidnest' || provider === 'meowtv') {
+      assert.equal(rows.length, 0, `${provider} is a hidden fallback with no picker row`);
       continue;
     }
     assert.ok(rows.length > 0, `${provider} has no row in the picker`);
@@ -5002,4 +5002,63 @@ test('verifyFirebaseIdToken circuit breaker fails closed after sustained lookup 
     true,
     'recovered lookup must accept again',
   );
+});
+
+test('resolveCinema short-circuits Framextv 521 origin outage and resolves via MeowTV fallback', async () => {
+  __resetDefaultHealthForTests();
+  const realFetch = globalThis.fetch;
+  let framextvCalls = 0;
+  const longPlaylist = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:3',
+    '#EXT-X-TARGETDURATION:10',
+    ...Array.from({ length: 400 }, (_, i) => `#EXTINF:10.0,\nhttps://cdn.meow.test/seg-${i}.ts`),
+    '#EXT-X-ENDLIST',
+  ].join('\n');
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith('https://api.framextv.tech/')) {
+        if (u.startsWith('https://api.framextv.tech/api/stream')) framextvCalls += 1;
+        return new Response('origin down', { status: 521 });
+      }
+      if (u.startsWith('https://promox.vidnest.fun/')) {
+        return new Response('rate limited', { status: 403 });
+      }
+      if (u === 'https://api.meowtv.ru/streams/ticket') {
+        return new Response(JSON.stringify({ ticket: 'ticket-1' }), { status: 200 });
+      }
+      if (u.startsWith('https://api.meowtv.ru/streams/movie/603')) {
+        return new Response(JSON.stringify({ n: 'n1', d: 'd1' }), { status: 200 });
+      }
+      if (u === 'https://enc-dec.app/api/dec-meowtv') {
+        return new Response(
+          JSON.stringify({
+            status: 200,
+            result: {
+              streams: [{ language: 'English', url: 'https://cdn.meow.test/index.m3u8', headers: {} }],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (u === 'https://cdn.meow.test/index.m3u8') {
+        return new Response(longPlaylist, {
+          status: 200,
+          headers: { 'content-type': 'application/vnd.apple.mpegurl' },
+        });
+      }
+      if (u.startsWith('https://cdn.meow.test/seg-')) {
+        const ts = new Uint8Array(188);
+        ts[0] = 0x47;
+        return new Response(ts, { status: 206, headers: { 'content-type': 'video/mp2t' } });
+      }
+      throw new Error(`unexpected fetch ${u}`);
+    };
+    const out = await resolveCinema('movie', 603, 1, 1, `${HOST}/proxyMegavidHls`, KEY, { budgetMs: 8000 });
+    assert.ok(out.src.startsWith(`${HOST}/proxyMegavidHls?t=`));
+    assert.equal(framextvCalls, 1, 'should not hammer all 12 Framextv rows after a 521 origin-down response');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
