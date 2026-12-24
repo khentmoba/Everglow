@@ -369,6 +369,39 @@ export async function postDiscordAlert(env, content) {
   }
 }
 
+export async function postCanaryWebhook(env, result) {
+  const url = String(env?.T3_CANARY_WEBHOOK_URL || '').trim();
+  if (!url) return false;
+  const failed = (Array.isArray(result?.cases) ? result.cases : [])
+    .filter((c) => !c.ok)
+    .map((c) => ({ name: c.name, error: c.error || 'failed' }));
+  try {
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          event: 'canary.failing',
+          at: result?.at || Date.now(),
+          passed: result?.passed ?? 0,
+          total: result?.total ?? 0,
+          failed,
+        }),
+      },
+      6000,
+    );
+    if (!res.ok) {
+      console.warn(`[canary] T3 webhook returned ${res.status}`);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.warn('[canary] T3 webhook failed:', e?.message || e);
+    return false;
+  }
+}
+
 async function markCanaryAlerted(stub, at) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 1500);
@@ -453,8 +486,11 @@ export async function runScheduledCanary(env) {
     const result = payload?.result;
     if (!result) return null;
     if (payload.shouldAlert) {
-      const sent = await postDiscordAlert(env, formatCanaryMessage(result));
-      if (sent) await markCanaryAlerted(stub, result.at);
+      const [sent, t3Sent] = await Promise.all([
+        postDiscordAlert(env, formatCanaryMessage(result)),
+        postCanaryWebhook(env, result),
+      ]);
+      if (sent || t3Sent) await markCanaryAlerted(stub, result.at);
     } else if (payload.recovered) {
       await postDiscordAlert(env, formatCanaryMessage(result, { recovered: true }));
     } else if (!result.ok) {
