@@ -445,7 +445,7 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
   const comfortsAnswered = moods2026.filter((m) => Boolean(m.need && m.acknowledgedBy)).length;
   const gardenInteractions = raw.gardens.reduce((sum, g) => sum + Math.max(0, g.totalInteractions), 0);
   const gardenBestStreak = raw.gardens.reduce((best, g) => Math.max(best, g.streakCount), 0);
-  const gardenPlant = raw.gardens[0]?.plantType ?? 'rose';
+  const gardenPlant = raw.gardens[0]?.plantType ?? 'lily';
 
   const trips2026 = raw.trips.filter((t) => isIn2026(t.startDate ?? t.createdAt));
   const destinations = topCounts(

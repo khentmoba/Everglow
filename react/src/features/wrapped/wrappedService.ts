@@ -6,7 +6,7 @@ import { AgentMode } from '../../core/agent/agentMode';
 import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { parseTimestamp, withGetTimeout } from '../../core/utils/liveSource';
+import { parseTimestampOrNull, withGetTimeout } from '../../core/utils/liveSource';
 import { TmdbImages } from '../cinema/cinemaTypes';
 import { displayGalleryUrl } from '../gallery/galleryService';
 import { fetchLastfmJson, pickLastfmImageUrl } from '../jukebox/jukeboxService';
@@ -93,10 +93,12 @@ function parseUserTotalPlays(data: Record<string, unknown> | null): number {
   return Number(u?.playcount ?? 0) || 0;
 }
 
+function strictTimestamp(v: unknown): Date {
+  return parseTimestampOrNull(v) ?? new Date(0);
+}
+
 function optTimestamp(v: unknown): Date | undefined {
-  if (v == null) return undefined;
-  const parsed = parseTimestamp(v);
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+  return parseTimestampOrNull(v) ?? undefined;
 }
 
 function mapWatchDoc(id: string, data: DocumentData): RawWrappedWatchItem {
@@ -116,7 +118,7 @@ function mapWatchDoc(id: string, data: DocumentData): RawWrappedWatchItem {
     episodeCount: typeof data.episodeCount === 'number' ? data.episodeCount : undefined,
     currentEpisode: typeof data.currentEpisode === 'number' ? data.currentEpisode : undefined,
     userName: String(data.userName ?? ''),
-    addedAt: parseTimestamp(data.addedAt),
+    addedAt: strictTimestamp(data.addedAt),
     progressUpdatedAt: optTimestamp(data.progressUpdatedAt),
     ratedAt: optTimestamp(data.ratedAt),
   };
@@ -174,8 +176,10 @@ export async function loadWrapped2026(
       watchKRes,
       watchCRes,
       booksRes,
-      readListRes,
-      mangaRes,
+      readListKRes,
+      readListCRes,
+      mangaKRes,
+      mangaCRes,
       journalRes,
       letterRes,
       starRes,
@@ -231,13 +235,51 @@ export async function loadWrapped2026(
         12_000,
       ),
       withGetTimeout(
-        fs.getDocs(fs.query(fs.collection(db, 'read_list'), fs.orderBy('addedAt', 'desc'), fs.limit(150))),
-        'wrapped read_list',
+        fs.getDocs(
+          fs.query(
+            fs.collection(db, 'read_list'),
+            fs.where('userName', '==', LASTFM_KHENT),
+            fs.orderBy('addedAt', 'desc'),
+            fs.limit(150),
+          ),
+        ),
+        'wrapped khent read_list',
         12_000,
       ),
       withGetTimeout(
-        fs.getDocs(fs.query(fs.collection(db, 'katana_bookmarks'), fs.orderBy('addedAt', 'desc'), fs.limit(150))),
-        'wrapped manga',
+        fs.getDocs(
+          fs.query(
+            fs.collection(db, 'read_list'),
+            fs.where('userName', '==', LASTFM_CLAIR),
+            fs.orderBy('addedAt', 'desc'),
+            fs.limit(150),
+          ),
+        ),
+        'wrapped clair read_list',
+        12_000,
+      ),
+      withGetTimeout(
+        fs.getDocs(
+          fs.query(
+            fs.collection(db, 'katana_bookmarks'),
+            fs.where('userName', '==', LASTFM_KHENT),
+            fs.orderBy('addedAt', 'desc'),
+            fs.limit(150),
+          ),
+        ),
+        'wrapped khent manga',
+        12_000,
+      ),
+      withGetTimeout(
+        fs.getDocs(
+          fs.query(
+            fs.collection(db, 'katana_bookmarks'),
+            fs.where('userName', '==', LASTFM_CLAIR),
+            fs.orderBy('addedAt', 'desc'),
+            fs.limit(150),
+          ),
+        ),
+        'wrapped clair manga',
         12_000,
       ),
       withGetTimeout(
@@ -286,14 +328,14 @@ export async function loadWrapped2026(
         const uids = [session.uid, session.partnerUid].filter((x): x is string => Boolean(x));
         const reads = await Promise.allSettled(
           uids.map((id) =>
-            withGetTimeout(fs.getDoc(fs.doc(db, 'users', id, 'garden_stats', 'current')), 'wrapped garden', 8_000),
+            withGetTimeout(fs.getDoc(fs.doc(db, 'users', id, 'garden_stats', 'stats')), 'wrapped garden', 8_000),
           ),
         );
         for (const r of reads) {
           if (r.status === 'fulfilled' && r.value.exists()) {
             const d = r.value.data();
             gardens.push({
-              plantType: String(d.plantType ?? 'rose'),
+              plantType: String(d.plantType ?? 'lily'),
               streakCount: Number(d.streakCount ?? 0) || 0,
               totalInteractions: Number(d.totalInteractions ?? 0) || 0,
               currentStage: Number(d.currentStage ?? 0) || 0,
@@ -350,7 +392,7 @@ export async function loadWrapped2026(
           return {
             sender: String(data.sender ?? ''),
             text: String(data.text ?? ''),
-            timestamp: parseTimestamp(data.timestamp),
+            timestamp: strictTimestamp(data.timestamp),
           };
         })
       : [];
@@ -367,7 +409,7 @@ export async function loadWrapped2026(
             thumbUrl: rawThumb ? displayGalleryUrl(rawThumb, true) : undefined,
             caption: String(data.caption ?? ''),
             uploadedBy: String(data.uploadedBy ?? ''),
-            uploadedAt: parseTimestamp(data.uploadedAt),
+            uploadedAt: strictTimestamp(data.uploadedAt),
             takenAt: optTimestamp(data.takenAt),
             locationName: typeof data.locationName === 'string' ? data.locationName : undefined,
             tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
@@ -382,7 +424,7 @@ export async function loadWrapped2026(
           return {
             id: d.id,
             title: String(data.title ?? '').trim(),
-            date: parseTimestamp(data.date),
+            date: strictTimestamp(data.date),
             category: String(data.category ?? 'memory'),
             imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : undefined,
           };
@@ -397,10 +439,11 @@ export async function loadWrapped2026(
     ].filter((w) => w.title.length > 0);
 
     const booksSnap = settledOr(booksRes, null, 'our_books');
-    const readListSnap = settledOr(readListRes, null, 'read_list');
+    const readListKSnap = settledOr(readListKRes, null, 'khent read_list');
+    const readListCSnap = settledOr(readListCRes, null, 'clair read_list');
     const seenBookKeys = new Set<string>();
     const books: RawWrappedBook[] = [];
-    for (const snap of [booksSnap, readListSnap]) {
+    for (const snap of [booksSnap, readListKSnap, readListCSnap]) {
       if (!snap) continue;
       for (const d of snap.docs) {
         const data = d.data();
@@ -413,16 +456,18 @@ export async function loadWrapped2026(
           title,
           coverUrl: String(data.coverUrl ?? ''),
           addedBy: typeof data.addedBy === 'string' ? data.addedBy : typeof data.userName === 'string' ? data.userName : undefined,
-          addedAt: parseTimestamp(data.addedAt),
+          addedAt: strictTimestamp(data.addedAt),
         });
       }
     }
 
-    const mangaSnap = settledOr(mangaRes, null, 'manga');
+    const mangaKSnap = settledOr(mangaKRes, null, 'khent manga');
+    const mangaCSnap = settledOr(mangaCRes, null, 'clair manga');
     const seenManga = new Set<string>();
     const manga: RawWrappedManga[] = [];
-    if (mangaSnap) {
-      for (const d of mangaSnap.docs) {
+    for (const snap of [mangaKSnap, mangaCSnap]) {
+      if (!snap) continue;
+      for (const d of snap.docs) {
         const data = d.data();
         const slug = String(data.slug ?? d.id);
         const title = String(data.title ?? '').trim();
@@ -436,7 +481,7 @@ export async function loadWrapped2026(
           chaptersRead: readIds.length,
           status: String(data.libraryStatus ?? data.status ?? 'reading'),
           lastReadAt: optTimestamp(data.lastReadAt),
-          addedAt: parseTimestamp(data.addedAt),
+          addedAt: strictTimestamp(data.addedAt),
         });
       }
     }
@@ -458,7 +503,7 @@ export async function loadWrapped2026(
             content,
             author: String(data.author ?? ''),
             wordCount,
-            createdAt: parseTimestamp(data.createdAt),
+            createdAt: strictTimestamp(data.createdAt),
           };
         })
       : [];
@@ -470,7 +515,7 @@ export async function loadWrapped2026(
           return {
             id: d.id,
             title: String(data.title ?? ''),
-            unlockDate: parseTimestamp(data.unlockDate),
+            unlockDate: strictTimestamp(data.unlockDate),
             isRead: Boolean(data.isRead),
           };
         })
@@ -485,7 +530,7 @@ export async function loadWrapped2026(
             content: String(data.content ?? ''),
             author: String(data.author ?? ''),
             category: String(data.category ?? 'gratitude'),
-            timestamp: parseTimestamp(data.timestamp),
+            timestamp: strictTimestamp(data.timestamp),
           };
         })
       : [];
@@ -500,7 +545,7 @@ export async function loadWrapped2026(
             moodEmoji: String(data.moodEmoji ?? '💖'),
             need: typeof data.need === 'string' ? data.need : null,
             acknowledgedBy: typeof data.acknowledgedBy === 'string' ? data.acknowledgedBy : null,
-            timestamp: parseTimestamp(data.timestamp),
+            timestamp: strictTimestamp(data.timestamp),
           };
         })
       : [];
@@ -514,7 +559,7 @@ export async function loadWrapped2026(
             title: String(data.title ?? ''),
             destination: String(data.destination ?? ''),
             startDate: optTimestamp(data.startDate) ?? null,
-            createdAt: parseTimestamp(data.createdAt),
+            createdAt: strictTimestamp(data.createdAt),
             placesCount: Array.isArray(data.places) ? data.places.length : 0,
           };
         })
@@ -529,7 +574,7 @@ export async function loadWrapped2026(
             title: String(data.title ?? '').trim(),
             status: String(data.status ?? 'wish'),
             category: String(data.category ?? 'other'),
-            createdAt: parseTimestamp(data.createdAt),
+            createdAt: strictTimestamp(data.createdAt),
           };
         })
       : [];
@@ -541,7 +586,7 @@ export async function loadWrapped2026(
             const data = d.data();
             return {
               text: String(data.text ?? data.content ?? data.fact ?? '').trim(),
-              createdAt: parseTimestamp(data.createdAt ?? data.updatedAt),
+              createdAt: strictTimestamp(data.createdAt ?? data.updatedAt),
             };
           })
           .filter((f) => f.text.length > 0)

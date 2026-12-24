@@ -238,6 +238,8 @@ export function WrappedPage() {
 
   const isFramed = width >= 640;
 
+  if (auth.isReady && !auth.isCoupleUser) return null;
+
   if (!auth.isReady || (!data && !error)) {
     return (
       <div style={{ position: 'fixed', inset: 0, overflow: 'hidden' }}>
