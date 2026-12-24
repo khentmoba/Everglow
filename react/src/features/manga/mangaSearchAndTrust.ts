@@ -40,7 +40,7 @@ export const SOURCE_TRUST_META: Record<NonNullable<KatanaManga['source']>, Sourc
     badge: 'MD',
     shortLabel: 'MangaDex',
     name: 'MangaDex',
-    searchPreferenceBonus: 8,
+    searchPreferenceBonus: 6,
     choice: 'Many languages',
     signals: {
       provenance: 'Fan-translated chapters',
@@ -55,7 +55,7 @@ export const SOURCE_TRUST_META: Record<NonNullable<KatanaManga['source']>, Sourc
     badge: 'MK',
     shortLabel: 'Katana',
     name: 'MangaKatana',
-    searchPreferenceBonus: 6,
+    searchPreferenceBonus: 8,
     choice: 'Newest chapters',
     signals: {
       provenance: 'Fan uploads',
@@ -275,10 +275,50 @@ function hasConflictingMetadata(a: KatanaManga, b: KatanaManga): boolean {
   return false;
 }
 
+function knownChapterNumber(item: KatanaManga): number {
+  const fromLatest = extractChapterNumber(item.latestChapter?.num || item.latestChapter?.title || '');
+  return Math.max(fromLatest, item.chapterCount ?? 0);
+}
+
+/**
+ * Picks which duplicate hit owns the merged entry's `slug`, `source`, and
+ * `latestChapter`. MangaKatana serves complete, readable chapter lists while
+ * MangaDex often caps/omits series, ComicK detail/chapters challenge bots with
+ * 403, and Bato.to is closed. Keeping the winner's own chapter count ensures
+ * search cards never advertise MangaKatana's count while opening a truncated
+ * mirror.
+ */
+function shouldPreferCandidateForMerge(prev: KatanaManga, next: KatanaManga): boolean {
+  const prevSrc = prev.source ?? 'mangakatana';
+  const nextSrc = next.source ?? 'mangakatana';
+  const prevCh = knownChapterNumber(prev);
+  const nextCh = knownChapterNumber(next);
+
+  if (nextSrc === 'mangakatana' && prevSrc !== 'mangakatana') {
+    if (nextCh === 0 && prevCh > 0) return false;
+    if (prevSrc === 'mangadex') return nextCh >= Math.max(0, prevCh - 2);
+    return true;
+  }
+  if (prevSrc === 'mangakatana' && nextSrc !== 'mangakatana') {
+    if (prevCh === 0 && nextCh > 0) return true;
+    if (nextSrc === 'mangadex') return nextCh > prevCh + 2;
+    return false;
+  }
+  if (nextSrc === 'mangadex' && prevSrc !== 'mangadex') {
+    if (nextCh === 0 && prevCh > 0) return false;
+    return true;
+  }
+  if (prevSrc === 'mangadex' && nextSrc !== 'mangadex') {
+    return prevCh === 0 && nextCh > 0;
+  }
+  return nextCh > prevCh;
+}
+
 /**
  * Merges and deduplicates multi-source search results (`mangakatana`, `mangadex`, `comick`, `bato`)
- * using tracker IDs and author/year/demographic-aware canonical titles/altNames, preserving the freshest
- * latest-chapter metadata and sorting by relevance score instead of naive round-robin.
+ * using tracker IDs and author/year/demographic-aware canonical titles/altNames, keeping the
+ * source with the most complete/reliable chapter list and enriching it with metadata from
+ * the other hits.
  */
 export function rankAndMergeMultiSourceCatalog(args: {
   query: string;
@@ -321,7 +361,10 @@ export function rankAndMergeMultiSourceCatalog(args: {
   // Sort highest relevance first before deduplicating so the best-matching source wins the canonical slot
   scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
 
-  const byCanonicalKey = new Map<string, { item: KatanaManga; score: number }>();
+  type MergedEntry = { item: KatanaManga; score: number };
+  const mergedEntries: MergedEntry[] = [];
+  const byTrackerKey = new Map<string, MergedEntry>();
+  const byTitleKey = new Map<string, MergedEntry>();
   const slugSeen = new Set<string>();
 
   for (const entry of scored) {
@@ -341,54 +384,79 @@ export function rankAndMergeMultiSourceCatalog(args: {
     const normTitle = normalizeCanonicalTitle(item.title);
     const yearQual = extractYearQualifier(item.title, item.slug);
     const baseTitleKey = normTitle ? (yearQual ? `${normTitle}:${yearQual}` : normTitle) : item.slug;
-    let canonicalKey = itemTrackerKey || baseTitleKey;
 
-    let existing = byCanonicalKey.get(canonicalKey);
-    if (existing && !itemTrackerKey && hasConflictingMetadata(existing.item, item)) {
-      const disambiguator =
-        normalizeAuthorToken(item.authors) ||
-        (item.demographic ?? '').trim().toLowerCase() ||
-        extractYearQualifier(item.title, item.slug) ||
-        item.slug;
-      canonicalKey = `${baseTitleKey}|${disambiguator}`;
-      existing = byCanonicalKey.get(canonicalKey);
+    let titleKey = baseTitleKey;
+    let existing = itemTrackerKey ? byTrackerKey.get(itemTrackerKey) : undefined;
+    if (!existing) {
+      const titleHit = byTitleKey.get(baseTitleKey);
+      if (titleHit) {
+        const hitExt = titleHit.item.externalLinks;
+        const hitTrackerKey =
+          trackerKeyBySlug.get(titleHit.item.slug) ||
+          (hitExt?.anilistId && `al:${hitExt.anilistId}`) ||
+          (hitExt?.malId && `mal:${hitExt.malId}`) ||
+          (hitExt?.kitsuId && `kt:${hitExt.kitsuId}`) ||
+          (hitExt?.mangaUpdatesId && `mu:${hitExt.mangaUpdatesId}`) ||
+          '';
+        const sameOrUnlinkedTracker = !itemTrackerKey || !hitTrackerKey || itemTrackerKey === hitTrackerKey;
+        if (sameOrUnlinkedTracker && !hasConflictingMetadata(titleHit.item, item)) {
+          existing = titleHit;
+        } else if (hasConflictingMetadata(titleHit.item, item)) {
+          const disambiguator =
+            normalizeAuthorToken(item.authors) ||
+            (item.demographic ?? '').trim().toLowerCase() ||
+            extractYearQualifier(item.title, item.slug) ||
+            item.slug;
+          titleKey = `${baseTitleKey}|${disambiguator}`;
+          existing = byTitleKey.get(titleKey);
+        }
+      }
     }
 
     if (!existing) {
-      byCanonicalKey.set(canonicalKey, { item, score });
+      const created: MergedEntry = { item, score };
+      mergedEntries.push(created);
+      if (itemTrackerKey) byTrackerKey.set(itemTrackerKey, created);
+      byTitleKey.set(titleKey, created);
       continue;
     }
 
-    // Merge richest metadata & freshest chapter across duplicate source hits
     const prev = existing.item;
-    const prevChNum = extractChapterNumber(prev.latestChapter?.num || prev.latestChapter?.title || '');
-    const nextChNum = extractChapterNumber(item.latestChapter?.num || item.latestChapter?.title || '');
-    const fresherLatest = nextChNum > prevChNum ? item.latestChapter : prev.latestChapter ?? item.latestChapter;
-    const mergedGenres =
-      prev.genres.length >= item.genres.length
-        ? prev.genres
-        : item.genres;
-    const mergedAltNames = Array.from(new Set([...(prev.altNames ?? []), ...(item.altNames ?? [])])).slice(0, 8);
+    const nextWins = shouldPreferCandidateForMerge(prev, item);
+    const winner = nextWins ? item : prev;
+    const loser = nextWins ? prev : item;
+
+    const mergedGenres = winner.genres.length >= loser.genres.length ? winner.genres : loser.genres;
+    const mergedAltNames = Array.from(new Set([...(winner.altNames ?? []), ...(loser.altNames ?? [])])).slice(0, 8);
+    const mergedAuthors = winner.authors.length > 0 ? winner.authors : loser.authors;
+    const mergedArtists = winner.artists.length > 0 ? winner.artists : loser.artists;
 
     existing.item = {
-      ...prev,
-      coverUrl: prev.coverUrl || item.coverUrl,
-      summary: (prev.summary?.length ?? 0) >= (item.summary?.length ?? 0) ? prev.summary : item.summary,
-      rating: prev.rating ?? item.rating,
-      follows: Math.max(prev.follows ?? 0, item.follows ?? 0) || prev.follows || item.follows,
-      chapterCount: Math.max(prev.chapterCount ?? 0, item.chapterCount ?? 0, Math.floor(Math.max(prevChNum, nextChNum))) || undefined,
-      latestChapter: fresherLatest,
+      ...winner,
+      coverUrl: winner.coverUrl || loser.coverUrl,
+      summary: (winner.summary?.length ?? 0) >= (loser.summary?.length ?? 0) ? winner.summary : loser.summary,
+      rating: winner.rating ?? loser.rating,
+      follows: Math.max(winner.follows ?? 0, loser.follows ?? 0) || winner.follows || loser.follows,
       genres: mergedGenres,
       altNames: mergedAltNames,
-      releaseDay: prev.releaseDay ?? item.releaseDay,
+      authors: mergedAuthors,
+      artists: mergedArtists,
+      releaseDay: winner.releaseDay ?? loser.releaseDay,
       externalLinks: {
-        ...(item.externalLinks ?? {}),
-        ...(prev.externalLinks ?? {}),
+        ...(loser.externalLinks ?? {}),
+        ...(winner.externalLinks ?? {}),
       },
     };
+    existing.score = Math.max(existing.score, score);
+    if (itemTrackerKey && !byTrackerKey.has(itemTrackerKey)) {
+      byTrackerKey.set(itemTrackerKey, existing);
+    }
+    if (!byTitleKey.has(titleKey)) {
+      byTitleKey.set(titleKey, existing);
+    }
   }
 
-  return Array.from(byCanonicalKey.values())
+  return mergedEntries
     .sort((a, b) => b.score - a.score)
     .map((e) => e.item);
 }

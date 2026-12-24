@@ -12,6 +12,7 @@ const {
   searchMangaDexCatalog,
   getCachedMangaDexCatalog,
   getCachedKatanaDetail,
+  fetchKatanaDetail,
 } = await import('../src/features/manga/katanaService.ts');
 
 test('katanaCdnFallback unwraps proxied MangaKatana cover URLs, rotates shards, and falls back from webp to jpg', () => {
@@ -291,4 +292,130 @@ test('persisted catalog and detail caches revive ISO date strings back into Date
   } finally {
     globalThis.localStorage = prevLocal;
   }
+});
+
+test('fetchKatanaDetail paginates MangaDex chapter feed past 100 chapters', async (t) => {
+  const feedUrls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('proxyMangaDex') && u.includes(encodeURIComponent('/manga/md-paged-id?'))) {
+      return {
+        ok: true,
+        json: async () => ({
+          data: {
+            id: 'md-paged-id',
+            attributes: { title: { en: 'Long Series' }, status: 'ongoing', tags: [] },
+            relationships: [],
+          },
+        }),
+      };
+    }
+    if (u.includes('proxyMangaDex') && u.includes(encodeURIComponent('/feed'))) {
+      feedUrls.push(decodeURIComponent(u.split('path=')[1]));
+      const m = /offset=(\d+)/.exec(decodeURIComponent(u));
+      const offset = m ? Number(m[1]) : 0;
+      const total = 650;
+      const limit = /limit=500/.test(decodeURIComponent(u)) ? 500 : 100;
+      const count = Math.max(0, Math.min(limit, total - offset));
+      const data = Array.from({ length: count }, (_, i) => {
+        const num = total - (offset + i);
+        return {
+          id: `ch-${num}`,
+          attributes: { chapter: String(num), title: `Ep ${num}`, publishAt: '2026-01-01T00:00:00Z', translatedLanguage: 'en' },
+          relationships: [],
+        };
+      });
+      return { ok: true, json: async () => ({ total, data }) };
+    }
+    return { ok: false, status: 404 };
+  });
+
+  const detail = await fetchKatanaDetail('md-md-paged-id', { force: true });
+  assert.ok(detail);
+  assert.equal(detail.chapters.length, 650, `expected all 650 chapters, got ${detail.chapters.length} (calls: ${feedUrls.join(' | ')})`);
+  assert.equal(detail.chapters[0].num, '650');
+  assert.equal(detail.chapters[649].num, '1');
+});
+
+test('fetchKatanaDetail paginates ComicK chapters past 100', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    const decoded = decodeURIComponent(u);
+    if (u.includes('proxyComick') && decoded.includes('comic/ckpaged') && !decoded.includes('/chapters')) {
+      return {
+        ok: true,
+        json: async () => ({ comic: { hid: 'ckpaged', title: 'ComicK Long', status: 1 } }),
+      };
+    }
+    if (u.includes('proxyComick') && decoded.includes('comic/ckpaged/chapters')) {
+      const m = /page=(\d+)/.exec(decoded);
+      const page = m ? Number(m[1]) : 1;
+      const total = 125;
+      const start = (page - 1) * 100;
+      const count = Math.max(0, Math.min(100, total - start));
+      const chapters = Array.from({ length: count }, (_, i) => {
+        const num = total - (start + i);
+        return { hid: `h${num}`, chap: String(num), title: `Ep ${num}`, lang: 'en' };
+      });
+      return { ok: true, json: async () => ({ total, chapters }) };
+    }
+    return { ok: false, status: 404 };
+  });
+
+  const detail = await fetchKatanaDetail('ck-ckpaged', { force: true });
+  assert.ok(detail);
+  assert.equal(detail.chapters.length, 125, `expected all 125 ComicK chapters, got ${detail.chapters.length}`);
+});
+
+test('fetchKatanaDetail parses MangaKatana source, latestChapter, chapterCount, and updateAt, and never caches a degraded fallback', async (t) => {
+  let mode = 'fallback';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const u = String(url);
+    if (u.includes('proxyFetchHtml')) {
+      if (mode === 'fallback') return { ok: false, status: 502 };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => `
+          <html>
+            <head><link rel="canonical" href="https://mangakatana.com/manga/test-series.99" /></head>
+            <body>
+              <div data-id="99"></div>
+              <h1 class="heading">Test Series</h1>
+              <div class="d-cell-small value status ongoing">ongoing</div>
+              <table>
+                <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/test-series.99/c200">Chapter 200</a></div></td><td><div class="update_time">Dec-18-2026</div></td></tr>
+                <tr data-jump="0"><td><div class="chapter"><a href="https://mangakatana.com/manga/test-series.99/c1">Chapter 1</a></div></td><td><div class="update_time">Jan-01-2022</div></td></tr>
+              </table>
+            </body>
+          </html>`,
+      };
+    }
+    if (u.includes('proxyMangaDex') && decodeURIComponent(u).includes('/manga?')) {
+      return {
+        ok: true,
+        json: async () => ({
+          data: [{ id: 'fallback-md', attributes: { title: { en: 'Test Series' }, status: 'ongoing', tags: [] }, relationships: [] }],
+        }),
+      };
+    }
+    if (u.includes('proxyMangaDex') && u.includes('/feed')) {
+      return { ok: true, json: async () => ({ total: 1, data: [{ id: 'c1', attributes: { chapter: '1', translatedLanguage: 'en' }, relationships: [] }] }) };
+    }
+    return { ok: false, status: 404 };
+  });
+
+  const degraded = await fetchKatanaDetail('test-series.99');
+  assert.ok(degraded);
+  assert.equal(degraded.source, 'mangadex');
+  assert.equal(getCachedKatanaDetail('test-series.99'), null, 'must not cache degraded MangaDex fallback under a MangaKatana slug');
+
+  mode = 'katana';
+  const fresh = await fetchKatanaDetail('test-series.99');
+  assert.ok(fresh);
+  assert.equal(fresh.source, 'mangakatana');
+  assert.equal(fresh.chapters.length, 2);
+  assert.equal(fresh.latestChapter?.num, '200');
+  assert.equal(fresh.chapterCount, 200);
+  assert.ok(fresh.chapters[0].updateAt instanceof Date);
 });
