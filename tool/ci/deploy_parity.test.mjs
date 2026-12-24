@@ -29,12 +29,14 @@ test('PR and deployment use the same backend verification and locked install', (
   assert.match(quality, /working-directory: react\r?\n\s+run: npm audit --omit=dev --audit-level=moderate/);
   assert.match(read('.github/workflows/dependency_audit.yml'), /working-directory: react[\s\S]*?run: npm audit --omit=dev --audit-level=moderate/);
   const {scripts} = JSON.parse(read('functions/package.json'));
-  for (const command of ['npm run lint -- --max-warnings=0', 'npm test', 'node --check index.js', 'node eval_gate.js']) {
-    assert.ok(scripts.verify.split(' && ').includes(command), command);
+  assert.equal(scripts.verify, 'node verify.js', 'functions verify should run functions/verify.js');
+  const verifySrc = read('functions/verify.js');
+  for (const needle of ["'--max-warnings=0'", "'--test'", "'--check', 'index.js'", "'eval_gate.js'"]) {
+    assert.ok(verifySrc.includes(needle), `functions/verify.js must run ${needle}`);
   }
   // npm audit stays out of the always-run verify (it needs network and
   // flakes the local gate); dependency_audit.yml owns it instead.
-  assert.ok(!scripts.verify.includes('npm audit'), 'functions verify must not run npm audit; dependency_audit.yml owns it');
+  assert.ok(!scripts.verify.includes('npm audit') && !verifySrc.includes('audit'), 'functions verify must not run npm audit; dependency_audit.yml owns it');
   assert.match(read('.github/workflows/dependency_audit.yml'), /working-directory: functions[\s\S]*?run: npm audit --omit=dev --audit-level=moderate/);
 });
 
