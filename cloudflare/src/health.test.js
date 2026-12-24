@@ -99,6 +99,7 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
     };
     const env = {
       DISCORD_WEBHOOK_URL: 'https://discord.test/hook',
+      T3_CANARY_WEBHOOK_URL: 'https://t3.test/hook',
       STREAM_HEALTH: fakeNamespace(async (url, init) => {
         const path = new URL(String(url)).pathname;
         stubCalls.push(`${init?.method || 'GET'} ${path}`);
@@ -129,10 +130,17 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
       stubCalls.filter((c) => c.includes('/canary')),
       ['POST /canary/prepare', 'POST /canary/case', 'POST /canary/finish'],
     );
-    assert.equal(alerts.length, 1);
-    assert.equal(alerts[0].url, 'https://discord.test/hook');
-    assert.match(alerts[0].body.content, /Everglow canary failing/);
-    assert.match(alerts[0].body.content, /movie 1003596/);
+    assert.equal(alerts.length, 2);
+    const discordAlert = alerts.find((a) => a.url === 'https://discord.test/hook');
+    const t3Alert = alerts.find((a) => a.url === 'https://t3.test/hook');
+    assert.ok(discordAlert, 'Discord alert sent');
+    assert.match(discordAlert.body.content, /Everglow canary failing/);
+    assert.match(discordAlert.body.content, /movie 1003596/);
+    assert.ok(t3Alert, 'T3 webhook triggered on failure');
+    assert.equal(t3Alert.body.event, 'canary.failing');
+    assert.deepEqual(t3Alert.body.failed, [
+      { name: 'movie 1003596', error: 'cinema: no playable stream' },
+    ]);
     assert.ok(stubCalls.includes('POST /alerted'), 'alert time recorded after webhook succeeds');
 
     stubCalls.length = 0;
@@ -164,6 +172,7 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
     };
     await runScheduledCanary(env);
     assert.equal(recoveredAlerts.length, 1);
+    assert.equal(recoveredAlerts[0].url, 'https://discord.test/hook');
     assert.match(recoveredAlerts[0].body.content, /Everglow canary recovered/);
   } finally {
     globalThis.fetch = realFetch;
