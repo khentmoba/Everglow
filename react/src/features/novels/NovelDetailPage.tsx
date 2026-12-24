@@ -616,7 +616,7 @@ export function NovelDetailPage() {
                                   fontSize: 10,
                                 }}
                               >
-                                Reading{savedProgress?.chapterId === chapter.id && savedProgress.percent > 0 ? ` · ${Math.round(savedProgress.percent * 100)}%` : ''}
+                                Reading{isCurrent && savedProgress.percent > 0 ? ` · ${Math.round(savedProgress.percent * 100)}%` : ''}
                               </span>
                             ) : (
                               <Icon name="chevron_right" size={16} color={NovelColors.dim} />

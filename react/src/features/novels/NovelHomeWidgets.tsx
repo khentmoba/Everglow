@@ -13,7 +13,8 @@ export function ContinueReadingBanner({
   resume: NovelProgress;
   onOpen: () => void;
 }) {
-  const pct = Math.max(4, Math.min(100, Math.round(resume.percent * 100)));
+  const exactPct = Math.max(0, Math.min(100, Math.round(resume.percent * 100)));
+  const pct = Math.max(4, exactPct);
 
   return (
     <div style={{ padding: '14px 18px 0' }}>
@@ -63,7 +64,7 @@ export function ContinueReadingBanner({
                 color: NovelColors.muted,
               }}
             >
-              {resume.chapterN ? `Ch. ${resume.chapterN}${resume.percent > 0 ? ` · ${pct}%` : ''}` : `${pct}%`}
+              {resume.chapterN ? `Ch. ${resume.chapterN}${resume.percent > 0 ? ` · ${exactPct}%` : ''}` : `${exactPct}%`}
             </span>
           </div>
           <div

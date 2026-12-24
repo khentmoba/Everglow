@@ -140,7 +140,6 @@ export function NovelReaderPage() {
   const progressState = useSourceState(() => watchNovelProgress(userName), [userName], []);
   const shelfItem = shelf.find((item) => item.key === key) ?? null;
   const savedProgress = progressForNovel(progressState.value, key);
-  const progressReady = !progressState.loading && !progressState.error;
   const onShelf = shelfItem != null;
 
   useEffect(() => {
@@ -229,16 +228,24 @@ export function NovelReaderPage() {
         window.requestAnimationFrame(() => {
           const node = scrollRef.current;
           if (!node) return;
+          if (saveTimer.current) {
+            window.clearTimeout(saveTimer.current);
+            saveTimer.current = null;
+          }
+          userScrolledRef.current = false;
           if (clamped > 0) {
             const scrollable = node.scrollHeight - node.clientHeight;
             if (scrollable > 24) {
               node.scrollTop = Math.round(clamped * scrollable);
               lastScrollTopRef.current = node.scrollTop;
+              percentRef.current = clamped;
               restoredChapterRef.current = chapterId;
               return;
             }
           }
           node.scrollTo({ top: 0 });
+          lastScrollTopRef.current = 0;
+          percentRef.current = 0;
         });
       })
       .catch((e) => {
@@ -331,11 +338,7 @@ export function NovelReaderPage() {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = null;
       }
-      const node = scrollRef.current;
-      const fitsOnScreen = Boolean(node && node.scrollHeight - node.clientHeight <= 24);
-      if (userScrolledRef.current || (fitsOnScreen && progressReady && savedProgress?.chapterId !== chapter.id)) {
-        persistProgress(percentRef.current, chapter);
-      }
+      if (userScrolledRef.current) persistProgress(percentRef.current, chapter);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush();
@@ -347,7 +350,7 @@ export function NovelReaderPage() {
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [state, chapter, persistProgress, progressReady, savedProgress?.chapterId]);
+  }, [state, chapter, persistProgress]);
 
   const onScroll = () => {
     const node = scrollRef.current;
@@ -376,6 +379,13 @@ export function NovelReaderPage() {
   const goTo = useCallback(
     (target: NovelChapterRef | null, resumePercent?: number) => {
       if (!target) return;
+      if (typeof resumePercent === 'number') {
+        userScrolledRef.current = false;
+        if (saveTimer.current) {
+          window.clearTimeout(saveTimer.current);
+          saveTimer.current = null;
+        }
+      }
       const nextRoute = novelReaderLink(key, target.id, {
         novel: novel ?? undefined,
         chapterN: target.n,
@@ -537,7 +547,9 @@ export function NovelReaderPage() {
         <button
           type="button"
           className="bare-button"
-          aria-label={`Return to where you left off: Chapter ${leftOffRef.n || savedProgress.chapterN || ''} at ${leftOffPercent}%`}
+          aria-label={`Return to where you left off: ${
+            leftOffRef.n || savedProgress.chapterN ? `Chapter ${leftOffRef.n || savedProgress.chapterN} at ` : ''
+          }${leftOffPercent}%`}
           onClick={() => goTo(leftOffRef, savedProgress.percent)}
           style={{
             position: 'absolute',
@@ -862,7 +874,7 @@ export function NovelReaderPage() {
                   chapterN: leftOffRef.n || savedProgress.chapterN,
                   percent: leftOffPercent,
                 }
-              : null
+              : undefined
           }
           onResumeLeftOff={
             awayFromLeftOff && savedProgress && leftOffRef
@@ -874,7 +886,7 @@ export function NovelReaderPage() {
           isTablet={isTablet}
           onChangeFilter={setFilter}
           onToggleOrder={() => setDrawerDescending((d) => !d)}
-          onSelectChapter={(target) => goTo(target)}
+          onSelectChapter={goTo}
           onClose={() => setDrawer(false)}
         />
       )}

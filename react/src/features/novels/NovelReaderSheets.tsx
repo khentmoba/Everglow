@@ -345,7 +345,7 @@ export function ReaderChapterDrawer({
   filteredChapters: NovelChapterRef[];
   totalCount: number;
   chapterId: string;
-  leftOff?: { chapterId: string; chapterN: number; percent: number } | null;
+  leftOff?: { chapterId: string; chapterN: number; percent: number };
   onResumeLeftOff?: () => void;
   filter: string;
   descending: boolean;

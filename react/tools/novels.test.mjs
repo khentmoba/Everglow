@@ -168,6 +168,16 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
     const leftOffBtn = page.getByRole('button', { name: /Return to where you left off/ }).first();
     await leftOffBtn.waitFor({ timeout: 5_000 });
     assert.match((await leftOffBtn.textContent()) ?? '', /Ch\. 2/);
+    // Start scrolling the peeked chapter, then immediately resume before its debounced save fires.
+    await page.evaluate(() => {
+      const article = document.querySelector('article');
+      let node = article?.parentElement;
+      while (node && node.scrollHeight <= node.clientHeight + 24) node = node.parentElement;
+      if (node) {
+        node.scrollTop = 8;
+        node.dispatchEvent(new Event('scroll'));
+      }
+    });
     await leftOffBtn.click();
     await page.getByText(/Chapter 2 of 24/).waitFor({ timeout: 10_000 });
     if (scrolledTo > 24) {
@@ -185,6 +195,7 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
 
     await page.getByRole('button', { name: 'Back' }).click();
     await page.getByText('CONTINUE READING').waitFor({ timeout: 10_000 });
+    assert.equal(await page.getByText('Ch. 2 · 45%').first().isVisible(), true);
 
     await page.getByLabel('Search', { exact: true }).click();
     assert.equal(await page.getByText(/Paste URL|Import by link|Add a story by link/i).count(), 0);
