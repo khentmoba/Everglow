@@ -133,7 +133,7 @@ export function KatanaButton({
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button katana-press"
       disabled={disabled}
       onClick={onClick}
       style={{
@@ -148,7 +148,6 @@ export function KatanaButton({
         cursor: disabled ? 'not-allowed' : 'pointer',
         background: filled ? color : 'transparent',
         border: filled ? '1px solid transparent' : `1px solid ${withAlpha(color, 0.24)}`,
-        transition: 'opacity 160ms ease, background 160ms ease',
       }}
     >
       {icon && <Icon name={icon} size={size === 'sm' ? 15 : 17} color={fg} />}
@@ -247,7 +246,7 @@ function NavItem({
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button katana-press"
       onClick={onClick}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
@@ -262,7 +261,6 @@ function NavItem({
         background: active ? withAlpha(KatanaColors.accent, 0.14) : hover ? KatanaColors.surfaceAlt : 'transparent',
         boxShadow: active ? `inset 0 0 0 1px ${withAlpha(KatanaColors.accent, 0.45)}` : undefined,
         position: 'relative',
-        transition: 'background 160ms ease',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: compact ? 4 : 6 }}>
@@ -955,10 +953,10 @@ export function KatanaHeader({
       ) : phoneCompact ? (
         <div style={{ padding: '8px 12px' }}>
           {phoneSearchOpen ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="katana-search-bar-enter" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <button
                 type="button"
-                className="bare-button"
+                className="bare-button katana-press"
                 aria-label="Close search"
                 onClick={() => {
                   setPhoneSearchOpen(false);
@@ -1037,7 +1035,7 @@ export function KatanaHeader({
       )}
 
       {showRecentDropdown && (
-        <div style={{ maxWidth: 1380, margin: '0 auto', padding: '0 16px 10px' }}>
+        <div className="katana-search-panel" style={{ maxWidth: 1380, margin: '0 auto', padding: '0 16px 10px' }}>
           <KatanaCard radius={10} padding={12}>
             {recentSearches.length > 0 && (
               <div style={{ marginBottom: genres.length > 0 ? 10 : 0 }}>
@@ -1056,9 +1054,10 @@ export function KatanaHeader({
                   </button>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {recentSearches.map((q) => (
+                  {recentSearches.map((q, idx) => (
                     <div
                       key={q}
+                      className="katana-stagger-item katana-press"
                       style={{
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -1066,6 +1065,7 @@ export function KatanaHeader({
                         background: KatanaColors.surfaceAlt,
                         border: `1px solid ${KatanaColors.border}`,
                         overflow: 'hidden',
+                        ['--k-idx' as string]: idx,
                       }}
                     >
                       <button
@@ -1135,25 +1135,36 @@ export function KatanaHeader({
       )}
 
       {showSuggestionDropdown && (
-        <div style={{ maxWidth: 1380, margin: '0 auto', padding: '0 16px 10px' }}>
+        <div className="katana-search-panel" style={{ maxWidth: 1380, margin: '0 auto', padding: '0 16px 10px' }}>
           <KatanaCard radius={10} style={{ overflow: 'hidden' }}>
             {searching ? (
-              <div style={{ padding: 14, display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div
-                  className="spin"
-                  style={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: '50%',
-                    border: `2px solid ${KatanaColors.accent}`,
-                    borderRightColor: 'transparent',
-                    boxSizing: 'border-box',
-                  }}
-                />
-                <span style={KatanaType.small}>Searching...</span>
+              <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <div
+                    className="spin"
+                    style={{
+                      width: 15,
+                      height: 15,
+                      borderRadius: '50%',
+                      border: `2px solid ${KatanaColors.accent}`,
+                      borderRightColor: 'transparent',
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <span style={KatanaType.small}>Searching...</span>
+                </div>
+                {[0, 1, 2].map((idx) => (
+                  <div key={idx} aria-hidden="true" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div className="katana-cover-shimmer" style={{ width: 38, height: 52, borderRadius: 5, flexShrink: 0 }} />
+                    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div className="katana-cover-shimmer" style={{ height: 12, width: idx === 1 ? '58%' : '74%', borderRadius: 4 }} />
+                      <div className="katana-cover-shimmer" style={{ height: 10, width: idx === 2 ? '36%' : '44%', borderRadius: 4 }} />
+                    </div>
+                  </div>
+                ))}
               </div>
             ) : suggestions.length === 0 ? (
-              <div style={{ padding: 14, ...KatanaType.small }}>No matches found for “{queryText.trim()}”.</div>
+              <div className="katana-view-enter" style={{ padding: 14, ...KatanaType.small }}>No matches found for “{queryText.trim()}”.</div>
             ) : (
               <div id="katana-search-listbox" role="listbox" aria-label="Search suggestions">
                 {suggestions.map((it, idx) => (
@@ -1163,7 +1174,7 @@ export function KatanaHeader({
                     type="button"
                     role="option"
                     aria-selected={idx === highlightIdx}
-                    className="bare-button"
+                    className="bare-button katana-suggestion-row katana-stagger-item"
                     onClick={() => {
                       setQueryText('');
                       setSuggestions([]);
@@ -1179,6 +1190,7 @@ export function KatanaHeader({
                       gap: 10,
                       textAlign: 'left',
                       background: idx === highlightIdx ? KatanaColors.surfaceGlow : 'transparent',
+                      ['--k-idx' as string]: idx,
                     }}
                   >
                     <div style={{ position: 'relative', width: 38, height: 52, borderRadius: 5, overflow: 'hidden', flexShrink: 0, background: KatanaColors.surfaceAlt }}>
@@ -1295,7 +1307,7 @@ export function KatanaBottomBar({
           <button
             key={t.key}
             type="button"
-            className="bare-button"
+            className="bare-button katana-press"
             aria-label={t.ariaLabel}
             aria-current={isActive ? 'page' : undefined}
             onClick={() => onSelectNav(t.key)}
@@ -1310,6 +1322,8 @@ export function KatanaBottomBar({
             }}
           >
             <div
+              key={isActive ? 'on' : 'off'}
+              className={isActive ? 'katana-nav-pop' : undefined}
               style={{
                 position: 'relative',
                 padding: '3px 10px',
@@ -1531,10 +1545,10 @@ export function KatanaSkeletonGrid({ count = 6, columns = 3 }: { count?: number;
             overflow: 'hidden',
           }}
         >
-          <div style={{ width: '100%', aspectRatio: '2 / 3', background: KatanaColors.surfaceAlt }} />
+          <div className="katana-cover-shimmer" style={{ width: '100%', aspectRatio: '2 / 3' }} />
           <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ height: 13, width: '82%', borderRadius: 4, background: KatanaColors.surfaceGlow }} />
-            <div style={{ height: 10, width: '54%', borderRadius: 4, background: KatanaColors.surfaceAlt }} />
+            <div className="katana-cover-shimmer" style={{ height: 13, width: '82%', borderRadius: 4 }} />
+            <div className="katana-cover-shimmer" style={{ height: 10, width: '54%', borderRadius: 4 }} />
           </div>
         </div>
       ))}
@@ -1543,11 +1557,10 @@ export function KatanaSkeletonGrid({ count = 6, columns = 3 }: { count?: number;
 }
 
 export function KatanaSkeletonList({ count = 4 }: { count?: number }) {
-  const bar = (height: number, width: number | string, bg: string, extra?: CSSProperties): CSSProperties => ({
+  const bar = (height: number, width: number | string, extra?: CSSProperties): CSSProperties => ({
     height,
     width,
     borderRadius: 4,
-    background: bg,
     ...extra,
   });
   return (
@@ -1564,15 +1577,15 @@ export function KatanaSkeletonList({ count = 4 }: { count?: number }) {
             border: `1px solid ${KatanaColors.border}`,
           }}
         >
-          <div style={{ width: 88, height: 126, borderRadius: 8, background: KatanaColors.surfaceAlt, flexShrink: 0 }} />
+          <div className="katana-cover-shimmer" style={{ width: 88, height: 126, borderRadius: 8, flexShrink: 0 }} />
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
-            <div style={bar(15, '70%', KatanaColors.surfaceGlow)} />
-            <div style={bar(11, '42%', KatanaColors.surfaceAlt)} />
+            <div className="katana-cover-shimmer" style={bar(15, '70%')} />
+            <div className="katana-cover-shimmer" style={bar(11, '42%')} />
             <div style={{ display: 'flex', gap: 6 }}>
-              <div style={bar(20, 54, KatanaColors.surfaceAlt, { borderRadius: 6 })} />
-              <div style={bar(20, 64, KatanaColors.surfaceAlt, { borderRadius: 6 })} />
+              <div className="katana-cover-shimmer" style={bar(20, 54, { borderRadius: 6 })} />
+              <div className="katana-cover-shimmer" style={bar(20, 64, { borderRadius: 6 })} />
             </div>
-            <div style={bar(28, '100%', KatanaColors.surfaceAlt, { borderRadius: 7, marginTop: 4 })} />
+            <div className="katana-cover-shimmer" style={bar(28, '100%', { borderRadius: 7, marginTop: 4 })} />
           </div>
         </div>
       ))}

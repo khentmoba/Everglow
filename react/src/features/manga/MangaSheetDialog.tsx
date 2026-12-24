@@ -186,6 +186,7 @@ export function BottomSheetDialog({
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
+      className="katana-sheet-backdrop"
       style={{
         position: 'fixed',
         inset: 0,
@@ -202,6 +203,7 @@ export function BottomSheetDialog({
     >
       <div
         ref={sheetRef}
+        className="katana-sheet-enter"
         style={{
           width: '100%',
           maxWidth,

@@ -170,9 +170,11 @@ function FeaturedHero({
       {/* Full-bleed cover artwork stage */}
       {backdropUrl ? (
         <img
+          key={featured.slug}
           src={backdropUrl}
           alt=""
           aria-hidden="true"
+          className="katana-hero-fade"
           crossOrigin={
             backdropUrl.includes('proxyMangaKatana') ||
             backdropUrl.includes('proxyMangaImage') ||
@@ -248,6 +250,7 @@ function FeaturedHero({
         )}
 
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10 }}>
+          <div key={featured.slug} className="katana-hero-content" style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10 }}>
           <div
             className="katana-tabular"
             style={{
@@ -332,6 +335,7 @@ function FeaturedHero({
               {featured.summary}
             </p>
           )}
+          </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
             <KatanaButton
@@ -352,7 +356,7 @@ function FeaturedHero({
             />
             <button
               type="button"
-              className="bare-button"
+              className="bare-button katana-press"
               onClick={() => onSelectManga(featured.slug)}
               style={{
                 minHeight: 46,
@@ -2625,7 +2629,9 @@ export const MangaHome = memo(function MangaHome({
           />
         )
       ) : (
-        renderFeedItems(activeFeedItems)
+        <div key={`${type}-${feedTab}-${typePage}`} className="katana-view-enter">
+          {renderFeedItems(activeFeedItems)}
+        </div>
       )}
       {type !== 'all' && activeFeedItems.length > 0 && (
         <div style={{ marginTop: 16 }}>
