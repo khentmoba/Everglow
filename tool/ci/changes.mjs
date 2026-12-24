@@ -28,6 +28,9 @@ export function selectChecks(paths) {
       enable('app', 'browser', 'web');
     } else if (path === 'tool/agent_smoke.mjs') {
       enable('web');
+    } else if (path.startsWith('cloudflare/')) {
+      // Streaming Worker tests run unconditionally in the changes job; skip
+      // Firestore/Storage emulator setup for Worker-only PRs.
     } else if (path.startsWith('tool/perf/') || path.startsWith('docs/') ||
         (path.startsWith('.agents/skills/') && path.endsWith('.md')) || /^[^/]+\.md$/.test(path) ||
         ['.gitignore', '.gitattributes', '.editorconfig', 'LICENSE', '.github/pull_request_template.md'].includes(path)) {

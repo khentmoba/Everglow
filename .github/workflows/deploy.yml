@@ -43,7 +43,7 @@ jobs:
             echo "FCM_VAPID_KEY and SPOTIFY_CLIENT_ID secrets are required for the production client build."
             exit 1
           fi
-          npm run build
+          npm run build:vite
 
       - name: Install firebase-tools
         run: npm install -g firebase-tools@15

@@ -24,6 +24,7 @@ for (const [name, paths, want] of [
   ['rules-only changes execute privacy tests', ['firestore.rules', 'storage.rules'], {...baseline, security:true}],
   ['client auth changes also execute privacy tests', ['react/src/core/services/auth.ts'], {...baseline, app:true, browser:true, web:true, security:true}],
   ['worker changes retain the release build and deterministic worker tests', ['tool/agent_smoke.mjs'], {...baseline, web:true}],
+  ['cloudflare worker edits keep deploy prerequisites without emulator rules tests', ['cloudflare/src/anime.js'], baseline],
   ['performance tool changes use manual browser verification', ['tool/perf/_harness.mjs'], baseline],
   ['CI changes verify every affected execution path', ['.github/workflows/quality.yml'], all],
   ['selection logic changes cannot skip their own consumers', ['tool/ci/changes.mjs'], all],

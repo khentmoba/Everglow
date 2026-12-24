@@ -89,7 +89,7 @@ jobs:
           if [ -z "$VITE_FCM_VAPID_KEY" ] || [ -z "$VITE_SPOTIFY_CLIENT_ID" ]; then
             echo "::warning::FCM_VAPID_KEY/SPOTIFY_CLIENT_ID secret is empty; the production deploy would fail its client-key guard."
           fi
-          npm run build
+          npm run build:vite
       - name: Regression guards (including docs/release consistency)
         run: node tool/ci/run_checks.mjs
       - name: React shell & offline SW tests
