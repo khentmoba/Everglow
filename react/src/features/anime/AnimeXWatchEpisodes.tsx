@@ -1,7 +1,7 @@
 // Faithful port of animex_watch_page_episodes.dart, animex_episodes_mobile.dart,
 // animex_episodes_desktop.dart and the spoiler helpers of animex_watch_page_sheets.dart.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { OfflineIds, useOfflineMedia } from '../../core/services/offlineMedia';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { OfflineIds, offlineMedia, useOfflineMedia } from '../../core/services/offlineMedia';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
@@ -190,22 +190,89 @@ export function EpisodeThumbnail({
 
 // ---------- Download button ----------
 
+const EPISODE_PAGE_SIZE = 100;
+type EpisodeDownloadState = 'downloaded' | 'downloading' | 'none';
+
+function resolveInitialEpisodePage(list: AniListEpisode[], selectedEpisode: number): number {
+  if (list.length <= EPISODE_PAGE_SIZE) return 0;
+  const idx = list.findIndex((e) => e.number === selectedEpisode);
+  return idx >= 0 ? Math.floor(idx / EPISODE_PAGE_SIZE) : 0;
+}
+
+function EpisodeRangeBar({
+  list,
+  page,
+  onSelectPage,
+}: {
+  list: AniListEpisode[];
+  page: number;
+  onSelectPage: (page: number) => void;
+}) {
+  const pageCount = Math.ceil(list.length / EPISODE_PAGE_SIZE);
+  if (pageCount <= 1) return null;
+  return (
+    <div
+      className="no-scrollbar"
+      style={{
+        display: 'flex',
+        gap: 6,
+        overflowX: 'auto',
+        paddingBottom: 6,
+        marginBottom: 4,
+      }}
+    >
+      {Array.from({ length: pageCount }, (_, i) => {
+        const start = i * EPISODE_PAGE_SIZE;
+        const end = Math.min(list.length - 1, start + EPISODE_PAGE_SIZE - 1);
+        const firstNum = list[start]?.number ?? start + 1;
+        const lastNum = list[end]?.number ?? end + 1;
+        const active = i === page;
+        return (
+          <button
+            key={i}
+            type="button"
+            className="bare-button"
+            aria-pressed={active}
+            onClick={() => onSelectPage(i)}
+            style={{
+              flexShrink: 0,
+              minHeight: 30,
+              padding: '0 10px',
+              borderRadius: T.radiusMd,
+              background: active ? withAlpha(T.accent, 0.2) : white(0.05),
+              border: `1px solid ${active ? withAlpha(T.accent, 0.55) : T.border}`,
+              ...dmSansStyle({
+                size: 11.5,
+                color: active ? T.accentText : T.textSecondary,
+                weight: active ? 700 : 600,
+              }),
+            }}
+          >
+            {firstNum}–{lastNum}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function DownloadButton({
   animeId,
   episode,
   animeTitle,
   fallbackPoster,
+  downloadState,
   desktop,
 }: {
   animeId: number;
   episode: AniListEpisode;
   animeTitle: string;
   fallbackPoster: string;
+  downloadState: EpisodeDownloadState;
   desktop?: boolean;
 }) {
-  const offline = useOfflineMedia();
   const id = OfflineIds.animeEpisodeId(animeId, episode.number);
-  if (offline.isDownloaded(id)) {
+  if (downloadState === 'downloaded') {
     return (
       <div style={{ paddingLeft: 6, paddingTop: desktop ? 2 : 0, flexShrink: 0 }}>
         <Tooltip message="Downloaded for offline viewing">
@@ -214,7 +281,7 @@ function DownloadButton({
       </div>
     );
   }
-  if (offline.isDownloading(id)) {
+  if (downloadState === 'downloading') {
     return (
       <div style={{ paddingLeft: 6, paddingTop: desktop ? 2 : 0, flexShrink: 0 }}>
         <CircularProgress size={16} strokeWidth={2} color={T.accent} />
@@ -231,7 +298,7 @@ function DownloadButton({
           onClick={(ev) => {
             ev.stopPropagation();
             showSnackBar(`Downloading Episode ${episode.number}...`, { duration: 2000 });
-            void offline.startDownloadMedia({
+            void offlineMedia.startDownloadMedia({
               id,
               type: 'anime',
               mediaId: `${animeId}`,
@@ -288,7 +355,8 @@ interface CardProps {
   hideSpoilers: boolean;
   watched?: boolean;
   resumeFraction?: number;
-  onTap: () => void;
+  downloadState: EpisodeDownloadState;
+  onSelectEpisode: (episodeNumber: number) => void;
 }
 
 export interface EpisodesProps {
@@ -478,7 +546,7 @@ function EpisodeStatusLine({
   return null;
 }
 
-function MobileEpisodeRow(p: CardProps) {
+const MobileEpisodeRow = memo(function MobileEpisodeRow(p: CardProps) {
   const hidden = p.hideSpoilers;
   const ep = hidden ? episodeWithoutSpoilers(p.episode) : p.episode;
   const title = !hidden && ep.title ? ep.title : `Episode ${ep.number}`;
@@ -486,7 +554,7 @@ function MobileEpisodeRow(p: CardProps) {
     <button
       type="button"
       className="bare-button"
-      onClick={p.onTap}
+      onClick={() => p.onSelectEpisode(p.episode.number)}
       aria-current={p.isPlaying ? 'true' : undefined}
       style={{
         width: '100%',
@@ -535,19 +603,43 @@ function MobileEpisodeRow(p: CardProps) {
           wrapStyle={{ flexWrap: 'wrap', marginLeft: 'auto' }}
         />
       </div>
-      <DownloadButton animeId={p.animeId} episode={p.episode} animeTitle={p.animeTitle} fallbackPoster={p.fallbackPoster} />
+      <DownloadButton
+        animeId={p.animeId}
+        episode={p.episode}
+        animeTitle={p.animeTitle}
+        fallbackPoster={p.fallbackPoster}
+        downloadState={p.downloadState}
+      />
     </button>
   );
-}
+});
 
 export function MobileEpisodesSection(p: EpisodesProps) {
   const hideSpoilers = useHideSpoilers();
+  const offline = useOfflineMedia();
   const [showSearch, setShowSearch] = useState(false);
   const [ascending, setAscending] = useState(true);
   const [text, setText] = useState('');
   const query = text.trim().toLowerCase();
 
-  const displayList = filterEpisodes(p.episodes, query, p.selectedEpisode, hideSpoilers, ascending);
+  const displayList = useMemo(
+    () => filterEpisodes(p.episodes, query, p.selectedEpisode, hideSpoilers, ascending),
+    [p.episodes, query, p.selectedEpisode, hideSpoilers, ascending],
+  );
+  const [page, setPage] = useState(() => resolveInitialEpisodePage(displayList, p.selectedEpisode));
+  const maxPage = Math.max(0, Math.ceil(displayList.length / EPISODE_PAGE_SIZE) - 1);
+  const safePage = query ? 0 : Math.min(page, maxPage);
+  useEffect(() => {
+    setPage(resolveInitialEpisodePage(displayList, p.selectedEpisode));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.animeId, p.selectedEpisode, ascending]);
+  const visibleList = useMemo(
+    () =>
+      displayList.length <= EPISODE_PAGE_SIZE
+        ? displayList
+        : displayList.slice(safePage * EPISODE_PAGE_SIZE, (safePage + 1) * EPISODE_PAGE_SIZE),
+    [displayList, safePage],
+  );
   const progress = useSeriesProgress(p.animeId);
 
 
@@ -660,33 +752,43 @@ export function MobileEpisodesSection(p: EpisodesProps) {
           No episodes found matching "{query}"
         </div>
       ) : (
-        <div
-          style={{
-            display: 'grid',
-            // A tablet row was a phone row stretched to 780px with a dead
-            // right half; two columns use that width instead.
-            gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
-            gap: 2,
-          }}
-        >
-          {displayList.map((ep) => {
-            const active = ep.number === p.selectedEpisode;
-            return (
-              <MobileEpisodeRow
-                key={ep.number}
-                episode={ep}
-                fallbackPoster={p.fallbackPoster}
-                animeTitle={p.animeTitle}
-                animeId={p.animeId}
-                isPlaying={active}
-                isBroken={active && p.isBroken}
-                watched={!active && ep.number < progress.watchedThrough}
-                resumeFraction={resumeFractionFor(ep.number, active, progress)}
-                hideSpoilers={Boolean(p.airing) && hideSpoilers && ep.number >= p.selectedEpisode}
-                onTap={() => p.onSelectEpisode(ep.number)}
-              />
-            );
-          })}
+        <div>
+          <EpisodeRangeBar list={displayList} page={safePage} onSelectPage={setPage} />
+          <div
+            style={{
+              display: 'grid',
+              // A tablet row was a phone row stretched to 780px with a dead
+              // right half; two columns use that width instead.
+              gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
+              gap: 2,
+            }}
+          >
+            {visibleList.map((ep) => {
+              const active = ep.number === p.selectedEpisode;
+              const dlId = OfflineIds.animeEpisodeId(p.animeId, ep.number);
+              const downloadState: EpisodeDownloadState = offline.isDownloaded(dlId)
+                ? 'downloaded'
+                : offline.isDownloading(dlId)
+                  ? 'downloading'
+                  : 'none';
+              return (
+                <MobileEpisodeRow
+                  key={ep.number}
+                  episode={ep}
+                  fallbackPoster={p.fallbackPoster}
+                  animeTitle={p.animeTitle}
+                  animeId={p.animeId}
+                  isPlaying={active}
+                  isBroken={active && p.isBroken}
+                  watched={!active && ep.number < progress.watchedThrough}
+                  resumeFraction={resumeFractionFor(ep.number, active, progress)}
+                  hideSpoilers={Boolean(p.airing) && hideSpoilers && ep.number >= p.selectedEpisode}
+                  downloadState={downloadState}
+                  onSelectEpisode={p.onSelectEpisode}
+                />
+              );
+            })}
+          </div>
         </div>
       )}
     </div>
@@ -696,14 +798,14 @@ export function MobileEpisodesSection(p: EpisodesProps) {
 // ---------- _DesktopEpisodeTile ----------
 
 /** Desktop row: same density as the phone list, with room for a synopsis. */
-function DesktopEpisodeTile(p: CardProps) {
+const DesktopEpisodeTile = memo(function DesktopEpisodeTile(p: CardProps) {
   const [hovered, setHovered] = useState(false);
   const hidden = p.hideSpoilers;
   const title = hidden || !p.episode.title ? `Episode ${p.episode.number}` : p.episode.title;
   const synopsis = hidden ? '' : (p.episode.synopsis?.trim() ?? '');
   return (
     <div
-      onClick={p.onTap}
+      onClick={() => p.onSelectEpisode(p.episode.number)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
@@ -752,10 +854,17 @@ function DesktopEpisodeTile(p: CardProps) {
           </div>
         )}
       </div>
-      <DownloadButton animeId={p.animeId} episode={p.episode} animeTitle={p.animeTitle} fallbackPoster={p.fallbackPoster} desktop />
+      <DownloadButton
+        animeId={p.animeId}
+        episode={p.episode}
+        animeTitle={p.animeTitle}
+        fallbackPoster={p.fallbackPoster}
+        downloadState={p.downloadState}
+        desktop
+      />
     </div>
   );
-}
+});
 
 // ---------- _DesktopEpisodesSidebar ----------
 
@@ -875,7 +984,25 @@ export function DesktopEpisodesSidebar(p: EpisodesProps) {
       : p.nextSeason
         ? `${p.nextSeason.label} (Episode 1)`
         : undefined);
-  const displayList = filterEpisodes(p.episodes, query, p.selectedEpisode, hideSpoilers, ascending);
+  const displayList = useMemo(
+    () => filterEpisodes(p.episodes, query, p.selectedEpisode, hideSpoilers, ascending),
+    [p.episodes, query, p.selectedEpisode, hideSpoilers, ascending],
+  );
+  const offline = useOfflineMedia();
+  const [page, setPage] = useState(() => resolveInitialEpisodePage(displayList, p.selectedEpisode));
+  const maxPage = Math.max(0, Math.ceil(displayList.length / EPISODE_PAGE_SIZE) - 1);
+  const safePage = query ? 0 : Math.min(page, maxPage);
+  useEffect(() => {
+    setPage(resolveInitialEpisodePage(displayList, p.selectedEpisode));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.animeId, p.selectedEpisode, ascending]);
+  const visibleList = useMemo(
+    () =>
+      displayList.length <= EPISODE_PAGE_SIZE
+        ? displayList
+        : displayList.slice(safePage * EPISODE_PAGE_SIZE, (safePage + 1) * EPISODE_PAGE_SIZE),
+    [displayList, safePage],
+  );
   const box: CSSProperties = {
     height: 34,
     boxSizing: 'border-box',
@@ -990,8 +1117,15 @@ export function DesktopEpisodesSidebar(p: EpisodesProps) {
                 'linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 28px), transparent 100%)',
             }}
           >
-            {displayList.map((ep) => {
+            <EpisodeRangeBar list={displayList} page={safePage} onSelectPage={setPage} />
+            {visibleList.map((ep) => {
               const active = ep.number === p.selectedEpisode;
+              const dlId = OfflineIds.animeEpisodeId(p.animeId, ep.number);
+              const downloadState: EpisodeDownloadState = offline.isDownloaded(dlId)
+                ? 'downloaded'
+                : offline.isDownloading(dlId)
+                  ? 'downloading'
+                  : 'none';
               return (
                 <DesktopEpisodeTile
                   key={ep.number}
@@ -1004,7 +1138,8 @@ export function DesktopEpisodesSidebar(p: EpisodesProps) {
                   watched={!active && ep.number < progress.watchedThrough}
                   resumeFraction={resumeFractionFor(ep.number, active, progress)}
                   hideSpoilers={Boolean(p.airing) && hideSpoilers && ep.number >= p.selectedEpisode}
-                  onTap={() => p.onSelectEpisode(ep.number)}
+                  downloadState={downloadState}
+                  onSelectEpisode={p.onSelectEpisode}
                 />
               );
             })}
