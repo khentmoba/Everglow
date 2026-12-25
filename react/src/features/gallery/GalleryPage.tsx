@@ -1,5 +1,5 @@
 // Port of lib/features/gallery/presentation/screens/gallery_screen.dart + map/week/viewer/add views.
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
@@ -273,6 +273,9 @@ export function GalleryPage() {
   };
   const closeViewer = useCallback(() => setViewer(null), []);
   const closeAdd = useCallback(() => setAddOpen(false), []);
+  const openPhotoViewer = useCallback((photos: MemoryPhoto[], index: number) => {
+    setViewer({ photos, index });
+  }, []);
 
   return (
     <EverglowScaffold
@@ -377,7 +380,7 @@ export function GalleryPage() {
             <PhotoGrid
               photos={searchResults ?? []}
               cols={cols}
-              onOpen={(i) => setViewer({ photos: searchResults ?? [], index: i })}
+              onOpen={openPhotoViewer}
             />
           )
         ) : (
@@ -402,20 +405,16 @@ export function GalleryPage() {
             onData={(live) => {
               livePhotos.current = live;
             }}
-            builder={(live) => {
-              const liveIds = new Set(live.map((p) => p.id));
-              const all = [...live, ...older.filter((p) => !liveIds.has(p.id))];
-              return (
-                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                  <PhotoGrid photos={all} cols={cols} onOpen={(i) => setViewer({ photos: all, index: i })} />
-                  {live.length === 40 && !olderDone && (
-                    <TextButton onPressed={loadingOlder ? undefined : () => void loadOlder()}>
-                      {loadingOlder ? 'Loading older photos...' : 'Load older photos'}
-                    </TextButton>
-                  )}
-                </div>
-              );
-            }}
+            builder={(live) => (
+              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                <MergedPhotoGrid live={live} older={older} cols={cols} onOpen={openPhotoViewer} />
+                {live.length === 40 && !olderDone && (
+                  <TextButton onPressed={loadingOlder ? undefined : () => void loadOlder()}>
+                    {loadingOlder ? 'Loading older photos...' : 'Load older photos'}
+                  </TextButton>
+                )}
+              </div>
+            )}
           />
         )}
       </div>
@@ -429,8 +428,36 @@ export function GalleryPage() {
   );
 }
 
-function PhotoGrid({ photos, cols, onOpen }: { photos: MemoryPhoto[]; cols: number; onOpen: (index: number) => void }) {
+const MergedPhotoGrid = memo(function MergedPhotoGrid({
+  live,
+  older,
+  cols,
+  onOpen,
+}: {
+  live: MemoryPhoto[];
+  older: MemoryPhoto[];
+  cols: number;
+  onOpen: (photos: MemoryPhoto[], index: number) => void;
+}) {
+  const all = useMemo(() => {
+    if (older.length === 0) return live;
+    const liveIds = new Set(live.map((p) => p.id));
+    return [...live, ...older.filter((p) => !liveIds.has(p.id))];
+  }, [live, older]);
+  return <PhotoGrid photos={all} cols={cols} onOpen={onOpen} />;
+});
+
+const PhotoGrid = memo(function PhotoGrid({
+  photos,
+  cols,
+  onOpen,
+}: {
+  photos: MemoryPhoto[];
+  cols: number;
+  onOpen: (photos: MemoryPhoto[], index: number) => void;
+}) {
   const newest = photos[0]?.uploadedAt;
+  const handleSelect = useCallback((index: number) => onOpen(photos, index), [onOpen, photos]);
   return (
     <div className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
       {photos.length > 0 && (
@@ -456,12 +483,18 @@ function PhotoGrid({ photos, cols, onOpen }: { photos: MemoryPhoto[]; cols: numb
         }}
       >
         {photos.map((photo, index) => (
-          <PhotoCard key={photo.id} photo={photo} featured={index === 0 && photos.length > 2} onClick={() => onOpen(index)} />
+          <PhotoCard
+            key={photo.id}
+            photo={photo}
+            index={index}
+            featured={index === 0 && photos.length > 2}
+            onSelect={handleSelect}
+          />
         ))}
       </div>
     </div>
   );
-}
+});
 
 /** EverglowSkeletonGrid(count: 6, spacing: 10, childAspectRatio: 0.82). */
 function SkeletonGrid({ cols }: { cols: number }) {
@@ -533,14 +566,24 @@ function TokenTrackedPhotoImg({ photo, featured, onRecovered }: { photo: MemoryP
   );
 }
 
-const PhotoCard = memo(function PhotoCard({ photo, featured = false, onClick }: { photo: MemoryPhoto; featured?: boolean; onClick: () => void }) {
+const PhotoCard = memo(function PhotoCard({
+  photo,
+  index,
+  featured = false,
+  onSelect,
+}: {
+  photo: MemoryPhoto;
+  index: number;
+  featured?: boolean;
+  onSelect: (index: number) => void;
+}) {
   const [hovered, setHovered] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   return (
     <button
       type="button"
       className="bare-button"
-      onClick={onClick}
+      onClick={() => onSelect(index)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       aria-label={photo.caption || 'Memory photo'}
