@@ -1,6 +1,6 @@
 // Port of lib/features/cinema/presentation/widgets/tabs/cinema_library_tab.dart
 // (+ cinema_viewing_preferences.dart).
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
 import { lineHeight } from '../../core/theme/paint';
@@ -60,31 +60,42 @@ export function CinemaLibraryTab({
 
   const isDesktop = width >= 1024;
   const h = isDesktop ? 48 : 16;
-  const all = watchlist.filter(isCinemaItem);
-  const filtered =
-    filter === 'watching'
-      ? all.filter(isCurrentlyWatching)
-      : filter === 'toWatch'
-        ? all.filter((m) => status(m) === 'to-watch')
-        : filter === 'watched'
-          ? all.filter(isWatchedItem)
-          : filter === 'reminders'
-            ? all.filter((m) => m.remindMe)
-            : all;
-  const q = search.trim().toLowerCase();
-  const visible = filtered
-    .filter((m) => m.title.toLowerCase().includes(q))
-    .sort((a, b) => {
+  const all = useMemo(() => watchlist.filter(isCinemaItem), [watchlist]);
+  const filtered = useMemo(
+    () =>
+      filter === 'watching'
+        ? all.filter(isCurrentlyWatching)
+        : filter === 'toWatch'
+          ? all.filter((m) => status(m) === 'to-watch')
+          : filter === 'watched'
+            ? all.filter(isWatchedItem)
+            : filter === 'reminders'
+              ? all.filter((m) => m.remindMe)
+              : all,
+    [all, filter],
+  );
+  const lowerTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of all) map.set(m.id, m.title.toLowerCase());
+    return map;
+  }, [all]);
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matched = q ? filtered.filter((m) => (lowerTitleById.get(m.id) ?? '').includes(q)) : [...filtered];
+    return matched.sort((a, b) => {
+      const la = lowerTitleById.get(a.id) ?? '';
+      const lb = lowerTitleById.get(b.id) ?? '';
       const c =
         sort === 'recentlySaved'
           ? b.addedAt.getTime() - a.addedAt.getTime()
           : sort === 'lastWatched'
             ? (b.progressUpdatedAt?.getTime() ?? 0) - (a.progressUpdatedAt?.getTime() ?? 0)
-            : a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+            : la < lb ? -1 : la > lb ? 1 : 0;
       if (c !== 0) return c;
-      const t = a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+      const t = la < lb ? -1 : la > lb ? 1 : 0;
       return t !== 0 ? t : a.id.localeCompare(b.id);
     });
+  }, [filtered, lowerTitleById, search, sort]);
   const cols = isDesktop ? 6 : width >= 600 ? 5 : 3;
 
   return (
