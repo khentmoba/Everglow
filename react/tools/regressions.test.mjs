@@ -660,8 +660,8 @@ test('Restored Flutter features: Creator Studio, Jukebox insights, TV nav, Slow-
     await page.waitForSelector('text=Anniversary Soundtrack', { timeout: 5_000 });
 
     await page.goto(`${baseUrl}/cinema?agent=1&hud=0&tv=1`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('nav[aria-label="TV Media Navigation"]', { timeout: 10_000 });
-    await page.waitForSelector('text=MangaCelestia', { timeout: 5_000 });
+    await page.waitForSelector('nav[aria-label="Cinema TV Navigation"]', { timeout: 10_000 });
+    await page.waitForSelector('nav[aria-label="Cinema TV Navigation"] button[aria-label="Anime"]', { timeout: 5_000 });
 
     await page.goto(`${baseUrl}/watch-party?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('text=Create a room', { timeout: 10_000 });
