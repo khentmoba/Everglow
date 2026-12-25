@@ -461,7 +461,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 }
 .emblem-breath { animation: emblem-breath 6.8s ease-in-out infinite; will-change: transform; }
 .emblem-spin { animation: emblem-spin 14s linear infinite; will-change: transform; }
-.title-shimmer { background-size: 260% 100%; animation: title-shimmer 4.2s linear infinite; }
+.title-shimmer { background-size: 260% 100%; background-position: 50% 0; animation: title-shimmer 4.2s linear 2; }
 @media (max-width: 768px) {
   .title-shimmer { animation: none; }
 }

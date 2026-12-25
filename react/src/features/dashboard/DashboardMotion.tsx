@@ -199,11 +199,11 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
     // (layout thrash); ResizeObserver keeps it fresh on rotation/resize.
     const sizeObserver =
       typeof ResizeObserver !== 'undefined' && canvasRef.current
-        ? new ResizeObserver(() => {
-            const c = canvasRef.current;
-            if (!c) return;
-            cachedW = c.clientWidth;
-            cachedH = c.clientHeight;
+        ? new ResizeObserver((entries) => {
+            const entry = entries[0];
+            if (!entry) return;
+            cachedW = Math.round(entry.contentRect.width);
+            cachedH = Math.round(entry.contentRect.height);
           })
         : null;
     if (sizeObserver && canvasRef.current) sizeObserver.observe(canvasRef.current);
@@ -223,6 +223,33 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
         sctx.beginPath();
         sctx.arc(half, half, half / 1.6, 0, Math.PI * 2);
         sctx.fill();
+      }
+      return sprite;
+    });
+    const petalSprites = PETALS.map((petal) => {
+      const sprite = document.createElement('canvas');
+      const size = 32;
+      const half = size / 2;
+      sprite.width = size;
+      sprite.height = size;
+      const pctx = sprite.getContext('2d');
+      if (pctx) {
+        pctx.translate(half, half);
+        pctx.scale(half * 0.85, half * 0.85);
+        pctx.fillStyle = petal.color;
+        pctx.beginPath();
+        pctx.moveTo(0, -1);
+        pctx.bezierCurveTo(0.42, -0.52, 0.36, 0.02, 0, 0.6);
+        pctx.bezierCurveTo(-0.36, 0.02, -0.42, -0.52, 0, -1);
+        pctx.closePath();
+        pctx.fill();
+        pctx.strokeStyle = withAlpha(AppColors.petalWhite, 0.45);
+        pctx.lineWidth = 0.14;
+        pctx.lineCap = 'round';
+        pctx.beginPath();
+        pctx.moveTo(0, -0.9);
+        pctx.lineTo(0, 0.3);
+        pctx.stroke();
       }
       return sprite;
     });
@@ -282,9 +309,9 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
       if (cachedW !== w) cachedW = w;
       if (cachedH !== h) cachedH = h;
       if (w <= 0 || h <= 0) return;
-      const dpr = 1;
-      const pw = Math.round(w * dpr);
-      const ph = Math.round(h * dpr);
+      const dpr = 0.5;
+      const pw = Math.max(1, Math.round(w * dpr));
+      const ph = Math.max(1, Math.round(h * dpr));
       if (canvas.width !== pw || canvas.height !== ph) {
         canvas.width = pw;
         canvas.height = ph;
@@ -343,43 +370,24 @@ export function DashboardAmbience({ scrollRef }: { scrollRef: RefObject<HTMLDivE
         ctx.drawImage(sparkleSprites[si], x - halfDraw, y - halfDraw, halfDraw * 2, halfDraw * 2);
       }
 
-      const maxTrails = 1;
-      for (const petal of PETALS) {
-        for (let g = 0; g < maxTrails; g++) {
-          const dt = g === 0 ? 0 : g === 1 ? 0.006 : 0.013;
-          const p = frac(t * petal.speed + petal.phase - dt);
-          const y = h * (1 - p) - petal.size;
-          const x =
-            frac(petal.baseX + t * petal.drift) * w +
-            Math.sin(t * Math.PI * 2 * petal.swayFreq + petal.swayPhase) * petal.swayAmp * w;
-          const angle = petal.tilt + p * petal.rotTurns * Math.PI * 2;
-          const ps = petal.size * (g === 0 ? 1 : 1 - g * 0.22);
-          let alpha = petal.alpha * (g === 0 ? 1 : Math.pow(0.45, g));
-          const edgeFade = p < 0.05 ? p / 0.05 : p > 0.95 ? (1 - p) / 0.05 : 1;
-          alpha *= edgeFade;
-          if (alpha <= 0.01) continue;
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.rotate(angle);
-          ctx.scale(ps, ps);
-          ctx.fillStyle = withAlpha(petal.color, alpha);
-          ctx.beginPath();
-          ctx.moveTo(0, -1);
-          ctx.bezierCurveTo(0.42, -0.52, 0.36, 0.02, 0, 0.6);
-          ctx.bezierCurveTo(-0.36, 0.02, -0.42, -0.52, 0, -1);
-          ctx.closePath();
-          ctx.fill();
-          if (g === 0) {
-            ctx.strokeStyle = withAlpha(AppColors.petalWhite, alpha * 0.45);
-            ctx.lineWidth = 0.14;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(0, -0.9);
-            ctx.lineTo(0, 0.3);
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
+      for (let pi = 0; pi < PETALS.length; pi++) {
+        const petal = PETALS[pi];
+        const p = frac(t * petal.speed + petal.phase);
+        const y = h * (1 - p) - petal.size;
+        const x =
+          frac(petal.baseX + t * petal.drift) * w +
+          Math.sin(t * Math.PI * 2 * petal.swayFreq + petal.swayPhase) * petal.swayAmp * w;
+        const angle = petal.tilt + p * petal.rotTurns * Math.PI * 2;
+        const edgeFade = p < 0.05 ? p / 0.05 : p > 0.95 ? (1 - p) / 0.05 : 1;
+        const alpha = petal.alpha * edgeFade;
+        if (alpha <= 0.01) continue;
+        const halfDraw = petal.size / 0.85;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.drawImage(petalSprites[pi], -halfDraw, -halfDraw, halfDraw * 2, halfDraw * 2);
+        ctx.restore();
       }
     };
 
