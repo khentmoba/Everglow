@@ -697,18 +697,18 @@ export function CinemaEpisodeDrawer({
           {screenW >= 680 ? (
             <div style={{ display: 'flex', alignItems: 'flex-start' }}>
               <div style={{ flex: '62 1 0', minWidth: 0 }}>
-                <LeftColumn />
+                {renderLeftColumn()}
               </div>
               <div style={{ width: 32, flexShrink: 0 }} />
               <div style={{ flex: '38 1 0', minWidth: 0 }}>
-                <RightColumn />
+                {renderRightColumn()}
               </div>
             </div>
           ) : (
             <>
-              <LeftColumn />
+              {renderLeftColumn()}
               <div style={{ height: 20 }} />
-              <RightColumn />
+              {renderRightColumn()}
             </>
           )}
           {inWatchlist && (
@@ -782,7 +782,7 @@ export function CinemaEpisodeDrawer({
     </div>
   );
 
-  function LeftColumn() {
+  function renderLeftColumn() {
     const meta: CSSProperties = {
       ...AppTypography.outfitWhite,
       fontSize: 14,
@@ -876,7 +876,7 @@ export function CinemaEpisodeDrawer({
     );
   }
 
-  function RightColumn() {
+  function renderRightColumn() {
     // RichText: no inherited bodyMedium height, so Outfit's own 1.26 line.
     const line = (label: string, value: ReactNode, bottom: number) => (
       <div style={{ paddingBottom: bottom, ...AppTypography.outfitWhite, fontSize: 13, lineHeight: lineHeight(13, 1.26) }}>
