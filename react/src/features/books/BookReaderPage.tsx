@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -158,6 +158,77 @@ function renderHighlighted(text: string, marks: ReaderHighlight[], accent: strin
   return <>{out}</>;
 }
 
+const ChapterParagraphs = memo(function ChapterParagraphs({
+  paragraphs,
+  pageTurn,
+  windowStart,
+  speaking,
+  followPara,
+  followChar,
+  paragraphOffsets,
+  fontFamily,
+  fontSize,
+  lineHeight,
+  align,
+  themeName,
+  focusMode,
+  focusIndex,
+  highlights,
+  onPickHighlight,
+}: {
+  paragraphs: string[];
+  pageTurn: boolean;
+  windowStart: number;
+  speaking: boolean;
+  followPara: number;
+  followChar: number;
+  paragraphOffsets: number[];
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+  align: ReaderSettings['align'];
+  themeName: ReaderTheme;
+  focusMode: boolean;
+  focusIndex: number;
+  highlights: ReaderHighlight[];
+  onPickHighlight: (h: ReaderHighlight) => void;
+}) {
+  return (
+    <>
+      {paragraphs.map((text, i) => {
+        const offsetIdx = windowStart + i;
+        const active =
+          speaking &&
+          (followPara >= 0
+            ? offsetIdx === followPara
+            : followChar >= (paragraphOffsets[offsetIdx] ?? 0) &&
+              followChar < (paragraphOffsets[offsetIdx] ?? 0) + spokenParagraph(text).length);
+        return (
+          <p
+            key={offsetIdx}
+            className={pageTurn ? 'page-slide' : undefined}
+            style={{
+              fontFamily,
+              fontSize,
+              lineHeight,
+              textAlign: align,
+              whiteSpace: text.includes('\n') ? 'pre-line' : 'normal',
+              opacity: focusMode && (speaking ? !active : offsetIdx !== focusIndex) ? 0.3 : 1,
+              margin: `0 0 ${Math.round(fontSize * 0.9)}px`,
+              padding: active ? '2px 6px' : '2px 0',
+              borderRadius: 6,
+              background: active ? withAlpha(AppColors.warmAmber, themeName === 'dark' ? 0.16 : 0.28) : 'transparent',
+              transition: 'opacity 240ms ease, background 180ms ease',
+            }}
+          >
+            {highlights.length > 0 ? renderHighlighted(text, highlights, AppColors.warmAmber, onPickHighlight) : text}
+          </p>
+        );
+      })}
+    </>
+  );
+});
+
 export function BookReaderPage({ startListening = false }: { startListening?: boolean }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -199,6 +270,10 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   const [selectionText, setSelectionText] = useState('');
   const [noteFor, setNoteFor] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const handlePickHighlight = useCallback((h: ReaderHighlight) => {
+    setNoteFor(h.id);
+    setNoteDraft(h.note);
+  }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [chromeHidden, setChromeHidden] = useState(false);
@@ -230,6 +305,8 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
   // on every render, including every TTS word-boundary update).
   const [focusPara, setFocusPara] = useState(0);
   const focusParaRef = useRef(0);
+  const focusModeRef = useRef(focusMode);
+  focusModeRef.current = focusMode;
   const followParaRef = useRef(-1);
   // Refs mirroring settings/page so the scroll rAF handler (which closes over
   // the first render's values in long-lived closures) reads fresh values.
@@ -248,7 +325,33 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     });
   };
 
-  const currentParagraphIndex = () => focusParaRef.current;
+  const measureParagraphAtScroll = (el: HTMLElement): number | null => {
+    const nodes = el.querySelectorAll('article p');
+    if (nodes.length === 0) return null;
+    const top = el.scrollTop + 60;
+    let lo = 0;
+    let hi = nodes.length - 1;
+    let idx = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if ((nodes[mid] as HTMLElement).offsetTop <= top) {
+        idx = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    const windowStart = settingsRef.current.pageTurn ? pageWindowStartRef.current : 0;
+    return windowStart + idx;
+  };
+
+  const currentParagraphIndex = () => {
+    if (!focusModeRef.current && scrollRef.current) {
+      const measured = measureParagraphAtScroll(scrollRef.current);
+      if (measured != null) focusParaRef.current = measured;
+    }
+    return focusParaRef.current;
+  };
 
   const syncState = () => {
     if (!book || !remoteSettledRef.current) return;
@@ -680,23 +783,12 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
         scrollRafRef.current = null;
         const frac = scrollFracRef.current;
         setScrollPct((prev) => (Math.round(prev * 100) === Math.round(frac * 100) ? prev : frac));
-        // Recompute the focus paragraph here (once per frame, inside the
-        // scroll path) instead of during render — render-time DOM queries +
-        // offsetTop reads forced layout on every render.
-        const nodes = el.querySelectorAll('article p');
-        if (nodes.length > 0) {
-          const top = el.scrollTop + 60;
-          let idx = 0;
-          for (let i = 0; i < nodes.length; i++) {
-            const node = nodes[i] as HTMLElement;
-            if (node.offsetTop <= top) idx = i;
-            else break;
-          }
-          // Page-turn mode shows a window of paragraphs; the DOM index is
-          // offset by the window start. Scroll mode: window starts at 0.
-          const windowStart = settingsRef.current.pageTurn ? pageWindowStartRef.current : 0;
-          const paraIdx = windowStart + idx;
-          if (paraIdx !== focusParaRef.current) {
+        // Only track focusPara per scroll frame when focusMode is active:
+        // otherwise setFocusPara re-renders every paragraph in the chapter on
+        // each paragraph boundary even though nothing reads focusPara.
+        if (focusModeRef.current) {
+          const paraIdx = measureParagraphAtScroll(el);
+          if (paraIdx != null && paraIdx !== focusParaRef.current) {
             focusParaRef.current = paraIdx;
             setFocusPara(paraIdx);
           }
@@ -900,29 +992,24 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
                 if (rel >= 0.2 && rel <= 0.8) setChromeHidden((v) => !v);
               }}
             >
-              {visibleParagraphs.map((text, i) => {
-                const offsetIdx = settings.pageTurn ? safePageIdx * perPage + i : i;
-                const active =
-                  speaking && (followPara >= 0 ? offsetIdx === followPara : followChar >= (paragraphOffsets[offsetIdx] ?? 0) && followChar < (paragraphOffsets[offsetIdx] ?? 0) + spokenParagraph(text).length);
-                return (
-                  <p
-                    key={offsetIdx}
-                    className={settings.pageTurn ? 'page-slide' : undefined}
-                    style={{
-                      fontFamily, fontSize: settings.fontSize, lineHeight: settings.lineHeight, textAlign: settings.align,
-                      whiteSpace: text.includes('\n') ? 'pre-line' : 'normal',
-                      opacity: focusMode && (speaking ? !active : offsetIdx !== focusIndex) ? 0.3 : 1,
-                      margin: `0 0 ${Math.round(settings.fontSize * 0.9)}px`,
-                      padding: active ? '2px 6px' : '2px 0',
-                      borderRadius: 6,
-                      background: active ? withAlpha(AppColors.warmAmber, settings.theme === 'dark' ? 0.16 : 0.28) : 'transparent',
-                      transition: 'opacity 240ms ease, background 180ms ease',
-                    }}
-                  >
-                    {renderHighlighted(text, chapterHighlights, AppColors.warmAmber, (h) => { setNoteFor(h.id); setNoteDraft(h.note); })}
-                  </p>
-                );
-              })}
+              <ChapterParagraphs
+                paragraphs={visibleParagraphs}
+                pageTurn={settings.pageTurn}
+                windowStart={settings.pageTurn ? safePageIdx * perPage : 0}
+                speaking={speaking}
+                followPara={speaking ? followPara : -1}
+                followChar={speaking ? followChar : -1}
+                paragraphOffsets={paragraphOffsets}
+                fontFamily={fontFamily}
+                fontSize={settings.fontSize}
+                lineHeight={settings.lineHeight}
+                align={settings.align}
+                themeName={settings.theme}
+                focusMode={focusMode}
+                focusIndex={focusMode ? focusIndex : -1}
+                highlights={chapterHighlights}
+                onPickHighlight={handlePickHighlight}
+              />
             </article>
             {settings.pageTurn && pageCount > 1 && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 24 }}>
@@ -1157,7 +1244,11 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
                 { value: 'on', label: 'Focus one paragraph' },
               ],
               focusMode ? 'on' : 'off',
-              (value) => setFocusMode(value === 'on'),
+              (value) => {
+                const next = value === 'on';
+                setFocusMode(next);
+                if (next) setFocusPara(currentParagraphIndex());
+              },
             )}
             {segmented<'left' | 'justify'>(
               'Alignment',
