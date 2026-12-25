@@ -1,8 +1,11 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { loadNamedModule } from '../../core/router/routeChunks';
 import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { useAuth } from '../../core/services/auth';
+import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
+import { useTvSpatialNav } from '../../core/system/tvSpatialNav';
 import { useViewport } from '../../core/system/viewport';
 import { Logger } from '../../core/system/logger';
 import { useSourceState } from '../../core/utils/liveSource';
@@ -24,6 +27,7 @@ import { AnimeXTokens } from './animeTokens';
 import { AnimeXMobileBottomNav, AnimeXTopHeader } from './AnimeUi';
 import { showAnimexTrailer } from './AnimeXPlayerFrame';
 import { TvMediaNavHeader } from '../../shared/widgets/shelf/TvMediaNavHeader';
+import { CinemaTvRail, type TvRailItem } from '../cinema/CinemaTvRail';
 import type { AIMessage } from '../ai/motchiDomain';
 
 // Sub-page chunks go through loadNamedModule (reload-once recovery) and a
@@ -48,8 +52,11 @@ const AnimeXWatchPage = lazy(() =>
 
 export function AnimePage() {
   const { width, height } = useViewport();
-  const { currentUser, isCoupleUser, isCinemaOnlyUser } = useAuth();
+  const auth = useAuth();
+  const { currentUser, isCoupleUser, isCinemaOnlyUser } = auth;
+  const isTv = useValue(TvMode.isTvMode);
   const navigate = useNavigate();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
 
   const [page, setPage] = useState<AnimexPageKind>('home');
@@ -244,11 +251,56 @@ export function AnimePage() {
     onOpenSearch: () => goTo('search'),
   };
 
-  const isDesktop = width >= AnimeXTokens.desktopNavBreakpoint;
+  const isDesktop = isTv || width >= AnimeXTokens.desktopNavBreakpoint;
   const hasDetail = Boolean(watchItem || dmcaOpen);
+
+  const handleLogout = useCallback(async () => {
+    await auth.logout();
+    void navigate('/');
+  }, [auth, navigate]);
+
+  const handleTvBack = useCallback(() => {
+    if (dmcaOpen) {
+      setDmcaOpen(false);
+      return;
+    }
+    if (page !== 'home') {
+      goTo('home');
+      return;
+    }
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!active?.closest('[data-tv-sidebar="true"]')) {
+      const sidebar = rootRef.current?.querySelector<HTMLElement>('[data-tv-sidebar="true"]');
+      const target =
+        sidebar?.querySelector<HTMLElement>('[aria-current="page"]') ??
+        sidebar?.querySelector<HTMLElement>('button');
+      target?.focus();
+    }
+  }, [dmcaOpen, page]);
+
+  useTvSpatialNav({
+    enabled: isTv && !watchItem,
+    scopeRef: rootRef,
+    onBack: handleTvBack,
+    resetKey: `${page}:${dmcaOpen ? 'dmca' : 'main'}`,
+  });
+
+  const tvRailItems: TvRailItem[] = useMemo(
+    () => [
+      { id: 'search', label: 'Search', icon: 'search', active: page === 'search' && !hasDetail, onSelect: () => goTo('search') },
+      { id: 'home', label: 'Home', icon: 'home', active: page === 'home' && !hasDetail, onSelect: () => goTo('home') },
+      { id: 'browse', label: 'Browse', icon: 'explore', active: page === 'browse' && !hasDetail, onSelect: () => goTo('browse') },
+      { id: 'seasonal', label: 'Seasonal', icon: 'bolt', active: page === 'seasonal' && !hasDetail, onSelect: () => goTo('seasonal') },
+      { id: 'schedule', label: 'Schedule', icon: 'calendar_today', active: page === 'schedule' && !hasDetail, onSelect: () => goTo('schedule') },
+      { id: 'myList', label: 'My List', icon: 'bookmark', active: page === 'myList' && !hasDetail, onSelect: () => goTo('myList') },
+      { id: 'cinema', label: 'Cinema', icon: 'movie', active: false, onSelect: () => void navigate('/cinema') },
+    ],
+    [hasDetail, navigate, page],
+  );
 
   return (
     <div
+      ref={rootRef}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -257,10 +309,22 @@ export function AnimePage() {
         color: AnimeXTokens.textPrimary,
       }}
     >
-      <TvMediaNavHeader currentRoute="/anime" />
+      {isTv ? (
+        !watchItem && (
+          <CinemaTvRail
+            userName={userName}
+            worldLabel="EVERGLOW ANIME"
+            items={tvRailItems}
+            onLogout={() => void handleLogout()}
+            onExitTvMode={() => TvMode.toggle()}
+          />
+        )
+      ) : (
+        <TvMediaNavHeader currentRoute="/anime" />
+      )}
       {/* A watch screen owns the whole frame: two header bars meant two back
           buttons and 70px of the player's height. */}
-      {!(watchItem && width < 600) && (
+      {!isTv && !(watchItem && width < 600) && (
       <AnimeXTopHeader
         page={page}
         hasDetail={hasDetail}
@@ -281,7 +345,7 @@ export function AnimePage() {
       />
       )}
 
-      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+      <div style={{ flex: 1, minHeight: 0, position: 'relative', marginLeft: isTv && !watchItem ? 76 : 0 }}>
         <div
           ref={scrollerRef}
           style={{ position: 'absolute', inset: 0, overflowY: 'auto', visibility: hasDetail ? 'hidden' : undefined }}
@@ -404,7 +468,7 @@ export function AnimePage() {
         )}
       </div>
 
-      {!isDesktop && !hasDetail && (
+      {!isTv && !isDesktop && !hasDetail && (
         <AnimeXMobileBottomNav page={page} hasDetail={hasDetail} onNavigate={goTo} onSearch={() => goTo('search')} />
       )}
     </div>

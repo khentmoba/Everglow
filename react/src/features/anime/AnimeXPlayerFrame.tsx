@@ -1,7 +1,7 @@
 // Faithful port of animex_player_web.dart: the sandboxed embed frame, its
 // postMessage bridge (progress, actions, content errors, wheel scroll), the
 // direct-video fallback, and the YouTube trailer modal.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
 import { cachedMediaToken, useMediaToken } from '../../core/utils/mediaToken';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
@@ -59,6 +59,10 @@ export interface AnimeXPlayerFrameProps {
   sandbox?: boolean;
   title?: string;
   onAutoNextChanged?: (autoNext: boolean) => void;
+  /** Fill 100% of the parent container without 16:9 boxing or rounded corners (TV fullscreen). */
+  fullBleed?: boolean;
+  /** Exposes a remote-key sender for TV fullscreen HUD controls. */
+  remoteControlRef?: MutableRefObject<((key: string) => boolean) | null>;
 }
 
 function hasMediaTokenParam(url: string): boolean {
@@ -265,7 +269,42 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   }, [props.skipTimes, props.nextToken, props.nextIsSeason, props.autoAdvance, props.title]);
 
   useEffect(() => {
-    if (isDirectVideo || !isAnimeXProxyPlayerUrl(url)) return;
+    const ref = props.remoteControlRef;
+    if (!ref) return;
+    ref.current = (key: string) => {
+      if (isDirectVideo && videoRef.current) {
+        const v = videoRef.current;
+        if (key === ' ') {
+          if (v.paused) void v.play().catch(() => undefined);
+          else v.pause();
+          return true;
+        }
+        if (key === 'ArrowLeft') {
+          v.currentTime = Math.max(0, v.currentTime - 10);
+          return true;
+        }
+        if (key === 'ArrowRight') {
+          const dur = Number.isFinite(v.duration) ? v.duration : v.currentTime + 10;
+          v.currentTime = Math.min(dur, v.currentTime + 10);
+          return true;
+        }
+        return false;
+      }
+      if (!isAnimeXProxyPlayerUrl(url)) return false;
+      try {
+        iframeRef.current?.contentWindow?.postMessage({ type: 'everglow-key', key }, ANIMEX_PROXY_ORIGIN);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    return () => {
+      ref.current = null;
+    };
+  }, [isDirectVideo, props.remoteControlRef, url]);
+
+  useEffect(() => {
+    if (props.fullBleed || isDirectVideo || !isAnimeXProxyPlayerUrl(url)) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
@@ -280,7 +319,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [isDirectVideo, url]);
+  }, [isDirectVideo, props.fullBleed, url]);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -303,14 +342,24 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
   return (
     <div
       ref={hostRef}
-      style={{
-        position: 'relative',
-        width: '100%',
-        aspectRatio: '16 / 9',
-        background: '#000',
-        borderRadius: AnimeXTokens.radiusLg,
-        overflow: 'hidden',
-      }}
+      style={
+        props.fullBleed
+          ? {
+              position: 'relative',
+              width: '100%',
+              height: '100%',
+              background: '#000',
+              overflow: 'hidden',
+            }
+          : {
+              position: 'relative',
+              width: '100%',
+              aspectRatio: '16 / 9',
+              background: '#000',
+              borderRadius: AnimeXTokens.radiusLg,
+              overflow: 'hidden',
+            }
+      }
     >
       {awaitingToken ? null : isDirectVideo ? (
         <video
@@ -344,6 +393,7 @@ export function AnimeXPlayerFrame(props: AnimeXPlayerFrameProps) {
           key={`${sandboxed}`}
           src={url}
           title="Player"
+          tabIndex={props.fullBleed ? -1 : undefined}
           allow={ALLOW}
           allowFullScreen
           referrerPolicy={referrer as React.HTMLAttributeReferrerPolicy}

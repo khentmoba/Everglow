@@ -1,10 +1,13 @@
 // Faithful port of animex_watch_page.dart (+ _sections, _widgets and the
 // playlist / share sheets). State lives in one mutable object with a
 // `setState` bump, the same shape as the Flutter State class.
-import { useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useAuth } from '../../core/services/auth';
 import { auth as firebaseAuth } from '../../core/services/firebaseApp';
 import { OfflineIds, offlineMedia } from '../../core/services/offlineMedia';
+import { useValue, ValueNotifier } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
+import { useTvSpatialNav } from '../../core/system/tvSpatialNav';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Logger } from '../../core/system/logger';
@@ -17,11 +20,12 @@ import {
   type FailoverState,
 } from '../../shared/utils/playerFailover';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
-import { showModalBottomSheet } from '../../shared/widgets/Dialogs';
+import { isDialogOpen, showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { blankMediaItem, type MediaItem, TmdbImages } from '../cinema/cinemaTypes';
 import { PlayerMemoryService } from '../cinema/playerServices';
 import { fetchMediaDetails, getSavedProgress, searchMulti, updateProgress } from '../cinema/tmdbService';
+import { TvPlayerOverlay } from '../cinema/TvPlayerOverlay';
 import { SheetDragHandle } from '../cinema/VideoPlayerWidgets';
 import { startWatchParty } from '../watch_party/StartWatchParty';
 import { useOpenWatchPartyRoom } from '../watch_party/WatchPartyPage';
@@ -1509,6 +1513,405 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       ? { icon: 'pets', label: 'Chat with Motchi', onTap: () => ctl.current.onMotchi?.() }
       : null,
   ].filter(Boolean) as { icon: string; label: string; onTap: () => void }[];
+
+  const isTvMode = useValue(TvMode.isTvMode);
+  const tvRootRef = useRef<HTMLDivElement | null>(null);
+  const tvBarRef = useRef<HTMLDivElement | null>(null);
+  const tvRemoteRef = useRef<((key: string) => boolean) | null>(null);
+  const [tvPlaybackPosition] = useState(() => new ValueNotifier<{ position: number; duration: number }>({ position: 0, duration: 0 }));
+  const [tvHudVisible, setTvHudVisible] = useState(() => TvMode.isTvMode.value);
+  const [tvControlsFocused, setTvControlsFocused] = useState(false);
+  const [tvFeedback, setTvFeedback] = useState<string | null>(null);
+  const tvHudTimerRef = useRef<number | null>(null);
+  const tvFeedbackTimerRef = useRef<number | null>(null);
+  const tvHudVisibleRef = useRef(tvHudVisible);
+  tvHudVisibleRef.current = tvHudVisible;
+  const tvControlsFocusedRef = useRef(tvControlsFocused);
+  tvControlsFocusedRef.current = tvControlsFocused;
+
+  const clearTvHudTimer = useCallback(() => {
+    if (tvHudTimerRef.current != null) {
+      window.clearTimeout(tvHudTimerRef.current);
+      tvHudTimerRef.current = null;
+    }
+  }, []);
+
+  const hideTvHud = useCallback(() => {
+    clearTvHudTimer();
+    setTvHudVisible(false);
+    setTvControlsFocused(false);
+    if (document.activeElement instanceof HTMLElement && tvBarRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }, [clearTvHudTimer]);
+
+  const wakeTvHud = useCallback(
+    (focusControls = false) => {
+      clearTvHudTimer();
+      setTvHudVisible(true);
+      if (focusControls) {
+        setTvControlsFocused(true);
+        window.requestAnimationFrame(() => {
+          const bar = tvBarRef.current;
+          if (!bar) return;
+          const target =
+            bar.querySelector<HTMLElement>('[data-tv-autofocus="true"]') ?? bar.querySelector<HTMLElement>('button');
+          target?.focus();
+        });
+      }
+      tvHudTimerRef.current = window.setTimeout(() => {
+        if (!isDialogOpen()) hideTvHud();
+      }, 5000);
+    },
+    [clearTvHudTimer, hideTvHud],
+  );
+
+  const flashTvFeedback = useCallback((label: string) => {
+    if (tvFeedbackTimerRef.current != null) window.clearTimeout(tvFeedbackTimerRef.current);
+    setTvFeedback(label);
+    tvFeedbackTimerRef.current = window.setTimeout(() => {
+      tvFeedbackTimerRef.current = null;
+      setTvFeedback(null);
+    }, 1400);
+  }, []);
+
+  const showTvEpisodesSheet = () => {
+    if (st.isFilm || st.episodes.length === 0) return;
+    hideTvHud();
+    void showModalBottomSheet<number>((close) => (
+      <div
+        style={{
+          maxWidth: 680,
+          margin: '0 auto',
+          background: T.surface,
+          borderTopLeftRadius: 24,
+          borderTopRightRadius: 24,
+          borderTop: `1px solid ${T.border}`,
+          padding: '16px 22px 28px',
+          maxHeight: '76dvh',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={bebasStyle({ size: 24, color: T.textPrimary })}>{`${displayTitle} · Episodes`}</div>
+          <div style={dmSansStyle({ size: 12.5, color: T.textSecondary })}>Press Back to close</div>
+        </div>
+        <div
+          className="no-scrollbar"
+          style={{
+            overflowY: 'auto',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))',
+            gap: 10,
+            padding: '4px 2px',
+          }}
+        >
+          {st.episodes.map((ep) => {
+            const active = ep.number === st.selectedEpisode;
+            return (
+              <button
+                key={ep.number}
+                type="button"
+                className="bare-button"
+                data-tv-autofocus={active ? 'true' : undefined}
+                onClick={() => close(ep.number)}
+                style={{
+                  minHeight: 52,
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  background: active ? T.accent : T.surfaceRaised,
+                  border: `1px solid ${active ? '#FFFFFF' : T.border}`,
+                  color: '#FFFFFF',
+                  ...dmSansStyle({ size: 13.5, weight: 700, color: '#FFFFFF' }),
+                  textAlign: 'center',
+                }}
+              >
+                {`EP ${ep.number}`}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    )).then((picked) => {
+      if (typeof picked === 'number') selectEpisode(picked);
+    });
+  };
+
+  const showTvServerSheet = () => {
+    hideTvHud();
+    void showModalBottomSheet<{ serverIdx?: number; audio?: 'sub' | 'dub' }>((close) => (
+      <div
+        style={{
+          maxWidth: 560,
+          margin: '0 auto',
+          background: T.surface,
+          borderTopLeftRadius: 24,
+          borderTopRightRadius: 24,
+          borderTop: `1px solid ${T.border}`,
+          padding: '16px 22px 28px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        <div style={bebasStyle({ size: 24, color: T.textPrimary })}>Server & Audio</div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          {(['sub', 'dub'] as const).map((a) => {
+            const active = st.audio === a;
+            return (
+              <button
+                key={a}
+                type="button"
+                className="bare-button"
+                onClick={() => close({ audio: a })}
+                style={{
+                  flex: 1,
+                  minHeight: 46,
+                  borderRadius: 10,
+                  background: active ? T.accent : T.surfaceRaised,
+                  border: `1px solid ${active ? '#FFFFFF' : T.border}`,
+                  ...dmSansStyle({ size: 14, weight: 700, color: '#FFFFFF' }),
+                  textAlign: 'center',
+                }}
+              >
+                {a === 'sub' ? 'SUB (Japanese)' : 'DUB (English)'}
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {st.servers.map((srv, idx) => {
+            if (!srv.available) return null;
+            const active = idx === st.serverIndex;
+            return (
+              <button
+                key={srv.name}
+                type="button"
+                className="bare-button"
+                data-tv-autofocus={active ? 'true' : undefined}
+                onClick={() => close({ serverIdx: idx })}
+                style={{
+                  width: '100%',
+                  minHeight: 48,
+                  padding: '10px 14px',
+                  borderRadius: 10,
+                  background: active ? withAlpha(T.accent, 0.24) : T.surfaceRaised,
+                  border: `1px solid ${active ? T.accent : T.border}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  ...dmSansStyle({ size: 14, weight: 700, color: '#FFFFFF' }),
+                }}
+              >
+                <span>{srv.name}</span>
+                {active && <Icon name="check" size={18} color={T.accent} />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    )).then((picked) => {
+      if (!picked) return;
+      if (picked.audio) setAudio(picked.audio);
+      if (typeof picked.serverIdx === 'number') selectServer(picked.serverIdx);
+    });
+  };
+
+  useEffect(() => {
+    if (!isTvMode) return;
+    wakeTvHud(false);
+    return () => {
+      clearTvHudTimer();
+      if (tvFeedbackTimerRef.current != null) window.clearTimeout(tvFeedbackTimerRef.current);
+    };
+  }, [isTvMode, wakeTvHud, clearTvHudTimer]);
+
+  useEffect(() => {
+    if (!isTvMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (isDialogOpen()) return;
+      const dir = TvMode.arrowDirection(event);
+      const controlsActive =
+        tvControlsFocusedRef.current ||
+        (document.activeElement instanceof HTMLElement && Boolean(tvBarRef.current?.contains(document.activeElement)));
+
+      if (TvMode.isBackEvent(event)) {
+        event.preventDefault();
+        if (tvHudVisibleRef.current || controlsActive) hideTvHud();
+        else ctl.current.closeDetail();
+        return;
+      }
+
+      if (controlsActive) {
+        if (dir === 'up') {
+          event.preventDefault();
+          hideTvHud();
+          return;
+        }
+        if (dir === 'left' || dir === 'right' || TvMode.isSelectEvent(event)) {
+          wakeTvHud(false);
+        }
+        return;
+      }
+
+      if (dir === 'down' || dir === 'up') {
+        event.preventDefault();
+        wakeTvHud(true);
+        return;
+      }
+      if (dir === 'left' || event.key === 'MediaRewind') {
+        event.preventDefault();
+        if (tvRemoteRef.current?.('ArrowLeft')) flashTvFeedback('-10s');
+        wakeTvHud(false);
+        return;
+      }
+      if (dir === 'right' || event.key === 'MediaFastForward') {
+        event.preventDefault();
+        if (tvRemoteRef.current?.('ArrowRight')) flashTvFeedback('+10s');
+        wakeTvHud(false);
+        return;
+      }
+      if (
+        TvMode.isSelectEvent(event) ||
+        event.key === 'MediaPlayPause' ||
+        event.key === 'MediaPlay' ||
+        event.key === 'MediaPause'
+      ) {
+        event.preventDefault();
+        if (tvRemoteRef.current?.(' ')) flashTvFeedback('Play / Pause');
+        wakeTvHud(false);
+        return;
+      }
+      if (event.key === 'MediaTrackNext') {
+        event.preventDefault();
+        if (st.selectedEpisode < st.episodes.length) {
+          flashTvFeedback('Next Episode');
+          stepEpisode(1);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTvMode, hideTvHud, wakeTvHud, flashTvFeedback]);
+
+  useTvSpatialNav({
+    enabled: isTvMode && (tvControlsFocused || !url),
+    scopeRef: tvRootRef,
+  });
+
+  if (isTvMode) {
+    const srvName = currentServer()?.name;
+    const hasNext = st.selectedEpisode < st.episodes.length || Boolean(nextSeason());
+    const nextLbl =
+      st.selectedEpisode < st.episodes.length
+        ? `EP ${st.selectedEpisode + 1}`
+        : nextSeason()
+          ? 'Next Season'
+          : undefined;
+    return (
+      <div
+        ref={tvRootRef}
+        data-testid="anime-tv-fullscreen-player"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 9999,
+          background: '#000',
+          overflow: 'hidden',
+          cursor: !tvHudVisible ? 'none' : undefined,
+        }}
+      >
+        {!st.ready ? (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <CircularProgress size={32} strokeWidth={3} color={T.accent} />
+          </div>
+        ) : !url ? (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
+            {errorCard}
+          </div>
+        ) : (
+          <AnimeXPlayerFrame
+            key={`player-${url}-${st.retrySeq}`}
+            url={url}
+            fullBleed
+            remoteControlRef={tvRemoteRef}
+            title={`${displayTitle} · Episode ${st.selectedEpisode}`}
+            onContentError={handleContentError}
+            onProgress={(p) => {
+              tvPlaybackPosition.value = { position: p.positionSeconds, duration: p.durationSeconds };
+              onPlayerProgress(p);
+            }}
+            seekSeconds={st.offlineBlobUrl ? st.startSeconds : undefined}
+            skipTimes={stores.skipIntro ? st.skipTimes : null}
+            nextToken={next?.token}
+            nextIsSeason={next?.isSeason ?? false}
+            autoAdvance={stores.autoNext}
+            onAutoNextChanged={(v) => AnimexStores.setAutoNext(v)}
+            onNextEpisode={() => {
+              if (st.selectedEpisode < st.episodes.length) stepEpisode(1);
+              else {
+                const ns = nextSeason();
+                if (ns) openSeason(ns);
+              }
+            }}
+            onAudioChanged={setAudio}
+            onShowEpisodes={showTvEpisodesSheet}
+            onPlayerEpisodeChanged={onPlayerEpisodeChanged}
+          />
+        )}
+        <TvPlayerOverlay
+          visible={tvHudVisible}
+          controlsFocused={tvControlsFocused}
+          title={displayTitle}
+          subtitle={
+            st.isFilm
+              ? st.audio.toUpperCase()
+              : `Episode ${st.selectedEpisode}${activeEpisodeTitle() !== `Episode ${st.selectedEpisode}` ? ` · ${activeEpisodeTitle()}` : ''} · ${st.audio.toUpperCase()}`
+          }
+          providerName={st.offlineBlobUrl ? 'Offline' : srvName}
+          feedbackText={tvFeedback}
+          playbackPosition={tvPlaybackPosition}
+          supportsRemoteKeys={Boolean(st.offlineBlobUrl) || isAnimeXProxyPlayerUrl(url)}
+          showEpisodes={!st.isFilm && st.episodes.length > 0}
+          nextEpisodeLabel={hasNext ? nextLbl : undefined}
+          showServerSwitcher={st.servers.some((s) => s.available)}
+          onPlayPause={() => {
+            if (tvRemoteRef.current?.(' ')) flashTvFeedback('Play / Pause');
+            wakeTvHud(false);
+          }}
+          onSeekBack={() => {
+            if (tvRemoteRef.current?.('ArrowLeft')) flashTvFeedback('-10s');
+            wakeTvHud(false);
+          }}
+          onSeekForward={() => {
+            if (tvRemoteRef.current?.('ArrowRight')) flashTvFeedback('+10s');
+            wakeTvHud(false);
+          }}
+          onToggleCaptions={() => {
+            if (tvRemoteRef.current?.('c')) flashTvFeedback('Captions');
+            wakeTvHud(false);
+          }}
+          onShowEpisodes={showTvEpisodesSheet}
+          onNextEpisode={() => {
+            flashTvFeedback('Next Episode');
+            if (st.selectedEpisode < st.episodes.length) stepEpisode(1);
+            else {
+              const ns = nextSeason();
+              if (ns) openSeason(ns);
+            }
+          }}
+          onShowProviders={showTvServerSheet}
+          onBack={() => ctl.current.closeDetail()}
+          onControlFocusChange={setTvControlsFocused}
+          barRef={tvBarRef}
+        />
+      </div>
+    );
+  }
 
   return (
     <div ref={scrollRef} style={{ height: '100%', overflowY: 'auto', overscrollBehavior: 'contain' }}>

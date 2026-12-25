@@ -70,6 +70,7 @@ import {
   TorrentDownloadSheet,
   UpNextOverlay,
 } from './VideoPlayerWidgets';
+import { TvPlayerOverlay } from './TvPlayerOverlay';
 
 interface PlayerProps {
   tmdbId: number;
@@ -200,7 +201,7 @@ class PlayerController {
   private refreshingMediaToken = false;
   private tokenRetryAttempted = false;
 
-  isFullscreen = false;
+  isFullscreen = TvMode.isTvMode.value;
   hostHidden = false;
   private preFullscreenScroll = 0;
   scrollEl: HTMLDivElement | null = null;
@@ -221,6 +222,7 @@ class PlayerController {
   onShowEpisodesSheet?: () => void;
   onShowProviderSheet?: () => void;
   onNavigateBack?: () => void;
+  onTvRemoteKey?: (event: KeyboardEvent) => boolean;
 
   get offlinePlayback() {
     return this.isOfflinePlayback;
@@ -258,6 +260,7 @@ class PlayerController {
     f.setAttribute('referrerpolicy', 'no-referrer');
     f.setAttribute('frameborder', '0');
     f.setAttribute('scrolling', 'no');
+    if (TvMode.isTvMode.value) f.tabIndex = -1;
     Object.assign(f.style, { border: '0', width: '100%', height: '100%', backgroundColor: '#000', display: 'block' });
     this.iframe = f;
   }
@@ -344,6 +347,7 @@ class PlayerController {
     // same controller: re-registering listeners would duplicate them.
     if (this.initialized) return;
     this.initialized = true;
+    if (this.isFullscreen) this.setBodyOverflowHidden(true);
     offlineMedia.init();
     cinemaPreferences.setUser(this.userName);
     this.restoreDone = this.restorePlayerMemory();
@@ -1367,13 +1371,44 @@ class PlayerController {
     }
   }
 
+  sendRemoteKey(key: string): boolean {
+    if (this.isOfflinePlayback && this.video) {
+      if (key === ' ') {
+        if (this.video.paused) void this.video.play().catch(() => undefined);
+        else this.video.pause();
+        return true;
+      }
+      if (key === 'ArrowLeft') {
+        this.video.currentTime = Math.max(0, this.video.currentTime - 10);
+        return true;
+      }
+      if (key === 'ArrowRight') {
+        const dur = Number.isFinite(this.video.duration) ? this.video.duration : this.video.currentTime + 10;
+        this.video.currentTime = Math.min(dur, this.video.currentTime + 10);
+        return true;
+      }
+      return false;
+    }
+    if (this.selectedProvider.id !== 'everglow-embed') return false;
+    try {
+      this.iframe.contentWindow?.postMessage({ type: 'everglow-key', key }, PROXY_CINEMA_ORIGIN);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private onKey(event: KeyboardEvent) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (isDialogOpen()) return;
+    if (TvMode.isTvMode.value && this.isFullscreen && !this.iframeFailed && this.onTvRemoteKey?.(event)) {
+      return;
+    }
     const raw = event.key;
     const isTvBack = TvMode.isTvMode.value && TvMode.isBackEvent(event);
     if (this.isFullscreen && (raw === 'Escape' || raw === 'GoBack' || raw === 'BrowserBack' || isTvBack)) {
-      this.toggleFullScreen();
+      if (TvMode.isTvMode.value) this.onNavigateBack?.();
+      else this.toggleFullScreen();
       event.preventDefault();
       return;
     }
@@ -1401,11 +1436,8 @@ class PlayerController {
         ? ' '
         : resolveEverglowPlayerKey(raw);
     if (!key) return;
-    try {
-      this.iframe.contentWindow?.postMessage({ type: 'everglow-key', key }, PROXY_CINEMA_ORIGIN);
+    if (this.sendRemoteKey(key)) {
       event.preventDefault();
-    } catch {
-      // A detached frame drops the key.
     }
   }
 
@@ -1492,7 +1524,7 @@ class PlayerController {
   }
 
   private showExitButton() {
-    if (this.exitButton) return;
+    if (TvMode.isTvMode.value || this.exitButton) return;
     const bar = document.createElement('div');
     Object.assign(bar.style, {
       position: 'fixed',
@@ -1577,7 +1609,73 @@ function VideoPlayerScreen(props: PlayerProps) {
   const { width, height } = useViewport();
   const isTvMode = useValue(TvMode.isTvMode);
   const rootRef = useRef<HTMLDivElement>(null);
+  const tvBarRef = useRef<HTMLDivElement>(null);
+  const [tvHudVisible, setTvHudVisible] = useState(() => TvMode.isTvMode.value);
+  const [tvControlsFocused, setTvControlsFocused] = useState(false);
+  const [tvFeedback, setTvFeedback] = useState<string | null>(null);
+  const tvHudTimerRef = useRef<number | null>(null);
+  const tvFeedbackTimerRef = useRef<number | null>(null);
+  const tvHudVisibleRef = useRef(tvHudVisible);
+  tvHudVisibleRef.current = tvHudVisible;
+  const tvControlsFocusedRef = useRef(tvControlsFocused);
+  tvControlsFocusedRef.current = tvControlsFocused;
   useValue(videoSourcesRevision);
+
+  const clearTvHudTimer = useCallback(() => {
+    if (tvHudTimerRef.current != null) {
+      window.clearTimeout(tvHudTimerRef.current);
+      tvHudTimerRef.current = null;
+    }
+  }, []);
+
+  const hideTvHud = useCallback(() => {
+    clearTvHudTimer();
+    setTvHudVisible(false);
+    setTvControlsFocused(false);
+    if (document.activeElement instanceof HTMLElement && tvBarRef.current?.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  }, [clearTvHudTimer]);
+
+  const wakeTvHud = useCallback(
+    (focusControls = false) => {
+      clearTvHudTimer();
+      setTvHudVisible(true);
+      if (focusControls) {
+        setTvControlsFocused(true);
+        window.requestAnimationFrame(() => {
+          const bar = tvBarRef.current;
+          if (!bar) return;
+          const target =
+            bar.querySelector<HTMLElement>('[data-tv-autofocus="true"]') ?? bar.querySelector<HTMLElement>('button');
+          target?.focus();
+        });
+      }
+      tvHudTimerRef.current = window.setTimeout(() => {
+        if (!isDialogOpen()) hideTvHud();
+      }, 5000);
+    },
+    [clearTvHudTimer, hideTvHud],
+  );
+
+  const flashTvFeedback = useCallback((label: string) => {
+    if (tvFeedbackTimerRef.current != null) window.clearTimeout(tvFeedbackTimerRef.current);
+    setTvFeedback(label);
+    tvFeedbackTimerRef.current = window.setTimeout(() => {
+      tvFeedbackTimerRef.current = null;
+      setTvFeedback(null);
+    }, 1400);
+  }, []);
+
+  useEffect(() => {
+    if (!isTvMode) return;
+    // Brief Netflix-style title intro on playback start, then clean fullscreen video.
+    wakeTvHud(false);
+    return () => {
+      clearTvHudTimer();
+      if (tvFeedbackTimerRef.current != null) window.clearTimeout(tvFeedbackTimerRef.current);
+    };
+  }, [isTvMode, wakeTvHud, clearTvHudTimer]);
 
   useEffect(() => {
     c.mounted = true;
@@ -1616,7 +1714,80 @@ function VideoPlayerScreen(props: PlayerProps) {
     else void navigate('/cinema');
   };
   c.onNavigateBack = goBack;
-  useTvSpatialNav({ enabled: isTvMode && !full, scopeRef: rootRef });
+  c.onTvRemoteKey = (event: KeyboardEvent) => {
+    const dir = TvMode.arrowDirection(event);
+    const controlsActive =
+      tvControlsFocusedRef.current ||
+      (document.activeElement instanceof HTMLElement && Boolean(tvBarRef.current?.contains(document.activeElement)));
+
+    if (TvMode.isBackEvent(event)) {
+      event.preventDefault();
+      if (tvHudVisibleRef.current || controlsActive) {
+        hideTvHud();
+      } else {
+        goBack();
+      }
+      return true;
+    }
+
+    if (controlsActive) {
+      if (dir === 'up') {
+        event.preventDefault();
+        hideTvHud();
+        return true;
+      }
+      if (dir === 'left' || dir === 'right') {
+        // Keep HUD awake while D-pad moves across the bottom TV toolbar via useTvSpatialNav.
+        wakeTvHud(false);
+        return true;
+      }
+      if (TvMode.isSelectEvent(event)) {
+        wakeTvHud(false);
+        return true;
+      }
+      return false;
+    }
+
+    if (dir === 'down' || dir === 'up') {
+      event.preventDefault();
+      wakeTvHud(true);
+      return true;
+    }
+    if (dir === 'left' || event.key === 'MediaRewind') {
+      event.preventDefault();
+      if (c.sendRemoteKey('ArrowLeft')) flashTvFeedback('-10s');
+      wakeTvHud(false);
+      return true;
+    }
+    if (dir === 'right' || event.key === 'MediaFastForward') {
+      event.preventDefault();
+      if (c.sendRemoteKey('ArrowRight')) flashTvFeedback('+10s');
+      wakeTvHud(false);
+      return true;
+    }
+    if (
+      TvMode.isSelectEvent(event) ||
+      event.key === 'MediaPlayPause' ||
+      event.key === 'MediaPlay' ||
+      event.key === 'MediaPause'
+    ) {
+      event.preventDefault();
+      if (c.sendRemoteKey(' ')) flashTvFeedback('Play / Pause');
+      wakeTvHud(false);
+      return true;
+    }
+    if (event.key === 'MediaTrackNext' && c.nextEpisode) {
+      event.preventDefault();
+      flashTvFeedback('Next Episode');
+      c.playNextEpisode();
+      return true;
+    }
+    return false;
+  };
+  useTvSpatialNav({
+    enabled: isTvMode && (!full || c.iframeFailed || tvControlsFocused),
+    scopeRef: rootRef,
+  });
 
   const showDownloadSheet = () => {
     c.setIframePointerEvents(false);
@@ -1734,6 +1905,7 @@ function VideoPlayerScreen(props: PlayerProps) {
         overflow: 'hidden',
         background: '#000',
         visibility: c.hostHidden ? 'hidden' : 'visible',
+        cursor: isTvMode && !tvHudVisible ? 'none' : undefined,
       }
     : { position: 'absolute', inset: 0 };
 
@@ -1848,6 +2020,52 @@ function VideoPlayerScreen(props: PlayerProps) {
                 )}
               </div>
               {c.isLoading && <CinematicLoader providerName={c.selectedProvider.shortName} resumeAt={c.resolvedStartSeconds ?? c.positionSeconds} />}
+              {isTvMode && full && !c.iframeFailed && (
+                <TvPlayerOverlay
+                  visible={tvHudVisible}
+                  controlsFocused={tvControlsFocused}
+                  title={title}
+                  subtitle={isTv ? `Season ${c.currentSeason} · Episode ${c.currentEpisode}` : undefined}
+                  providerName={c.offlinePlayback ? 'Offline' : c.selectedProvider.shortName}
+                  feedbackText={tvFeedback}
+                  playbackPosition={c.playbackPosition}
+                  supportsRemoteKeys={c.offlinePlayback || c.selectedProvider.id === 'everglow-embed'}
+                  showEpisodes={isTv && !props.isAnime}
+                  nextEpisodeLabel={upNext ? nextEpisodeLabel(upNext) : undefined}
+                  showServerSwitcher={!c.offlinePlayback}
+                  onPlayPause={() => {
+                    if (c.sendRemoteKey(' ')) flashTvFeedback('Play / Pause');
+                    wakeTvHud(false);
+                  }}
+                  onSeekBack={() => {
+                    if (c.sendRemoteKey('ArrowLeft')) flashTvFeedback('-10s');
+                    wakeTvHud(false);
+                  }}
+                  onSeekForward={() => {
+                    if (c.sendRemoteKey('ArrowRight')) flashTvFeedback('+10s');
+                    wakeTvHud(false);
+                  }}
+                  onToggleCaptions={() => {
+                    if (c.sendRemoteKey('c')) flashTvFeedback('Captions');
+                    wakeTvHud(false);
+                  }}
+                  onShowEpisodes={() => {
+                    hideTvHud();
+                    showEpisodesSheet();
+                  }}
+                  onNextEpisode={() => {
+                    flashTvFeedback('Next Episode');
+                    c.playNextEpisode();
+                  }}
+                  onShowProviders={() => {
+                    hideTvHud();
+                    showProviderSheet();
+                  }}
+                  onBack={goBack}
+                  onControlFocusChange={setTvControlsFocused}
+                  barRef={tvBarRef}
+                />
+              )}
               {!c.isLoading &&
                 !c.iframeFailed &&
                 c.upNextVisible &&
@@ -2196,6 +2414,7 @@ function ErrorCard({
         <button
           type="button"
           className="bare-button"
+          data-tv-autofocus="true"
           onClick={onRetry}
           style={{
             height: 40,

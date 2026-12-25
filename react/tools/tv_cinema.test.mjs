@@ -160,6 +160,55 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
     await page.keyboard.press('Escape');
     await page.waitForSelector('button.tv-poster-card', { timeout: 10_000 });
 
+    // Launch Cinema playback via OK on Play -> opens immediately 100% fullscreen with Netflix TV overlay.
+    await page.waitForFunction(
+      () => /(Play|Resume)$/.test(document.activeElement?.textContent?.trim() ?? ''),
+      null,
+      { timeout: 5_000 },
+    );
+    await page.keyboard.press('Enter');
+    await page.waitForURL(/\/cinema\/video\//, { timeout: 10_000 });
+    await page.waitForSelector('[data-testid="tv-player-overlay"]', { timeout: 10_000 });
+    await page.keyboard.press('ArrowDown');
+    const toolbarFocused = await page.evaluate(() =>
+      Boolean(document.activeElement?.closest('[aria-label="TV Player Controls"]')),
+    );
+    assert.equal(toolbarFocused, true, 'ArrowDown in TV fullscreen player must focus TV Player Controls toolbar');
+    // Back hides the overlay HUD, second Back returns straight to Cinema.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.waitForURL(/\/cinema(\?|$)/, { timeout: 10_000 });
+
+    // Switch to Anime TV mode: verify only Cinema & Anime links exist, D-pad poster nav & fullscreen Anime playback work.
+    await page.goto(`${url}/anime?agent=cinema&hud=0&tv=1`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-tv-sidebar="true"]', { timeout: 15_000 });
+    await page.waitForSelector('[data-animex-card="poster"]', { timeout: 15_000 });
+    const animeState = await page.evaluate(() => ({
+      hasCinemaLink: Boolean(document.querySelector('[data-tv-sidebar="true"] button[aria-label="Cinema"]')),
+      hasBooksLink: Boolean(document.querySelector('[data-tv-sidebar="true"] button[aria-label="Books"]')),
+      hasMangaLink: Boolean(document.querySelector('[data-tv-sidebar="true"] button[aria-label="MangaCelestia"]')),
+      hasLegacyTvHeader: Boolean(document.querySelector('nav[aria-label="TV Media Navigation"]')),
+    }));
+    assert.equal(animeState.hasCinemaLink, true, 'Anime TV sidebar must include Cinema link');
+    assert.equal(animeState.hasBooksLink, false, 'TV mode must only expose Cinema and Anime');
+    assert.equal(animeState.hasMangaLink, false, 'TV mode must only expose Cinema and Anime');
+    assert.equal(animeState.hasLegacyTvHeader, false, 'Anime TV mode must use left rail instead of legacy top header');
+
+    await page.keyboard.press('ArrowDown');
+    const focusedAnimeCard = await page.evaluate(() => {
+      const kind = document.activeElement?.getAttribute('data-animex-card');
+      return kind === 'poster' || kind === 'continue';
+    });
+    assert.equal(focusedAnimeCard, true, 'ArrowDown in Anime TV mode must focus an anime card');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid="anime-tv-fullscreen-player"]', { timeout: 15_000 });
+    await page.waitForSelector('[data-testid="tv-player-overlay"]', { timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[data-testid="anime-tv-fullscreen-player"]'), null, {
+      timeout: 5_000,
+    });
+
     // Verify Gateway ?tv=1&account=1 opens directly on Account Sign In with username auto-focused.
     await page.goto(`${url}/?tv=1&account=1`, { waitUntil: 'networkidle' });
     await page.waitForSelector('input[autocomplete="username"]', { timeout: 10_000 });

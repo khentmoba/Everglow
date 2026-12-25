@@ -401,30 +401,8 @@ export function CinemaPage() {
         onSelect: () => handleNavSelect(2),
       },
       { id: 'anime', label: 'Anime', icon: 'animation', active: false, onSelect: () => void navigate('/anime') },
-      ...(!hideTogether
-        ? [
-            {
-              id: 'together',
-              label: 'Watch Together',
-              icon: 'live_tv',
-              active: currentTab === 4,
-              onSelect: () => handleNavSelect(4),
-            },
-          ]
-        : []),
-      ...(authResolved && isCoupleUser
-        ? [
-            {
-              id: 'dashboard',
-              label: 'Dashboard',
-              icon: 'space_dashboard',
-              active: false,
-              onSelect: () => void navigate('/dashboard'),
-            },
-          ]
-        : []),
     ],
-    [authResolved, currentTab, handleNavSelect, hideTogether, isCoupleUser, navigate, selectedBrowseId],
+    [currentTab, handleNavSelect, navigate, selectedBrowseId],
   );
 
   const watchlistByKey = useMemo(() => {
