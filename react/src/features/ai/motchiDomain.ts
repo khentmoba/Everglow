@@ -231,6 +231,7 @@ const THINKING_TRIGGERS = [
 ];
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const THINKING_TRIGGER_RE = new RegExp(`\\b(?:${THINKING_TRIGGERS.map(escapeRegExp).join('|')})\\b`);
 
 /** `MotchiQuality.shouldAutoThink`. */
 export function shouldAutoThink(message: string): boolean {
@@ -242,7 +243,7 @@ export function shouldAutoThink(message: string): boolean {
   // Dart's '.!?'.allMatches counts the literal three-character sequence.
   const sentenceCount = lower.split('.!?').length - 1;
   if (sentenceCount >= 2 && text.length >= 80 && THINKING_TRIGGERS.some((w) => lower.includes(w))) return true;
-  if (text.length >= 15 && THINKING_TRIGGERS.some((w) => new RegExp(`\\b${escapeRegExp(w)}\\b`).test(lower))) return true;
+  if (text.length >= 15 && THINKING_TRIGGER_RE.test(lower)) return true;
   return false;
 }
 
