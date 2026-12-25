@@ -970,8 +970,10 @@ async function saveToReadListUnlocked(item: BookItem, status: string, userName: 
   if (existing.docs.length > 0) {
     await withGetTimeout(fs.updateDoc(existing.docs[0].ref, { status, addedAt: fs.serverTimestamp() }), 'readlist save', 15_000, true);
     if (guard()) return;
-    for (const dup of existing.docs.slice(1)) {
-      await withGetTimeout(fs.deleteDoc(dup.ref), 'readlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate readlist cleanup failed: ${String(e)}`));
+    if (existing.docs.length > 1) {
+      const batch = fs.writeBatch(db);
+      for (const dup of existing.docs.slice(1)) batch.delete(dup.ref);
+      await withGetTimeout(batch.commit(), 'readlist duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate readlist cleanup failed: ${String(e)}`));
       if (guard()) return;
     }
   } else {
@@ -999,10 +1001,10 @@ async function removeFromReadListUnlocked(workKey: string, userName: string, gua
     'readlist removal lookup',
   );
   if (guard()) return;
-  for (const d of existing.docs) {
-    await withGetTimeout(fs.deleteDoc(d.ref), 'readlist remove', 15_000, true);
-    if (guard()) return;
-  }
+  if (existing.docs.length === 0) return;
+  const batch = fs.writeBatch(db);
+  for (const d of existing.docs) batch.delete(d.ref);
+  await withGetTimeout(batch.commit(), 'readlist remove', 15_000, true);
 }
 
 export function toggleBookFavorite(item: BookItem, userName: string, add: boolean): Promise<void> {
@@ -1033,10 +1035,10 @@ async function toggleBookFavoriteUnlocked(item: BookItem, userName: string, add:
   );
   if (guard()) return;
   if (add && existing.docs.length > 1) {
-    for (const dup of existing.docs.slice(1)) {
-      await withGetTimeout(fs.deleteDoc(dup.ref), 'book favorite duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate book favorite cleanup failed: ${String(e)}`));
-      if (guard()) return;
-    }
+    const batch = fs.writeBatch(db);
+    for (const dup of existing.docs.slice(1)) batch.delete(dup.ref);
+    await withGetTimeout(batch.commit(), 'book favorite duplicate cleanup', 15_000, true).catch((e) => Logger.w(`Duplicate book favorite cleanup failed: ${String(e)}`));
+    if (guard()) return;
   }
   if (add && existing.docs.length === 0) {
     await withGetTimeout(fs.addDoc(col, {
@@ -1050,11 +1052,10 @@ async function toggleBookFavoriteUnlocked(item: BookItem, userName: string, add:
       userName,
       addedAt: fs.serverTimestamp(),
     }), 'book favorite save', 15_000, true);
-  } else if (!add) {
-    for (const d of existing.docs) {
-      await withGetTimeout(fs.deleteDoc(d.ref), 'book favorite remove', 15_000, true);
-      if (guard()) return;
-    }
+  } else if (!add && existing.docs.length > 0) {
+    const batch = fs.writeBatch(db);
+    for (const d of existing.docs) batch.delete(d.ref);
+    await withGetTimeout(batch.commit(), 'book favorite remove', 15_000, true);
   }
 }
 
