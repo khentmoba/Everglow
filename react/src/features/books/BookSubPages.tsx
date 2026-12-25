@@ -162,8 +162,15 @@ export function BookDetailPage() {
   // lookup by workKey before calling the book unsaved. Hooks sit above the
   // !result early return; keyed on the result's workKey.
   const lookupWorkKey = result?.workKey ?? state?.saved?.workKey ?? '';
-  const streamReadlistItem = lookupWorkKey ? readlist.find((b) => b.workKey === lookupWorkKey) : undefined;
-  const streamLoved = lookupWorkKey ? favorites.some((b) => b.workKey === lookupWorkKey) : false;
+  const streamReadlistItem = useMemo(
+    () => (lookupWorkKey ? readlist.find((b) => b.workKey === lookupWorkKey) : undefined),
+    [lookupWorkKey, readlist],
+  );
+  const streamLoved = useMemo(
+    () => (lookupWorkKey ? favorites.some((b) => b.workKey === lookupWorkKey) : false),
+    [lookupWorkKey, favorites],
+  );
+  const ourBooksKeys = useMemo(() => new Set(ourBooks.map((b) => b.workKey)), [ourBooks]);
   const [lookupReadlistItem, setLookupReadlistItem] = useState<BookItem | null>(null);
   const [lookupLoved, setLookupLoved] = useState(false);
   useEffect(() => {
@@ -238,7 +245,7 @@ export function BookDetailPage() {
   const inReadlist = (item.workKey === lookupWorkKey ? streamReadlistItem : undefined) ?? (item.workKey === lookupWorkKey ? lookupReadlistItem : null);
   const isLoved = (item.workKey === lookupWorkKey ? streamLoved : false) || (item.workKey === lookupWorkKey ? lookupLoved : false);
   const ourBooksKey = item.workKey || (item.iaId ? `ia:${item.iaId}` : '');
-  const inOurBooks = Boolean(ourBooksKey) && ourBooks.some((b) => b.workKey === ourBooksKey);
+  const inOurBooks = Boolean(ourBooksKey) && ourBooksKeys.has(ourBooksKey);
   const hasReadable = buildReadCandidates(item).length > 0 || Boolean(item.iaId) || result.gutenbergId > 0;
   const metaLine = [result.filetype || result.year, result.language || result.sourceLabel].filter(Boolean).join(' · ');
   const downloads = Object.entries(result.downloadUrls ?? {}).filter(([, url]) => /^https?:\/\//i.test(url));
