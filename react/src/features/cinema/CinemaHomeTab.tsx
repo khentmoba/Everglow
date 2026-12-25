@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
 import { CinemaHomeSkeleton } from './CinemaHomeSkeleton';
@@ -85,6 +86,14 @@ export function HomeTab({
 
   // '#N in Top 10' is a promise about this page. Without a ranked row underneath
   // it, the badge is a rank with nothing to hold it, so it is not printed.
+  const watchingByKey = useMemo(() => {
+    const map = new Map<string, MediaItem>();
+    for (const w of watchingList) {
+      const k = catalogKeyOf(w);
+      if (!map.has(k)) map.set(k, w);
+    }
+    return map;
+  }, [watchingList]);
   const rankedRailOnPage = rails.some((rail) => rail.ranked);
   const rowProps = {
     isDesktop,
@@ -107,7 +116,7 @@ export function HomeTab({
           viewportHeight={viewportHeight}
           rankOf={rankedRailOnPage ? rankOf : undefined}
           resumeOf={(m) => {
-            const saved = watchingList.find((w) => catalogKeyOf(w) === catalogKeyOf(m));
+            const saved = watchingByKey.get(catalogKeyOf(m));
             return saved?.currentTimestamp && saved.currentTimestamp > 0 ? saved.currentTimestamp : null;
           }}
           inListOf={isInList}

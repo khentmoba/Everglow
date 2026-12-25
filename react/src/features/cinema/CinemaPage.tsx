@@ -262,7 +262,7 @@ export function CinemaPage() {
     else if (action === 'episodes') setDrawerItem(item);
     else if (action === 'finished') void saveToWatchList(item, 'watched-self', userName);
     else if (action === 'remove') {
-      const snapshot = watchlist.find((w) => catalogKeyOf(w) === catalogKeyOf(item));
+      const snapshot = watchlistByKey.get(catalogKeyOf(item));
       void clearWatchProgress(item, userName);
       // Removing progress is one tap, so it carries an Undo.
       showSnackBar('Removed from Continue Watching', {
@@ -285,7 +285,7 @@ export function CinemaPage() {
 
   // `_showMediaDetails`: the drawer opens with the saved status and progress.
   const withSavedProgress = (item: MediaItem): MediaItem => {
-    const saved = watchlist.find((w) => catalogKeyOf(w) === catalogKeyOf(item));
+    const saved = watchlistByKey.get(catalogKeyOf(item));
     if (!saved) return item;
     return {
       ...item,
@@ -329,12 +329,26 @@ export function CinemaPage() {
     void navigate('/');
   };
 
+  const watchlistByKey = useMemo(() => {
+    const map = new Map<string, MediaItem>();
+    for (const w of watchlist) {
+      const k = catalogKeyOf(w);
+      if (!map.has(k)) map.set(k, w);
+    }
+    return map;
+  }, [watchlist]);
+  const topTenRankByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < Math.min(10, topTenToday.length); i++) {
+      const k = catalogKeyOf(topTenToday[i]);
+      if (!map.has(k)) map.set(k, i + 1);
+    }
+    return map;
+  }, [topTenToday]);
+
   const links = cinemaNavLinks(isCinemaOnlyUser, authResolved);
-  const inList = (m: MediaItem) => watchlist.some((w) => catalogKeyOf(w) === catalogKeyOf(m));
-  const rankOf = (m: MediaItem) => {
-    const i = topTenToday.findIndex((t) => catalogKeyOf(t) === catalogKeyOf(m));
-    return i >= 0 && i < 10 ? i + 1 : null;
-  };
+  const inList = (m: MediaItem) => watchlistByKey.has(catalogKeyOf(m));
+  const rankOf = (m: MediaItem) => topTenRankByKey.get(catalogKeyOf(m)) ?? null;
   const progressOf = (m: MediaItem) => {
     const pos = m.currentTimestamp ?? 0;
     const dur = m.durationSeconds ?? 0;
