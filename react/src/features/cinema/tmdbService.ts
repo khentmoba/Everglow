@@ -705,11 +705,10 @@ async function setListMembershipUnlocked(
         monthDay: monthDay(new Date()),
       }), 'watchlist membership add', 15_000, true);
     }
-  } else {
-    for (const match of matches) {
-      await withGetTimeout(fs.deleteDoc(match.ref), 'watchlist membership remove', 15_000, true);
-      if (guard()) return;
-    }
+  } else if (matches.length > 0) {
+    const batch = fs.writeBatch(db);
+    for (const match of matches) batch.delete(match.ref);
+    await withGetTimeout(batch.commit(), 'watchlist membership remove', 15_000, true);
   }
 }
 
@@ -1107,14 +1106,13 @@ async function removeFromWatchListUnlocked(item: MediaItem, userName: string, gu
     return;
   }
   if (guard()) return;
-  const { fs } = await loadFirestore();
+  const { db, fs } = await loadFirestore();
   if (guard()) return;
   const matches = await findCatalogDocs(item, userName);
-  if (guard()) return;
-  for (const match of matches) {
-    await withGetTimeout(fs.deleteDoc(match.ref), 'watchlist remove', 15_000, true);
-    if (guard()) return;
-  }
+  if (guard() || matches.length === 0) return;
+  const batch = fs.writeBatch(db);
+  for (const match of matches) batch.delete(match.ref);
+  await withGetTimeout(batch.commit(), 'watchlist remove', 15_000, true);
 }
 
 /** TMDBWatchlistService.cleanStalePartnerStatus: drop the opposite watching/watched status left on the viewer's doc. */
@@ -1133,16 +1131,17 @@ async function cleanStalePartnerStatusUnlocked(item: MediaItem, userName: string
   };
   try {
     if (guard()) return;
-    const { fs } = await loadFirestore();
+    const { db, fs } = await loadFirestore();
     if (guard()) return;
     const matches = await findCatalogDocs(item, userName);
     if (guard()) return;
     const stale = companion[newStatus];
     if (!stale) return;
-    for (const match of matches) {
-      if (match.data().status === stale) await withGetTimeout(fs.updateDoc(match.ref, { status: 'to-watch' }), 'watchlist stale-status cleanup', 15_000, true);
-      if (guard()) return;
-    }
+    const toClean = matches.filter((match) => match.data().status === stale);
+    if (toClean.length === 0) return;
+    const batch = fs.writeBatch(db);
+    for (const match of toClean) batch.update(match.ref, { status: 'to-watch' });
+    await withGetTimeout(batch.commit(), 'watchlist stale-status cleanup', 15_000, true);
   } catch (e) {
     Logger.e('[WatchList] Error cleaning stale partner status', e);
   }
