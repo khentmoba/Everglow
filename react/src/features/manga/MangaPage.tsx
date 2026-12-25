@@ -1490,6 +1490,97 @@ export function MangaPage() {
     return groups.filter((g) => g.items.length > 0);
   }, [historyEntries]);
 
+  const detailBm = useMemo(
+    () => (detail ? bookmarks.find((b) => b.slug === detail.slug) : undefined),
+    [bookmarks, detail],
+  );
+
+  const detailChapterStats = useMemo(() => {
+    const chapters = detail?.chapters ?? [];
+    const readSet = new Set(detailBm?.readChapterIds ?? []);
+    const blockedGroupSet = new Set(blockedScanlationGroups.map((g) => g.toLowerCase()));
+    let readCount = 0;
+    let blockedChaptersCount = 0;
+    const langSet = new Set<string>();
+    const groupSet = new Set<string>();
+    const readChapterNums = new Set<string>();
+    for (const c of chapters) {
+      if (readSet.has(c.id)) {
+        readCount += 1;
+        const num = c.num.trim();
+        if (num) readChapterNums.add(num);
+      }
+      const lang = (c.language || '').trim().toLowerCase();
+      if (lang) langSet.add(lang);
+      const grp = (c.scanlationGroup || '').trim();
+      if (grp) {
+        if (groupSet.size < 8) groupSet.add(grp);
+        if (blockedGroupSet.has(grp.toLowerCase())) blockedChaptersCount += 1;
+      }
+    }
+    return {
+      readSet,
+      readCount,
+      unreadCount: Math.max(0, chapters.length - readCount),
+      readPct: chapters.length > 0 ? Math.round((readCount / chapters.length) * 100) : 0,
+      availableChapterLangs: Array.from(langSet),
+      availableChapterGroups: Array.from(groupSet),
+      blockedGroupSet,
+      readChapterNums,
+      blockedChaptersCount,
+    };
+  }, [detail, detailBm, blockedScanlationGroups]);
+
+  const chapterGapReport = useMemo(
+    () => (detail ? detectSeriesMissingChapters(detail.chapters) : { missingNumbers: [], segments: [] }),
+    [detail],
+  );
+
+  const seriesSavedMoments = useMemo(
+    () => (detail ? loadPageBookmarks(detail.slug) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [detail?.slug, bookmarks],
+  );
+
+  const filteredDetailChapters = useMemo(() => {
+    if (!detail) return [];
+    const ordered = chapterSortAsc ? [...detail.chapters].reverse() : detail.chapters;
+    const q = chapterSearch.trim().toLowerCase();
+    const { blockedGroupSet } = detailChapterStats;
+    const list = ordered.filter((c) => {
+      const grp = (c.scanlationGroup || '').trim();
+      if (grp && blockedGroupSet.has(grp.toLowerCase())) return false;
+      if (chapterLangFilter !== 'all' && (c.language || '').trim().toLowerCase() !== chapterLangFilter) {
+        return false;
+      }
+      if (chapterGroupFilter !== 'all' && grp !== chapterGroupFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        chapterDisplayTitle(c).toLowerCase().includes(q) ||
+        c.num.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q) ||
+        grp.toLowerCase().includes(q)
+      );
+    });
+    if (!preferredScanlationGroup) return list;
+    return list.sort((a, b) => {
+      if (a.num !== b.num) return 0;
+      const aPref = (a.scanlationGroup || '').trim() === preferredScanlationGroup ? 1 : 0;
+      const bPref = (b.scanlationGroup || '').trim() === preferredScanlationGroup ? 1 : 0;
+      return bPref - aPref;
+    });
+  }, [
+    detail,
+    chapterSortAsc,
+    chapterSearch,
+    chapterLangFilter,
+    chapterGroupFilter,
+    preferredScanlationGroup,
+    detailChapterStats,
+  ]);
+
   const handleLoadPreview = async (manga: KatanaManga) => {
     if (previewLoading) return;
     if (previewPages && previewPages.slug === manga.slug) {
@@ -2390,69 +2481,21 @@ export function MangaPage() {
                 </>
               ) : (
                 (() => {
-                  const detailBm = bookmarks.find((b) => b.slug === detail.slug);
-    const partnerDetailBm = isCoupleUser && partnerDetailBookmark?.slug === detail.slug ? partnerDetailBookmark : undefined;
+                  const partnerDetailBm = isCoupleUser && partnerDetailBookmark?.slug === detail.slug ? partnerDetailBookmark : undefined;
                   const isBookmarked = Boolean(detailBm?.bookmarked);
                   const hasReadingProgress = Boolean(detailBm?.lastReadChapterId);
                   const currentStatus = detailBm ? resolveLibraryStatus(detailBm) : undefined;
-                  const readSet = new Set(detailBm?.readChapterIds ?? []);
-                  const readCount = detail.chapters.filter((c) => readSet.has(c.id)).length;
-                  const unreadCount = Math.max(0, detail.chapters.length - readCount);
-                  const readPct = detail.chapters.length > 0 ? Math.round((readCount / detail.chapters.length) * 100) : 0;
-
-                  const orderedChapters = chapterSortAsc ? [...detail.chapters].reverse() : detail.chapters;
-                  const availableChapterLangs = Array.from(
-                    new Set(
-                      detail.chapters
-                        .map((c) => (c.language || '').trim().toLowerCase())
-                        .filter(Boolean),
-                    ),
-                  );
-                  const availableChapterGroups = Array.from(
-                    new Set(
-                      detail.chapters
-                        .map((c) => (c.scanlationGroup || '').trim())
-                        .filter(Boolean),
-                    ),
-                  ).slice(0, 8);
-                  const blockedGroupSet = new Set(blockedScanlationGroups.map((g) => g.toLowerCase()));
-                  const readChapterNums = new Set(
-                    detail.chapters
-                      .filter((ch) => readSet.has(ch.id))
-                      .map((ch) => ch.num.trim())
-                      .filter(Boolean),
-                  );
-                  const blockedChaptersCount = detail.chapters.filter(
-                    (c) => c.scanlationGroup && blockedGroupSet.has(c.scanlationGroup.trim().toLowerCase()),
-                  ).length;
-                  const chapterGapReport = detectSeriesMissingChapters(detail.chapters);
-                  const seriesSavedMoments = loadPageBookmarks(detail.slug);
-
-                  const q = chapterSearch.trim().toLowerCase();
-                  const filteredChapters = orderedChapters
-                    .filter((c) => {
-                      const grp = (c.scanlationGroup || '').trim();
-                      if (grp && blockedGroupSet.has(grp.toLowerCase())) return false;
-                      if (chapterLangFilter !== 'all' && (c.language || '').trim().toLowerCase() !== chapterLangFilter) {
-                        return false;
-                      }
-                      if (chapterGroupFilter !== 'all' && grp !== chapterGroupFilter) {
-                        return false;
-                      }
-                      if (!q) return true;
-                      return (
-                        chapterDisplayTitle(c).toLowerCase().includes(q) ||
-                        c.num.toLowerCase().includes(q) ||
-                        c.id.toLowerCase().includes(q) ||
-                        grp.toLowerCase().includes(q)
-                      );
-                    })
-                    .sort((a, b) => {
-                      if (!preferredScanlationGroup || a.num !== b.num) return 0;
-                      const aPref = (a.scanlationGroup || '').trim() === preferredScanlationGroup ? 1 : 0;
-                      const bPref = (b.scanlationGroup || '').trim() === preferredScanlationGroup ? 1 : 0;
-                      return bPref - aPref;
-                    });
+                  const {
+                    readSet,
+                    readCount,
+                    unreadCount,
+                    readPct,
+                    availableChapterLangs,
+                    availableChapterGroups,
+                    readChapterNums,
+                    blockedChaptersCount,
+                  } = detailChapterStats;
+                  const filteredChapters = filteredDetailChapters;
                   const visibleChapters = filteredChapters.slice(0, chapterWindow);
                   const hasChapterMetaFilters =
                     availableChapterLangs.length > 1 ||
