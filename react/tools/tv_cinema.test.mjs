@@ -245,6 +245,22 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
       null,
       { timeout: 5_000 },
     );
+    // Verify normal ?tv=1 does NOT mount the opt-in TV debug bridge.
+    const debugInactive = await page.evaluate(() => Boolean(window.__everglowTvDebug));
+    assert.equal(debugInactive, false, 'TV debug bridge must remain disabled unless explicitly opted in');
+
+    // Verify opt-in ?tv=1&debug=1 activates the self-vision telemetry bridge and records keys/focus/bounds.
+    await page.goto(`${url}/cinema?agent=cinema&hud=0&tv=1&debug=1`, { waitUntil: 'networkidle' });
+    await page.waitForFunction(() => Boolean(window.__everglowTvDebug), null, { timeout: 10_000 });
+    await page.keyboard.press('ArrowDown');
+    const debugSnap = await page.evaluate(() => window.__everglowTvDebug.capture('test'));
+    assert.equal(debugSnap.tvMode, '1');
+    assert.equal(debugSnap.route, '/cinema');
+    assert.ok(debugSnap.viewport.width === 1920 && debugSnap.viewport.height === 1080);
+    assert.ok(debugSnap.activeElement && debugSnap.activeElement.rect.w > 0, 'TV debug snapshot must report focused element bounds');
+    assert.ok(debugSnap.visibleInteractive.length > 0, 'TV debug snapshot must list visible interactive elements');
+    assert.ok(debugSnap.recentKeys.some((k) => k.key === 'ArrowDown'), 'TV debug snapshot must capture recent remote key events');
+
     // Verify production CSP permits AniList GraphQL so Anime catalog loads directly.
     const connectSrc = PROD_CSP.split(';').find((d) => d.trim().startsWith('connect-src')) ?? '';
     assert.ok(

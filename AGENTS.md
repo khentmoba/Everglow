@@ -27,7 +27,7 @@ Three rules never bend:
 - **Together zone (main screen):** fragile on web (grey covers, mount crashes). Reproduce in Chrome first; keep lists finite, avoid blur-over-big-area and jumping pinned headers.
 - **Redesigns keep the identity:** read `DESIGN.md` first. Improve page bodies, not just shared headers, and show before/after shots.
 - **Score loops stop:** run an independent diff review by round 5 and stop after 3 flat rounds within ±0.3.
-- **Reference docs:** hidden contracts (`docs/ARCHITECTURE.md` §6.5), CI/runner recovery (`docs/CI_TROUBLESHOOTING.md`), worktree removal (`docs/WORKTREE_CLEANUP.md`).
+- **Reference docs:** hidden contracts (`docs/ARCHITECTURE.md` §6.5), Smart TV / VIDAA mode (`docs/TV_MODE.md`), CI/runner recovery (`docs/CI_TROUBLESHOOTING.md`), worktree removal (`docs/WORKTREE_CLEANUP.md`).
 
 ## Conventions (not lint-enforced)
 
