@@ -343,8 +343,11 @@ export const CurrentlyWatchingPreview = withWatchLists(CurrentlyWatchingPreviewI
 function CurrentlyWatchingPreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
   const { me, partner, mine, theirs, minePhase, theirsPhase, retryMine, retryTheirs } = data;
-  const myWatching = mine.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity);
-  const partnerWatching = partner ? theirs.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity) : [];
+  const myWatching = useMemo(() => mine.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity), [mine]);
+  const partnerWatching = useMemo(
+    () => (partner ? theirs.filter((m) => isCinema(m) && isWatching(m)).sort(byRecentWatchActivity) : []),
+    [partner, theirs],
+  );
   const open = () => navigate('/cinema');
   const count = myWatching.length + partnerWatching.length;
   return (
@@ -379,7 +382,7 @@ export const CinemaPreview = withWatchLists(CinemaPreviewInner);
 function CinemaPreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
   const { minePhase, theirsPhase, retryMine, retryTheirs } = data;
-  const watched = mergedWatchLists(data, (m) => isCinema(m) && isWatched(m));
+  const watched = useMemo(() => mergedWatchLists(data, (m) => isCinema(m) && isWatched(m)), [data]);
   const failed = minePhase === 'error' || theirsPhase === 'error';
   const retry = () => {
     if (minePhase === 'error') retryMine();
@@ -400,8 +403,8 @@ export const AnimePreview = withWatchLists(AnimePreviewInner);
 function AnimePreviewInner({ data }: { data: WatchListsValue }) {
   const navigate = useNavigate();
   const { minePhase, theirsPhase, retryMine, retryTheirs } = data;
-  const watching = mergedWatchLists(data, (m) => isAnime(m) && isWatching(m));
-  const done = mergedWatchLists(data, (m) => isAnime(m) && isWatched(m));
+  const watching = useMemo(() => mergedWatchLists(data, (m) => isAnime(m) && isWatching(m)), [data]);
+  const done = useMemo(() => mergedWatchLists(data, (m) => isAnime(m) && isWatched(m)), [data]);
   const open = () => navigate('/anime');
   const failed = minePhase === 'error' || theirsPhase === 'error';
   const retry = () => {
