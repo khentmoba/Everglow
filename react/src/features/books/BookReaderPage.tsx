@@ -549,21 +549,23 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     return sums;
   }, [paragraphs]);
   const chapterHighlights = useMemo(() => highlights.filter((h) => h.chapter === chapterIdx), [highlights, chapterIdx]);
+  const lowerChapters = useMemo(() => chapters.map((ch) => ch.body.toLowerCase()), [chapters]);
   const bookMatches = useMemo(() => {
     const needle = bookSearch.trim().toLowerCase();
     if (!needle) return [];
     return chapters.flatMap((ch, i) => {
+      const lowerBody = lowerChapters[i];
       const found: { chapter: number; title: string; snippet: string; at: number }[] = [];
       let from = 0;
       while (found.length < 3) {
-        const at = ch.body.toLowerCase().indexOf(needle, from);
+        const at = lowerBody.indexOf(needle, from);
         if (at < 0) break;
         found.push({ chapter: i, title: ch.title, snippet: ch.body.slice(Math.max(0, at - 50), at + 120), at });
         from = at + needle.length;
       }
       return found;
     });
-  }, [bookSearch, chapters]);
+  }, [bookSearch, chapters, lowerChapters]);
 
   useEffect(() => () => {
     if (scrollRafRef.current != null) window.cancelAnimationFrame(scrollRafRef.current);
