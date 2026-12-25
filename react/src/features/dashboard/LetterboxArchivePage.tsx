@@ -1,6 +1,6 @@
 // Port of lib/features/dashboard/presentation/screens/letterbox_archive_screen.dart.
 import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeader';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { orZero } from '../../core/theme/motion';
@@ -110,8 +110,11 @@ export function LetterboxArchivePage() {
   };
 
   // Live first page (200 asc) plus any "load more" pages, deduped by id.
-  const allIds = new Set(allNotes.map((n) => n.id));
-  const combinedNotes = [...allNotes, ...extraNotes.filter((n) => !allIds.has(n.id))];
+  const combinedNotes = useMemo(() => {
+    if (extraNotes.length === 0) return allNotes;
+    const allIds = new Set(allNotes.map((n) => n.id));
+    return [...allNotes, ...extraNotes.filter((n) => !allIds.has(n.id))];
+  }, [allNotes, extraNotes]);
   const canLoadMore = !extraDone && (allNotes.length >= 200 || extraNotes.length >= 200);
   const loadMore = async () => {
     const last = combinedNotes[combinedNotes.length - 1];
@@ -136,7 +139,7 @@ export function LetterboxArchivePage() {
     }
   };
 
-  const notes = combinedNotes.filter((n) => matchesFilter(n, filter));
+  const notes = useMemo(() => combinedNotes.filter((n) => matchesFilter(n, filter)), [combinedNotes, filter]);
 
   const loadMoreButton = canLoadMore ? (
     <div style={{ display: 'flex', justifyContent: 'center', padding: '4px 0 16px' }}>
@@ -223,7 +226,7 @@ export function LetterboxArchivePage() {
             type="button"
             className="bare-button"
             aria-label="Search letters"
-            onClick={() => setSearchNotes(combinedNotes.filter((n) => matchesFilter(n, filter)))}
+            onClick={() => setSearchNotes(notes)}
             style={{ width: 48, height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
             <Icon name="search" color={AppColors.blushGold} />
