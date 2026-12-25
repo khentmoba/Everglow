@@ -695,7 +695,7 @@ export function CinemaPage() {
             alignItems: 'center',
             gap: 12,
             pointerEvents: 'none',
-            maxWidth: 'calc(100vw - 120px)',
+            maxWidth: 'calc(100% - 120px)',
           }}
         >
           {tvFocusedItem && currentTab === 0 && (

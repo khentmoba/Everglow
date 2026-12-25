@@ -1198,6 +1198,7 @@ export function NetflixBillboard({
   onInfo: (item: MediaItem) => void;
 }) {
   const { width: boardViewport } = useViewport();
+  const isTv = useValue(TvMode.isTvMode);
   const [index, setIndex] = useState(0);
   const [details, setDetails] = useState<Record<string, unknown> | null>(null);
   const [imgErr, setImgErr] = useState(false);
@@ -1228,7 +1229,7 @@ export function NetflixBillboard({
   }, [tmdbId, mediaType]);
 
   if (!item) return null;
-  const h = isDesktop ? 560 : Math.max(380, Math.min(540, Math.round(viewportHeight * 0.58)));
+  const h = isTv ? 410 : isDesktop ? 560 : Math.max(380, Math.min(540, Math.round(viewportHeight * 0.58)));
   const backdropUrl = item.backdropPath ? TmdbImages.backdropFor(item.backdropPath) : TmdbImages.cardFor(item.posterPath);
   const voteAverage = typeof details?.vote_average === 'number' ? details.vote_average : (item.score ?? 0);
   const runtimeNum = typeof details?.runtime === 'number' ? details.runtime : null;
