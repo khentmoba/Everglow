@@ -1,5 +1,5 @@
 // Port of lib/features/journal/presentation/screens/journal_screen.dart.
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { authService, useAuth } from '../../core/services/auth';
 import { useBoxSize } from '../../core/system/useBoxSize';
@@ -349,8 +349,8 @@ function EverglowSearchField({ value, hint, onChanged }: { value: string; hint: 
   );
 }
 
-function StoryCard({ entries }: { entries: JournalEntry[] }) {
-  const words = entries.reduce((t, e) => t + e.wordCount, 0);
+const StoryCard = memo(function StoryCard({ entries }: { entries: JournalEntry[] }) {
+  const words = useMemo(() => entries.reduce((t, e) => t + e.wordCount, 0), [entries]);
   const wrote = useMemo(() => new Set(entries.map((e) => journalDayKey(e.createdAt))), [entries]);
   const [ref, size] = useBoxSize<HTMLDivElement>();
   const shadows: BoxShadow[] = [
@@ -468,7 +468,7 @@ function StoryCard({ entries }: { entries: JournalEntry[] }) {
       </div>
     </div>
   );
-}
+});
 
 function Stat({ value, label, icon }: { value: string; label: string; icon: string }) {
   return (
@@ -525,6 +525,11 @@ function ChapterRail({
   selected: JournalCategory | null;
   onSelect: (c: JournalCategory | null) => void;
 }) {
+  const countsByCategory = useMemo(() => {
+    const map = new Map<JournalCategory, number>();
+    for (const e of entries) map.set(e.category, (map.get(e.category) ?? 0) + 1);
+    return map;
+  }, [entries]);
   return (
     <div className="no-scrollbar" style={{ ...rail, height: 42 }}>
       <ChapterPill
@@ -540,7 +545,7 @@ function ChapterRail({
           <ChapterPill
             emoji={c.emoji}
             name={c.displayName}
-            count={entries.filter((e) => e.category === c.id).length}
+            count={countsByCategory.get(c.id) ?? 0}
             color={journalCategoryColor(c.id)}
             selected={selected === c.id}
             onTap={() => onSelect(c.id)}
