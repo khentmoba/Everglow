@@ -169,7 +169,7 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
     await page.keyboard.press('Escape');
     await page.waitForSelector('button.tv-poster-card', { timeout: 10_000 });
 
-    // Launch Cinema playback via OK on Play -> opens immediately 100% fullscreen with Netflix TV overlay.
+    // Launch Cinema playback via OK on Play -> opens immediately 100% fullscreen with clean playback (no duplicate HUD).
     await page.waitForFunction(
       () => /(Play|Resume)$/.test(document.activeElement?.textContent?.trim() ?? ''),
       null,
@@ -178,12 +178,29 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
     await page.keyboard.press('Enter');
     await page.waitForURL(/\/cinema\/video\//, { timeout: 10_000 });
     await page.waitForSelector('[data-testid="tv-player-overlay"]', { timeout: 10_000 });
+    const menuHiddenInitially = await page.locator('[data-testid="tv-player-menu"]').getAttribute('data-visible');
+    assert.equal(menuHiddenInitially, 'false', 'TV player quick menu must stay hidden on playback start');
+
+    // Seeking with remote Left/Right must NOT pop up a second player overlay.
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+    const menuHiddenAfterSeek = await page.locator('[data-testid="tv-player-menu"]').getAttribute('data-visible');
+    assert.equal(menuHiddenAfterSeek, 'false', 'Seeking via remote must not open a second player overlay');
+
+    // Pressing Down opens the compact top TV Quick Bar without overlapping the bottom seek bar.
     await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="tv-player-menu"]')?.getAttribute('data-visible') === 'true',
+      null,
+      { timeout: 5_000 },
+    );
+    const menuBox = await page.locator('[data-testid="tv-player-menu"]').boundingBox();
+    assert.ok(menuBox && menuBox.y + menuBox.height < 260, 'TV Quick Bar must stay at top and never cover bottom seek bar');
     const toolbarFocused = await page.evaluate(() =>
       Boolean(document.activeElement?.closest('[aria-label="TV Player Controls"]')),
     );
     assert.equal(toolbarFocused, true, 'ArrowDown in TV fullscreen player must focus TV Player Controls toolbar');
-    // Back hides the overlay HUD, second Back returns straight to Cinema.
+    // Back hides the top menu, second Back returns straight to Cinema.
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.waitForURL(/\/cinema(\?|$)/, { timeout: 10_000 });
@@ -212,7 +229,9 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid="anime-tv-fullscreen-player"]', { timeout: 15_000 });
     await page.waitForSelector('[data-testid="tv-player-overlay"]', { timeout: 10_000 });
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowRight');
+    const animeMenuAfterSeek = await page.locator('[data-testid="tv-player-menu"]').getAttribute('data-visible');
+    assert.equal(animeMenuAfterSeek, 'false', 'Seeking in Anime TV mode must not open a second player overlay');
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('[data-testid="anime-tv-fullscreen-player"]'), null, {
       timeout: 5_000,

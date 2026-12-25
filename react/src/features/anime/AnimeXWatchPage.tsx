@@ -1519,7 +1519,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
   const tvBarRef = useRef<HTMLDivElement | null>(null);
   const tvRemoteRef = useRef<((key: string) => boolean) | null>(null);
   const [tvPlaybackPosition] = useState(() => new ValueNotifier<{ position: number; duration: number }>({ position: 0, duration: 0 }));
-  const [tvHudVisible, setTvHudVisible] = useState(() => TvMode.isTvMode.value);
+  const [tvHudVisible, setTvHudVisible] = useState(false);
   const [tvControlsFocused, setTvControlsFocused] = useState(false);
   const [tvFeedback, setTvFeedback] = useState<string | null>(null);
   const tvHudTimerRef = useRef<number | null>(null);
@@ -1721,12 +1721,11 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
 
   useEffect(() => {
     if (!isTvMode) return;
-    wakeTvHud(false);
     return () => {
       clearTvHudTimer();
       if (tvFeedbackTimerRef.current != null) window.clearTimeout(tvFeedbackTimerRef.current);
     };
-  }, [isTvMode, wakeTvHud, clearTvHudTimer]);
+  }, [isTvMode, clearTvHudTimer]);
 
   useEffect(() => {
     if (!isTvMode) return;
@@ -1765,13 +1764,11 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       if (dir === 'left' || event.key === 'MediaRewind') {
         event.preventDefault();
         if (tvRemoteRef.current?.('ArrowLeft')) flashTvFeedback('-10s');
-        wakeTvHud(false);
         return;
       }
       if (dir === 'right' || event.key === 'MediaFastForward') {
         event.preventDefault();
         if (tvRemoteRef.current?.('ArrowRight')) flashTvFeedback('+10s');
-        wakeTvHud(false);
         return;
       }
       if (
@@ -1782,7 +1779,6 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
       ) {
         event.preventDefault();
         if (tvRemoteRef.current?.(' ')) flashTvFeedback('Play / Pause');
-        wakeTvHud(false);
         return;
       }
       if (event.key === 'MediaTrackNext') {
@@ -1875,29 +1871,32 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
           providerName={st.offlineBlobUrl ? 'Offline' : srvName}
           feedbackText={tvFeedback}
           playbackPosition={tvPlaybackPosition}
-          supportsRemoteKeys={Boolean(st.offlineBlobUrl) || isAnimeXProxyPlayerUrl(url)}
+          showOfflineSeekbar={Boolean(st.offlineBlobUrl)}
+          supportsCaptions={isAnimeXProxyPlayerUrl(url)}
           showEpisodes={!st.isFilm && st.episodes.length > 0}
           nextEpisodeLabel={hasNext ? nextLbl : undefined}
           showServerSwitcher={st.servers.some((s) => s.available)}
           backLabel="Back to Anime"
           onPlayPause={() => {
             if (tvRemoteRef.current?.(' ')) flashTvFeedback('Play / Pause');
-            wakeTvHud(false);
+            hideTvHud();
           }}
           onSeekBack={() => {
             if (tvRemoteRef.current?.('ArrowLeft')) flashTvFeedback('-10s');
-            wakeTvHud(false);
           }}
           onSeekForward={() => {
             if (tvRemoteRef.current?.('ArrowRight')) flashTvFeedback('+10s');
-            wakeTvHud(false);
           }}
           onToggleCaptions={() => {
             if (tvRemoteRef.current?.('c')) flashTvFeedback('Captions');
-            wakeTvHud(false);
+            hideTvHud();
           }}
-          onShowEpisodes={showTvEpisodesSheet}
+          onShowEpisodes={() => {
+            hideTvHud();
+            showTvEpisodesSheet();
+          }}
           onNextEpisode={() => {
+            hideTvHud();
             flashTvFeedback('Next Episode');
             if (st.selectedEpisode < st.episodes.length) stepEpisode(1);
             else {
@@ -1905,7 +1904,10 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
               if (ns) openSeason(ns);
             }
           }}
-          onShowProviders={showTvServerSheet}
+          onShowProviders={() => {
+            hideTvHud();
+            showTvServerSheet();
+          }}
           onBack={() => ctl.current.closeDetail()}
           onControlFocusChange={setTvControlsFocused}
           barRef={tvBarRef}

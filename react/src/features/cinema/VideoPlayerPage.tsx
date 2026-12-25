@@ -54,9 +54,11 @@ import {
   trustsCinesrcProgressEvent,
   videoSourcesRevision,
   VideoSourceService,
+  WRAPPER_ORIGIN,
   type NextEpisode,
   type VideoSourceConfig,
 } from './playerServices';
+import { clockOf } from './NetflixUi';
 import { fetchMediaDetails, getSavedProgress, heartbeatProgress, isWatchedItem, updateProgress } from './tmdbService';
 import {
   CinematicLoader,
@@ -174,6 +176,7 @@ class PlayerController {
   private memoryRevision = 0;
   positionSeconds = 0;
   durationSeconds = 0;
+  private isPaused = true;
   // Playback ticks (~1/s from the embed) update this notifier instead of
   // rerendering the whole screen; only the episode navigator subscribes.
   readonly playbackPosition = new ValueNotifier<{ position: number; duration: number }>({ position: 0, duration: 0 });
@@ -1065,6 +1068,7 @@ class PlayerController {
     if (!this.mounted) return;
     if (duration > 0 && this.handleMovieDuration(duration)) return;
     if (position !== this.positionSeconds || duration !== this.durationSeconds) {
+      if (position > this.positionSeconds) this.isPaused = false;
       this.positionSeconds = position;
       this.durationSeconds = duration;
       // Notify only the progress UI (episode navigator); the page tree
@@ -1321,6 +1325,20 @@ class PlayerController {
       const data: unknown = e.data;
       if (data == null || e.source !== this.iframe.contentWindow) return;
       const id = this.selectedProvider.id;
+      if (typeof data === 'object' && trustsCinesrcProgressEvent(id, origin)) {
+        const raw = data as Record<string, unknown>;
+        if (raw.type === 'cinesrc:play') this.isPaused = false;
+        else if (raw.type === 'cinesrc:pause') this.isPaused = true;
+        else if (
+          (raw.type === 'cinesrc:seeking' || raw.type === 'cinesrc:seeked') &&
+          typeof raw.currentTime === 'number' &&
+          Number.isFinite(raw.currentTime) &&
+          raw.currentTime >= 0
+        ) {
+          this.positionSeconds = Math.round(raw.currentTime);
+          this.playbackPosition.value = { position: this.positionSeconds, duration: this.durationSeconds };
+        }
+      }
       const cfg = this.providerById(id);
       const msg = decodeInboundPlayerMessage({
         origin,
@@ -1379,23 +1397,54 @@ class PlayerController {
         return true;
       }
       if (key === 'ArrowLeft') {
-        this.video.currentTime = Math.max(0, this.video.currentTime - 10);
+        const next = Math.max(0, this.video.currentTime - 10);
+        this.video.currentTime = next;
+        this.positionSeconds = Math.round(next);
+        this.playbackPosition.value = { position: this.positionSeconds, duration: this.durationSeconds };
         return true;
       }
       if (key === 'ArrowRight') {
         const dur = Number.isFinite(this.video.duration) ? this.video.duration : this.video.currentTime + 10;
-        this.video.currentTime = Math.min(dur, this.video.currentTime + 10);
+        const next = Math.min(dur, this.video.currentTime + 10);
+        this.video.currentTime = next;
+        this.positionSeconds = Math.round(next);
+        this.playbackPosition.value = { position: this.positionSeconds, duration: this.durationSeconds };
         return true;
       }
       return false;
     }
-    if (this.selectedProvider.id !== 'everglow-embed') return false;
-    try {
-      this.iframe.contentWindow?.postMessage({ type: 'everglow-key', key }, PROXY_CINEMA_ORIGIN);
-      return true;
-    } catch {
-      return false;
+    const id = this.selectedProvider.id;
+    if (id === 'everglow-embed') {
+      try {
+        this.iframe.contentWindow?.postMessage({ type: 'everglow-key', key }, PROXY_CINEMA_ORIGIN);
+        return true;
+      } catch {
+        return false;
+      }
     }
+    if (id === 'everglow-shell' || id === 'flux-cinesrc') {
+      const targetOrigin = id === 'everglow-shell' ? (originOfUrl(this.iframe.src) || WRAPPER_ORIGIN) : 'https://cinesrc.st';
+      try {
+        if (key === 'ArrowLeft' || key === 'ArrowRight') {
+          const delta = key === 'ArrowLeft' ? -10 : 10;
+          const cap = this.durationSeconds > 0 ? this.durationSeconds : Number.POSITIVE_INFINITY;
+          const target = Math.max(0, Math.min(cap, this.positionSeconds + delta));
+          this.positionSeconds = Math.round(target);
+          this.playbackPosition.value = { position: this.positionSeconds, duration: this.durationSeconds };
+          this.iframe.contentWindow?.postMessage({ type: 'cinesrc:command', command: 'seek', args: [target] }, targetOrigin);
+          return true;
+        }
+        if (key === ' ') {
+          const cmd = this.isPaused ? 'play' : 'pause';
+          this.isPaused = !this.isPaused;
+          this.iframe.contentWindow?.postMessage({ type: 'cinesrc:command', command: cmd, args: [] }, targetOrigin);
+          return true;
+        }
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   private onKey(event: KeyboardEvent) {
@@ -1610,7 +1659,7 @@ function VideoPlayerScreen(props: PlayerProps) {
   const isTvMode = useValue(TvMode.isTvMode);
   const rootRef = useRef<HTMLDivElement>(null);
   const tvBarRef = useRef<HTMLDivElement>(null);
-  const [tvHudVisible, setTvHudVisible] = useState(() => TvMode.isTvMode.value);
+  const [tvHudVisible, setTvHudVisible] = useState(false);
   const [tvControlsFocused, setTvControlsFocused] = useState(false);
   const [tvFeedback, setTvFeedback] = useState<string | null>(null);
   const tvHudTimerRef = useRef<number | null>(null);
@@ -1669,13 +1718,11 @@ function VideoPlayerScreen(props: PlayerProps) {
 
   useEffect(() => {
     if (!isTvMode) return;
-    // Brief Netflix-style title intro on playback start, then clean fullscreen video.
-    wakeTvHud(false);
     return () => {
       clearTvHudTimer();
       if (tvFeedbackTimerRef.current != null) window.clearTimeout(tvFeedbackTimerRef.current);
     };
-  }, [isTvMode, wakeTvHud, clearTvHudTimer]);
+  }, [isTvMode, clearTvHudTimer]);
 
   useEffect(() => {
     c.mounted = true;
@@ -1755,14 +1802,16 @@ function VideoPlayerScreen(props: PlayerProps) {
     }
     if (dir === 'left' || event.key === 'MediaRewind') {
       event.preventDefault();
-      if (c.sendRemoteKey('ArrowLeft')) flashTvFeedback('-10s');
-      wakeTvHud(false);
+      if (c.sendRemoteKey('ArrowLeft')) {
+        flashTvFeedback(c.durationSeconds > 0 ? `-10s · ${clockOf(c.positionSeconds)}` : '-10s');
+      }
       return true;
     }
     if (dir === 'right' || event.key === 'MediaFastForward') {
       event.preventDefault();
-      if (c.sendRemoteKey('ArrowRight')) flashTvFeedback('+10s');
-      wakeTvHud(false);
+      if (c.sendRemoteKey('ArrowRight')) {
+        flashTvFeedback(c.durationSeconds > 0 ? `+10s · ${clockOf(c.positionSeconds)}` : '+10s');
+      }
       return true;
     }
     if (
@@ -1773,7 +1822,6 @@ function VideoPlayerScreen(props: PlayerProps) {
     ) {
       event.preventDefault();
       if (c.sendRemoteKey(' ')) flashTvFeedback('Play / Pause');
-      wakeTvHud(false);
       return true;
     }
     if (event.key === 'MediaTrackNext' && c.nextEpisode) {
@@ -2007,7 +2055,7 @@ function VideoPlayerScreen(props: PlayerProps) {
             >
               <div style={hostStyle}>
                 <div ref={hostRef} style={{ position: 'absolute', inset: 0 }} />
-                {c.offlinePlayback && !c.isLoading && c.videoElement && (
+                {(!isTvMode || !full) && c.offlinePlayback && !c.isLoading && c.videoElement && (
                   <OfflineVideoHud
                     video={c.videoElement}
                     host={c.playerHost}
@@ -2029,31 +2077,31 @@ function VideoPlayerScreen(props: PlayerProps) {
                   providerName={c.offlinePlayback ? 'Offline' : c.selectedProvider.shortName}
                   feedbackText={tvFeedback}
                   playbackPosition={c.playbackPosition}
-                  supportsRemoteKeys={c.offlinePlayback || c.selectedProvider.id === 'everglow-embed'}
+                  showOfflineSeekbar={c.offlinePlayback}
+                  supportsCaptions={c.selectedProvider.id === 'everglow-embed'}
                   showEpisodes={isTv && !props.isAnime}
                   nextEpisodeLabel={upNext ? nextEpisodeLabel(upNext) : undefined}
                   showServerSwitcher={!c.offlinePlayback}
                   onPlayPause={() => {
                     if (c.sendRemoteKey(' ')) flashTvFeedback('Play / Pause');
-                    wakeTvHud(false);
+                    hideTvHud();
                   }}
                   onSeekBack={() => {
-                    if (c.sendRemoteKey('ArrowLeft')) flashTvFeedback('-10s');
-                    wakeTvHud(false);
+                    if (c.sendRemoteKey('ArrowLeft')) flashTvFeedback(c.durationSeconds > 0 ? `-10s · ${clockOf(c.positionSeconds)}` : '-10s');
                   }}
                   onSeekForward={() => {
-                    if (c.sendRemoteKey('ArrowRight')) flashTvFeedback('+10s');
-                    wakeTvHud(false);
+                    if (c.sendRemoteKey('ArrowRight')) flashTvFeedback(c.durationSeconds > 0 ? `+10s · ${clockOf(c.positionSeconds)}` : '+10s');
                   }}
                   onToggleCaptions={() => {
                     if (c.sendRemoteKey('c')) flashTvFeedback('Captions');
-                    wakeTvHud(false);
+                    hideTvHud();
                   }}
                   onShowEpisodes={() => {
                     hideTvHud();
                     showEpisodesSheet();
                   }}
                   onNextEpisode={() => {
+                    hideTvHud();
                     flashTvFeedback('Next Episode');
                     c.playNextEpisode();
                   }}
