@@ -66,6 +66,8 @@ const ORTH: Array<[number, number]> = [
   [0, 1],
   [0, -1],
 ];
+const QUEEN_DIRS: Array<[number, number]> = [...DIAG, ...ORTH];
+const KING_DIRS: Array<[number, number]> = [...QUEEN_DIRS].sort(([a, b], [c, d]) => a - c || b - d);
 const START = 'rnbqkbnr';
 
 export const fileOf = (sq: string) => sq.charCodeAt(0) - 97;
@@ -197,7 +199,7 @@ export class ChessGame implements ChessState {
     } else if (low === 'n') {
       for (const [df, dr] of KNIGHT) addIf(f + df, r + dr);
     } else if (low === 'b' || low === 'r' || low === 'q') {
-      const dirs = [...(low !== 'r' ? DIAG : []), ...(low !== 'b' ? ORTH : [])];
+      const dirs = low === 'b' ? DIAG : low === 'r' ? ORTH : QUEEN_DIRS;
       for (const [df, dr] of dirs) {
         let nf = f + df;
         let nr = r + dr;
@@ -214,7 +216,7 @@ export class ChessGame implements ChessState {
         }
       }
     } else if (low === 'k') {
-      for (const [df, dr] of [...DIAG, ...ORTH].sort(([a, b], [c, d]) => a - c || b - d)) addIf(f + df, r + dr);
+      for (const [df, dr] of KING_DIRS) addIf(f + df, r + dr);
       if (from === (isW ? 'e1' : 'e8') && !isSquareAttacked(board, from, !isW)) {
         const rank = isW ? '1' : '8';
         const kingMoved = isW ? this.wKing : this.bKing;
