@@ -1,5 +1,5 @@
 // Port of lib/features/calendar/presentation/widgets/calendar_grid.dart.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppMotion, CssCurves, orZero } from '../../core/theme/motion';
@@ -11,6 +11,8 @@ import { calendarEventHue, type CalendarEvent } from './calendarService';
 import { dayMonth, longDate, monthYear, roseGold, sameDay } from './calendarUi';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const EMPTY_EVENTS: CalendarEvent[] = [];
+const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 const fast = `${orZero(AppMotion.fast)}ms ${CssCurves.easeOutStrong}`;
 
 export function CalendarGrid({
@@ -35,7 +37,17 @@ export function CalendarGrid({
   const rows = Math.ceil((leading + daysInMonth) / 7);
   const now = new Date();
   const isCurrentMonth = year === now.getFullYear() && m === now.getMonth();
-  const eventsFor = (d: Date) => events.filter((e) => sameDay(e.date, d));
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    for (const e of events) {
+      const k = dayKey(e.date);
+      const list = map.get(k);
+      if (list) list.push(e);
+      else map.set(k, [e]);
+    }
+    return map;
+  }, [events]);
+  const eventsFor = (d: Date) => eventsByDay.get(dayKey(d)) ?? EMPTY_EVENTS;
   const go = (next: Date) => {
     setHoveredDay(null);
     onMonthChanged(next);
