@@ -313,16 +313,26 @@ export function StarlightJarWidget({ embedded = false }: { embedded?: boolean } 
     });
   }, [optimistic, serverNotes]);
   const notes = useMemo(() => [...pending, ...serverNotes], [pending, serverNotes]);
-  const query = search.trim().toLowerCase();
-  const filtered = useMemo(
+  const indexedNotes = useMemo(
     () =>
-      notes.filter(
-        (n) =>
-          (query === '' || n.content.toLowerCase().includes(query) || n.tags.some((t) => t.toLowerCase().includes(query))) &&
-          (selectedCategory == null || n.category === selectedCategory),
-      ),
-    [notes, query, selectedCategory],
+      notes.map((note) => ({
+        note,
+        lowerContent: note.content.toLowerCase(),
+        lowerTags: note.tags.map((t) => t.toLowerCase()),
+      })),
+    [notes],
   );
+  const query = search.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    if (query === '' && selectedCategory == null) return notes;
+    const out: typeof notes = [];
+    for (const row of indexedNotes) {
+      if (selectedCategory != null && row.note.category !== selectedCategory) continue;
+      if (query !== '' && !row.lowerContent.includes(query) && !row.lowerTags.some((t) => t.includes(query))) continue;
+      out.push(row.note);
+    }
+    return out;
+  }, [notes, indexedNotes, query, selectedCategory]);
 
   useEffect(() => {
     let alive = true;
