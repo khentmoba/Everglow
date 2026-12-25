@@ -1,5 +1,5 @@
 // Port of lib/features/ai/presentation/screens/memory_book_screen.dart.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AppColors, Derived, M3Scheme, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { letterSpacing, linear, lineHeight } from '../../core/theme/paint';
@@ -15,6 +15,7 @@ import { AIMemoryRepository } from './aiMemoryRepo';
 import { isOnThisDay, memoryFactFromJson, parseFactStructure, type MemoryFact } from './memory';
 
 const CATEGORIES: (string | null)[] = [null, 'fact', 'preference', 'dislike', 'goal', 'date', 'habit'];
+const FALLBACK_FACT_TIME = new Date(2000, 0, 1).getTime();
 const medium = { ...AppTypography.outfitMedium, fontSize: 14, lineHeight: lineHeight(14) };
 
 export function MemoryBookPage() {
@@ -52,16 +53,27 @@ export function MemoryBookPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const visible = (() => {
-    let list = [...facts];
-    if (category != null) list = list.filter((f) => f.category === category);
+  const indexedFacts = useMemo(() => {
+    const rows = facts.map((f) => ({
+      fact: f,
+      searchText: `${f.fact} ${f.subject ?? ''} ${f.object ?? ''} ${f.category}`.toLowerCase(),
+      ts: f.createdAt ? f.createdAt.getTime() : FALLBACK_FACT_TIME,
+    }));
+    rows.sort((a, b) => (a.fact.pinned !== b.fact.pinned ? (a.fact.pinned ? -1 : 1) : b.ts - a.ts));
+    return rows;
+  }, [facts]);
+
+  const visible = useMemo(() => {
     const q = queryText.trim().toLowerCase();
-    if (q !== '')
-      list = list.filter((f) => `${f.fact} ${f.subject ?? ''} ${f.object ?? ''} ${f.category}`.toLowerCase().includes(q));
-    const time = (d: Date | null) => (d ?? new Date(2000, 0, 1)).getTime();
-    list.sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : time(b.createdAt) - time(a.createdAt)));
-    return list;
-  })();
+    if (category == null && q === '') return indexedFacts.map((r) => r.fact);
+    const out: MemoryFact[] = [];
+    for (const r of indexedFacts) {
+      if (category != null && r.fact.category !== category) continue;
+      if (q !== '' && !r.searchText.includes(q)) continue;
+      out.push(r.fact);
+    }
+    return out;
+  }, [indexedFacts, category, queryText]);
 
   const addFact = async () => {
     const result = await showDialog<MemoryFact>((close) => <AddMemoryDialog close={close} />);
