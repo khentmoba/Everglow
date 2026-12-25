@@ -196,9 +196,14 @@ export function KatanaDownloadsView({
     }
     const entries = [...groups.values()];
     if (sortBy === 'title') {
-      entries.sort((a, b) => a[0].title.localeCompare(b[0].title));
-    } else if (sortBy === 'chapters') {
-      entries.sort((a, b) => b.length - a.length || a[0].title.localeCompare(b[0].title));
+      const keyed = entries.map((g) => ({ g, k: g[0].title.toLowerCase() }));
+      keyed.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+      return keyed.map((x) => x.g);
+    }
+    if (sortBy === 'chapters') {
+      const keyed = entries.map((g) => ({ g, k: g[0].title.toLowerCase() }));
+      keyed.sort((a, b) => b.g.length - a.g.length || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+      return keyed.map((x) => x.g);
     }
     return entries;
   }, [items, sortBy]);
@@ -222,7 +227,7 @@ export function KatanaDownloadsView({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
         <KatanaSectionHeader
           title="Downloads"
-          badge={items.length > 0 ? `${new Set(items.map((it) => it.mediaId)).size} series` : undefined}
+          badge={grouped.length > 0 ? `${grouped.length} series` : undefined}
         />
       </div>
       <div style={{ height: 14 }} />
