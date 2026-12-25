@@ -1,6 +1,6 @@
 // Port of lib/features/ai/presentation/screens/study_screen.dart,
 // study_screen_builders.dart and study_screen_bubbles.dart.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
@@ -52,7 +52,6 @@ export function StudyPage() {
   const draftResponse = useValue(ai.draftFlushRevision);
   void draftResponse;
 
-  const [inputText, setInputText] = useState('');
   const [sources, setSources] = useState<StudyDoc[]>([]);
   const [turns, setTurns] = useState<StudyTurn[]>([]);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -79,13 +78,6 @@ export function StudyPage() {
   useEffect(() => {
     if (sending && !userScrolledUpRef.current) scrollToBottom(false);
   }, [ai.draftResponse, sending, scrollToBottom]);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
-  }, [inputText]);
 
   const snack = (message: string, isError = false) => {
     showSnackBar(message, {
@@ -181,7 +173,6 @@ export function StudyPage() {
     setTurns(nextTurnsWithUser);
     setSending(true);
     if (!canvasEnabled && motchiWantsArtifact(question)) setCanvasEnabled(true);
-    setInputText('');
     scrollToBottom(true);
 
     try {
@@ -217,8 +208,6 @@ export function StudyPage() {
     userScrolledUpRef.current = distance > 120;
     setShowJumpButton(distance > 320);
   };
-
-  const canSend = inputText.trim().length > 0 && sources.length > 0 && !sending;
 
   const mainColumn = (
     <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -350,35 +339,7 @@ export function StudyPage() {
             style={{ height: '100%', overflowY: 'auto', padding: '12px 16px 16px', boxSizing: 'border-box' }}
           >
             <div style={{ maxWidth: 700, margin: '0 auto' }}>
-              {turns.map((turn, i) => {
-                if (turn.fromUser) {
-                  return (
-                    <div key={i} style={{ paddingLeft: 56, paddingBottom: 12 }}>
-                      <EverglowUserBubble text={turn.text} />
-                    </div>
-                  );
-                }
-                let keepFull = false;
-                for (let k = i - 1; k >= 0; k--) {
-                  if (turns[k].fromUser) {
-                    keepFull = userAskedForVisibleQuiz(turns[k].text);
-                    break;
-                  }
-                }
-                const artifacts = parseStudyArtifacts(turn.text);
-                const displayText = artifactsEmpty(artifacts) ? turn.text : stripArtifactBlocks(turn.text, !keepFull);
-                return (
-                  <div key={i} style={{ paddingRight: 8, paddingBottom: 12 }}>
-                    <EverglowAssistantBubble
-                      text={displayText}
-                      title="Motchi"
-                      subtitle="from your PDFs"
-                      timeLabel="Motchi • grounded only on your pages"
-                      leadingReasoning={artifactsEmpty(artifacts) ? undefined : <StudyArtifactEntry artifacts={artifacts} />}
-                    />
-                  </div>
-                );
-              })}
+              <StudyTurnsList turns={turns} />
               {sending && <StreamingStudyBubble draft={ai.draftResponse} />}
             </div>
           </div>
@@ -449,129 +410,14 @@ export function StudyPage() {
         </div>
       )}
 
-      {/* Composer */}
-      <div
-        style={{
-          padding: `${10}px ${AppSpacing.lg}px 14px`,
-          borderTop: `1px solid ${withAlpha(AppColors.blushGold, 0.06)}`,
-          flexShrink: 0,
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 700,
-            margin: '0 auto',
-            borderRadius: 22,
-            background: linear([withAlpha(AppColors.inkDeep, 0.92), withAlpha(AppColors.velvet, 0.78)], {
-              begin: Align.topLeft,
-              end: Align.bottomRight,
-            }),
-            border: `1.1px solid ${withAlpha(AppColors.moonlight, 0.16)}`,
-            boxShadow: boxShadow([{ color: 'rgba(0,0,0,0.35)', blur: 20, offset: [0, 8] }]),
-            display: 'flex',
-            alignItems: 'center',
-          }}
-        >
-          <div style={{ paddingLeft: 6 }}>
-            <Tooltip message={canvasEnabled ? 'Canvas: on — quizzes open as interactive cards' : 'Canvas: off — plain text only'}>
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => setCanvasEnabled((v) => !v)}
-                style={{
-                  padding: '7px 8px',
-                  borderRadius: 12,
-                  background: canvasEnabled ? withAlpha(AppColors.blushGold, 0.18) : 'transparent',
-                  border: `0.8px solid ${canvasEnabled ? withAlpha(AppColors.blushGold, 0.4) : 'transparent'}`,
-                  transition: `all ${orZero(200)}ms ease`,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-              >
-                <Icon
-                  name={canvasEnabled ? 'dashboard_customize' : 'dashboard_customize_outlined'}
-                  size={20}
-                  color={canvasEnabled ? AppColors.blushGold : Derived.textMuted}
-                />
-                {canvasEnabled && (
-                  <span style={{ ...AppTypography.labelSmall, fontSize: 10.5, fontWeight: 700, color: AppColors.blushGold }}>
-                    Canvas
-                  </span>
-                )}
-              </button>
-            </Tooltip>
-          </div>
-          <textarea
-            ref={inputRef}
-            value={inputText}
-            disabled={sending}
-            rows={1}
-            placeholder={sources.length === 0 ? 'Add a PDF first…' : 'Ask about your sources…'}
-            className="money-input"
-            onChange={(e) => setInputText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                void ask(inputText);
-              }
-            }}
-            style={{
-              flex: 1,
-              minWidth: 0,
-              background: 'transparent',
-              border: 'none',
-              outline: 'none', // ci:outline-none - textarea sits in focus-ring shell
-              resize: 'none',
-              padding: '14px 16px',
-              ...AppTypography.bodyMedium,
-              fontSize: 14.5,
-              letterSpacing: 0.25,
-              ['--hint-color' as string]: Derived.textMuted,
-              ['--hint-size' as string]: '14px',
-              fontWeight: 500,
-              lineHeight: 1.5,
-              color: Derived.textHigh,
-              maxHeight: 144,
-            }}
-          />
-          <div style={{ padding: '0 8px 4px 0' }}>
-            <button
-              type="button"
-              className="bare-button"
-              aria-label="Send"
-              disabled={!canSend}
-              onClick={() => void ask(inputText)}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 14,
-                background: canSend
-                  ? linear([AppColors.deepRose, AppColors.auroraRose], {
-                      begin: Align.topLeft,
-                      end: Align.bottomRight,
-                    })
-                  : withAlpha(AppColors.velvet, 0.55),
-                border: canSend ? `1px solid ${withAlpha(AppColors.petalWhite, 0.22)}` : undefined,
-                boxShadow: canSend
-                  ? boxShadow([{ color: withAlpha(AppColors.deepRose, 0.45), blur: 14, offset: [0, 4] }])
-                  : undefined,
-                transition: `all ${orZero(220)}ms ease`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: canSend ? 'pointer' : 'default',
-              }}
-            >
-              {sending ? (
-                <CircularProgress size={18} strokeWidth={2} color={AppColors.blushGold} />
-              ) : (
-                <Icon name="arrow_upward" size={20} color={canSend ? AppColors.petalWhite : Derived.textDisabled} />
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
+      <StudyComposer
+        inputRef={inputRef}
+        hasSources={sources.length > 0}
+        sending={sending}
+        canvasEnabled={canvasEnabled}
+        onToggleCanvas={() => setCanvasEnabled((v) => !v)}
+        onSend={(text) => void ask(text)}
+      />
     </div>
   );
 
@@ -901,6 +747,201 @@ function StreamingStudyBubble({ draft }: { draft: string }) {
           )}
         </div>
       </GlassBox>
+    </div>
+  );
+}
+
+const StudyTurnsList = memo(function StudyTurnsList({ turns }: { turns: StudyTurn[] }) {
+  return (
+    <>
+      {turns.map((turn, i) => {
+        if (turn.fromUser) {
+          return (
+            <div key={i} style={{ paddingLeft: 56, paddingBottom: 12 }}>
+              <EverglowUserBubble text={turn.text} />
+            </div>
+          );
+        }
+        let keepFull = false;
+        for (let k = i - 1; k >= 0; k--) {
+          if (turns[k].fromUser) {
+            keepFull = userAskedForVisibleQuiz(turns[k].text);
+            break;
+          }
+        }
+        const artifacts = parseStudyArtifacts(turn.text);
+        const displayText = artifactsEmpty(artifacts) ? turn.text : stripArtifactBlocks(turn.text, !keepFull);
+        return (
+          <div key={i} style={{ paddingRight: 8, paddingBottom: 12 }}>
+            <EverglowAssistantBubble
+              text={displayText}
+              title="Motchi"
+              subtitle="from your PDFs"
+              timeLabel="Motchi • grounded only on your pages"
+              leadingReasoning={artifactsEmpty(artifacts) ? undefined : <StudyArtifactEntry artifacts={artifacts} />}
+            />
+          </div>
+        );
+      })}
+    </>
+  );
+});
+
+function StudyComposer({
+  inputRef,
+  hasSources,
+  sending,
+  canvasEnabled,
+  onToggleCanvas,
+  onSend,
+}: {
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  hasSources: boolean;
+  sending: boolean;
+  canvasEnabled: boolean;
+  onToggleCanvas: () => void;
+  onSend: (text: string) => void;
+}) {
+  const [inputText, setInputText] = useState('');
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [inputText, inputRef]);
+
+  const canSend = inputText.trim().length > 0 && hasSources && !sending;
+
+  const submit = () => {
+    if (!canSend) return;
+    const text = inputText;
+    setInputText('');
+    onSend(text);
+  };
+
+  return (
+    <div
+      style={{
+        padding: `${10}px ${AppSpacing.lg}px 14px`,
+        borderTop: `1px solid ${withAlpha(AppColors.blushGold, 0.06)}`,
+        flexShrink: 0,
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 700,
+          margin: '0 auto',
+          borderRadius: 22,
+          background: linear([withAlpha(AppColors.inkDeep, 0.92), withAlpha(AppColors.velvet, 0.78)], {
+            begin: Align.topLeft,
+            end: Align.bottomRight,
+          }),
+          border: `1.1px solid ${withAlpha(AppColors.moonlight, 0.16)}`,
+          boxShadow: boxShadow([{ color: 'rgba(0,0,0,0.35)', blur: 20, offset: [0, 8] }]),
+          display: 'flex',
+          alignItems: 'center',
+        }}
+      >
+        <div style={{ paddingLeft: 6 }}>
+          <Tooltip message={canvasEnabled ? 'Canvas: on — quizzes open as interactive cards' : 'Canvas: off — plain text only'}>
+            <button
+              type="button"
+              className="bare-button"
+              onClick={onToggleCanvas}
+              style={{
+                padding: '7px 8px',
+                borderRadius: 12,
+                background: canvasEnabled ? withAlpha(AppColors.blushGold, 0.18) : 'transparent',
+                border: `0.8px solid ${canvasEnabled ? withAlpha(AppColors.blushGold, 0.4) : 'transparent'}`,
+                transition: `all ${orZero(200)}ms ease`,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Icon
+                name={canvasEnabled ? 'dashboard_customize' : 'dashboard_customize_outlined'}
+                size={20}
+                color={canvasEnabled ? AppColors.blushGold : Derived.textMuted}
+              />
+              {canvasEnabled && (
+                <span style={{ ...AppTypography.labelSmall, fontSize: 10.5, fontWeight: 700, color: AppColors.blushGold }}>
+                  Canvas
+                </span>
+              )}
+            </button>
+          </Tooltip>
+        </div>
+        <textarea
+          ref={inputRef}
+          value={inputText}
+          disabled={sending}
+          rows={1}
+          placeholder={!hasSources ? 'Add a PDF first…' : 'Ask about your sources…'}
+          className="money-input"
+          onChange={(e) => setInputText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            background: 'transparent',
+            border: 'none',
+            outline: 'none', // ci:outline-none - textarea sits in focus-ring shell
+            resize: 'none',
+            padding: '14px 16px',
+            ...AppTypography.bodyMedium,
+            fontSize: 14.5,
+            letterSpacing: 0.25,
+            ['--hint-color' as string]: Derived.textMuted,
+            ['--hint-size' as string]: '14px',
+            fontWeight: 500,
+            lineHeight: 1.5,
+            color: Derived.textHigh,
+            maxHeight: 144,
+          }}
+        />
+        <div style={{ padding: '0 8px 4px 0' }}>
+          <button
+            type="button"
+            className="bare-button"
+            aria-label="Send"
+            disabled={!canSend}
+            onClick={submit}
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 14,
+              background: canSend
+                ? linear([AppColors.deepRose, AppColors.auroraRose], {
+                    begin: Align.topLeft,
+                    end: Align.bottomRight,
+                  })
+                : withAlpha(AppColors.velvet, 0.55),
+              border: canSend ? `1px solid ${withAlpha(AppColors.petalWhite, 0.22)}` : undefined,
+              boxShadow: canSend
+                ? boxShadow([{ color: withAlpha(AppColors.deepRose, 0.45), blur: 14, offset: [0, 4] }])
+                : undefined,
+              transition: `all ${orZero(220)}ms ease`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: canSend ? 'pointer' : 'default',
+            }}
+          >
+            {sending ? (
+              <CircularProgress size={18} strokeWidth={2} color={AppColors.blushGold} />
+            ) : (
+              <Icon name="arrow_upward" size={20} color={canSend ? AppColors.petalWhite : Derived.textDisabled} />
+            )}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
