@@ -43,12 +43,6 @@ export function GlobalChatPage() {
     [myUid, myUsername, retryKey],
     [],
   );
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  // One clientId per draft text, bound to the payload: retrying a
-  // failed/timed-out send reuses it (dedupe); editing the draft mints a new
-  // one so the corrected text is never silently discarded.
-  const pendingClientId = useRef<{ id: string; key: string } | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const nearBottomRef = useRef(true);
   const lastMessageId = messages.length > 0 ? messages[messages.length - 1].id : null;
@@ -64,28 +58,6 @@ export function GlobalChatPage() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lastMessageId]);
-
-  const handleSend = async (e: FormEvent) => {
-    e.preventDefault();
-    const text = draft.trim();
-    if (!text) pendingClientId.current = null;
-    if (!text || !myUid || !myUsername || sending) return;
-    setSending(true);
-    if (!pendingClientId.current || pendingClientId.current.key !== text) {
-      pendingClientId.current = { id: `${myUid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, key: text };
-    }
-    try {
-      await sendGlobalChatMessage({ senderUid: myUid, senderName: myUsername, text, clientId: pendingClientId.current.id });
-      nearBottomRef.current = true;
-      pendingClientId.current = null;
-      setDraft('');
-    } catch (err) {
-      Logger.e('Global Chat send failed', err);
-      showSnackBar(err instanceof Error ? err.message : 'Could not send message.');
-    } finally {
-      setSending(false);
-    }
-  };
 
   const handleDelete = async (msg: GlobalChatMessage) => {
     try {
@@ -348,59 +320,108 @@ export function GlobalChatPage() {
         <div ref={bottomRef} />
       </div>
 
-      <form
-        onSubmit={(e) => void handleSend(e)}
+      <GlobalChatComposer
+        myUid={myUid}
+        myUsername={myUsername}
+        onSent={() => {
+          nearBottomRef.current = true;
+        }}
+      />
+    </div>
+  );
+}
+
+function GlobalChatComposer({
+  myUid,
+  myUsername,
+  onSent,
+}: {
+  myUid: string;
+  myUsername: string;
+  onSent: () => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  // One clientId per draft text, bound to the payload: retrying a
+  // failed/timed-out send reuses it (dedupe); editing the draft mints a new
+  // one so the corrected text is never silently discarded.
+  const pendingClientId = useRef<{ id: string; key: string } | null>(null);
+
+  const handleSend = async (e: FormEvent) => {
+    e.preventDefault();
+    const text = draft.trim();
+    if (!text) pendingClientId.current = null;
+    if (!text || !myUid || !myUsername || sending) return;
+    setSending(true);
+    if (!pendingClientId.current || pendingClientId.current.key !== text) {
+      pendingClientId.current = { id: `${myUid}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, key: text };
+    }
+    try {
+      await sendGlobalChatMessage({ senderUid: myUid, senderName: myUsername, text, clientId: pendingClientId.current.id });
+      onSent();
+      pendingClientId.current = null;
+      setDraft('');
+    } catch (err) {
+      Logger.e('Global Chat send failed', err);
+      showSnackBar(err instanceof Error ? err.message : 'Could not send message.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={(e) => void handleSend(e)}
+      style={{
+        padding: '10px 16px',
+        paddingBottom: 'calc(12px + env(safe-area-inset-bottom))',
+        background: withAlpha(AppColors.inkDeep, 0.96),
+        borderTop: `1px solid ${Derived.border}`,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 10,
+        maxWidth: 780,
+        width: '100%',
+        margin: '0 auto',
+        boxSizing: 'border-box',
+      }}
+    >
+      <input
+        type="text"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        placeholder="Message Global Chat…"
+        maxLength={2000}
         style={{
-          padding: '10px 16px',
-          paddingBottom: 'calc(12px + env(safe-area-inset-bottom))',
-          background: withAlpha(AppColors.inkDeep, 0.96),
-          borderTop: `1px solid ${Derived.border}`,
+          flex: 1,
+          padding: '11px 14px',
+          borderRadius: 999,
+          background: AppColors.shimmerBase,
+          border: `1px solid ${Derived.border}`,
+          color: AppColors.petalWhite,
+          fontSize: 16,
+          fontFamily: 'inherit',
+        }}
+      />
+      <button
+        type="submit"
+        className="bare-button"
+        aria-label="Send message"
+        disabled={sending || !draft.trim()}
+        style={{
+          width: 48,
+          height: 48,
+          borderRadius: '50%',
+          background: linear([AppColors.deepRose, AppColors.rosePressed]),
           display: 'flex',
           alignItems: 'center',
-          gap: 10,
-          maxWidth: 780,
-          width: '100%',
-          margin: '0 auto',
-          boxSizing: 'border-box',
+          justifyContent: 'center',
+          opacity: sending || !draft.trim() ? 0.5 : 1,
+          flexShrink: 0,
         }}
       >
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Message Global Chat…"
-          maxLength={2000}
-          style={{
-            flex: 1,
-            padding: '11px 14px',
-            borderRadius: 999,
-            background: AppColors.shimmerBase,
-            border: `1px solid ${Derived.border}`,
-            color: AppColors.petalWhite,
-            fontSize: 16,
-            fontFamily: 'inherit',
-          }}
-        />
-        <button
-          type="submit"
-          className="bare-button"
-          aria-label="Send message"
-          disabled={sending || !draft.trim()}
-          style={{
-            width: 48,
-            height: 48,
-            borderRadius: '50%',
-            background: linear([AppColors.deepRose, AppColors.rosePressed]),
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            opacity: sending || !draft.trim() ? 0.5 : 1,
-            flexShrink: 0,
-          }}
-        >
-          <Icon name="send" size={19} color={AppColors.petalWhite} />
-        </button>
-      </form>
-    </div>
+        <Icon name="send" size={19} color={AppColors.petalWhite} />
+      </button>
+    </form>
   );
 }
