@@ -1,5 +1,5 @@
 // Port of lib/features/books/presentation/screens/books_screen.dart.
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -389,9 +389,20 @@ export function BooksPage() {
   const downloadsState = useSourceState(() => watchBookDownloads(userName), [userName, libraryRetryKey], []);
   const downloads = downloadsState.value;
 
-  const toReadList = readlist.filter((b) => b.status === 'to-read');
-  const readHistoryList = readlist.filter((b) => isBookRead(b.status));
-  const readThisYear = readHistoryList.filter((b) => b.addedAt.getFullYear() === new Date().getFullYear()).length;
+  const { toReadList, readHistoryList, readThisYear } = useMemo(() => {
+    const toRead: BookItem[] = [];
+    const readHistory: BookItem[] = [];
+    const currentYear = new Date().getFullYear();
+    let thisYear = 0;
+    for (const b of readlist) {
+      if (b.status === 'to-read') toRead.push(b);
+      if (isBookRead(b.status)) {
+        readHistory.push(b);
+        if (b.addedAt.getFullYear() === currentYear) thisYear++;
+      }
+    }
+    return { toReadList: toRead, readHistoryList: readHistory, readThisYear: thisYear };
+  }, [readlist]);
 
   useEffect(() => {
     const cached = readBooksHomeCache();
@@ -567,10 +578,13 @@ export function BooksPage() {
     [] as ReaderProgress[],
   );
   const remoteProgress = remoteProgressState.value;
-  const progressMap = new Map<string, ReaderProgress>();
-  for (const p of listProgress()) progressMap.set(p.workKey, p);
-  for (const p of remoteProgress) progressMap.set(p.workKey, p);
-  const resumeList = [...progressMap.values()].filter((p) => p.title !== '' && (p.chapter > 0 || p.scroll > 0)).slice(0, 3);
+  const { progressMap, resumeList } = useMemo(() => {
+    const map = new Map<string, ReaderProgress>();
+    for (const p of listProgress()) map.set(p.workKey, p);
+    for (const p of remoteProgress) map.set(p.workKey, p);
+    const resume = [...map.values()].filter((p) => p.title !== '' && (p.chapter > 0 || p.scroll > 0)).slice(0, 3);
+    return { progressMap: map, resumeList: resume };
+  }, [remoteProgress]);
   const isTablet = width >= 700;
   const cols = width >= 1024 ? 7 : width >= 600 ? 5 : 3;
 
@@ -630,12 +644,17 @@ export function BooksPage() {
     setOlderError(false);
     setOlderLoading(false);
   }, [userName, librarySegment]);
-  const olderForSegment = librarySegment === 0 || librarySegment === 1
-    ? olderBooks.filter((b) => (librarySegment === 0 ? b.status === 'to-read' : isBookRead(b.status)))
-    : librarySegment === 2 || librarySegment === 3
-      ? olderBooks
-      : [];
-  const fullLibraryList = [...libraryList, ...olderForSegment.filter((b) => !libraryList.some((x) => x.id === b.id))];
+  const fullLibraryList = useMemo(() => {
+    const olderForSegment =
+      librarySegment === 0 || librarySegment === 1
+        ? olderBooks.filter((b) => (librarySegment === 0 ? b.status === 'to-read' : isBookRead(b.status)))
+        : librarySegment === 2 || librarySegment === 3
+          ? olderBooks
+          : [];
+    if (olderForSegment.length === 0) return libraryList;
+    const seen = new Set(libraryList.map((x) => x.id));
+    return [...libraryList, ...olderForSegment.filter((b) => !seen.has(b.id))];
+  }, [libraryList, olderBooks, librarySegment]);
   const liveStreamLength = librarySegment === 2 ? favorites.length : librarySegment === 3 ? downloads.length : readlist.length;
   const canLoadOlderBooks = !olderExhausted && (liveStreamLength >= 100 || olderBooks.length > 0) && !libraryError && !libraryLoading;
   const loadOlderBooks = async () => {
