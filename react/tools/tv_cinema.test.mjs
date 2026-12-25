@@ -1,6 +1,6 @@
 // E2E verification of the Netflix-style Smart TV remote experience in Cinema and Gateway.
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -9,6 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
+const FIREBASE_CONFIG = JSON.parse(readFileSync(fileURLToPath(new URL('../../firebase.json', import.meta.url)), 'utf8'));
+const PROD_CSP =
+  FIREBASE_CONFIG.hosting?.headers
+    ?.find((entry) => entry.source === '**')
+    ?.headers?.find((header) => header.key === 'Content-Security-Policy')?.value ?? '';
 const TYPES = {
   '.html': 'text/html',
   '.js': 'text/javascript',
@@ -56,7 +61,11 @@ function startStaticServer() {
       if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
         filePath = join(DIST, 'index.html');
       }
-      res.writeHead(200, { 'Content-Type': TYPES[extname(filePath)] ?? 'application/octet-stream' });
+      const headers = { 'Content-Type': TYPES[extname(filePath)] ?? 'application/octet-stream' };
+      if (extname(filePath) === '.html' && PROD_CSP) {
+        headers['Content-Security-Policy'] = PROD_CSP;
+      }
+      res.writeHead(200, headers);
       createReadStream(filePath).pipe(res);
     });
     server.listen(0, '127.0.0.1', () => {
@@ -216,6 +225,12 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
       () => document.activeElement?.getAttribute('autocomplete') === 'username',
       null,
       { timeout: 5_000 },
+    );
+    // Verify production CSP permits AniList GraphQL so Anime catalog loads directly.
+    const connectSrc = PROD_CSP.split(';').find((d) => d.trim().startsWith('connect-src')) ?? '';
+    assert.ok(
+      connectSrc.includes('https://graphql.anilist.co'),
+      'firebase.json connect-src CSP must allow https://graphql.anilist.co for Anime catalog fetches',
     );
   } finally {
     await browser.close();
