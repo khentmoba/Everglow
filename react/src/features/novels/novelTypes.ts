@@ -169,28 +169,50 @@ export function stripHtml(html: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  hellip: '…',
+};
+
+let entityTextarea: HTMLTextAreaElement | null = null;
+
 /** Normalises HTML entities the WordPress API leaves in titles without stripping angle-bracketed titles like `<System>`. */
 export function decodeEntities(text: string): string {
   if (!text) return '';
-  if (typeof document !== 'undefined') {
-    const area = document.createElement('textarea');
-    area.innerHTML = text;
-    return area.value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!text.includes('&')) {
+    return text.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
   }
-  return text
-    .replace(/&#8211;/g, '–')
-    .replace(/&#8212;/g, '—')
-    .replace(/&#8217;|&#039;/g, '’')
-    .replace(/&#8216;/g, '‘')
-    .replace(/&#8220;|&quot;/g, '“')
-    .replace(/&#8221;/g, '”')
-    .replace(/&#8230;/g, '…')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  let needsDomFallback = false;
+  const decoded = text.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (match, body: string) => {
+    if (body[0] === '#') {
+      const code =
+        body[1] === 'x' || body[1] === 'X'
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    const mapped = NAMED_ENTITIES[body.toLowerCase()];
+    if (mapped !== undefined) return mapped;
+    needsDomFallback = true;
+    return match;
+  });
+  if (!needsDomFallback || typeof document === 'undefined') {
+    return decoded.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  if (!entityTextarea) entityTextarea = document.createElement('textarea');
+  entityTextarea.innerHTML = decoded;
+  return entityTextarea.value.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 /**
