@@ -1,5 +1,5 @@
 // Port of lib/features/ai/presentation/widgets/motchi_screen.dart.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -16,7 +16,7 @@ import { canPop } from '../../shared/widgets/MaterialFields';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { aiChat, useAIChat } from './aiChat';
 import { companionOperation } from './aiService';
-import { detailsEmpty, detailsFromResults, shouldAutoThink, visibleText, type Json } from './motchiDomain';
+import { detailsEmpty, detailsFromResults, shouldAutoThink, visibleText, type AIMessage, type Json } from './motchiDomain';
 import { MotchiReplyDetailsCard } from './MotchiReplyDetailsCard';
 import { MotchiSidebar } from './MotchiSidebar';
 import { MotchiWebBridge } from './MotchiWebBridge';
@@ -57,6 +57,67 @@ function restoreMessage(last: Json): string {
   if (tool === 'delete_journal_entry') return `Please recreate this journal entry (${detail})`;
   return `Please add this back to our bucket list (${detail})`;
 }
+
+const MotchiTranscriptList = memo(function MotchiTranscriptList({
+  messages,
+  quizByIndex,
+  busy,
+  savingFeedback,
+  onUseAsDraft,
+  onRecommendationFeedback,
+  onOpenMemoryBook,
+  onCorrectMemory,
+  onContinue,
+}: {
+  messages: AIMessage[];
+  quizByIndex: Map<number, boolean>;
+  busy: boolean;
+  savingFeedback: boolean;
+  onUseAsDraft: (content: string) => void;
+  onRecommendationFeedback: (f: Record<string, unknown>) => void;
+  onOpenMemoryBook: () => void;
+  onCorrectMemory: (prompt: string) => void;
+  onContinue: (index: number, actionScopeId?: string | null) => void;
+}) {
+  return (
+    <>
+      {messages.map((msg, i) => {
+        const isUserMsg = msg.role === 'user';
+        return (
+          <div key={`msg_${msg.timestamp.getTime()}_${i}`}>
+            <MessageBubble
+              text={msg.content}
+              isUser={isUserMsg}
+              showArtifacts
+              keepFullText={!isUserMsg && (quizByIndex.get(i) ?? false)}
+              timestamp={msg.timestamp}
+              imageUrls={msg.imageUrls}
+              onUseAsDraft={isUserMsg && !busy && msg.content ? () => onUseAsDraft(msg.content) : undefined}
+            />
+            {!isUserMsg && msg.sources.length > 0 && (
+              <div style={{ paddingTop: 10 }}>
+                <WebSourcesCard sources={msg.sources} />
+              </div>
+            )}
+            {!isUserMsg && !detailsEmpty(msg.details) && (
+              <div style={{ paddingTop: 6 }}>
+                <MotchiReplyDetailsCard
+                  details={msg.details}
+                  onRecommendationFeedback={
+                    busy || savingFeedback ? undefined : onRecommendationFeedback
+                  }
+                  onOpenMemoryBook={onOpenMemoryBook}
+                  onCorrectMemory={busy ? undefined : onCorrectMemory}
+                  onContinue={busy ? undefined : () => onContinue(i, msg.actionScopeId)}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+});
 
 export function MotchiPage() {
   const location = useLocation();
@@ -327,6 +388,34 @@ export function MotchiPage() {
     return map;
   }, [allMsgs]);
 
+  const sendQuickRef = useRef(sendQuick);
+  sendQuickRef.current = sendQuick;
+  const saveFeedbackRef = useRef(saveRecommendationFeedback);
+  saveFeedbackRef.current = saveRecommendationFeedback;
+  const allMsgsRef = useRef(allMsgs);
+  allMsgsRef.current = allMsgs;
+
+  const handleOpenMemoryBook = useCallback(() => navigate('/motchi-memory'), [navigate]);
+  const handleRecommendationFeedback = useCallback(
+    (f: Record<string, unknown>) => void saveFeedbackRef.current(f),
+    [],
+  );
+  const handleCorrectMemory = useCallback((p: string) => sendQuickRef.current(p), []);
+  const handleContinue = useCallback((index: number, actionScopeId?: string | null) => {
+    const list = allMsgsRef.current;
+    let prev = '';
+    for (let i = index - 1; i >= 0; i--) {
+      if (list[i].role === 'user') {
+        prev = list[i].content;
+        break;
+      }
+    }
+    sendQuickRef.current(
+      `Help finish only the unfinished steps from this request: ${prev}. Check existing records for any unconfirmed action first; do not repeat completed saves or sends.`,
+      actionScopeId,
+    );
+  }, []);
+
   const hasStream = ai.draftResponse !== '' || ai.draftReasoning !== '' || ai.activeTools.length > 0 || toolResults.length > 0;
   const draftDetails = detailsFromResults(toolResults);
 
@@ -424,48 +513,17 @@ export function MotchiPage() {
               }}
             >
               <div style={{ maxWidth: 720, margin: '0 auto' }}>
-                {allMsgs.map((msg, i) => {
-                  const isUserMsg = msg.role === 'user';
-                  return (
-                    <div key={`msg_${msg.timestamp.getTime()}_${i}`}>
-                      <MessageBubble
-                        text={msg.content}
-                        isUser={isUserMsg}
-                        showArtifacts
-                        keepFullText={!isUserMsg && (quizByIndex.get(i) ?? false)}
-                        timestamp={msg.timestamp}
-                        imageUrls={msg.imageUrls}
-                        onUseAsDraft={isUserMsg && !busy && msg.content ? () => setInputText(msg.content) : undefined}
-                      />
-                      {!isUserMsg && msg.sources.length > 0 && (
-                        <div style={{ paddingTop: 10 }}>
-                          <WebSourcesCard sources={msg.sources} />
-                        </div>
-                      )}
-                      {!isUserMsg && !detailsEmpty(msg.details) && (
-                        <div style={{ paddingTop: 6 }}>
-                          <MotchiReplyDetailsCard
-                            details={msg.details}
-                            onRecommendationFeedback={
-                              busy || savingFeedback ? undefined : (f) => void saveRecommendationFeedback(f)
-                            }
-                            onOpenMemoryBook={() => navigate('/motchi-memory')}
-                            onCorrectMemory={busy ? undefined : (p) => sendQuick(p)}
-                            onContinue={
-                              busy
-                                ? undefined
-                                : () =>
-                                    sendQuick(
-                                      `Help finish only the unfinished steps from this request: ${prevUserText(i)}. Check existing records for any unconfirmed action first; do not repeat completed saves or sends.`,
-                                      msg.actionScopeId,
-                                    )
-                            }
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                <MotchiTranscriptList
+                  messages={allMsgs}
+                  quizByIndex={quizByIndex}
+                  busy={busy}
+                  savingFeedback={savingFeedback}
+                  onUseAsDraft={setInputText}
+                  onRecommendationFeedback={handleRecommendationFeedback}
+                  onOpenMemoryBook={handleOpenMemoryBook}
+                  onCorrectMemory={handleCorrectMemory}
+                  onContinue={handleContinue}
+                />
 
                 {loading && (
                   <div>
