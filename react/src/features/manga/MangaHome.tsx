@@ -121,8 +121,13 @@ function FeaturedHero({
     featured?.genres.map((g) => g.name),
   );
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const bookmarksBySlug = useMemo(() => {
+    const map = new Map<string, KatanaBookmark>();
+    for (const b of bookmarks) if (!map.has(b.slug)) map.set(b.slug, b);
+    return map;
+  }, [bookmarks]);
   if (!featured) return null;
-  const bm = bookmarks.find((b) => b.slug === featured.slug);
+  const bm = bookmarksBySlug.get(featured.slug);
   const completed = featured.status === 'completed';
   // The hero backdrop is a full-bleed blurred image. On tablet-sized
   // viewports that large-area blur repaints on scroll and hurts more than
@@ -1261,8 +1266,11 @@ export const MangaHome = memo(function MangaHome({
     const readingGenreSource = new Map<string, string>();
     const trackerGenreSource = new Map<string, string>();
 
+    const catalogBySlug = new Map<string, KatanaManga>();
+    for (const x of allCatalog) if (!catalogBySlug.has(x.slug)) catalogBySlug.set(x.slug, x);
+
     for (const bm of libraryBookmarks) {
-      const m = allCatalog.find((x) => x.slug === bm.slug);
+      const m = catalogBySlug.get(bm.slug);
       const bmGenreSlugs =
         m && m.genres.length > 0
           ? m.genres.map((g) => g.slug)
