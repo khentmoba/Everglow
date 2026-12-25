@@ -28,10 +28,14 @@ export const SHELF_ACCENTS: Record<ShelfAccentKey, ShelfAccent> = {
 export type ShelfOwner = { name: string; color: string };
 
 export function resolveTmdbCardUrl(url: string): string {
-  if (!url) return '';
-  if (url.startsWith('http') || url.startsWith('/') || url.startsWith('data:') || url.startsWith('blob:')) return url;
-  if (url.startsWith('assets/')) return `/${url.slice('assets/'.length)}`;
-  return `https://image.tmdb.org/t/p/w342${url.startsWith('/') ? '' : '/'}${url}`;
+  const trimmed = url.trim();
+  if (!trimmed || ['null', 'undefined', 'false', 'none', 'nan'].includes(trimmed.toLowerCase())) return '';
+  if (trimmed.startsWith('http') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+  if (trimmed.startsWith('assets/')) return `/${trimmed.slice('assets/'.length)}`;
+  // Local app paths include a directory segment (/images/demo/poster-1.jpg);
+  // single-segment paths like /abc123.jpg are raw TMDB image paths.
+  if (trimmed.startsWith('/') && trimmed.indexOf('/', 1) !== -1) return trimmed;
+  return `https://image.tmdb.org/t/p/w342${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
 }
 
 export function ShelfHeader({
@@ -230,6 +234,7 @@ export const ShelfCard = memo(function ShelfCard({
         <img
           src={src}
           alt={title}
+          referrerPolicy="no-referrer"
           crossOrigin={
             src.includes('proxyMangaKatana') ||
             src.includes('proxyMangaImage') ||

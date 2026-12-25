@@ -287,7 +287,7 @@ function watchCards(list: Shared<WatchMediaItem>[], accent: ShelfAccentKey, onTa
       <ShelfCard
         key={s.key}
         accent={accent}
-        imageUrl={s.item.posterUrl}
+        imageUrl={s.item.posterUrl || s.item.backdropPath}
         title={s.item.title}
         subtitle={info?.label}
         progress={info?.progress}
@@ -309,7 +309,7 @@ function ownerWatchingCards(items: WatchMediaItem[], onTap: () => void) {
     <ShelfCard
       key={`${m.userName}:${watchKey(m)}`}
       accent="cinema"
-      imageUrl={m.posterUrl}
+      imageUrl={m.posterUrl || m.backdropPath}
       title={m.title}
       subtitle={watchingSubtitle(m)}
       progress={episodeProgress(m)}
@@ -601,6 +601,7 @@ export function NovelsPreview() {
     (p) => p.key,
   );
   const readingKeys = new Set(readingShelf.map((s) => s.key));
+  const shelfCoverByKey = new Map(shelfSection.data.filter((item) => item.coverUrl).map((item) => [item.key, item.coverUrl]));
   const savedOnly = shelfSection.data.filter((item) => !readingKeys.has(item.key));
   const savedShelf = mergeByOwner(
     [
@@ -632,7 +633,7 @@ export function NovelsPreview() {
             <ShelfCard
               key={s.key}
               accent="novels"
-              imageUrl={s.item.coverUrl}
+              imageUrl={s.item.coverUrl || shelfCoverByKey.get(s.key) || ''}
               title={s.item.title}
               subtitle={
                 s.owners.length === 1
