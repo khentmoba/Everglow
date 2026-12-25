@@ -571,3 +571,120 @@ test('updatePlaybackPosition throttles store notifications between saves and pub
     offlineMedia.value = next;
   }
 });
+
+test('verifyAllMangaChaptersCache, deleteDownloads, and clearAll(manga) avoid N+1 cache scans', async () => {
+  const origCaches = globalThis.caches;
+  const stores = new Map();
+  let mangaKeysCalls = 0;
+  let mangaMatchCalls = 0;
+  let mangaCacheDeleted = false;
+  const open = async (name) => {
+    if (!stores.has(name)) stores.set(name, new Map());
+    const store = stores.get(name);
+    return {
+      put: async (k, res) => store.set(typeof k === 'string' ? k : k.url, res),
+      match: async (k) => {
+        if (name === 'everglow-offline-manga-v1') mangaMatchCalls += 1;
+        return store.get(typeof k === 'string' ? k : k.url);
+      },
+      delete: async (k) => store.delete(typeof k === 'string' ? k : k.url),
+      keys: async () => {
+        if (name === 'everglow-offline-manga-v1') mangaKeysCalls += 1;
+        return [...store.keys()].map((url) => ({ url }));
+      },
+    };
+  };
+  globalThis.caches = {
+    open,
+    delete: async (name) => {
+      if (name === 'everglow-offline-manga-v1') mangaCacheDeleted = true;
+      return stores.delete(name);
+    },
+  };
+
+  const origin = globalThis.window.location.origin;
+  const mangaStore = new Map();
+  stores.set('everglow-offline-manga-v1', mangaStore);
+  const mediaStore = new Map();
+  stores.set('everglow-offline-media-v1', mediaStore);
+
+  const mkManga = (idx, missingPage = -1) => {
+    const id = `manga:bench-s:c${idx}`;
+    const pageUrls = [];
+    for (let p = 1; p <= 10; p++) {
+      pageUrls.push(`https://i1.mangakatana.com/t/bench-s/c${idx}/${p}.jpg`);
+      if (p !== missingPage) {
+        mangaStore.set(
+          `${origin}/offline-manga/${encodeURIComponent(`${id}_p_${p}`)}`,
+          new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Length': '3' } }),
+        );
+      }
+    }
+    return {
+      id,
+      type: 'manga',
+      mediaId: 'bench-s',
+      title: 'Bench Series',
+      subtitle: `Ch ${idx}`,
+      chapterId: `c${idx}`,
+      coverUrl: '',
+      status: 'completed',
+      progress: 1,
+      totalBytes: 30,
+      downloadedBytes: 30,
+      downloadedPages: 10,
+      downloadedAt: new Date().toISOString(),
+      pageUrls,
+      blobKey: id,
+    };
+  };
+
+  const prevValue = offlineMedia.value;
+  try {
+    const ch1 = mkManga(1);
+    const ch2 = mkManga(2, 4);
+    const ch3 = mkManga(3);
+    const movie = {
+      id: 'movie:keep-me',
+      type: 'movie',
+      mediaId: 'keep-me',
+      title: 'Keep Movie',
+      subtitle: 'Movie',
+      coverUrl: '',
+      status: 'completed',
+      progress: 1,
+      totalBytes: 100,
+      downloadedBytes: 100,
+      downloadedAt: new Date().toISOString(),
+      pageUrls: [],
+      blobKey: 'movie:keep-me',
+    };
+    mediaStore.set(`${origin}/offline-media/${encodeURIComponent(movie.id)}`, new Response(new Uint8Array([9])));
+    offlineMedia.value = { [ch1.id]: ch1, [ch2.id]: ch2, [ch3.id]: ch3, [movie.id]: movie };
+
+    const verified = await offlineMedia.verifyAllMangaChaptersCache({ force: true });
+    assert.equal(verified.checked, 3);
+    assert.equal(verified.evictedChapters, 1);
+    assert.equal(verified.missingPages, 1);
+    assert.equal(mangaKeysCalls, 1, 'verifyAllMangaChaptersCache should enumerate keys once');
+    assert.equal(mangaMatchCalls, 0, 'verifyAllMangaChaptersCache should not issue per-page cache.match calls');
+
+    mangaKeysCalls = 0;
+    await offlineMedia.deleteDownloads([ch1.id, ch2.id]);
+    assert.equal(mangaKeysCalls, 1, 'deleteDownloads should scan manga cache once for the batch');
+    assert.equal(offlineMedia.getItem(ch1.id), undefined);
+    assert.equal(offlineMedia.getItem(ch2.id), undefined);
+    assert.ok(offlineMedia.getItem(ch3.id), 'unselected chapter survives deleteDownloads');
+    assert.equal(mangaStore.size, 10, 'only ch3 pages remain in manga cache');
+
+    mangaKeysCalls = 0;
+    await offlineMedia.clearAll('manga');
+    assert.equal(mangaCacheDeleted, true, 'clearAll(manga) drops the manga cache directly');
+    assert.equal(mangaKeysCalls, 0, 'clearAll(manga) avoids scanning manga cache keys');
+    assert.ok(offlineMedia.getItem(movie.id), 'non-manga download survives clearAll(manga)');
+    assert.equal(mediaStore.size, 1, 'movie blob survives clearAll(manga)');
+  } finally {
+    offlineMedia.value = prevValue;
+    globalThis.caches = origCaches;
+  }
+});
