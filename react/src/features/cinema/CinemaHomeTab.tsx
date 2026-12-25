@@ -43,6 +43,7 @@ export function HomeTab({
   rankOf,
   progressOf,
   onExploreBrowse,
+  onFocusItem,
 }: {
   isDesktop: boolean;
   viewportHeight: number;
@@ -66,6 +67,7 @@ export function HomeTab({
   rankOf: (m: MediaItem) => number | null;
   progressOf: (m: MediaItem) => number | null;
   onExploreBrowse: () => void;
+  onFocusItem?: (m: MediaItem) => void;
 }) {
   const emptyCatalogue =
     !isLoading && trendingGlobal.length === 0 && topTenToday.length === 0 && newlyReleased.length === 0 && popularTV.length === 0;
@@ -103,6 +105,7 @@ export function HomeTab({
     onToggleListItem: onToggleList,
     isInList,
     progress: progressOf,
+    onFocusItem,
   };
 
   return (

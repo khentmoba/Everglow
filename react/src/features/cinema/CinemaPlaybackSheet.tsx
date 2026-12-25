@@ -52,7 +52,7 @@ export function showCinemaPlaybackSheet(item: MediaItem): Promise<CinemaPlayback
         {item.title}
       </div>
 
-      <button type="button" className="bare-button" onClick={() => close('resume')} style={rowStyle}>
+      <button type="button" className="bare-button" data-tv-autofocus="true" onClick={() => close('resume')} style={rowStyle}>
         <Icon name="play_arrow" size={22} color={NetflixColors.textPrimary} />
         <div style={{ flex: 1 }}>
           <div style={{ ...AppTypography.outfitBold, fontSize: 14, color: AppColors.petalWhite }}>

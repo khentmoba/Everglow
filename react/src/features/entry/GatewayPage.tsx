@@ -8,6 +8,7 @@ import { authService, useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
 import { useValue } from '../../core/system/store';
 import { TvMode } from '../../core/system/tvMode';
+import { useTvSpatialNav } from '../../core/system/tvSpatialNav';
 import { useOnline, useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { Curves, orZero } from '../../core/theme/motion';
@@ -205,16 +206,27 @@ function GatewayOverlay({
   onAgentJump: (route: string) => void;
   onAccountSuccess: (username: string) => void;
 }) {
+  const location = useLocation();
   const viewport = useViewport();
   const isTv = useValue(TvMode.isTvMode);
-  const [authMode, setAuthMode] = useState<'door' | 'account'>('door');
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const [authMode, setAuthMode] = useState<'door' | 'account'>(() => {
+    const sp = new URLSearchParams(location.search);
+    return sp.get('account') === '1' || sp.get('signin') === 'account' ? 'account' : 'door';
+  });
+  useTvSpatialNav({
+    enabled: isTv,
+    scopeRef: overlayRef,
+    onBack: authMode === 'account' ? () => setAuthMode('door') : undefined,
+    resetKey: authMode,
+  });
   const isRevealing = state === 'revealingSite' || state === 'complete';
   const zoom = useAnimatedValue(isRevealing ? 1 : 0, orZero(1100), Curves.easeInQuint);
   const showKeypad = state === 'initialLoad' || state === 'awaitingInput' || state === 'evaluating' || state === 'error';
   const showDevBar = AgentMode.isLocalDev && (state === 'initialLoad' || state === 'awaitingInput' || state === 'error');
 
   return (
-    <div style={{ position: 'absolute', inset: 0, pointerEvents: state === 'revealingSite' ? 'none' : undefined }}>
+    <div ref={overlayRef} style={{ position: 'absolute', inset: 0, pointerEvents: state === 'revealingSite' ? 'none' : undefined }}>
       {authMode === 'door' && <DoorMask zoom={zoom} scale={doorScale(viewport)} />}
       <div
         style={{

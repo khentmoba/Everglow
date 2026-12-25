@@ -1,5 +1,7 @@
 // Port of lib/features/cinema/presentation/widgets/tabs/cinema_search_tab.dart.
 import { useEffect, useRef, useState } from 'react';
+import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
@@ -22,6 +24,15 @@ type ResultType = 'all' | 'movie' | 'tv';
 type Filters = { type: ResultType; years: string[] };
 const NO_FILTERS: Filters = { type: 'all', years: [] };
 
+const TV_KEYS = [
+  'a', 'b', 'c', 'd', 'e', 'f',
+  'g', 'h', 'i', 'j', 'k', 'l',
+  'm', 'n', 'o', 'p', 'q', 'r',
+  's', 't', 'u', 'v', 'w', 'x',
+  'y', 'z', '1', '2', '3', '4',
+  '5', '6', '7', '8', '9', '0',
+] as const;
+
 export function CinemaSearchTab({
   width,
   height,
@@ -36,9 +47,10 @@ export function CinemaSearchTab({
   /** The empty state's way out: the Browse shelves. */
   onBrowse: () => void;
 }) {
-  const isDesktop = width >= 1024;
-  const h = isDesktop ? 48 : 16;
-  const cols = isDesktop ? 6 : width >= 600 ? 5 : 3;
+  const isTv = useValue(TvMode.isTvMode);
+  const isDesktop = isTv || width >= 1024;
+  const h = isTv ? 32 : isDesktop ? 48 : 16;
+  const cols = isTv ? (width >= 1400 ? 5 : 4) : isDesktop ? 6 : width >= 600 ? 5 : 3;
   const [query, setQuery] = useState('');
   const [state, setState] = useState<State>(RESET);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
@@ -164,6 +176,304 @@ export function CinemaSearchTab({
       {text}
     </div>
   );
+
+  const updateQuery = (nextQ: string) => {
+    setQuery(nextQ);
+    onSearchChanged(nextQ);
+  };
+
+  if (isTv) {
+    return (
+      <div
+        style={{
+          minHeight: height,
+          padding: `${cinemaTopInset(width)}px ${h}px 40px`,
+          display: 'flex',
+          gap: 32,
+          alignItems: 'flex-start',
+        }}
+      >
+        <div style={{ width: 344, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <CinemaTabTitle title="Search" isDesktop />
+          <div
+            style={{
+              background: NetflixColors.surface,
+              borderRadius: 10,
+              border: `1.5px solid ${NetflixColors.hairline}`,
+              display: 'flex',
+              alignItems: 'center',
+              paddingRight: 8,
+            }}
+            onClick={() => input.current?.focus()}
+          >
+            <div style={{ width: 46, height: 48, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="search" size={21} color={NetflixColors.textSecondary} />
+            </div>
+            <input
+              ref={input}
+              value={query}
+              placeholder="Search titles…"
+              aria-label="Search movie and TV titles"
+              className="cinema-search-input"
+              onChange={(e) => updateQuery(e.target.value)}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                border: 'none',
+                outline: 'none', // ci:outline-none - input sits in search shell
+                background: 'transparent',
+                padding: '13px 0 13px 2px',
+                ...AppTypography.outfitWhite,
+                fontSize: 17,
+                lineHeight: '24px',
+                color: NetflixColors.textPrimary,
+                caretColor: NetflixColors.accent,
+              }}
+            />
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+            <button
+              type="button"
+              className="bare-button"
+              onClick={() => updateQuery(`${query} `)}
+              style={{
+                height: 44,
+                borderRadius: 8,
+                background: NetflixColors.surfaceElevated,
+                border: `1px solid ${NetflixColors.hairline}`,
+                ...AppTypography.outfitHeading,
+                fontSize: 13,
+                color: NetflixColors.textPrimary,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              }}
+            >
+              <Icon name="space_bar" size={18} color={NetflixColors.textSecondary} />
+              <span>Space</span>
+            </button>
+            <button
+              type="button"
+              className="bare-button"
+              aria-label="Backspace"
+              onClick={() => updateQuery(query.slice(0, -1))}
+              style={{
+                height: 44,
+                borderRadius: 8,
+                background: NetflixColors.surfaceElevated,
+                border: `1px solid ${NetflixColors.hairline}`,
+                ...AppTypography.outfitHeading,
+                fontSize: 13,
+                color: NetflixColors.textPrimary,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              }}
+            >
+              <Icon name="backspace" size={17} color={NetflixColors.textSecondary} />
+              <span>Del</span>
+            </button>
+            <button
+              type="button"
+              className="bare-button"
+              aria-label="Clear search"
+              onClick={() => updateQuery('')}
+              style={{
+                height: 44,
+                borderRadius: 8,
+                background: NetflixColors.surfaceElevated,
+                border: `1px solid ${NetflixColors.hairline}`,
+                ...AppTypography.outfitHeading,
+                fontSize: 13,
+                color: NetflixColors.textPrimary,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              }}
+            >
+              <Icon name="close" size={17} color={NetflixColors.textSecondary} />
+              <span>Clear</span>
+            </button>
+          </div>
+
+          <div
+            role="group"
+            aria-label="On-screen TV keyboard"
+            style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 7 }}
+          >
+            {TV_KEYS.map((ch) => (
+              <button
+                key={ch}
+                type="button"
+                className="bare-button"
+                data-tv-autofocus={ch === 'a' ? 'true' : undefined}
+                onClick={() => updateQuery(`${query}${ch}`)}
+                style={{
+                  height: 46,
+                  borderRadius: 8,
+                  background: NetflixColors.surface,
+                  border: `1px solid ${NetflixColors.hairline}`,
+                  ...AppTypography.outfitHeading,
+                  fontSize: 16,
+                  color: NetflixColors.textPrimary,
+                  textTransform: 'uppercase',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {ch}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          {state.results.length > 0 && !state.searching && (
+            <div
+              data-tv-rail="true"
+              className="no-scrollbar"
+              style={{ marginBottom: 14, padding: '4px 2px', display: 'flex', alignItems: 'center', gap: 8, overflowX: 'auto' }}
+            >
+              {chips.map((c) => (
+                <NetflixPill paddingX={13} key={c.label} label={c.label} selected={c.selected} onTap={c.onTap} />
+              ))}
+            </div>
+          )}
+
+          {state.searching ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }} aria-busy="true" aria-label="Searching titles">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <CircularProgress size={18} strokeWidth={2.5} color={NetflixColors.accent} />
+                <span style={{ ...AppTypography.outfitWhite, fontSize: 14, color: NetflixColors.textSecondary }}>
+                  Searching titles…
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 14 }}>
+                {Array.from({ length: cols * 2 }).map((_, i) => (
+                  <div key={i} className="eg-shimmer" style={{ aspectRatio: '2 / 3', borderRadius: 6 }} />
+                ))}
+              </div>
+            </div>
+          ) : !query.trim() ? (
+            <div>
+              {trendingGlobal.length > 0 && (
+                <div style={{ marginBottom: 22 }}>
+                  <div
+                    style={{
+                      marginBottom: 12,
+                      ...AppTypography.outfitHeading,
+                      fontSize: 18,
+                      color: NetflixColors.textPrimary,
+                    }}
+                  >
+                    Popular Searches
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    {trendingGlobal.slice(0, 6).map((item) => (
+                      <NetflixPill
+                        paddingX={14}
+                        key={`${item.mediaType}:${item.tmdbId}`}
+                        label={item.title}
+                        selected={false}
+                        onTap={() => runSearch(item.title)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div
+                style={{
+                  marginBottom: 14,
+                  ...AppTypography.outfitHeading,
+                  fontSize: 18,
+                  color: NetflixColors.textPrimary,
+                }}
+              >
+                Popular Now
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 14 }}>
+                {trendingGlobal.map((item) => (
+                  <div key={`${item.mediaType}:${item.tmdbId}`}>
+                    <div style={{ aspectRatio: '0.67' }}>
+                      <NetflixPosterCard item={item} compact caption onTap={() => onMediaTap(item)} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div>
+              {filtered.length === 0 && !state.failed && (
+                <div style={{ padding: '48px 24px', textAlign: 'center' }}>
+                  <Icon name="search_off" size={44} color={NetflixColors.textMuted} />
+                  <div style={{ height: 12 }} />
+                  <div style={{ ...AppTypography.outfitHeading, fontSize: 18, color: NetflixColors.textPrimary }}>
+                    {state.results.length === 0 ? 'No results found' : 'No titles match these filters'}
+                  </div>
+                  <div style={{ height: 14 }} />
+                  <button
+                    type="button"
+                    className="bare-button"
+                    onClick={() => (state.results.length === 0 ? onBrowse() : setFilters(NO_FILTERS))}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      height: 46,
+                      padding: '0 20px',
+                      borderRadius: 24,
+                      background: NetflixColors.textPrimary,
+                      ...AppTypography.outfitHeading,
+                      fontSize: 14,
+                      color: NetflixColors.background,
+                    }}
+                  >
+                    {state.results.length === 0 ? 'Browse movies' : 'Clear filters'}
+                  </button>
+                </div>
+              )}
+              {filtered.length > 0 && (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    ...AppTypography.outfitWhite,
+                    fontSize: 13.5,
+                    color: NetflixColors.textMuted,
+                  }}
+                >
+                  {`${filtered.length} ${filtered.length === 1 ? 'result' : 'results'} for “${query.trim()}”`}
+                </div>
+              )}
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 14 }}>
+                {filtered.map((item) => (
+                  <div key={`${item.mediaType}:${item.tmdbId}`}>
+                    <div style={{ aspectRatio: '0.67' }}>
+                      <NetflixPosterCard item={item} compact caption onTap={() => onMediaTap(item)} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {(state.failed || state.hasMore) && (
+                <div style={{ paddingTop: 18, display: 'flex', justifyContent: 'center' }}>
+                  <CinemaTextButton
+                    background={NetflixColors.surface}
+                    disabled={state.loadingMore}
+                    onPressed={() => void performSearch(query.trim(), state.page + 1)}
+                  >
+                    {state.loadingMore ? 'Loading…' : state.failed ? 'Retry' : 'Load More'}
+                  </CinemaTextButton>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     // A Column filling the screen: the spinner and empty state centre in what is left.

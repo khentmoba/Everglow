@@ -3,6 +3,7 @@
 // (panelGlass, 24px radius, a border, inkDeep @ 72% barrier).
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react';
 import { ValueNotifier, useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
 import { orZero } from '../../core/theme/motion';
@@ -135,22 +136,43 @@ export function DialogHost() {
 
 function DialogRoute({ entry }: { entry: Entry }) {
   const [shown, setShown] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const raf = requestAnimationFrame(() => setShown(true));
+    const restoreTarget =
+      typeof document !== 'undefined' && document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const raf = requestAnimationFrame(() => {
+      setShown(true);
+      if (TvMode.isTvMode.value && dialogRef.current) {
+        const auto =
+          dialogRef.current.querySelector<HTMLElement>('[data-tv-autofocus="true"]') ??
+          dialogRef.current.querySelector<HTMLElement>(
+            'button:not([disabled]), [role="button"]:not([tabindex="-1"]), input:not([disabled])',
+          );
+        auto?.focus();
+      }
+    });
     const onKey = (ev: KeyboardEvent) => {
       const isTopmost = stack.value[stack.value.length - 1]?.id === entry.id;
-      if (ev.key === 'Escape' && entry.dismissible !== false && isTopmost) closeEntry(entry, null);
+      const isBack = ev.key === 'Escape' || (TvMode.isTvMode.value && TvMode.isBackEvent(ev));
+      if (isBack && entry.dismissible !== false && isTopmost) {
+        ev.preventDefault();
+        closeEntry(entry, null);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
+      if (TvMode.isTvMode.value && restoreTarget?.isConnected) {
+        restoreTarget.focus();
+      }
     };
   }, [entry]);
   return (
     <div
+      ref={dialogRef}
       role="dialog"
-      aria-modal
+      aria-modal="true"
       onClick={() => entry.dismissible !== false && closeEntry(entry, null)}
       style={{
         position: 'fixed',

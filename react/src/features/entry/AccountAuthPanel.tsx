@@ -271,6 +271,7 @@ export function AccountAuthPanel({
               <input
                 type="text"
                 autoComplete="username"
+                data-tv-autofocus="true"
                 value={username}
                 onChange={(e) => {
                   setUsername(e.target.value);

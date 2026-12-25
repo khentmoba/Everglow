@@ -3,6 +3,8 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import { Logger } from '../../core/system/logger';
+import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
 import { useViewport } from '../../core/system/viewport';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -570,6 +572,7 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
   height,
   progressLabel,
   caption = false,
+  onFocusItem,
 }: {
   item: MediaItem;
   onTap: () => void;
@@ -587,9 +590,11 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
   height?: number;
   /** Name the title under the art: a grid of posters alone cannot confirm a match. */
   caption?: boolean;
+  onFocusItem?: (item: MediaItem) => void;
 }) {
   const { width: vw } = useViewport();
-  const desktopCapable = isDesktop || vw >= 1024;
+  const isTv = useValue(TvMode.isTvMode);
+  const desktopCapable = !isTv && (isDesktop || vw >= 1024);
   const [hovered, setHovered] = useState(false);
   const [previewRect, setPreviewRect] = useState<DOMRect | null>(null);
   const [imgErr, setImgErr] = useState(false);
@@ -690,8 +695,9 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
     <button
       ref={cardRef}
       type="button"
-      className="bare-button"
+      className="bare-button tv-poster-card"
       aria-label={`Details for ${item.title}`}
+      onFocus={() => onFocusItem?.(item)}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
       onTouchStart={handleTouchStart}
@@ -807,6 +813,40 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
           }}
         >
           <Icon name="notifications" size={14} color="#FFFFFF" />
+        </div>
+      )}
+      {isTv && !caption && (
+        <div
+          className="tv-poster-focus-caption"
+          aria-hidden
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            padding: progressLabel && progress != null ? '26px 8px 30px' : '22px 8px 10px',
+            background: 'linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.88) 68%, rgba(0,0,0,0.96) 100%)',
+            textAlign: 'left',
+            pointerEvents: 'none',
+          }}
+        >
+          <div
+            className="clamp-2"
+            style={{
+              ...AppTypography.outfitHeading,
+              fontSize: 12.5,
+              lineHeight: 1.2,
+              color: NetflixColors.textPrimary,
+              textShadow: '0 1px 4px rgba(0,0,0,0.9)',
+            }}
+          >
+            {item.title}
+          </div>
+          {item.year && !(progressLabel && progress != null) && (
+            <div style={{ ...AppTypography.outfitMedium, fontSize: 10.5, color: NetflixColors.textSecondary, marginTop: 2 }}>
+              {item.year}
+            </div>
+          )}
         </div>
       )}
       {progress != null && (
@@ -948,6 +988,7 @@ export function NetflixRow({
   progress,
   progressLabel,
   isDesktop = false,
+  onFocusItem,
 }: {
   title: string;
   /** One plain line under the title: why these titles are here. */
@@ -966,9 +1007,11 @@ export function NetflixRow({
   progress?: (item: MediaItem) => number | null;
   progressLabel?: (item: MediaItem) => string | null;
   isDesktop?: boolean;
+  onFocusItem?: (item: MediaItem) => void;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const { width: rowViewport } = useViewport();
+  const isTv = useValue(TvMode.isTvMode);
   const [edges, setEdges] = useState({ left: false, right: false });
   const measure = useCallback(() => {
     const el = scrollerRef.current;
@@ -1030,13 +1073,14 @@ export function NetflixRow({
       <div style={{ position: 'relative' }}>
         <div
           ref={scrollerRef}
+          data-tv-rail="true"
           className="no-scrollbar"
           style={{
             display: 'flex',
             alignItems: 'center',
-            gap: 8,
-            height: rowHeight + 16,
-            padding: `8px ${hPad}px`,
+            gap: isTv ? 16 : 8,
+            height: rowHeight + (isTv ? 42 : 16),
+            padding: `${isTv ? 20 : 8}px ${hPad}px`,
             overflowX: 'auto',
             overflowY: 'hidden',
           }}
@@ -1057,8 +1101,9 @@ export function NetflixRow({
                 onRestart={onRestartItem}
                 onToggleList={onToggleListItem}
                 isInList={isInList}
+                onFocusItem={onFocusItem}
               />
-              {onOptionsItem && (
+              {onOptionsItem && !isTv && (
                 <button
                   type="button"
                   className="bare-button"
@@ -1099,7 +1144,7 @@ export function NetflixRow({
           {/* Trailing room so the last poster or its numeral is not sliced. */}
           <div style={{ flex: `0 0 ${hPad}px`, flexShrink: 0 }} />
         </div>
-        {(isDesktop || rowViewport >= 700) &&
+        {!isTv && (isDesktop || rowViewport >= 700) &&
           (edges.left || edges.right) &&
           (['left', 'right'] as const).map((dir) => (
             <button
@@ -1320,6 +1365,7 @@ export function NetflixBillboard({
           <button
             type="button"
             className="bare-button"
+            data-tv-autofocus="true"
             onClick={() => onPlay(item)}
             style={{
               minHeight: 48,
@@ -1412,6 +1458,7 @@ export function NetflixBillboard({
                 key={i}
                 type="button"
                 className="bare-button"
+                data-tv-skip="true"
                 aria-label={`Slide ${i + 1}`}
                 onClick={() => setIndex(i)}
                 style={{
