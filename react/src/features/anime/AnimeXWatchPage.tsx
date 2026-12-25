@@ -1879,6 +1879,7 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
           showEpisodes={!st.isFilm && st.episodes.length > 0}
           nextEpisodeLabel={hasNext ? nextLbl : undefined}
           showServerSwitcher={st.servers.some((s) => s.available)}
+          backLabel="Back to Anime"
           onPlayPause={() => {
             if (tvRemoteRef.current?.(' ')) flashTvFeedback('Play / Pause');
             wakeTvHud(false);

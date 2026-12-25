@@ -18,6 +18,7 @@ export interface TvPlayerOverlayProps {
   showEpisodes: boolean;
   nextEpisodeLabel?: string;
   showServerSwitcher: boolean;
+  backLabel?: string;
   onPlayPause: () => void;
   onSeekBack: () => void;
   onSeekForward: () => void;
@@ -55,8 +56,8 @@ function TvActionButton({
         borderRadius: 999,
         background: primary ? '#FFFFFF' : 'rgba(255, 255, 255, 0.14)',
         border: `1px solid ${primary ? '#FFFFFF' : 'rgba(255, 255, 255, 0.24)'}`,
-        color: primary ? '#080808' : '#FFFFFF',
         ...AppTypography.outfitHeading,
+        color: primary ? '#080808' : '#FFFFFF',
         fontSize: 14,
         display: 'inline-flex',
         alignItems: 'center',
@@ -83,6 +84,7 @@ export function TvPlayerOverlay({
   showEpisodes,
   nextEpisodeLabel,
   showServerSwitcher,
+  backLabel = 'Back to Cinema',
   onPlayPause,
   onSeekBack,
   onSeekForward,
@@ -281,7 +283,7 @@ export function TvPlayerOverlay({
             )}
             <TvActionButton
               icon="arrow_back"
-              label="Back to Cinema"
+              label={backLabel}
               autoFocusTarget={!supportsRemoteKeys && !showEpisodes && !showServerSwitcher}
               onClick={onBack}
             />
