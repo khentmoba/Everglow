@@ -137,12 +137,19 @@ export function NovelDetailPage() {
   }, [novelKeyId, indexAttempt]);
 
   const ordered = useMemo(() => (descending ? [...chapters].reverse() : chapters), [chapters, descending]);
-
+  const indexedOrdered = useMemo(
+    () => ordered.map((chapter) => ({ chapter, lowerTitle: chapter.title.toLowerCase(), numStr: String(chapter.n) })),
+    [ordered],
+  );
   const filtered = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     if (!needle) return ordered;
-    return ordered.filter((chapter) => chapter.title.toLowerCase().includes(needle) || String(chapter.n) === needle);
-  }, [ordered, filter]);
+    const out: NovelChapterRef[] = [];
+    for (const row of indexedOrdered) {
+      if (row.lowerTitle.includes(needle) || row.numStr === needle) out.push(row.chapter);
+    }
+    return out;
+  }, [ordered, indexedOrdered, filter]);
 
   const startChapter = (chapter: NovelChapterRef, resumePercent?: number) => {
     const target = novelReaderLink(key, chapter.id, {
@@ -154,16 +161,18 @@ export function NovelDetailPage() {
     void navigate(target.to, target.state ? { state: target.state } : undefined);
   };
 
-  const primaryChapter: NovelChapterRef | undefined = savedProgress
-    ? chapters.find((chapter) => chapter.id === savedProgress.chapterId) ??
-      (savedProgress.chapterN > 0
-        ? chapters.find((chapter) => chapter.n === savedProgress.chapterN)
-        : undefined) ?? {
-        id: savedProgress.chapterId,
-        n: savedProgress.chapterN,
-        title: savedProgress.chapterTitle,
-      }
-    : chapters[0];
+  const primaryChapter: NovelChapterRef | undefined = useMemo(
+    () =>
+      savedProgress
+        ? chapters.find((chapter) => chapter.id === savedProgress.chapterId) ??
+          (savedProgress.chapterN > 0 ? chapters.find((chapter) => chapter.n === savedProgress.chapterN) : undefined) ?? {
+            id: savedProgress.chapterId,
+            n: savedProgress.chapterN,
+            title: savedProgress.chapterTitle,
+          }
+        : chapters[0],
+    [chapters, savedProgress],
+  );
 
   const onSave = async () => {
     if (!novel || saving) return;
