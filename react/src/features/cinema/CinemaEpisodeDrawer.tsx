@@ -1,7 +1,7 @@
 // Port of lib/features/cinema/presentation/widgets/episode_drawer.dart with
 // `cinemaVariant: true` (and its cinema_* sections): the title details that
 // open over Cinema, shown the way cinema_screen._showMediaDetails shows it.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
@@ -2118,7 +2118,9 @@ function proxyIfBlocked(url: string): string {
   return url;
 }
 
-function EpisodeList({
+const EPISODE_WINDOW_SIZE = 100;
+
+const EpisodeList = memo(function EpisodeList({
   episodes,
   seasons,
   selectedSeason,
@@ -2145,10 +2147,31 @@ function EpisodeList({
   onPlay: (season: number, episode: number) => void;
   onSeasonChanged: (sn: number) => void;
 }) {
-  const options = seasons.filter((s) => typeof s.season_number === 'number');
+  const options = useMemo(() => seasons.filter((s) => typeof s.season_number === 'number'), [seasons]);
   const label = (s: Season) =>
     `${s.name ?? `Season ${s.season_number}`}${s.episode_count != null ? ` (${s.episode_count} Episodes)` : ''}`;
   const current = options.find((s) => s.season_number === selectedSeason);
+
+  const rangeCount = episodes.length > EPISODE_WINDOW_SIZE ? Math.ceil(episodes.length / EPISODE_WINDOW_SIZE) : 1;
+  const defaultRangeIdx = useMemo(() => {
+    if (rangeCount <= 1 || currentEpisode == null) return 0;
+    if (currentSeason != null && selectedSeason != null && currentSeason !== selectedSeason) return 0;
+    const idx = episodes.findIndex((ep, i) => (ep.number ?? i + 1) === currentEpisode);
+    return idx >= 0 ? Math.floor(idx / EPISODE_WINDOW_SIZE) : 0;
+  }, [rangeCount, currentSeason, selectedSeason, currentEpisode, episodes]);
+
+  const [rangeIdx, setRangeIdx] = useState(defaultRangeIdx);
+  useEffect(() => {
+    setRangeIdx(defaultRangeIdx);
+  }, [defaultRangeIdx, selectedSeason]);
+
+  const safeRangeIdx = Math.min(rangeIdx, Math.max(0, rangeCount - 1));
+  const sliceStart = rangeCount > 1 ? safeRangeIdx * EPISODE_WINDOW_SIZE : 0;
+  const visibleEpisodes = useMemo(
+    () => (rangeCount > 1 ? episodes.slice(sliceStart, sliceStart + EPISODE_WINDOW_SIZE) : episodes),
+    [episodes, rangeCount, sliceStart],
+  );
+
   return (
     <div>
       <div style={{ padding: '0 20px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -2187,6 +2210,49 @@ function EpisodeList({
           </div>
         )}
       </div>
+      {!loading && rangeCount > 1 && (
+        <div
+          role="tablist"
+          aria-label="Episode ranges"
+          style={{
+            display: 'flex',
+            gap: 8,
+            overflowX: 'auto',
+            padding: '4px 20px 10px',
+            scrollbarWidth: 'none',
+          }}
+        >
+          {Array.from({ length: rangeCount }, (_, r) => {
+            const start = r * EPISODE_WINDOW_SIZE;
+            const end = Math.min(episodes.length, start + EPISODE_WINDOW_SIZE) - 1;
+            const firstNum = episodes[start]?.number ?? start + 1;
+            const lastNum = episodes[end]?.number ?? end + 1;
+            const active = r === safeRangeIdx;
+            return (
+              <button
+                key={r}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className="bare-button"
+                onClick={() => setRangeIdx(r)}
+                style={{
+                  flexShrink: 0,
+                  padding: '6px 12px',
+                  borderRadius: 999,
+                  background: active ? NetflixColors.accent : NetflixColors.surfaceElevated,
+                  border: `1px solid ${active ? NetflixColors.accent : withAlpha(WHITE, 0.16)}`,
+                  ...AppTypography.outfitBold,
+                  fontSize: 12,
+                  color: WHITE,
+                }}
+              >
+                {firstNum}–{lastNum}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {loading ? (
         <Spinner vertical={32} size={36} />
       ) : episodes.length === 0 ? (
@@ -2202,7 +2268,8 @@ function EpisodeList({
           No episodes for this season
         </div>
       ) : (
-        episodes.map((ep, index) => {
+        visibleEpisodes.map((ep, localIdx) => {
+          const index = sliceStart + localIdx;
           const season = ep.season ?? selectedSeason ?? 1;
           const num = ep.number ?? index + 1;
           const still = ep.still
@@ -2227,6 +2294,7 @@ function EpisodeList({
           return (
             <EpisodeRow
               key={`${season}/${num}`}
+              season={season}
               num={num}
               name={ep.name ?? `Episode ${num}`}
               overview={ep.overview}
@@ -2235,16 +2303,17 @@ function EpisodeList({
               progress={progress}
               hideSpoilers={hideSpoilers}
               revealedByProgress={reveal}
-              onTap={() => onPlay(season, num)}
+              onPlay={onPlay}
             />
           );
         })
       )}
     </div>
   );
-}
+});
 
-function EpisodeRow({
+const EpisodeRow = memo(function EpisodeRow({
+  season,
   num,
   name,
   overview,
@@ -2253,8 +2322,9 @@ function EpisodeRow({
   progress,
   hideSpoilers,
   revealedByProgress,
-  onTap,
+  onPlay,
 }: {
+  season: number;
   num: number;
   name: string;
   overview: string;
@@ -2263,19 +2333,20 @@ function EpisodeRow({
   progress: number;
   hideSpoilers: boolean;
   revealedByProgress: boolean;
-  onTap: () => void;
+  onPlay: (season: number, episode: number) => void;
 }) {
   const [hovered, setHovered] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [failed, setFailed] = useState(false);
   const expanded = revealed || revealedByProgress;
   const hidden = hideSpoilers && !expanded;
+  const handleTap = () => onPlay(season, num);
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={onTap}
-      onKeyDown={(e) => e.key === 'Enter' && onTap()}
+      onClick={handleTap}
+      onKeyDown={(e) => e.key === 'Enter' && handleTap()}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
@@ -2442,4 +2513,4 @@ function EpisodeRow({
       </div>
     </div>
   );
-}
+});
