@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -709,23 +709,13 @@ export function NovelReaderPage() {
 
               <div style={{ height: 22 }} />
 
-              <article>
-                {chapter.paragraphs.map((paragraph, i) => (
-                  <p
-                    key={i}
-                    style={{
-                      margin: '0 0 1.05em',
-                      fontFamily: proseFont,
-                      fontSize: size,
-                      lineHeight: leading,
-                      color: theme.fg,
-                      letterSpacing: 0.08,
-                    }}
-                  >
-                    {paragraph}
-                  </p>
-                ))}
-              </article>
+              <NovelChapterProse
+                paragraphs={chapter.paragraphs}
+                proseFont={proseFont}
+                size={size}
+                leading={leading}
+                color={theme.fg}
+              />
 
               <div
                 style={{
@@ -893,3 +883,37 @@ export function NovelReaderPage() {
     </div>
   );
 }
+
+const NovelChapterProse = memo(function NovelChapterProse({
+  paragraphs,
+  proseFont,
+  size,
+  leading,
+  color,
+}: {
+  paragraphs: string[];
+  proseFont: string;
+  size: number;
+  leading: number;
+  color: string;
+}) {
+  return (
+    <article>
+      {paragraphs.map((paragraph, i) => (
+        <p
+          key={i}
+          style={{
+            margin: '0 0 1.05em',
+            fontFamily: proseFont,
+            fontSize: size,
+            lineHeight: leading,
+            color,
+            letterSpacing: 0.08,
+          }}
+        >
+          {paragraph}
+        </p>
+      ))}
+    </article>
+  );
+});
