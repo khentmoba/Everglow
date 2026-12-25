@@ -175,9 +175,21 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
       null,
       { timeout: 5_000 },
     );
+    const scaleMetrics = await page.evaluate(() => ({
+      playHeight: Math.round(document.activeElement?.getBoundingClientRect().height ?? 0),
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+    }));
+    assert.ok(scaleMetrics.playHeight >= 60, `TV 10-foot scale must enlarge hero buttons (got ${scaleMetrics.playHeight}px)`);
+    assert.ok(scaleMetrics.scrollW <= scaleMetrics.innerW, `TV 10-foot scale must not horizontally overflow (${scaleMetrics.scrollW} > ${scaleMetrics.innerW})`);
     await page.keyboard.press('Enter');
     await page.waitForURL(/\/cinema\/video\//, { timeout: 10_000 });
     await page.waitForSelector('[data-testid="tv-player-overlay"]', { timeout: 10_000 });
+    const iframeBox = await page.locator('iframe').first().boundingBox();
+    assert.ok(
+      iframeBox && iframeBox.width <= 1920 && iframeBox.height <= 1080 && iframeBox.width >= 1900,
+      `Fullscreen TV player iframe must fill exact 1920x1080 viewport without zoom overflow (got ${JSON.stringify(iframeBox)})`,
+    );
     const menuHiddenInitially = await page.locator('[data-testid="tv-player-menu"]').getAttribute('data-visible');
     assert.equal(menuHiddenInitially, 'false', 'TV player quick menu must stay hidden on playback start');
 

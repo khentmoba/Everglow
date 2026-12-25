@@ -1945,10 +1945,7 @@ function VideoPlayerScreen(props: PlayerProps) {
   const hostStyle: React.CSSProperties = full
     ? {
         position: 'fixed',
-        top: 0,
-        left: 0,
-        width: '100vw',
-        height: '100dvh',
+        inset: 0,
         zIndex: 9999,
         overflow: 'hidden',
         background: '#000',
@@ -1961,7 +1958,7 @@ function VideoPlayerScreen(props: PlayerProps) {
     <div
       ref={rootRef}
       style={{
-        height: '100dvh',
+        height: full ? '100%' : '100dvh',
         background: '#000',
         display: 'flex',
         flexDirection: 'column',

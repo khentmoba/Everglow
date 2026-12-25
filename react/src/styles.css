@@ -616,7 +616,19 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   outline-offset: 2px;
 }
 
-/* Netflix-style 10-foot Smart TV focus choreography (active only in TV Mode). */
+/* Netflix-style 10-foot Smart TV scale & focus choreography (active only in TV Mode). */
+@media (min-width: 1500px) and (min-height: 850px) {
+  html[data-tv-mode="1"] {
+    --tv-zoom: 1.4;
+    zoom: 1.4;
+  }
+}
+@media (min-width: 3000px) and (min-height: 1600px) {
+  html[data-tv-mode="1"] {
+    --tv-zoom: 2.5;
+    zoom: 2.5;
+  }
+}
 html[data-tv-mode="1"] .bare-button:focus,
 html[data-tv-mode="1"] [role="button"]:focus,
 html[data-tv-mode="1"] [role="tab"]:focus,
