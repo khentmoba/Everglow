@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
@@ -70,6 +70,44 @@ export function OurBooksPage() {
     };
   }, [addOpen, queryText, searchNowKey]);
 
+  const { toReadList, readList, readTogetherThisYear, bothFinished, activeMonths, topGenre } = useMemo(() => {
+    const toRead: OurBooksItem[] = [];
+    const read: OurBooksItem[] = [];
+    const currentYear = new Date().getFullYear();
+    let thisYear = 0;
+    let both = 0;
+    const months = new Set<number>();
+    const genreCounts = new Map<string, number>();
+    for (const b of items) {
+      const readAt = b.khentReadAt ?? b.clairReadAt;
+      if (!readAt) {
+        toRead.push(b);
+        continue;
+      }
+      read.push(b);
+      if (readAt.getFullYear() === currentYear) thisYear++;
+      if (b.khentReadAt && b.clairReadAt) both++;
+      months.add(readAt.getMonth());
+      for (const s of b.subjects.slice(0, 2)) genreCounts.set(s, (genreCounts.get(s) ?? 0) + 1);
+    }
+    let bestGenre: string | undefined;
+    let bestCount = 0;
+    for (const [g, c] of genreCounts) {
+      if (c > bestCount) {
+        bestCount = c;
+        bestGenre = g;
+      }
+    }
+    return {
+      toReadList: toRead,
+      readList: read,
+      readTogetherThisYear: thisYear,
+      bothFinished: both,
+      activeMonths: months.size,
+      topGenre: bestGenre,
+    };
+  }, [items]);
+
   if (!isCoupleUser) {
     return (
       <div style={{ height: '100%', background: BookColors.black, color: AppColors.petalWhite, display: 'grid', placeItems: 'center', padding: 24 }}>
@@ -78,14 +116,6 @@ export function OurBooksPage() {
     );
   }
 
-  const toReadList = items.filter((b) => !b.khentReadAt && !b.clairReadAt);
-  const readList = items.filter((b) => Boolean(b.khentReadAt || b.clairReadAt));
-  const readTogetherThisYear = readList.filter((b) => (b.khentReadAt ?? b.clairReadAt)?.getFullYear() === new Date().getFullYear()).length;
-  const bothFinished = readList.filter((b) => b.khentReadAt && b.clairReadAt).length;
-  const activeMonths = new Set(readList.map((b) => (b.khentReadAt ?? b.clairReadAt)!.getMonth())).size;
-  const genreCounts = new Map<string, number>();
-  for (const b of readList) for (const s of b.subjects.slice(0, 2)) genreCounts.set(s, (genreCounts.get(s) ?? 0) + 1);
-  const topGenre = [...genreCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const shown = tab === 0 ? toReadList : readList;
 
   return (
