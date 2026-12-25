@@ -22,7 +22,6 @@ const isMovie = (m: MediaItem) => m.mediaType.trim().toLowerCase() !== 'tv' || m
 const isSeriesCompleted = (m: MediaItem) =>
   !isMovie(m) && m.episodeCount != null && m.episodeCount > 1 && m.currentEpisode != null && m.currentEpisode >= m.episodeCount;
 const WATCHING = new Set(['watching', 'watching-khent', 'watching-clair', 'watching-both', 'watching-self']);
-const TITLE_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
 export const isCurrentlyWatching = (m: MediaItem) => !isSeriesCompleted(m) && WATCHING.has(status(m));
 export const isCinemaItem = (m: MediaItem) => !m.isAnime || isMovie(m);
 
@@ -75,21 +74,28 @@ export function CinemaLibraryTab({
               : all,
     [all, filter],
   );
+  const lowerTitleById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of all) map.set(m.id, m.title.toLowerCase());
+    return map;
+  }, [all]);
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const matched = q ? filtered.filter((m) => m.title.toLowerCase().includes(q)) : [...filtered];
+    const matched = q ? filtered.filter((m) => (lowerTitleById.get(m.id) ?? '').includes(q)) : [...filtered];
     return matched.sort((a, b) => {
+      const la = lowerTitleById.get(a.id) ?? '';
+      const lb = lowerTitleById.get(b.id) ?? '';
       const c =
         sort === 'recentlySaved'
           ? b.addedAt.getTime() - a.addedAt.getTime()
           : sort === 'lastWatched'
             ? (b.progressUpdatedAt?.getTime() ?? 0) - (a.progressUpdatedAt?.getTime() ?? 0)
-            : TITLE_COLLATOR.compare(a.title, b.title);
+            : la < lb ? -1 : la > lb ? 1 : 0;
       if (c !== 0) return c;
-      const t = TITLE_COLLATOR.compare(a.title, b.title);
+      const t = la < lb ? -1 : la > lb ? 1 : 0;
       return t !== 0 ? t : a.id.localeCompare(b.id);
     });
-  }, [filtered, search, sort]);
+  }, [filtered, lowerTitleById, search, sort]);
   const cols = isDesktop ? 6 : width >= 600 ? 5 : 3;
 
   return (
