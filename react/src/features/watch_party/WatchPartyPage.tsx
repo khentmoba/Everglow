@@ -1079,7 +1079,6 @@ function WatchPartyRoomView({
   const roomRef = useRef(room);
   roomRef.current = room;
   const [chatOpen, setChatOpen] = useState(false);
-  const [msgText, setMsgText] = useState('');
   // Failed sends keep {text, clientId} in this outbox (a queue, oldest
   // first) with per-message Retry/Dismiss: a message can never vanish just
   // because another draft was typed or failed meanwhile, and each retry
@@ -1131,7 +1130,6 @@ function WatchPartyRoomView({
   const submitChat = (text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
-    setMsgText('');
     const clientId = `wpchat_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     void sendChatWithId(trimmed, clientId).catch(() => {
       // Append to the queue with its clientId; never replace a pending send.
@@ -1928,44 +1926,57 @@ function WatchPartyRoomView({
                 </button>
               </div>
             ))}
-            <div style={{ padding: 10, borderTop: `1px solid ${Derived.border}`, display: 'flex', gap: 8 }}>
-              <input
-                value={msgText}
-                onChange={(e) => setMsgText(e.target.value)}
-                placeholder="Say something…"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') submitChat(msgText);
-                }}
-                style={{
-                  flex: 1,
-                  padding: '8px 12px',
-                  borderRadius: 999,
-                  background: AppColors.shimmerBase,
-                  border: `1px solid ${Derived.border}`,
-                  color: AppColors.petalWhite,
-                  fontSize: 12.5,
-                }}
-              />
-              <button
-                type="button"
-                className="bare-button"
-                onClick={() => submitChat(msgText)}
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: '50%',
-                  background: AppColors.deepRose,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <Icon name="send" size={16} color="#FFFFFF" />
-              </button>
-            </div>
+            <WatchPartyChatComposer onSubmit={submitChat} />
           </aside>
         )}
       </div>
+    </div>
+  );
+}
+
+function WatchPartyChatComposer({ onSubmit }: { onSubmit: (text: string) => void }) {
+  const [msgText, setMsgText] = useState('');
+  const handleSend = () => {
+    if (!msgText.trim()) return;
+    const text = msgText;
+    setMsgText('');
+    onSubmit(text);
+  };
+  return (
+    <div style={{ padding: 10, borderTop: `1px solid ${Derived.border}`, display: 'flex', gap: 8 }}>
+      <input
+        value={msgText}
+        onChange={(e) => setMsgText(e.target.value)}
+        placeholder="Say something…"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') handleSend();
+        }}
+        style={{
+          flex: 1,
+          padding: '8px 12px',
+          borderRadius: 999,
+          background: AppColors.shimmerBase,
+          border: `1px solid ${Derived.border}`,
+          color: AppColors.petalWhite,
+          fontSize: 12.5,
+        }}
+      />
+      <button
+        type="button"
+        className="bare-button"
+        onClick={handleSend}
+        style={{
+          width: 44,
+          height: 44,
+          borderRadius: '50%',
+          background: AppColors.deepRose,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Icon name="send" size={16} color="#FFFFFF" />
+      </button>
     </div>
   );
 }
