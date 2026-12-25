@@ -56,6 +56,34 @@ try {
 }
 
 const params = new URLSearchParams(window.location.search);
+const tvDebugExplicit = params.get('tv_debug');
+const tvDebugFlag = params.get('debug');
+if (tvDebugExplicit === '0' || tvDebugFlag === '0') {
+  try {
+    window.sessionStorage.removeItem('everglow:tv-debug');
+  } catch {
+    // ignore storage errors
+  }
+} else {
+  let tvDebugSession: string | null = null;
+  try {
+    if (tvDebugExplicit && tvDebugExplicit.trim()) {
+      tvDebugSession = tvDebugExplicit.trim().slice(0, 48);
+      window.sessionStorage.setItem('everglow:tv-debug', tvDebugSession);
+    } else if (tvDebugFlag === '1' && params.get('tv') === '1') {
+      tvDebugSession = 'default';
+      window.sessionStorage.setItem('everglow:tv-debug', tvDebugSession);
+    } else {
+      tvDebugSession = window.sessionStorage.getItem('everglow:tv-debug');
+    }
+  } catch {
+    tvDebugSession = tvDebugExplicit || (tvDebugFlag === '1' && params.get('tv') === '1' ? 'default' : null);
+  }
+  if (tvDebugSession) {
+    const sid = tvDebugSession;
+    void import('./core/system/tvDebugBridge').then((m) => m.initTvDebugBridge(sid));
+  }
+}
 if (params.get('screencheck') === '1') {
   const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
   if (manifestLink) manifestLink.href = '/manifest_screen.json';
