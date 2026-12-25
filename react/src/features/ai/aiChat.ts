@@ -16,6 +16,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
   type DocumentSnapshot,
 } from 'firebase/firestore';
 import { useSyncExternalStore } from 'react';
@@ -638,10 +639,10 @@ class ConversationRepository {
         15_000,
         true,
       );
-      for (const d of toMerge) {
-        if (stale()) return;
-        await withGetTimeout(deleteDoc(d.ref), 'AI sessions compress delete', 15_000, true);
-      }
+      if (stale()) return;
+      const batch = writeBatch(db);
+      for (const d of toMerge) batch.delete(d.ref);
+      await withGetTimeout(batch.commit(), 'AI sessions compress delete', 15_000, true);
     } catch (e) {
       Logger.e('Failed to compress sessions', e);
     }
