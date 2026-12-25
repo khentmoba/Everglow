@@ -1,6 +1,6 @@
 // Port of lib/features/cinema/presentation/widgets/tabs/cinema_library_tab.dart
 // (+ cinema_viewing_preferences.dart).
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
 import { lineHeight } from '../../core/theme/paint';
@@ -22,6 +22,7 @@ const isMovie = (m: MediaItem) => m.mediaType.trim().toLowerCase() !== 'tv' || m
 const isSeriesCompleted = (m: MediaItem) =>
   !isMovie(m) && m.episodeCount != null && m.episodeCount > 1 && m.currentEpisode != null && m.currentEpisode >= m.episodeCount;
 const WATCHING = new Set(['watching', 'watching-khent', 'watching-clair', 'watching-both', 'watching-self']);
+const TITLE_COLLATOR = new Intl.Collator(undefined, { sensitivity: 'base' });
 export const isCurrentlyWatching = (m: MediaItem) => !isSeriesCompleted(m) && WATCHING.has(status(m));
 export const isCinemaItem = (m: MediaItem) => !m.isAnime || isMovie(m);
 
@@ -60,31 +61,35 @@ export function CinemaLibraryTab({
 
   const isDesktop = width >= 1024;
   const h = isDesktop ? 48 : 16;
-  const all = watchlist.filter(isCinemaItem);
-  const filtered =
-    filter === 'watching'
-      ? all.filter(isCurrentlyWatching)
-      : filter === 'toWatch'
-        ? all.filter((m) => status(m) === 'to-watch')
-        : filter === 'watched'
-          ? all.filter(isWatchedItem)
-          : filter === 'reminders'
-            ? all.filter((m) => m.remindMe)
-            : all;
-  const q = search.trim().toLowerCase();
-  const visible = filtered
-    .filter((m) => m.title.toLowerCase().includes(q))
-    .sort((a, b) => {
+  const all = useMemo(() => watchlist.filter(isCinemaItem), [watchlist]);
+  const filtered = useMemo(
+    () =>
+      filter === 'watching'
+        ? all.filter(isCurrentlyWatching)
+        : filter === 'toWatch'
+          ? all.filter((m) => status(m) === 'to-watch')
+          : filter === 'watched'
+            ? all.filter(isWatchedItem)
+            : filter === 'reminders'
+              ? all.filter((m) => m.remindMe)
+              : all,
+    [all, filter],
+  );
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const matched = q ? filtered.filter((m) => m.title.toLowerCase().includes(q)) : [...filtered];
+    return matched.sort((a, b) => {
       const c =
         sort === 'recentlySaved'
           ? b.addedAt.getTime() - a.addedAt.getTime()
           : sort === 'lastWatched'
             ? (b.progressUpdatedAt?.getTime() ?? 0) - (a.progressUpdatedAt?.getTime() ?? 0)
-            : a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+            : TITLE_COLLATOR.compare(a.title, b.title);
       if (c !== 0) return c;
-      const t = a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+      const t = TITLE_COLLATOR.compare(a.title, b.title);
       return t !== 0 ? t : a.id.localeCompare(b.id);
     });
+  }, [filtered, search, sort]);
   const cols = isDesktop ? 6 : width >= 600 ? 5 : 3;
 
   return (
