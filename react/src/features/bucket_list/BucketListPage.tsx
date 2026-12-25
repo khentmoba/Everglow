@@ -1,5 +1,5 @@
 // Port of lib/features/bucket_list/presentation/screens/bucket_list_screen.dart.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { authService, useAuth } from '../../core/services/auth';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -78,41 +78,6 @@ export function BucketListPage() {
   const [retry, setRetry] = useState(0);
   const hasAnyFilter = f.status != null || f.assignee != null || f.priority != null || f.overdueOnly;
 
-  const content = (all: BucketItem[], items: BucketItem[]) => {
-    if (all.length === 0) {
-      return (
-        <EverglowEmptyState
-          icon="auto_awesome_outlined"
-          title="No dreams yet"
-          subtitle="Plant your first star together"
-          ctaLabel="Plant a dream"
-          onCta={addDream}
-        />
-      );
-    }
-    if (items.length === 0) {
-      return (
-        <EverglowEmptyState
-          icon="search_off"
-          title="No matching dreams"
-          subtitle="Try a different filter"
-          ctaLabel={hasAnyFilter ? 'Clear filters' : undefined}
-          onCta={hasAnyFilter ? () => setF(NO_FILTERS) : undefined}
-        />
-      );
-    }
-    if (view === 'board') return <BucketKanbanBoard items={items} currentUsername={currentUser} onAdd={addDream} />;
-    return (
-      <Constrained fill>
-        <div className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 16px 96px' }}>
-          {items.map((it, i) => (
-            <BucketItemCard key={it.id} item={it} currentUsername={currentUser} entranceDelay={Math.min(i, 8) * 45} />
-          ))}
-        </div>
-      </Constrained>
-    );
-  };
-
   return (
     <EverglowScaffold backgroundColor={AppColors.inkDeep} floatingActionButton={<NewDreamFab onTap={addDream} />}>
       <EverglowFeatureHeader
@@ -132,28 +97,82 @@ export function BucketListPage() {
           isEmpty={() => false}
           loadingView={<LoadingDreams />}
           builder={(all) => (
-            <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column' }}>
-              <Constrained>
-                <JourneyHero
-                  all={all}
-                  selected={f.status}
-                  overdueOnly={f.overdueOnly}
-                  onSelect={(s) => setF({ ...f, status: f.status === s ? null : s })}
-                  onOverdueTap={() => setF({ ...f, overdueOnly: !f.overdueOnly })}
-                />
-              </Constrained>
-              <Constrained>
-                <FilterRow f={f} setF={setF} />
-              </Constrained>
-              <div style={{ height: 4, flexShrink: 0 }} />
-              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                {content(all, filtered(all, f))}
-              </div>
-            </div>
+            <BucketListBody
+              all={all}
+              f={f}
+              setF={setF}
+              view={view}
+              currentUser={currentUser}
+              hasAnyFilter={hasAnyFilter}
+            />
           )}
         />
       </div>
     </EverglowScaffold>
+  );
+}
+
+function BucketListBody({
+  all,
+  f,
+  setF,
+  view,
+  currentUser,
+  hasAnyFilter,
+}: {
+  all: BucketItem[];
+  f: Filters;
+  setF: (next: Filters) => void;
+  view: ViewMode;
+  currentUser: string;
+  hasAnyFilter: boolean;
+}) {
+  const items = useMemo(() => filtered(all, f), [all, f]);
+  const body =
+    all.length === 0 ? (
+      <EverglowEmptyState
+        icon="auto_awesome_outlined"
+        title="No dreams yet"
+        subtitle="Plant your first star together"
+        ctaLabel="Plant a dream"
+        onCta={addDream}
+      />
+    ) : items.length === 0 ? (
+      <EverglowEmptyState
+        icon="search_off"
+        title="No matching dreams"
+        subtitle="Try a different filter"
+        ctaLabel={hasAnyFilter ? 'Clear filters' : undefined}
+        onCta={hasAnyFilter ? () => setF(NO_FILTERS) : undefined}
+      />
+    ) : view === 'board' ? (
+      <BucketKanbanBoard items={items} currentUsername={currentUser} onAdd={addDream} />
+    ) : (
+      <Constrained fill>
+        <div className="no-scrollbar" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 16px 96px' }}>
+          {items.map((it, i) => (
+            <BucketItemCard key={it.id} item={it} currentUsername={currentUser} entranceDelay={Math.min(i, 8) * 45} />
+          ))}
+        </div>
+      </Constrained>
+    );
+  return (
+    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column' }}>
+      <Constrained>
+        <JourneyHero
+          all={all}
+          selected={f.status}
+          overdueOnly={f.overdueOnly}
+          onSelect={(s) => setF({ ...f, status: f.status === s ? null : s })}
+          onOverdueTap={() => setF({ ...f, overdueOnly: !f.overdueOnly })}
+        />
+      </Constrained>
+      <Constrained>
+        <FilterRow f={f} setF={setF} />
+      </Constrained>
+      <div style={{ height: 4, flexShrink: 0 }} />
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>{body}</div>
+    </div>
   );
 }
 
@@ -226,12 +245,16 @@ function JourneyHero({
   onSelect: (s: BucketStatus | null) => void;
   onOverdueTap: () => void;
 }) {
-  const total = all.length;
-  const completed = all.filter((i) => i.status === 'completed').length;
-  const wishes = all.filter((i) => i.status === 'wish').length;
-  const planned = all.filter((i) => i.status === 'planned').length;
-  const overdue = all.filter(isBucketOverdue).length;
-  const progress = total > 0 ? completed / total : 0;
+  const { total, completed, wishes, planned, overdue, progress } = useMemo(() => {
+    let c = 0, w = 0, p = 0, o = 0;
+    for (const i of all) {
+      if (i.status === 'completed') c++;
+      else if (i.status === 'wish') w++;
+      else if (i.status === 'planned') p++;
+      if (isBucketOverdue(i)) o++;
+    }
+    return { total: all.length, completed: c, wishes: w, planned: p, overdue: o, progress: all.length > 0 ? c / all.length : 0 };
+  }, [all]);
   const [ref, size] = useBoxSize<HTMLDivElement>();
 
   return (
