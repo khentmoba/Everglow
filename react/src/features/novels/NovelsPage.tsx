@@ -204,20 +204,24 @@ export function NovelsPage() {
     void navigate(`/novels/detail?key=${encodeURIComponent(novel.key)}`, { state: { novel } });
   };
 
+  const resume = progress[0] ?? null;
+  const shelfCards = useMemo(() => shelf.map((item) => ({ item, novel: novelFromShelf(item) })), [shelf]);
+  const shelfNovelByKey = useMemo(() => {
+    const map = new Map<string, NovelSummary>();
+    for (const c of shelfCards) if (!map.has(c.item.key)) map.set(c.item.key, c.novel);
+    return map;
+  }, [shelfCards]);
+  const progressByKey = useMemo(() => new Map(progress.map((item) => [item.key, item])), [progress]);
+
   const openProgress = (item: NovelProgress) => {
-    const shelfMatch = shelf.find((saved) => saved.key === item.key);
     const target = novelReaderLink(item.key, item.chapterId, {
-      novel: shelfMatch ? novelFromShelf(shelfMatch) : undefined,
+      novel: shelfNovelByKey.get(item.key),
       chapterN: item.chapterN,
       chapterTitle: item.chapterTitle,
       percent: item.percent,
     });
     void navigate(target.to, target.state ? { state: target.state } : undefined);
   };
-
-  const resume = progress[0] ?? null;
-  const shelfCards = useMemo(() => shelf.map((item) => ({ item, novel: novelFromShelf(item) })), [shelf]);
-  const progressByKey = useMemo(() => new Map(progress.map((item) => [item.key, item])), [progress]);
   const coverWidth = isTablet ? 136 : 114;
 
   const spotlight = useMemo(() => {
@@ -738,10 +742,7 @@ export function NovelsPage() {
       ) : (
         <div style={{ marginTop: 14, borderTop: `1px solid ${NovelColors.hairline}` }}>
           {progress.map((item) => {
-            const shelfMatch = shelf.find((saved) => saved.key === item.key);
-            const summary: NovelSummary = shelfMatch
-              ? novelFromShelf(shelfMatch)
-              : {
+            const summary: NovelSummary = shelfNovelByKey.get(item.key) ?? {
                   key: item.key,
                   source: item.source,
                   sourceId: item.key.split(':').slice(1).join(':'),
