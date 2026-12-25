@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Prefs } from '../../core/system/prefs';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
 import { Icon } from '../../shared/widgets/Icon';
@@ -257,21 +257,34 @@ export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
     else if (id === 'completed') nav.onPresetBrowse({ sort: 'END_DATE_DESC', status: 'FINISHED' });
   };
 
-  const resumeFor = (item: MediaItem) => {
-    const entry = nav.continueWatching.find(
-      (e) =>
-        (item.anilistId != null && e.savedItem?.anilistId === item.anilistId) ||
-        (item.tmdbId > 0 && e.savedItem?.tmdbId === item.tmdbId),
-    );
-    return entry ? { episode: entry.episode, resumeSeconds: entry.resumeSeconds } : undefined;
-  };
+  const { continueWatching } = nav;
+  const continueIndex = useMemo(() => {
+    const byAnilist = new Map<number, (typeof continueWatching)[number]>();
+    const byTmdb = new Map<number, (typeof continueWatching)[number]>();
+    for (const e of continueWatching) {
+      const aId = e.savedItem?.anilistId;
+      if (aId != null && !byAnilist.has(aId)) byAnilist.set(aId, e);
+      const tId = e.savedItem?.tmdbId;
+      if (tId != null && tId > 0 && !byTmdb.has(tId)) byTmdb.set(tId, e);
+    }
+    return { byAnilist, byTmdb };
+  }, [continueWatching]);
 
-  const heroItems = (() => {
-    const base = trending.items.slice(0, 5);
-    const resume = nav.continueWatching[0]?.savedItem;
-    if (!resume) return base;
-    return [resume];
-  })();
+  const resumeFor = useCallback(
+    (item: MediaItem) => {
+      const entry =
+        (item.anilistId != null ? continueIndex.byAnilist.get(item.anilistId) : undefined) ??
+        (item.tmdbId > 0 ? continueIndex.byTmdb.get(item.tmdbId) : undefined);
+      return entry ? { episode: entry.episode, resumeSeconds: entry.resumeSeconds } : undefined;
+    },
+    [continueIndex],
+  );
+
+  const heroItems = useMemo(() => {
+    const resume = continueWatching[0]?.savedItem;
+    if (resume) return [resume];
+    return trending.items.slice(0, 5);
+  }, [continueWatching, trending.items]);
 
   return (
     <div style={{ paddingBottom: 64, minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
