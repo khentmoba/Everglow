@@ -1,13 +1,15 @@
 // Port of lib/features/cinema/presentation/screens/video_player_screen_web.dart and
 // video_player_state_base.dart: the Cinema player page. The iframe (or the offline
 // <video>) is built once and moved between hosts by hand, like Flutter's platform view.
-import { useCallback, useEffect, useReducer, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { authService } from '../../core/services/auth';
 import { OfflineIds, offlineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
 import { Logger } from '../../core/system/logger';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useValue, ValueNotifier } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
+import { useTvSpatialNav } from '../../core/system/tvSpatialNav';
 import { useViewport } from '../../core/system/viewport';
 import { cachedMediaToken, subscribeMediaToken } from '../../core/utils/mediaToken';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
@@ -29,7 +31,7 @@ import {
   parseEmbedScrollDelta,
   PLAYER_MESSAGE_TYPES,
 } from '../../shared/utils/playerProtocol';
-import { showModalBottomSheet } from '../../shared/widgets/Dialogs';
+import { isDialogOpen, showModalBottomSheet } from '../../shared/widgets/Dialogs';
 import { isEditableTarget, resolveEverglowPlayerKey } from '../../shared/widgets/everglowPlayerKeys';
 import { Icon } from '../../shared/widgets/Icon';
 import { OfflineVideoHud } from '../../shared/widgets/OfflineVideoHud';
@@ -218,6 +220,7 @@ class PlayerController {
   private initialized = false;
   onShowEpisodesSheet?: () => void;
   onShowProviderSheet?: () => void;
+  onNavigateBack?: () => void;
 
   get offlinePlayback() {
     return this.isOfflinePlayback;
@@ -1366,16 +1369,37 @@ class PlayerController {
 
   private onKey(event: KeyboardEvent) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isDialogOpen()) return;
     const raw = event.key;
-    if (this.isFullscreen && (raw === 'Escape' || raw === 'GoBack' || raw === 'BrowserBack')) {
+    const isTvBack = TvMode.isTvMode.value && TvMode.isBackEvent(event);
+    if (this.isFullscreen && (raw === 'Escape' || raw === 'GoBack' || raw === 'BrowserBack' || isTvBack)) {
       this.toggleFullScreen();
       event.preventDefault();
+      return;
+    }
+    if (!this.isFullscreen && isTvBack) {
+      event.preventDefault();
+      this.onNavigateBack?.();
       return;
     }
     if (this.isOfflinePlayback || this.selectedProvider.id !== 'everglow-embed') return;
     if (this.scrollEl && this.playerAreaHeight > 0 && this.scrollEl.scrollTop > this.playerAreaHeight) return;
     if (isEditableTarget(event.target)) return;
-    const key = resolveEverglowPlayerKey(raw);
+    // In TV mode outside fullscreen, let D-pad arrows & Enter navigate the player's
+    // own Back / Source / Episodes / Theater controls when a control has focus.
+    const active = document.activeElement;
+    const focusedControl =
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active.matches('button, a, [role="button"], [tabindex="0"]');
+    if (TvMode.isTvMode.value && !this.isFullscreen && focusedControl) {
+      const isHardwareMediaKey = raw.startsWith('Media');
+      if (!isHardwareMediaKey) return;
+    }
+    const key =
+      this.isFullscreen && TvMode.isTvMode.value && (raw === 'Enter' || raw === 'Select')
+        ? ' '
+        : resolveEverglowPlayerKey(raw);
     if (!key) return;
     try {
       this.iframe.contentWindow?.postMessage({ type: 'everglow-key', key }, PROXY_CINEMA_ORIGIN);
@@ -1551,6 +1575,8 @@ function VideoPlayerScreen(props: PlayerProps) {
   const [c] = useState(() => new PlayerController(props, bump));
   const navigate = useNavigate();
   const { width, height } = useViewport();
+  const isTvMode = useValue(TvMode.isTvMode);
+  const rootRef = useRef<HTMLDivElement>(null);
   useValue(videoSourcesRevision);
 
   useEffect(() => {
@@ -1589,6 +1615,8 @@ function VideoPlayerScreen(props: PlayerProps) {
     if (window.history.length > 1) void navigate(-1);
     else void navigate('/cinema');
   };
+  c.onNavigateBack = goBack;
+  useTvSpatialNav({ enabled: isTvMode && !full, scopeRef: rootRef });
 
   const showDownloadSheet = () => {
     c.setIframePointerEvents(false);
@@ -1711,6 +1739,7 @@ function VideoPlayerScreen(props: PlayerProps) {
 
   return (
     <div
+      ref={rootRef}
       style={{
         height: '100dvh',
         background: '#000',
@@ -2020,7 +2049,16 @@ function ProviderSheet({
                 <div key={p.id} style={{ paddingBottom: 10 }}>
                   <div
                     role="button"
+                    tabIndex={0}
+                    data-tv-autofocus={on ? 'true' : undefined}
                     onClick={() => onPick(p)}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (TvMode.isSelectEvent(e.nativeEvent)) {
+                        e.preventDefault();
+                        onPick(p);
+                      }
+                    }}
                     style={{
                       padding: '12px 14px',
                       background: on ? withAlpha(accent, 0.12) : surfaceElevated,

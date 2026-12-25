@@ -12,6 +12,7 @@ import { useValue } from '../../core/system/store';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { Logger } from '../../core/system/logger';
+import { TvMode } from '../../core/system/tvMode';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppSpacing } from '../../core/theme/layout';
@@ -1177,6 +1178,7 @@ function Hero({
           <button
             type="button"
             className="bare-button"
+            data-tv-autofocus="true"
             onClick={onPlay}
             style={{
               padding: `10px ${isMobile ? 18 : 24}px`,
@@ -2346,7 +2348,12 @@ const EpisodeRow = memo(function EpisodeRow({
       role="button"
       tabIndex={0}
       onClick={handleTap}
-      onKeyDown={(e) => e.key === 'Enter' && handleTap()}
+      onKeyDown={(e) => {
+        if (TvMode.isSelectEvent(e.nativeEvent)) {
+          e.preventDefault();
+          handleTap();
+        }
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
@@ -2492,8 +2499,9 @@ const EpisodeRow = memo(function EpisodeRow({
           </div>
         )}
         {hidden && (overview?.length ?? 0) > 110 && (
-          <span
-            role="button"
+          <button
+            type="button"
+            className="bare-button"
             onClick={(e) => {
               e.stopPropagation();
               setRevealed(true);
@@ -2505,10 +2513,11 @@ const EpisodeRow = memo(function EpisodeRow({
               lineHeight: lineHeight(12),
               color: withAlpha(WHITE, 0.75),
               textDecoration: 'underline',
+              display: 'inline',
             }}
           >
             Show full synopsis
-          </span>
+          </button>
         )}
       </div>
     </div>

@@ -299,6 +299,7 @@ function FilterGroup({
         {BROWSE_GROUP_META[group].title}
       </div>
       <div
+        data-tv-rail="true"
         className="no-scrollbar"
         style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `2px ${h}px`, overflowX: 'auto', overflowY: 'hidden' }}
       >

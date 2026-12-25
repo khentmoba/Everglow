@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../core/services/auth';
 import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
 import { lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
@@ -35,6 +36,7 @@ function progressOf(m: MediaItem): number | null {
 /** `cinemaTopContentInset` (no safe-area top on the web).
  * Phones clear the 48px floating back button (10 + 48 + 10) so page titles never sit under it. */
 export function cinemaTopInset(width: number) {
+  if (TvMode.isTvMode.value) return 26;
   // Tablets and desktops carry the top bar (56px); phones carry the floating button.
   if (width >= 700) return 56 + 20;
   return 68;

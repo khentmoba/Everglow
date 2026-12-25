@@ -1,0 +1,175 @@
+// E2E verification of the Netflix-style Smart TV remote experience in Cinema and Gateway.
+import assert from 'node:assert/strict';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { extname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
+const TYPES = {
+  '.html': 'text/html',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+};
+
+function findChrome() {
+  for (const candidate of [
+    process.env.CHROME_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    '/usr/bin/google-chrome',
+    '/opt/google/chrome/chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean)) {
+    if (existsSync(candidate)) return candidate;
+  }
+  const base = join(homedir(), 'AppData', 'Local', 'ms-playwright');
+  const dirs = existsSync(base)
+    ? readdirSync(base).filter((d) => d.startsWith('chromium_headless_shell-')).sort().reverse()
+    : [];
+  for (const d of dirs) {
+    for (const sub of readdirSync(join(base, d))) {
+      const exe = join(base, d, sub, 'chrome-headless-shell.exe');
+      if (existsSync(exe)) return exe;
+    }
+  }
+  return undefined;
+}
+
+function startStaticServer() {
+  return new Promise((resolve) => {
+    const server = createServer((req, res) => {
+      const reqPath = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+      let filePath = join(DIST, reqPath === '/' ? 'index.html' : reqPath);
+      if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
+        filePath = join(DIST, 'index.html');
+      }
+      res.writeHead(200, { 'Content-Type': TYPES[extname(filePath)] ?? 'application/octet-stream' });
+      createReadStream(filePath).pipe(res);
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      resolve({ server, url: `http://127.0.0.1:${port}` });
+    });
+  });
+}
+
+test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mouse', async () => {
+  const { server, url } = await startStaticServer();
+  const browser = await chromium.launch({
+    executablePath: findChrome(),
+    headless: true,
+    args: ['--mute-audio', '--no-sandbox'],
+  });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    const page = await context.newPage();
+
+    await page.goto(`${url}/?agent=cinema&hud=0&tv=1`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('[data-tv-sidebar="true"]', { timeout: 15_000 });
+    await page.waitForSelector('button.tv-poster-card', { timeout: 15_000 });
+
+    const initialState = await page.evaluate(() => ({
+      tvAttr: document.documentElement.dataset.tvMode,
+      hasSidebar: Boolean(document.querySelector('[data-tv-sidebar="true"]')),
+      hasLegacyTvHeader: Boolean(document.querySelector('nav[aria-label="TV Media Navigation"]')),
+      hasWatchTogether: Boolean(document.querySelector('[data-tv-sidebar="true"] button[aria-label="Watch Together"]')),
+      hasDashboard: Boolean(document.querySelector('[data-tv-sidebar="true"] button[aria-label="Dashboard"]')),
+      activeText: document.activeElement?.textContent?.trim() ?? '',
+    }));
+
+    assert.equal(initialState.tvAttr, '1', 'html[data-tv-mode] must be enabled');
+    assert.equal(initialState.hasSidebar, true, 'Cinema TV left rail must render');
+    assert.equal(initialState.hasLegacyTvHeader, false, 'legacy top TV header must not overlap Cinema TV layout');
+    assert.equal(initialState.hasWatchTogether, false, 'cinema-only TV profile must not see Watch Together');
+    assert.equal(initialState.hasDashboard, false, 'cinema-only TV profile must not see Dashboard');
+    assert.match(initialState.activeText, /(Play|Resume)$/, `initial focus should land on Play/Resume, got "${initialState.activeText}"`);
+
+    // Move Down from hero billboard into the first poster rail.
+    await page.keyboard.press('ArrowDown');
+    const firstCardLabel = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el?.classList.contains('tv-poster-card') ? el.getAttribute('aria-label') : null;
+    });
+    assert.ok(firstCardLabel, 'ArrowDown from billboard must focus a poster card');
+
+    // Move Right within the rail to the second poster card.
+    await page.keyboard.press('ArrowRight');
+    const secondCardLabel = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el?.classList.contains('tv-poster-card') ? el.getAttribute('aria-label') : null;
+    });
+    assert.ok(secondCardLabel && secondCardLabel !== firstCardLabel, 'ArrowRight must advance to the next poster card');
+
+    // Open Title Details drawer via OK/Enter on the focused poster card.
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[aria-modal="true"]', { timeout: 10_000 });
+    await page.waitForFunction(
+      () => {
+        const active = document.activeElement;
+        const modal = document.querySelector('[aria-modal="true"]');
+        return Boolean(modal && active && modal.contains(active) && /Play|Resume/.test(active.textContent ?? ''));
+      },
+      null,
+      { timeout: 5_000 },
+    );
+
+    // Simulate VIDAA/CE-HTML hardware Back key (keyCode 461) to close the drawer.
+    await page.evaluate(() => {
+      const ev = new KeyboardEvent('keydown', { key: 'GoBack', bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'keyCode', { get: () => 461 });
+      window.dispatchEvent(ev);
+    });
+    await page.waitForFunction(() => !document.querySelector('[aria-modal="true"]'), null, { timeout: 5_000 });
+
+    // Move Left back to first poster, then Left again to open the Netflix TV Left Sidebar Rail.
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    const inSidebar = await page.evaluate(() => Boolean(document.activeElement?.closest('[data-tv-sidebar="true"]')));
+    assert.equal(inSidebar, true, 'ArrowLeft from leftmost poster must enter the TV left sidebar rail');
+
+    // Navigate up to Search in the sidebar and open it via Enter.
+    await page.keyboard.press('ArrowUp');
+    const onSearchNav = await page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
+    assert.equal(onSearchNav, 'Search', 'ArrowUp from Home in sidebar must focus Search');
+    await page.keyboard.press('Enter');
+
+    await page.waitForSelector('[aria-label="On-screen TV keyboard"]', { timeout: 10_000 });
+    await page.waitForFunction(
+      () => document.activeElement?.textContent?.trim().toLowerCase() === 'a',
+      null,
+      { timeout: 5_000 },
+    );
+    await page.keyboard.press('Enter');
+    const searchVal = await page.locator('input[aria-label="Search movie and TV titles"]').inputValue();
+    assert.equal(searchVal, 'a', 'pressing OK on the TV on-screen keyboard must type into search');
+
+    // Pressing Back from Search returns cleanly to Home.
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('button.tv-poster-card', { timeout: 10_000 });
+
+    // Verify Gateway ?tv=1&account=1 opens directly on Account Sign In with username auto-focused.
+    await page.goto(`${url}/?tv=1&account=1`, { waitUntil: 'networkidle' });
+    await page.waitForSelector('input[autocomplete="username"]', { timeout: 10_000 });
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('autocomplete') === 'username',
+      null,
+      { timeout: 5_000 },
+    );
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});

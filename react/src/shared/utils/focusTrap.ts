@@ -1,9 +1,10 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import { TvMode } from '../../core/system/tvMode';
 import { isDialogOpen } from '../widgets/Dialogs';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), textarea, input, select, [tabindex]:not([tabindex="-1"])';
 
-/** Keeps Tab inside an open dialog, closes it on Escape, and restores focus. */
+/** Keeps Tab inside an open dialog, closes it on Escape/TV Back, and restores focus. */
 export function useDialogFocus(
   active: boolean,
   panelRef: RefObject<HTMLElement | null>,
@@ -21,7 +22,7 @@ export function useDialogFocus(
     // Capture the restore target now: it may unmount before cleanup runs.
     const restoreTarget = restoreRef?.current ?? null;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || (TvMode.isTvMode.value && TvMode.isBackEvent(e))) {
         // A dialog opened from inside the panel owns Escape first: without this,
         // one press closed the confirm and the whole sheet behind it.
         if (isDialogOpen()) return;
@@ -48,7 +49,19 @@ export function useDialogFocus(
       }
     };
     window.addEventListener('keydown', onKey);
-    const id = window.requestAnimationFrame(() => panel?.focus());
+    const id = window.requestAnimationFrame(() => {
+      if (TvMode.isTvMode.value && panel) {
+        const auto = panel.querySelector<HTMLElement>('[data-tv-autofocus="true"]');
+        const firstFocusable =
+          auto ??
+          Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).find((n) => n.getClientRects().length > 0);
+        if (firstFocusable) {
+          firstFocusable.focus();
+          return;
+        }
+      }
+      panel?.focus();
+    });
     return () => {
       window.removeEventListener('keydown', onKey);
       window.cancelAnimationFrame(id);

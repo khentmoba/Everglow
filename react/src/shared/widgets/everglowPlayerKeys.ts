@@ -54,6 +54,8 @@ export const EVERGLOW_FORWARDED_PLAYER_KEYS = new Set([
 
 const MEDIA_KEY_ALIASES: Record<string, string> = {
   MediaPlayPause: ' ',
+  MediaPlay: ' ',
+  MediaPause: ' ',
   MediaFastForward: 'l',
   MediaRewind: 'j',
   MediaTrackNext: 'n',

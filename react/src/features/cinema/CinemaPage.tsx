@@ -4,6 +4,9 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { loadNamedModule } from '../../core/router/routeChunks';
 import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { useAuth } from '../../core/services/auth';
+import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
+import { useTvSpatialNav } from '../../core/system/tvSpatialNav';
 import { useViewport } from '../../core/system/viewport';
 import { withAlpha } from '../../core/theme/colors';
 import { AppBreakpoint } from '../../core/theme/layout';
@@ -16,6 +19,7 @@ import { Logger } from '../../core/system/logger';
 import { CinemaHomeCache } from './cinemaHomeCache';
 import { CinemaHomeSkeleton } from './CinemaHomeSkeleton';
 import { HomeTab } from './CinemaHomeTab';
+import { CinemaTvRail, type TvRailItem } from './CinemaTvRail';
 
 // Tab-level chunks go through loadNamedModule (reload-once recovery) and a
 // local boundary, so a deploy-window chunk 404 degrades to this tab only
@@ -75,7 +79,10 @@ export function CinemaPage() {
   const userName = auth.currentUser ?? '';
   const isCoupleUser = auth.isCoupleUser;
   const isCinemaOnlyUser = auth.isCinemaOnlyUser;
-  const isDesktop = width >= AppBreakpoint.tablet;
+  const isTv = useValue(TvMode.isTvMode);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [tvFocusedItem, setTvFocusedItem] = useState<MediaItem | null>(null);
+  const isDesktop = isTv || width >= AppBreakpoint.tablet;
   // An 820px iPad is not a phone: it gets the top bar and wider rails.
   const isTablet = !isDesktop && width >= 700;
   const isWide = isDesktop || isTablet;
@@ -250,8 +257,12 @@ export function CinemaPage() {
     void navigate(`/cinema/video/${item.tmdbId}?${qs.toString()}`);
   };
 
-  // Tapping a Continue Watching tile resumes; the sheet lives behind the tile's ⋯.
-  const handleContinueTap = (item: MediaItem) => launchPlayer(item);
+  // Tapping a Continue Watching tile resumes; in TV mode OK opens the quick
+  // playback sheet (with Resume pre-focused) so Restart/Episodes/Remove stay reachable.
+  const handleContinueTap = (item: MediaItem) => {
+    if (isTv) void handleContinueOptions(item);
+    else launchPlayer(item);
+  };
 
   const handleContinueOptions = async (item: MediaItem) => {
     const { showCinemaPlaybackSheet } = await import('./CinemaPlaybackSheet');
@@ -329,6 +340,93 @@ export function CinemaPage() {
     void navigate('/');
   };
 
+  const handleTvBack = useCallback(() => {
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const inSidebar = active?.closest('[data-tv-sidebar="true"]') != null;
+    if (selectedBrowseId) {
+      backNavigating.current = true;
+      handleNavSelect(2);
+      return;
+    }
+    if (currentTab !== 0) {
+      backNavigating.current = true;
+      handleNavSelect(0);
+      return;
+    }
+    if (!inSidebar) {
+      const sidebar = rootRef.current?.querySelector<HTMLElement>('[data-tv-sidebar="true"]');
+      const target =
+        sidebar?.querySelector<HTMLElement>('[aria-current="page"]') ??
+        sidebar?.querySelector<HTMLElement>('button');
+      if (target) {
+        target.focus();
+        return;
+      }
+    }
+    if (isCoupleUser) void navigate('/dashboard');
+  }, [currentTab, handleNavSelect, isCoupleUser, navigate, selectedBrowseId]);
+
+  const homeHeroReady = authResolved && currentTab === 0 && trendingGlobal.length > 0;
+  useTvSpatialNav({
+    enabled: isTv,
+    scopeRef: rootRef,
+    onBack: handleTvBack,
+    resetKey: `${currentTab}:${selectedBrowseId ?? ''}:${homeHeroReady ? 'ready' : 'loading'}`,
+  });
+
+  const tvRailItems: TvRailItem[] = useMemo(
+    () => [
+      { id: 'search', label: 'Search', icon: 'search', active: currentTab === 1, onSelect: () => handleNavSelect(1) },
+      { id: 'home', label: 'Home', icon: 'home', active: currentTab === 0, onSelect: () => handleNavSelect(0) },
+      {
+        id: 'movies',
+        label: 'Movies',
+        icon: 'movie',
+        active: currentTab === 2 && selectedBrowseId === 'collection-movies',
+        onSelect: () => handleNavSelect(2, 'collection-movies'),
+      },
+      {
+        id: 'tv',
+        label: 'TV Shows',
+        icon: 'tv',
+        active: currentTab === 2 && selectedBrowseId === 'collection-tv',
+        onSelect: () => handleNavSelect(2, 'collection-tv'),
+      },
+      { id: 'list', label: 'My List', icon: 'bookmark', active: currentTab === 3, onSelect: () => handleNavSelect(3) },
+      {
+        id: 'browse',
+        label: 'Browse',
+        icon: 'explore',
+        active: currentTab === 2 && !selectedBrowseId,
+        onSelect: () => handleNavSelect(2),
+      },
+      { id: 'anime', label: 'Anime', icon: 'animation', active: false, onSelect: () => void navigate('/anime') },
+      ...(!hideTogether
+        ? [
+            {
+              id: 'together',
+              label: 'Watch Together',
+              icon: 'live_tv',
+              active: currentTab === 4,
+              onSelect: () => handleNavSelect(4),
+            },
+          ]
+        : []),
+      ...(authResolved && isCoupleUser
+        ? [
+            {
+              id: 'dashboard',
+              label: 'Dashboard',
+              icon: 'space_dashboard',
+              active: false,
+              onSelect: () => void navigate('/dashboard'),
+            },
+          ]
+        : []),
+    ],
+    [authResolved, currentTab, handleNavSelect, hideTogether, isCoupleUser, navigate, selectedBrowseId],
+  );
+
   const watchlistByKey = useMemo(() => {
     const map = new Map<string, MediaItem>();
     for (const w of watchlist) {
@@ -360,6 +458,7 @@ export function CinemaPage() {
 
   return (
     <div
+      ref={rootRef}
       style={{
         position: 'fixed',
         inset: 0,
@@ -369,8 +468,17 @@ export function CinemaPage() {
         overflow: 'hidden',
       }}
     >
-      <TvMediaNavHeader currentRoute="/cinema" onLogout={() => void handleLogout()} />
-      {isWide && (
+      {isTv ? (
+        <CinemaTvRail
+          userName={userName}
+          items={tvRailItems}
+          onLogout={() => void handleLogout()}
+          onExitTvMode={() => TvMode.toggle()}
+        />
+      ) : (
+        <TvMediaNavHeader currentRoute="/cinema" onLogout={() => void handleLogout()} />
+      )}
+      {isWide && !isTv && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 20 }}>
           <NetflixCinemaTopBar
             currentIndex={currentTab}
@@ -460,7 +568,7 @@ export function CinemaPage() {
           setHideBack(top > 80);
           tabScroll.current[scrollKey(currentTab, selectedBrowseId)] = top;
         }}
-        style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden' }}
+        style={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', marginLeft: isTv ? 76 : 0 }}
       >
         {watchlistState.error != null && (
           <div
@@ -536,6 +644,7 @@ export function CinemaPage() {
             rankOf={rankOf}
             progressOf={progressOf}
             onExploreBrowse={() => handleNavSelect(2)}
+            onFocusItem={isTv ? setTvFocusedItem : undefined}
           />
         )}
         <LazyTabBoundary key={currentTab} label="This tab didn't load">
@@ -582,13 +691,53 @@ export function CinemaPage() {
         <div style={{ height: 100 }} />
       </div>
 
-      {!isWide && (
+      {!isWide && !isTv && (
         <NetflixBottomNav
           currentIndex={currentTab}
           items={cinemaMobileNavItems(isCinemaOnlyUser, true, authResolved)}
           onSelect={handleNavSelect}
           onAnimeTap={() => navigate('/anime')}
         />
+      )}
+
+      {isTv && !drawerItem && (
+        <div
+          aria-hidden
+          style={{
+            position: 'fixed',
+            right: 28,
+            bottom: 18,
+            zIndex: 40,
+            padding: '8px 14px',
+            borderRadius: 999,
+            background: 'rgba(12,12,12,0.84)',
+            border: `1px solid ${NetflixColors.hairline}`,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            pointerEvents: 'none',
+            maxWidth: 'calc(100vw - 120px)',
+          }}
+        >
+          {tvFocusedItem && currentTab === 0 && (
+            <span
+              className="ellipsis"
+              style={{
+                ...AppTypography.outfitHeading,
+                fontSize: 12.5,
+                color: NetflixColors.textPrimary,
+                maxWidth: 260,
+              }}
+            >
+              {tvFocusedItem.title}
+              {tvFocusedItem.year ? ` (${tvFocusedItem.year})` : ''}
+            </span>
+          )}
+          <span style={{ ...AppTypography.outfitMedium, fontSize: 11.5, color: NetflixColors.textSecondary, whiteSpace: 'nowrap' }}>
+            Arrows Move · OK Open · Back Menu
+          </span>
+        </div>
       )}
 
       {drawerItem && (
