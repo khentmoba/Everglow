@@ -501,66 +501,6 @@ function fixHintFor(toolName, error) {
   return null;
 }
 
-function clampWithDefault(value, def, max) {
-  return Math.min(value || def, max);
-}
-
-function clampBounded(value, def, min, max) {
-  return Math.min(Math.max(_numOr(value, NaN) || def, min), max);
-}
-
-const clampStarlightLimit = (v) => clampWithDefault(v, 10, 25);
-const clampWatchlistLimit = (v) => clampWithDefault(v, 15, 40);
-const clampChatLimit = (v) => clampWithDefault(v, 20, 50);
-const clampMemoriesLimit = (v) => clampWithDefault(v, 20, 50);
-const clampDateIdeasCount = (v) => clampWithDefault(v, 3, 10);
-const clampTriviaCount = (v) => clampWithDefault(v, 5, 10);
-const clampPlanDateCount = (v) => clampWithDefault(v, 3, 5);
-const clampGalleryLimit = (v) => clampBounded(v, 10, 1, 20);
-const clampCalendarDays = (v) => clampBounded(v, 14, 1, 60);
-const clampBucketLimit = (v) => clampBounded(v, 10, 1, 20);
-const clampJournalLimit = (v) => clampBounded(v, 5, 1, 10);
-const clampSearchJournalLimit = (v) => clampBounded(v, 5, 1, 20);
-const clampTripsLimit = (v) => clampBounded(v, 5, 1, 10);
-const clampBookProgress = (v) => Math.min(Math.max(_numOr(v, 0) || 0, 0), 100);
-const clampXpAmount = (v) => Math.min(Math.max(_numOr(v, 10) || 10, 1), 100);
-
-function normalizeHabitCategory(v) {
-  return ['health', 'fitness', 'mindfulness', 'learning', 'social', 'other'].includes(String(v || ''))
-    ? String(v)
-    : 'health';
-}
-function normalizeHabitFrequency(v) {
-  return ['daily', 'weekly', 'custom'].includes(String(v || '')) ? String(v) : 'daily';
-}
-function normalizeCalendarType(v) {
-  return ['dateNight', 'anniversary', 'reminder', 'custom'].includes(String(v || ''))
-    ? String(v)
-    : 'custom';
-}
-function normalizeJournalCategory(v) {
-  return ['daily', 'gratitude', 'memory', 'letter', 'dream', 'idea'].includes(String(v || ''))
-    ? String(v)
-    : 'daily';
-}
-function normalizeBucketCategory(v) {
-  return ['travel', 'experience', 'food', 'adventure', 'milestone', 'other'].includes(String(v || ''))
-    ? String(v)
-    : 'other';
-}
-function normalizeBucketPriority(v) {
-  return ['low', 'medium', 'high', 'urgent'].includes(String(v || '')) ? String(v) : 'medium';
-}
-function normalizeTripPinCategory(v) {
-  return ['stay', 'eat', 'sight', 'activity', 'transit'].includes(String(v || ''))
-    ? String(v)
-    : 'sight';
-}
-function normalizeActivityCategory(v) {
-  const allowed = ['date', 'gaming', 'movie', 'music', 'food', 'travel', 'other'];
-  return allowed.includes(String(v || '')) ? String(v) : 'other';
-}
-
 function titlesMatch(a, b) {
   const x = _text(a).toLowerCase();
   const y = _text(b).toLowerCase();
@@ -760,7 +700,6 @@ module.exports = {
   TOOL_TIMEOUT_MS,
   MAX_TOOL_ROUNDS,
   TOOL_NAMES,
-  CAPABILITY_TOOL_MAP,
   resolveToolsForCapabilities,
   FAST_PATH_INTENTS,
   matchFastPath,
@@ -778,32 +717,6 @@ module.exports = {
   validateToolArgs,
   normalizeToolArgs,
   fixHintFor,
-  isValidHttpUrl,
-  clampWithDefault,
-  clampBounded,
-  clampStarlightLimit,
-  clampWatchlistLimit,
-  clampChatLimit,
-  clampMemoriesLimit,
-  clampDateIdeasCount,
-  clampTriviaCount,
-  clampPlanDateCount,
-  clampGalleryLimit,
-  clampCalendarDays,
-  clampBucketLimit,
-  clampJournalLimit,
-  clampTripsLimit,
-  clampSearchJournalLimit,
-  clampBookProgress,
-  clampXpAmount,
-  normalizeHabitCategory,
-  normalizeHabitFrequency,
-  normalizeCalendarType,
-  normalizeJournalCategory,
-  normalizeBucketCategory,
-  normalizeBucketPriority,
-  normalizeTripPinCategory,
-  normalizeActivityCategory,
   titlesMatch,
   needsConfirmation,
   isReminderSchedulable,

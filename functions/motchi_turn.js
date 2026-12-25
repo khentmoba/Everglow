@@ -255,7 +255,6 @@ async function runNonStreamingTurn({
 
 module.exports = {
   dedupeToolCalls,
-  trimToolResult,
   executeToolBatch,
   runNonStreamingTurn,
 };

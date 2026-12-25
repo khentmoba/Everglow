@@ -1,4 +1,3 @@
-import { AppColors } from '../../core/theme/colors';
 import { novelKey, type NovelChapterRef, type NovelSummary } from './novelTypes';
 
 /**
@@ -126,6 +125,3 @@ export function demoChapterText(n: number): string[] {
   const start = (n * 3) % DEMO_PARAGRAPHS.length;
   return Array.from({ length: 8 }, (_, i) => DEMO_PARAGRAPHS[(start + i) % DEMO_PARAGRAPHS.length]);
 }
-
-/** A stable accent for demo covers so the grid still has colour. */
-export const demoCoverAccents = [AppColors.auroraLilac, AppColors.auroraGold, AppColors.auroraRose, AppColors.auroraTeal];

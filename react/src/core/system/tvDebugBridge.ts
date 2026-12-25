@@ -4,7 +4,6 @@
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, loadFirestore } from '../services/firebaseApp';
 
-const STORAGE_KEY = 'everglow:tv-debug';
 const TELEMETRY_DOC = 'tv_debug_telemetry';
 const COMMAND_DOC = 'tv_debug_command';
 const MAX_KEYS = 15;
@@ -510,29 +509,4 @@ export function initTvDebugBridge(sessionId: string): void {
   }, HEARTBEAT_MS);
 
   scheduleFlush('boot', true);
-}
-
-export function resolveTvDebugSession(): string | null {
-  try {
-    const q = new URLSearchParams(window.location.search);
-    const explicit = q.get('tv_debug');
-    const debug = q.get('debug');
-    if (explicit === '0' || debug === '0') {
-      window.sessionStorage.removeItem(STORAGE_KEY);
-      return null;
-    }
-    if (explicit && explicit.trim()) {
-      const id = explicit.trim().slice(0, 48);
-      window.sessionStorage.setItem(STORAGE_KEY, id);
-      return id;
-    }
-    if (debug === '1' && (q.get('tv') === '1' || document.documentElement.getAttribute('data-tv-mode') === '1')) {
-      const id = 'default';
-      window.sessionStorage.setItem(STORAGE_KEY, id);
-      return id;
-    }
-    return window.sessionStorage.getItem(STORAGE_KEY);
-  } catch {
-    return null;
-  }
 }

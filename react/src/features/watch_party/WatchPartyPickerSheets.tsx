@@ -15,31 +15,10 @@ import { fetchAnimexPage } from '../anime/animeService';
 import { TmdbImages, type MediaItem } from '../cinema/cinemaTypes';
 import { fetchTrending, searchMulti } from '../cinema/tmdbService';
 import type { MediaRef } from './watchPartyService';
-import { clamp, showEpisodePicker } from './WatchPartyEpisodePicker';
-export { showEpisodePicker };
+import { SheetFrame, clamp, sheetBox, showEpisodePicker } from './WatchPartyEpisodePicker';
+export { SheetFrame, showEpisodePicker };
 
 export type WatchPartyPickerCategory = 'cinema' | 'anime';
-
-/** The 48px drag-handle row the app theme's `showDragHandle` puts above every modal sheet. */
-export function SheetFrame({ children }: { children: ReactNode }) {
-  return (
-    <div style={{ maxWidth: 640, margin: '0 auto' }}>
-      <div style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ width: 32, height: 4, borderRadius: 2, background: withAlpha(AppColors.moonlight, 0.35) }} />
-      </div>
-      {children}
-    </div>
-  );
-}
-
-const sheetBox = {
-  background: AppColors.inkDeep,
-  borderRadius: '24px 24px 0 0',
-  borderTop: `1.5px solid ${withAlpha(AppColors.moonlight, 0.2)}`,
-  boxSizing: 'border-box' as const,
-  display: 'flex',
-  flexDirection: 'column' as const,
-};
 
 /** Opens `WatchPartyMediaPickerSheet`; resolves with the picked title, or null. */
 export function showWatchPartyMediaPicker(opts: { currentTitle: string; initialCategory: WatchPartyPickerCategory }) {

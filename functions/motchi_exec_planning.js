@@ -470,6 +470,14 @@ async function _lookupByIdOrTitle(ctx, { collection, id, title, label, toolName,
   return { ref, snap };
 }
 
+function applyNewTitle(args, update) {
+  if (args.new_title === undefined) return null;
+  const t = String(args.new_title).trim();
+  if (!t) return JSON.stringify({ error: 'new_title must not be empty' });
+  update.title = t;
+  return null;
+}
+
 async function exec_update_calendar_event(ctx, args) {
   const found = await _lookupByIdOrTitle(ctx, {
     collection: 'calendar_events', id: args.id, title: args.title,
@@ -478,11 +486,8 @@ async function exec_update_calendar_event(ctx, args) {
   if (found.errorJson) return found.errorJson;
   const { ref, snap } = found;
   const update = {};
-  if (args.new_title !== undefined) {
-    const t = String(args.new_title).trim();
-    if (!t) return JSON.stringify({ error: 'new_title must not be empty' });
-    update.title = t;
-  }
+  const titleErr = applyNewTitle(args, update);
+  if (titleErr) return titleErr;
   if (args.description !== undefined) update.description = String(args.description);
   const rawDate = args.date || args.start_date;
   if (rawDate !== undefined) {
@@ -584,11 +589,8 @@ async function exec_edit_bucket_item(ctx, args) {
   });
   if (found.errorJson) return found.errorJson;
   const update = {};
-  if (args.new_title !== undefined) {
-    const t = String(args.new_title).trim();
-    if (!t) return JSON.stringify({ error: 'new_title must not be empty' });
-    update.title = t;
-  }
+  const titleErr = applyNewTitle(args, update);
+  if (titleErr) return titleErr;
   if (args.description !== undefined) update.description = String(args.description);
   if (args.category !== undefined) {
     const c = String(args.category);
@@ -621,11 +623,8 @@ async function exec_edit_habit(ctx, args) {
   });
   if (found.errorJson) return found.errorJson;
   const update = {};
-  if (args.new_title !== undefined) {
-    const t = String(args.new_title).trim();
-    if (!t) return JSON.stringify({ error: 'new_title must not be empty' });
-    update.title = t;
-  }
+  const titleErr = applyNewTitle(args, update);
+  if (titleErr) return titleErr;
   if (args.description !== undefined) update.description = String(args.description);
   if (args.category !== undefined) {
     const c = String(args.category);
@@ -653,11 +652,8 @@ async function exec_edit_reminder(ctx, args) {
   });
   if (found.errorJson) return found.errorJson;
   const update = {};
-  if (args.new_title !== undefined) {
-    const t = String(args.new_title).trim();
-    if (!t) return JSON.stringify({ error: 'new_title must not be empty' });
-    update.title = t;
-  }
+  const titleErr = applyNewTitle(args, update);
+  if (titleErr) return titleErr;
   if (args.note !== undefined) update.note = String(args.note) || null;
   if (args.remind_at !== undefined) {
     const parsed = parseReminderDate(String(args.remind_at));
@@ -678,11 +674,8 @@ async function exec_edit_trip(ctx, args) {
   });
   if (found.errorJson) return found.errorJson;
   const update = {};
-  if (args.new_title !== undefined) {
-    const t = String(args.new_title).trim();
-    if (!t) return JSON.stringify({ error: 'new_title must not be empty' });
-    update.title = t;
-  }
+  const titleErr = applyNewTitle(args, update);
+  if (titleErr) return titleErr;
   if (args.description !== undefined) update.notes = String(args.description);
   if (args.start_date !== undefined) {
     const d = new Date(String(args.start_date).trim());

@@ -15,7 +15,6 @@ import type {
 export type * from './wrappedTypes';
 
 export const WRAPPED_YEAR = 2026;
-export const WRAPPED_START = new Date(WRAPPED_YEAR, 0, 1, 0, 0, 0, 0);
 export const WRAPPED_END = new Date(WRAPPED_YEAR, 11, 31, 23, 59, 59, 999);
 
 const MONTH_NAMES = [

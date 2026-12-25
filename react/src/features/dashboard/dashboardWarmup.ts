@@ -6,6 +6,7 @@ import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout } from '../../core/utils/boundedCache';
 import { stripMediaToken } from '../../core/utils/mediaToken';
+import { isCorsMangaProxyUrl } from '../manga/katanaImageUrls';
 
 const PRELOAD_MAX = 16;
 // Loaded-URL set (strings only, no retained <img>/bitmap): remembers which
@@ -13,15 +14,6 @@ const PRELOAD_MAX = 16;
 // doesn't re-request them, without holding decoded bitmaps hostage.
 const preloadedUrls = new Set<string>();
 clearOnLogout(preloadedUrls);
-
-function isCorsMangaProxyUrl(url: string): boolean {
-  return (
-    url.includes('proxyMangaKatana') ||
-    url.includes('proxyMangaImage') ||
-    url.includes('proxyMangaKakalotImage') ||
-    url.includes('proxyScanlation')
-  );
-}
 
 export function preloadImage(url: string | null | undefined): void {
   if (typeof window === 'undefined' || !url) return;

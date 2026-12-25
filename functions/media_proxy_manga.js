@@ -422,7 +422,6 @@ module.exports = {
   proxyComick,
   proxyMangaDex,
   resolveMangaApiUrl,
-  serveCachedMangaRasterImage,
   createMangaImageProxy,
   IMAGE_PROXY_USER_AGENT,
   IMAGE_ACCEPT_HEADER,

@@ -142,5 +142,4 @@ const sweepApiUsageAnomalies = onSchedule({
 module.exports = {
   sweepApiUsageAnomalies,
   detectAnomalies,
-  WARN_LEVELS,
 };

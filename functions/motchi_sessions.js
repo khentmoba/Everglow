@@ -172,7 +172,6 @@ async function recordMotchiTurn({
 module.exports = {
   recordMotchiTurn,
   MAX_TURNS_PER_SESSION,
-  MAX_SESSION_DOC_BYTES,
   boundToolArgs,
   trimTurnsToByteBudget,
 };

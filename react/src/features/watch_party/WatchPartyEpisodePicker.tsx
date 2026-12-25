@@ -10,7 +10,7 @@ import { Icon } from '../../shared/widgets/Icon';
 
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-function EpisodeSheetFrame({ children }: { children: ReactNode }) {
+export function SheetFrame({ children }: { children: ReactNode }) {
   return (
     <div style={{ maxWidth: 640, margin: '0 auto' }}>
       <div style={{ height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -21,7 +21,7 @@ function EpisodeSheetFrame({ children }: { children: ReactNode }) {
   );
 }
 
-const sheetBox = {
+export const sheetBox = {
   background: AppColors.inkDeep,
   borderRadius: '24px 24px 0 0',
   borderTop: `1.5px solid ${withAlpha(AppColors.moonlight, 0.2)}`,
@@ -33,9 +33,9 @@ const sheetBox = {
 /** Opens `WatchPartyEpisodePickerSheet`; resolves with the season and episode, or null. */
 export function showEpisodePicker(opts: { title: string; isAnime: boolean; maxEpisodes?: number; maxSeasons?: number }) {
   return showModalBottomSheet<{ season: number; episode: number }>((close) => (
-    <EpisodeSheetFrame>
+    <SheetFrame>
       <EpisodePickerSheet {...opts} onConfirm={(season, episode) => close({ season, episode })} onClose={() => close(null)} />
-    </EpisodeSheetFrame>
+    </SheetFrame>
   ));
 }
 

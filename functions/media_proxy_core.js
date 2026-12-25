@@ -258,16 +258,13 @@ function resolveKatanaServerCookie(hostname, cookieParam) {
 module.exports = {
   buildLastfmUpstream,
   buildTmdbUpstream,
-  isAllowedLastfmMethod,
   isAllowedTmdbPath,
   jsonContentType,
   makeImageProxyHandler,
-  normalizeTmdbPath,
   parseProjectStorageUrl,
   resolveApiPath,
   resolveGalleryDeletePath,
   resolveKatanaServerCookie,
   safeUrlPath,
-  SANDBOX_CSP,
   setSandboxHeaders,
 };
