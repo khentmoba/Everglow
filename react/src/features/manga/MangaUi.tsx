@@ -5,6 +5,7 @@ import { withAlpha } from '../../core/theme/colors';
 import { boxShadow, lineHeight } from '../../core/theme/paint';
 import { stripMediaToken, useMediaToken } from '../../core/utils/mediaToken';
 import { KatanaFonts as Fonts } from './katanaTokens';
+import { isCorsMangaProxyUrl as isCorsProxyCoverUrl } from './katanaImageUrls';
 import { Icon } from '../../shared/widgets/Icon';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import {
@@ -1376,15 +1377,6 @@ function rememberLoadedCoverUrl(url: string): void {
     if (oldest) loadedCoverUrls.delete(oldest);
   }
   loadedCoverUrls.add(key);
-}
-
-function isCorsProxyCoverUrl(url: string): boolean {
-  return (
-    url.includes('proxyMangaKatana') ||
-    url.includes('proxyMangaImage') ||
-    url.includes('proxyMangaKakalotImage') ||
-    url.includes('proxyScanlation')
-  );
 }
 
 let prefetchTimer: number | null = null;

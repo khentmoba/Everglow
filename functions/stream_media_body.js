@@ -140,4 +140,4 @@ async function streamMediaBody(body, response, idleTimeoutMs = 30000) {
   }
 }
 
-module.exports = { resolveRasterImageStream, sniffRasterContentType, streamMediaBody };
+module.exports = { readWithIdle, resolveRasterImageStream, sniffRasterContentType, streamMediaBody };

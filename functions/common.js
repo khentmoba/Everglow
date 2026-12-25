@@ -1,5 +1,7 @@
 'use strict';
 
+const { readWithIdle } = require('./stream_media_body.js');
+
 const net = require('net');
 const http = require('node:http');
 const https = require('node:https');
@@ -306,20 +308,7 @@ async function readLimitedText(body, maxBytes = 4 * 1024 * 1024, idleTimeoutMs =
   let total = 0;
   try {
     while (true) {
-      const { done, value } = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleTimeoutMs);
-        if (typeof timer.unref === 'function') timer.unref();
-        reader.read().then(
-          (result) => {
-            clearTimeout(timer);
-            resolve(result);
-          },
-          (error) => {
-            clearTimeout(timer);
-            reject(error);
-          },
-        );
-      });
+      const { done, value } = await readWithIdle(reader, idleTimeoutMs);
       if (done) break;
       if (!value) continue;
       total += value.byteLength;
@@ -745,7 +734,6 @@ module.exports = {
   phtDayKey,
   _todayDayKey,
   getVerifiedUsername,
-  isPrivateIpv4,
   isPrivateIp,
   fetchPublicUrl,
   ttfbSignal,

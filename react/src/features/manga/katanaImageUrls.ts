@@ -10,6 +10,15 @@ const PROXY_SCANLATION_URL = `${FUNCTIONS_BASE}/proxyScanlation`;
 
 const CDN_HOSTS = ['i1', 'i6', 'i7', 'i5', 'i2'];
 
+export function isCorsMangaProxyUrl(url: string): boolean {
+  return (
+    url.includes('proxyMangaKatana') ||
+    url.includes('proxyMangaImage') ||
+    url.includes('proxyMangaKakalotImage') ||
+    url.includes('proxyScanlation')
+  );
+}
+
 export function katanaChapterNumFromId(id: string): string {
   if (id === 'fc') return '';
   const lower = id.toLowerCase();

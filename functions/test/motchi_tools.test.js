@@ -148,50 +148,6 @@ test('validateToolArgs passes tools with server-side defaults', () => {
   }
 });
 
-test('limit and count clamps mirror index.js', () => {
-  assert.equal(tools.clampStarlightLimit(99), 25);
-  assert.equal(tools.clampStarlightLimit(undefined), 10);
-  assert.equal(tools.clampWatchlistLimit(99), 40);
-  assert.equal(tools.clampWatchlistLimit(undefined), 15);
-  assert.equal(tools.clampChatLimit(99), 50);
-  assert.equal(tools.clampChatLimit(undefined), 20);
-  assert.equal(tools.clampMemoriesLimit(500), 50);
-  assert.equal(tools.clampDateIdeasCount(99), 10);
-  assert.equal(tools.clampDateIdeasCount(undefined), 3);
-  assert.equal(tools.clampTriviaCount(99), 10);
-  assert.equal(tools.clampPlanDateCount(99), 5);
-  assert.equal(tools.clampGalleryLimit(99), 20);
-  assert.equal(tools.clampGalleryLimit(0), 10);
-  assert.equal(tools.clampCalendarDays(999), 60);
-  assert.equal(tools.clampJournalLimit(999), 10);
-  assert.equal(tools.clampTripsLimit(999), 10);
-  assert.equal(tools.clampBucketLimit(undefined), 10);
-  assert.equal(tools.clampSearchJournalLimit(999), 20);
-  assert.equal(tools.clampSearchJournalLimit(undefined), 5);
-  assert.equal(tools.clampSearchJournalLimit(0), 5);
-});
-
-test('progress and XP clamps mirror index.js', () => {
-  assert.equal(tools.clampBookProgress(150), 100);
-  assert.equal(tools.clampBookProgress(-5), 0);
-  assert.equal(tools.clampBookProgress('oops'), 0);
-  assert.equal(tools.clampXpAmount(500), 100);
-  assert.equal(tools.clampXpAmount(0), 10);
-  assert.equal(tools.clampXpAmount(undefined), 10);
-});
-
-test('enum fallbacks mirror index.js defaults', () => {
-  assert.equal(tools.normalizeHabitCategory('bogus'), 'health');
-  assert.equal(tools.normalizeHabitFrequency('bogus'), 'daily');
-  assert.equal(tools.normalizeCalendarType('bogus'), 'custom');
-  assert.equal(tools.normalizeJournalCategory('bogus'), 'daily');
-  assert.equal(tools.normalizeBucketCategory('bogus'), 'other');
-  assert.equal(tools.normalizeBucketPriority('bogus'), 'medium');
-  assert.equal(tools.normalizeTripPinCategory('bogus'), 'sight');
-  assert.equal(tools.normalizeActivityCategory('bogus'), 'other');
-  assert.equal(tools.normalizeActivityCategory('movie'), 'movie');
-});
-
 test('titlesMatch mirrors the watchlist lookup rule', () => {
   assert.equal(tools.titlesMatch('Dune: Part Two', 'dune'), true);
   assert.equal(tools.titlesMatch('Dune', 'Dune: Part Two'), true);

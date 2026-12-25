@@ -8,7 +8,6 @@ import {
   novelKey,
   parseChapterNumber,
   slugifyTitle,
-  sourceFromUrl,
   splitNovelKey,
   stripHtml,
   type NovelChapter,
@@ -508,55 +507,6 @@ async function fetchFwnChapter(slug: string, chapterPath: string): Promise<Novel
   };
 }
 
-function parseWebNovelList(markdown: string): NovelSummary[] {
-  const body = markdownBody(markdown);
-  const blocks = body.split(/(?=\*?\s*\[!\[Image \d+:)/);
-  const items: NovelSummary[] = [];
-  const seen = new Set<string>();
-  for (const block of blocks) {
-    const linkMatch = /\(https:\/\/www\.webnovel\.com\/book\/([^)\s]+?_(\d+))(?:\s+"[^"]*")?\)/.exec(block);
-    if (!linkMatch) continue;
-    const bookId = linkMatch[2];
-    if (seen.has(bookId)) continue;
-    seen.add(bookId);
-    const fullPath = linkMatch[1];
-    const slug = fullPath.slice(0, fullPath.lastIndexOf('_'));
-    const rawCover = firstMatch(block, /!\[Image \d+: [^\]]*\]\((https:\/\/book-pic\.webnovel\.com\/[^)\s]+)\)/);
-    const cover = rawCover.replace('/thumbnail/150x', '/thumbnail/600x');
-    const titleRaw =
-      firstMatch(block, /###\s+\[([^\]]+)\]\(https:\/\/www\.webnovel\.com\/book\//) ||
-      firstMatch(block, /!\[Image \d+: ([^\]]*)\]/) ||
-      slug.replace(/-/g, ' ');
-    const title = titleRaw.replace(/\*\*/g, '').trim();
-    const countRaw = firstMatch(block, /\*\*([\d,.]+)\s+Chapters\*\*/i);
-    const genres = Array.from(block.matchAll(/\[([A-Z][A-Z0-9\s-]{2,20})\]\(https:\/\/www\.webnovel\.com\/(?:stories|tags)\//g))
-      .map((m) => m[1].charAt(0) + m[1].slice(1).toLowerCase())
-      .slice(0, 3);
-    const proseLines = block
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 45 && !l.startsWith('![') && !l.startsWith('[') && !l.startsWith('#') && !l.startsWith('*'));
-    const synopsis = proseLines[0]?.replace(/\*\*/g, '') ?? '';
-
-    items.push({
-      key: novelKey('wn', bookId),
-      source: 'wn',
-      sourceId: bookId,
-      slug,
-      title,
-      author: '',
-      coverUrl: cover,
-      synopsis,
-      genres: [...new Set(genres)],
-      status: '',
-      chapterCount: countRaw ? Number(countRaw.replace(/[,.]/g, '')) : 0,
-      updatedAt: 0,
-      url: `${WN}/book/${bookId}`,
-    });
-  }
-  return items;
-}
-
 function parseNfList(markdown: string): NovelSummary[] {
   let body = markdownBody(markdown);
   const stopAt = body.search(/###\s+(?:Search Tips|Genres|Welcome to NovelFull)/i);
@@ -735,12 +685,6 @@ export async function listWebNovelPopular(): Promise<NovelSummary[]> {
   const nfItems = await listNovelFullPopular();
   if (nfItems.length > 0) return nfItems;
   return listFreeWebNovelPopular();
-}
-
-export async function searchWebNovel(query: string): Promise<NovelSummary[]> {
-  if (AgentMode.demo) return [];
-  const markdown = await getReaderMarkdown(`${WN}/search?keywords=${encodeURIComponent(query)}`);
-  return markdown ? parseWebNovelList(markdown).slice(0, 12) : [];
 }
 
 export function parseWebNovelBook(markdown: string, bookId: string): NovelSummary {
@@ -1052,16 +996,4 @@ export async function searchNovels(query: string): Promise<NovelSummary[]> {
     out.sort((a, b) => rankSearchMatch(a.title, needle) - rankSearchMatch(b.title, needle));
   }
   return out;
-}
-
-/** Resolves a pasted WebNovel, Divine Dao Library, NovelFull, or mirror link into a story. */
-export async function resolveNovelLink(link: string): Promise<NovelSummary> {
-  const parsed = sourceFromUrl(link);
-  if (!parsed) throw new NovelError('missing', 'Paste a WebNovel, Divine Dao Library, NovelFull, or FreeWebNovel link.');
-  if (parsed.source === 'wn') return getWebNovelBook(parsed.sourceId, parsed.slug);
-  if (parsed.source === 'fwn') return getFwnBook(parsed.slug);
-  if (parsed.source === 'nf') return getNovelFullBook(parsed.slug);
-  const novel = await getDdlNovel(parsed.slug);
-  if (!novel) throw new NovelError('missing', 'That Divine Dao Library story was not found.');
-  return novel;
 }

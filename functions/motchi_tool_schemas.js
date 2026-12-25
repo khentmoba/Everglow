@@ -1165,7 +1165,6 @@ function selectInitialToolsForTurn(reqFeature, userMsg, prevAssistantText = '', 
 
 module.exports = {
   MOTCHI_TOOLS,
-  REQUEST_TOOLS_SCHEMA,
   selectInitialToolsForTurn,
   selectToolsForRequest,
   isLightChat,

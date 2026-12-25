@@ -3,6 +3,8 @@
 // enc-dec.app/api/dec-meowtv so Cinema still resolves HLS from Cloudflare's
 // edge when Framextv is down (521) and Vidnest rate-limits Workers IPs (403).
 
+import { hasCustomHeaders, headerValue } from './helpers.js';
+
 const MEOWTV_ORIGIN = 'https://meowtv.ru';
 const MEOWTV_API = 'https://api.meowtv.ru';
 const MEOWTV_DECRYPT_API = 'https://enc-dec.app/api/dec-meowtv';
@@ -52,24 +54,6 @@ function isBlockedStreamHost(hostname) {
   const h = String(hostname || '').toLowerCase();
   if (!h) return true;
   return BLOCKED_STREAM_HOSTS.some((blocked) => h === blocked || h.endsWith(`.${blocked}`));
-}
-
-function headerValue(headers, ...names) {
-  if (!headers || typeof headers !== 'object') return '';
-  for (const name of names) {
-    const v = headers[name];
-    if (typeof v === 'string' && v.trim()) return v.trim();
-  }
-  return '';
-}
-
-function hasCustomHeaders(headers) {
-  if (!headers || typeof headers !== 'object') return false;
-  return Boolean(
-    headerValue(headers, 'Referer', 'referer') ||
-      headerValue(headers, 'Origin', 'origin') ||
-      headerValue(headers, 'User-Agent', 'user-agent'),
-  );
 }
 
 function sourceHeaders(headers) {

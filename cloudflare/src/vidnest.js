@@ -2,6 +2,14 @@
 // frontend's Vexa provider. Independent of the Framextv API so a contract
 // change there still leaves a fallback that can return HLS.
 
+import {
+  base64UrlToBytes as base64UrlBytes,
+  bytesToBase64Url,
+  hasCustomHeaders,
+  headerValue,
+  httpsUrlValue as httpsRootUrl,
+} from './helpers.js';
+
 const VIDNEST_ORIGIN = 'https://promox.vidnest.fun';
 const VIDNEST_KEY = 'K3p8vQ2mX9rL5wZ0fN7bG1sH4tJ6dC9_y8S3wM1nQ5pL2';
 const VIDNEST_PROXY = 'https://api.framextv.tech/api/proxy';
@@ -26,19 +34,7 @@ const VIDNEST_PROVIDERS = [
 ];
 
 function vidnestNonce() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  let raw = '';
-  for (const b of bytes) raw += String.fromCharCode(b);
-  return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlBytes(str) {
-  let b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
-  while (b64.length % 4) b64 += '=';
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
+  return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 async function decryptVidnestPayload(text, key = VIDNEST_KEY) {
@@ -73,25 +69,6 @@ async function decryptVidnestPayload(text, key = VIDNEST_KEY) {
   return new TextDecoder('utf-8').decode(plain);
 }
 
-function headerValue(headers, ...names) {
-  if (!headers || typeof headers !== 'object') return '';
-  for (const name of names) {
-    const v = headers[name];
-    if (typeof v === 'string' && v.trim()) return v.trim();
-  }
-  return '';
-}
-
-function httpsRootUrl(raw) {
-  try {
-    const u = new URL(String(raw || ''));
-    if (u.protocol !== 'https:' || u.username || u.password) return null;
-    return u;
-  } catch {
-    return null;
-  }
-}
-
 function sourceHeaders(headers) {
   if (!headers || typeof headers !== 'object') return null;
   const referer = httpsRootUrl(headerValue(headers, 'Referer', 'referer'));
@@ -99,15 +76,6 @@ function sourceHeaders(headers) {
   if (!referer || !origin) return null;
   if (origin.pathname !== '/' || origin.search || origin.hash) return null;
   return { Referer: referer.href, Origin: origin.origin };
-}
-
-function hasCustomHeaders(headers) {
-  if (!headers || typeof headers !== 'object') return false;
-  return Boolean(
-    headerValue(headers, 'Referer', 'referer') ||
-      headerValue(headers, 'Origin', 'origin') ||
-      headerValue(headers, 'User-Agent', 'user-agent'),
-  );
 }
 
 function isBlockedStreamHost(hostname) {

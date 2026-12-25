@@ -16,6 +16,7 @@ import {
 import { resolveVidnest } from './vidnest.js';
 import { MEOWTV_SERVERS, resolveMeowtvServer } from './meowtv.js';
 import { fetchEverglowSubtitles } from './subtitles.js';
+import { base64UrlToBytes, bytesToBase64Url, httpsUrlValue } from './helpers.js';
 
 const DESKTOP_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -210,22 +211,6 @@ async function readLimitedJsonCf(res, maxBytes) {
   return JSON.parse(await readLimitedTextCf(res, maxBytes));
 }
 
-function bytesToBase64Url(buf) {
-  const bytes = new Uint8Array(buf);
-  let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function base64UrlToBytes(str) {
-  let b64 = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
-  while (b64.length % 4) b64 += '=';
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
 const hmacKeys = new Map();
 let megaplayAesKey = null;
 
@@ -320,16 +305,6 @@ function cinemaHeaders(provider, extra) {
     return out;
   }
   return framextvHeaders(extra);
-}
-
-function httpsUrlValue(raw) {
-  try {
-    const u = new URL(String(raw || ''));
-    if (u.protocol !== 'https:' || u.username || u.password) return null;
-    return u;
-  } catch {
-    return null;
-  }
 }
 
 function sealSourceHeaders(headers) {

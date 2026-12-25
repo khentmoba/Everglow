@@ -3,6 +3,7 @@
 const common = require('./common.js');
 const { httpRoute, isAllowedBookTextUrl } = common;
 const { safeUrlPath } = require('./media_proxy_core.js');
+const { readWithIdle } = require('./stream_media_body.js');
 
 const MAX_URLS = 10;
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
@@ -19,20 +20,7 @@ async function readStreamCapped(body, maxBytes, idleTimeoutMs = 15000) {
       // Idle deadline re-armed per chunk: a slow-dripping but valid download
       // must not be aborted mid-body by the headers timer, while a stalled
       // body still fails fast instead of hanging (mirrors common.readLimitedText).
-      const { value, done } = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('Upstream body idle timeout')), idleTimeoutMs);
-        if (typeof timer.unref === 'function') timer.unref();
-        reader.read().then(
-          (result) => {
-            clearTimeout(timer);
-            resolve(result);
-          },
-          (error) => {
-            clearTimeout(timer);
-            reject(error);
-          },
-        );
-      });
+      const { value, done } = await readWithIdle(reader, idleTimeoutMs);
       if (done) break;
       if (!value) continue;
       total += value.length;

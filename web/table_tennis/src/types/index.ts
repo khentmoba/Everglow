@@ -6,12 +6,6 @@
 // ---------------------------------------------------------------------------
 // Canvas / rendering
 // ---------------------------------------------------------------------------
-export type CanvasCtx = CanvasRenderingContext2D;
-
-export interface Rect {
-  x: number; y: number; w: number; h: number;
-}
-
 export interface AtlasFrame {
   x: number; y: number; width: number; height: number;
 }
@@ -56,14 +50,6 @@ export interface OGameData {
   enemyScore: number;
 }
 
-export type ControlState = 0 | 1; // 0 direct, 1 relative
-
-/** Normalised table coords: X ∈ [-1,1], Y ∈ [0,1] (0=enemy baseline, 1=user) */
-export interface TablePos {
-  x: number; // -1..1
-  y: number; // 0..1
-}
-
 export interface HitData {
   x: number;     // -1.5..1.5  lateral target
   y: number;     // 0..0.7     depth (0=deep, 0.7=short)
@@ -93,8 +79,6 @@ export interface HitAreaRectOpts {
   aRect: [number, number, number, number]; // x0 y0 x1 y1 in canvas px
   align?: [number, number];
 }
-
-export type HitAreaOpts = HitAreaImageOpts | HitAreaRectOpts;
 
 export interface HitData2D {
   x: number; y: number;
@@ -140,27 +124,15 @@ export interface OImageIds {
 }
 
 // ---------------------------------------------------------------------------
-// Audio
-// ---------------------------------------------------------------------------
-export type SoundId =
-  | 'hit0' | 'hit1' | 'hit2' | 'hit3' | 'hit4' | 'hit5'
-  | 'bounce0' | 'bounce1' | 'bounce2' | 'bounce3' | 'bounce4' | 'bounce5'
-  | 'userPoint' | 'enemyPoint' | 'winGame' | 'loseGame'
-  | 'cheer0' | 'cheer1' | 'cheer2' | 'cheer3'
-  | 'gameStart' | 'firework' | 'hitNet' | 'silence';
-
-// ---------------------------------------------------------------------------
 // MP bridge (typed)
 // ---------------------------------------------------------------------------
 export interface TTLocalPaddleMsg { type: 'LOCAL_PADDLE'; y: number; }
 export interface TTLocalBallMsg   { type: 'LOCAL_BALL'; x: number; y: number; vx: number; vy: number; }
 export interface TTLocalScoreMsg  { type: 'LOCAL_SCORE'; hostScore: number; guestScore: number; }
-export type TTLocalMsg = TTLocalPaddleMsg | TTLocalBallMsg | TTLocalScoreMsg;
 
 export interface TTRemotePaddleMsg { type: 'REMOTE_PADDLE'; y: number; }
 export interface TTRemoteBallMsg   { type: 'REMOTE_BALL'; x: number; y: number; vx: number; vy: number; }
 export interface TTRemoteScoreMsg  { type: 'REMOTE_SCORE'; hostScore: number; guestScore: number; }
 export interface TTStartMpMsg      { type: 'START_MP'; isHost: boolean; side: 'near' | 'far'; }
-export type TTRemoteMsg = TTRemotePaddleMsg | TTRemoteBallMsg | TTRemoteScoreMsg | TTStartMpMsg;
 
 export interface BallStateDTO { x: number; y: number; vx: number; vy: number; }

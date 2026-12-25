@@ -277,7 +277,6 @@ module.exports = {
   cleanStudyItem,
   parseStudySet,
   clampCount,
-  STUDY_CATEGORIES,
   isStudyProfile,
   studyDailyLimit,
 };
