@@ -248,6 +248,21 @@ test('Dashboard: Watching Now splits by owner with elapsed time while Cinema Vau
     assert.equal(shelfState.watchingOwnerBadges, 0, 'expected no K/C corner badges in Watching Now');
     assert.ok(shelfState.vaultOwnerBadges >= 2, `expected K/C corner badges in Cinema Vault, got ${shelfState.vaultOwnerBadges}`);
 
+    const coverState = await page.evaluate(() => {
+      const shelfImgs = [...document.querySelectorAll('[data-shelf] img')];
+      const missingNoReferrer = shelfImgs.filter((img) => img.getAttribute('referrerpolicy') !== 'no-referrer').length;
+      const novelsShelf = document.querySelector('[data-shelf="novels"]');
+      const novelsHeaderIcon = novelsShelf?.querySelector('.material-icons-outlined');
+      return {
+        imgCount: shelfImgs.length,
+        missingNoReferrer,
+        novelsHeaderIconText: novelsHeaderIcon?.textContent?.trim() ?? '',
+      };
+    });
+    assert.ok(coverState.imgCount > 0, 'expected dashboard shelf cover images');
+    assert.equal(coverState.missingNoReferrer, 0, 'expected dashboard shelf images to set referrerpolicy="no-referrer"');
+    assert.equal(coverState.novelsHeaderIconText, 'local_library', 'expected Novels shelf header icon');
+
     await context.close();
   });
 });
