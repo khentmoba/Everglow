@@ -16,11 +16,13 @@ export interface TvRailItem {
 export function CinemaTvRail({
   userName,
   items,
+  worldLabel = 'EVERGLOW CINEMA',
   onLogout,
   onExitTvMode,
 }: {
   userName: string;
   items: TvRailItem[];
+  worldLabel?: string;
   onLogout: () => void;
   onExitTvMode: () => void;
 }) {
@@ -120,7 +122,7 @@ export function CinemaTvRail({
                   color: NetflixColors.accent,
                 }}
               >
-                EVERGLOW CINEMA
+                {worldLabel}
               </div>
             </div>
           )}

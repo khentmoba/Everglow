@@ -1,5 +1,4 @@
 import { useNavigate } from 'react-router';
-import { useAuth } from '../../../core/services/auth';
 import { useValue } from '../../../core/system/store';
 import { TvMode } from '../../../core/system/tvMode';
 import { AppColors, Derived, withAlpha } from '../../../core/theme/colors';
@@ -9,11 +8,6 @@ import { Icon } from '../Icon';
 const MEDIA_SECTIONS = [
   { route: '/cinema', label: 'Cinema', icon: 'movie', accent: AppColors.auroraGold },
   { route: '/anime', label: 'Anime', icon: 'animation', accent: AppColors.auroraRose },
-  { route: '/manga', label: 'MangaCelestia', icon: 'auto_stories', accent: AppColors.warmAmber },
-  { route: '/books', label: 'Books', icon: 'menu_book', accent: AppColors.blushGold },
-  { route: '/novels', label: 'Novels', icon: 'local_library', accent: AppColors.auroraLilac },
-  { route: '/watch-party', label: 'Watch Party', icon: 'live_tv', accent: AppColors.auroraRose },
-  { route: '/global-chat', label: 'Global Chat', icon: 'forum', accent: AppColors.blushGold },
 ] as const;
 
 export function TvMediaNavHeader({
@@ -24,7 +18,6 @@ export function TvMediaNavHeader({
   onLogout?: () => void;
 }) {
   const isTv = useValue(TvMode.isTvMode);
-  const auth = useAuth();
   const navigate = useNavigate();
 
   if (!isTv) return null;
@@ -47,33 +40,10 @@ export function TvMediaNavHeader({
         zIndex: 60,
       }}
     >
-      <div>
-        {auth.isCoupleUser && (
-          <button
-            type="button"
-            className="bare-button"
-            onClick={() => navigate('/dashboard')}
-            style={{
-              padding: '8px 14px',
-              borderRadius: 999,
-              background: withAlpha(AppColors.auroraGold, 0.14),
-              border: `1px solid ${withAlpha(AppColors.auroraGold, 0.35)}`,
-              color: AppColors.petalWhite,
-              ...AppTypography.outfitBold,
-              fontSize: 13,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
-          >
-            <Icon name="home" size={18} color={AppColors.auroraGold} />
-            <span>Dashboard</span>
-          </button>
-        )}
-      </div>
+      <div />
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        {MEDIA_SECTIONS.filter((sec) => !auth.isCinemaOnlyUser || sec.route !== '/novels').map((sec) => {
+        {MEDIA_SECTIONS.map((sec) => {
           const active = currentRoute === sec.route || currentRoute.startsWith(`${sec.route}/`);
           return (
             <button

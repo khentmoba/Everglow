@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { formattedDuration, formattedSize, offlineMedia, useOfflineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
 import { Logger } from '../../core/system/logger';
+import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
 import { boxShadow } from '../../core/theme/paint';
 import { withAlpha } from '../../core/theme/colors';
 import { useVisibleInterval } from '../../core/utils/liveSource';
@@ -721,7 +723,17 @@ export function AnimeXSchedulePage({ nav }: { nav: AnimeNavActions }) {
 
 // ---------- Search ----------
 
+const ANIME_TV_KEYS = [
+  'a', 'b', 'c', 'd', 'e', 'f',
+  'g', 'h', 'i', 'j', 'k', 'l',
+  'm', 'n', 'o', 'p', 'q', 'r',
+  's', 't', 'u', 'v', 'w', 'x',
+  'y', 'z', '1', '2', '3', '4',
+  '5', '6', '7', '8', '9', '0',
+] as const;
+
 export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
+  const isTv = useValue(TvMode.isTvMode);
   const [queryText, setQueryText] = useState('');
   const [mode, setMode] = useState<'all' | 'trending' | 'airing' | 'movies' | 'new'>('trending');
   const [results, setResults] = useState<MediaItem[]>([]);
@@ -801,6 +813,139 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
         Search thousands of anime titles
       </div>
       <div
+        style={
+          isTv
+            ? { marginTop: 18, display: 'flex', gap: 28, alignItems: 'flex-start' }
+            : undefined
+        }
+      >
+        {isTv && (
+          <div style={{ width: 336, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div
+              style={{
+                height: 48,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                padding: '0 14px',
+                borderRadius: AnimeXTokens.radiusLg,
+                background: 'rgba(255,255,255,0.06)',
+                border: `1.5px solid ${AnimeXTokens.borderStrong}`,
+              }}
+            >
+              <Icon name="search" size={19} color={AnimeXTokens.textSecondary} />
+              <input
+                value={queryText}
+                onChange={(e) => setQueryText(e.target.value)}
+                placeholder="Search anime..."
+                aria-label="Search anime"
+                className="animex-search-input"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  background: 'transparent',
+                  border: 'none',
+                  outline: 'none', // ci:outline-none - search input sits in shell
+                  color: AnimeXTokens.textPrimary,
+                  fontSize: 16,
+                  fontFamily: "'DM Sans', sans-serif",
+                }}
+              />
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+              <button
+                type="button"
+                className="bare-button"
+                onClick={() => setQueryText((q) => `${q} `)}
+                style={{
+                  height: 44,
+                  borderRadius: 8,
+                  background: AnimeXTokens.surfaceRaised,
+                  border: `1px solid ${AnimeXTokens.border}`,
+                  ...dmSansStyle({ size: 13, weight: 700, color: '#FFFFFF' }),
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <Icon name="space_bar" size={17} color={AnimeXTokens.textSecondary} />
+                <span>Space</span>
+              </button>
+              <button
+                type="button"
+                className="bare-button"
+                aria-label="Backspace"
+                onClick={() => setQueryText((q) => q.slice(0, -1))}
+                style={{
+                  height: 44,
+                  borderRadius: 8,
+                  background: AnimeXTokens.surfaceRaised,
+                  border: `1px solid ${AnimeXTokens.border}`,
+                  ...dmSansStyle({ size: 13, weight: 700, color: '#FFFFFF' }),
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <Icon name="backspace" size={16} color={AnimeXTokens.textSecondary} />
+                <span>Del</span>
+              </button>
+              <button
+                type="button"
+                className="bare-button"
+                aria-label="Clear search"
+                onClick={() => setQueryText('')}
+                style={{
+                  height: 44,
+                  borderRadius: 8,
+                  background: AnimeXTokens.surfaceRaised,
+                  border: `1px solid ${AnimeXTokens.border}`,
+                  ...dmSansStyle({ size: 13, weight: 700, color: '#FFFFFF' }),
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                <Icon name="close" size={16} color={AnimeXTokens.textSecondary} />
+                <span>Clear</span>
+              </button>
+            </div>
+            <div
+              role="group"
+              aria-label="On-screen Anime TV keyboard"
+              style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 7 }}
+            >
+              {ANIME_TV_KEYS.map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  className="bare-button"
+                  data-tv-autofocus={ch === 'a' ? 'true' : undefined}
+                  onClick={() => setQueryText((q) => `${q}${ch}`)}
+                  style={{
+                    height: 44,
+                    borderRadius: 8,
+                    background: AnimeXTokens.surface,
+                    border: `1px solid ${AnimeXTokens.border}`,
+                    ...dmSansStyle({ size: 15, weight: 700, color: '#FFFFFF' }),
+                    textTransform: 'uppercase',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {ch}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div style={{ flex: 1, minWidth: 0 }}>
+      {!isTv && (
+      <div
         style={{
           marginTop: 20,
           height: 46,
@@ -843,8 +988,9 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
           </button>
         )}
       </div>
+      )}
 
-      <div className="no-scrollbar" style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 8, margin: '14px 0 24px', overflowX: 'auto' }}>
+      <div data-tv-rail="true" className="no-scrollbar" style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 8, margin: isTv ? '0 0 20px' : '14px 0 24px', overflowX: 'auto', padding: isTv ? '4px 2px' : 0 }}>
         {([
           ['all', 'All'],
           ['trending', 'Trending'],
@@ -986,8 +1132,10 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
           </button>
         </div>
       ) : (
-        <AnimeXGrid items={results} width={nav.width} onSelect={(it) => nav.onWatch(it)} />
+        <AnimeXGrid items={results} width={isTv ? Math.max(480, nav.width - 450) : nav.width} onSelect={(it) => nav.onWatch(it)} />
       )}
+        </div>
+      </div>
 
       <AnimeXFooter onGoHome={() => nav.onNavigate('home')} onOpenDmca={nav.onOpenDmca} />
     </div>

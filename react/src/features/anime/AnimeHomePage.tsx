@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Prefs } from '../../core/system/prefs';
+import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
 import { Align, boxShadow, linear } from '../../core/theme/paint';
 import { Icon } from '../../shared/widgets/Icon';
 import type { MediaItem } from '../cinema/cinemaTypes';
@@ -67,7 +69,8 @@ export function ContinueWatchingCard({ entry, onClick, width }: { entry: AnimexH
   return (
     <button
       type="button"
-      className="bare-button"
+      className="bare-button tv-poster-card"
+      data-animex-card="continue"
       onClick={onClick}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
@@ -176,6 +179,7 @@ function writeAnimeHomeCache(japaneseTitle: boolean, rows: Record<string, MediaI
 }
 
 export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
+  const isTv = useValue(TvMode.isTvMode);
   const { season: curSeason, year: curYear } = currentAnimeSeason();
   const initialCache = useRef(readAnimeHomeCache(nav.titleJapanese));
   const [rows, setRows] = useState<HomeRowState[]>(() => {
@@ -321,7 +325,18 @@ export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
               onViewAll={() => nav.onNavigate('history')}
             />
           </div>
-          <div className="no-scrollbar" style={{ display: 'flex', gap: 14, overflowX: 'auto', padding: '0 24px', height: 200 }}>
+          <div
+            data-tv-rail="true"
+            className="no-scrollbar"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: isTv ? 18 : 14,
+              overflowX: 'auto',
+              padding: isTv ? '16px 24px' : '0 24px',
+              height: isTv ? 236 : 200,
+            }}
+          >
             {nav.continueWatching.slice(0, 12).map((e) => (
               <ContinueWatchingCard
                 key={e.key}

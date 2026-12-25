@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSPr
 import { createPortal } from 'react-dom';
 import { Align, boxShadow, linear, sigma } from '../../core/theme/paint';
 import { AppColors, withAlpha } from '../../core/theme/colors';
+import { useValue } from '../../core/system/store';
+import { TvMode } from '../../core/system/tvMode';
 import { useViewport } from '../../core/system/viewport';
 import { reduceAmbientMotion } from '../../core/system/device';
 import { motionReduced } from '../../core/theme/motion';
@@ -81,11 +83,13 @@ function PulsingDot({ color, still }: { color: string; still: boolean }) {
 function HoverTap({
   onClick,
   label,
+  autoFocusTarget = false,
   children,
   style,
 }: {
   onClick?: () => void;
   label?: string;
+  autoFocusTarget?: boolean;
   children: (hover: boolean) => ReactNode;
   style?: (hover: boolean) => CSSProperties;
 }) {
@@ -94,6 +98,7 @@ function HoverTap({
     <button
       type="button"
       className="bare-button"
+      data-tv-autofocus={autoFocusTarget ? 'true' : undefined}
       aria-label={label}
       title={label}
       onClick={onClick}
@@ -156,10 +161,19 @@ export function AnimeXPrimaryButton({
   );
 }
 
-export function AnimeXWatchNowButton({ label, onClick }: { label: string; onClick?: () => void }) {
+export function AnimeXWatchNowButton({
+  label,
+  onClick,
+  autoFocusTarget = false,
+}: {
+  label: string;
+  onClick?: () => void;
+  autoFocusTarget?: boolean;
+}) {
   return (
     <HoverTap
       onClick={onClick}
+      autoFocusTarget={autoFocusTarget}
       style={(hover) => ({
         padding: '9px 18px',
         transform: hover ? 'translateY(-1px)' : undefined,
@@ -1030,6 +1044,7 @@ export function AnimeXSpotlight({
                 {/* She opened this to keep watching: the resume action is the
                     loud one, the featured title's play drops to an outline. */}
                 <AnimeXWatchNowButton
+                  autoFocusTarget
                   label={`Continue ${latestResume.title} · Ep ${latestResume.episode}`}
                   onClick={() => {
                     pauseTrailer();
@@ -1061,6 +1076,7 @@ export function AnimeXSpotlight({
               </>
             ) : (
               <AnimeXWatchNowButton
+                autoFocusTarget
                 label={resumeLabelFor(active)}
                 onClick={() => {
                   pauseTrailer();
@@ -1109,6 +1125,7 @@ export function AnimeXSpotlight({
                 key={`${cacheKeyOf(it)}-${i}`}
                 type="button"
                 className="bare-button"
+                data-tv-skip="true"
                 aria-label={`Show ${it.title}`}
                 aria-selected={on}
                 title={`Show ${it.title}`}
@@ -1300,8 +1317,9 @@ export function AnimeXTicker({
   onSelect: (item: MediaItem) => void;
 }) {
   const viewport = useViewport();
+  const isTv = useValue(TvMode.isTvMode);
   const still = reduceAmbientMotion(viewport);
-  if (!items.length) return null;
+  if (isTv || !items.length) return null;
   const tickerItem = (it: MediaItem, key: string) => (
     <button
       key={key}
@@ -1768,14 +1786,26 @@ export function AnimeXPosterCard({
   return (
     <div
       ref={cardRef}
+      role="button"
+      tabIndex={0}
+      aria-label={item.title}
+      className="tv-poster-card"
       data-animex-card="poster"
-      style={{ width, flexShrink: 0, cursor: 'pointer' }}
+      style={{ width, flexShrink: 0, cursor: 'pointer', borderRadius: AnimeXTokens.radiusCard }}
       onClick={() => {
         closePopover();
         onClick();
       }}
-      onMouseEnter={handleEnter}
-      onMouseLeave={handleLeave}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (TvMode.isSelectEvent(e.nativeEvent)) {
+          e.preventDefault();
+          closePopover();
+          onClick();
+        }
+      }}
+      onMouseEnter={TvMode.isTvMode.value ? undefined : handleEnter}
+      onMouseLeave={TvMode.isTvMode.value ? undefined : handleLeave}
     >
       {interactive ? (
         // AnimatedContainer: the border pads the poster in by 1px.
@@ -1865,6 +1895,7 @@ export function AnimeXPosterRow({
   const scrollRafRef = useRef<number>(0);
   const [hover, setHover] = useState(false);
   const viewport = useViewport();
+  const isTv = useValue(TvMode.isTvMode);
   const reduceAmbient = reduceAmbientMotion(viewport);
   useEffect(() => () => {
     if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
@@ -1949,12 +1980,13 @@ export function AnimeXPosterRow({
 
   return (
     <div
-      style={{ position: 'relative', height: cardWidth * 1.5 + AnimeXTokens.posterDetailsHeight }}
-      onMouseEnter={reduceAmbient ? undefined : () => setHover(true)}
-      onMouseLeave={reduceAmbient ? undefined : () => setHover(false)}
+      style={{ position: 'relative', height: cardWidth * 1.5 + AnimeXTokens.posterDetailsHeight + (isTv ? 32 : 0) }}
+      onMouseEnter={reduceAmbient || isTv ? undefined : () => setHover(true)}
+      onMouseLeave={reduceAmbient || isTv ? undefined : () => setHover(false)}
     >
       <div
         ref={scrollerRef}
+        data-tv-rail="true"
         className="no-scrollbar"
         style={{
           height: '100%',
@@ -1962,7 +1994,7 @@ export function AnimeXPosterRow({
           alignItems: 'flex-start',
           overflowX: 'auto',
           overflowY: 'hidden',
-          padding: '0 24px',
+          padding: isTv ? '18px 24px 10px' : '0 24px',
         }}
       >
         {items.map((item, i) => (
@@ -1978,7 +2010,7 @@ export function AnimeXPosterRow({
       </div>
       {edgeFade(true)}
       {edgeFade(false)}
-      {!reduceAmbient && (
+      {!reduceAmbient && !isTv && (
         <>
           {arrow(true)}
           {arrow(false)}
