@@ -460,8 +460,16 @@ class GalleryService {
       throw e;
     }
     const recentIds = new Set(recent.map((p) => p.id));
-    const extras = serverHits.filter((p) => !recentIds.has(p.id) && !all.some((a) => a.id === p.id));
-    const result = [...recent, ...all.filter((p) => !recentIds.has(p.id)), ...extras].filter(matches);
+    const allOnly: MemoryPhoto[] = [];
+    const seenIds = new Set(recentIds);
+    for (const p of all) {
+      if (!seenIds.has(p.id)) {
+        seenIds.add(p.id);
+        allOnly.push(p);
+      }
+    }
+    const extras = serverHits.filter((p) => !seenIds.has(p.id));
+    const result = [...recent, ...allOnly, ...extras].filter(matches);
     // Only a complete scan proves the term truly has no hits; a partial
     // scan's empty result must not suppress the next search.
     if (result.length === 0 && scannedComplete) {
