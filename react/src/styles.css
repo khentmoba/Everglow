@@ -345,6 +345,14 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   background-size: 300% 100%;
   animation: anx-shimmer 1.5s linear infinite;
 }
+@keyframes anx-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.anx-dot-pulse { animation: anx-dot-pulse 3s linear infinite; will-change: opacity; }
+@keyframes anx-ticker-scroll { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }
+.anx-ticker-track { width: max-content; animation: anx-ticker-scroll 40s linear infinite; will-change: transform; }
+.anx-ticker-host:hover .anx-ticker-track { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .anx-dot-pulse, .anx-ticker-track { animation: none; }
+}
 .anx-step-btn {
   --anx-step-shadow: rgba(255, 255, 255, 0.16);
   transform: translate(-1px, -1px);

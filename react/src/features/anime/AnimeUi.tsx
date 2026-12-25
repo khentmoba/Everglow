@@ -5,7 +5,6 @@ import { AppColors, withAlpha } from '../../core/theme/colors';
 import { useViewport } from '../../core/system/viewport';
 import { reduceAmbientMotion } from '../../core/system/device';
 import { motionReduced } from '../../core/theme/motion';
-import { useDomController } from '../../core/anim/controller';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { Icon, type IconStyle } from '../../shared/widgets/Icon';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
@@ -69,21 +68,12 @@ export function AnimeXBadge({
 }
 
 function PulsingDot({ color, still }: { color: string; still: boolean }) {
-  const controller = useDomController(1500);
-  const dotRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (still) return void controller.stop();
-    controller.repeat({ reverse: true });
-  }, [controller, still]);
-  useEffect(() => {
-    const write = () => {
-      const el = dotRef.current;
-      if (el) el.style.opacity = String(1 - 0.55 * controller.value);
-    };
-    write();
-    return controller.addListener(write);
-  }, [controller]);
-  return <div ref={dotRef} style={{ width: 6, height: 6, borderRadius: '50%', background: color, opacity: still ? 1 : undefined }} />;
+  return (
+    <div
+      className={still ? undefined : 'anx-dot-pulse'}
+      style={{ width: 6, height: 6, borderRadius: '50%', background: color, opacity: still ? 1 : undefined }}
+    />
+  );
 }
 
 // animex_buttons.dart: every button sits in a 44x44 minimum tap box (the
@@ -1311,25 +1301,6 @@ export function AnimeXTicker({
 }) {
   const viewport = useViewport();
   const still = reduceAmbientMotion(viewport);
-  const controller = useDomController(40000);
-  const trackRef = useRef<HTMLDivElement>(null);
-  // Flutter moves by this estimate, not the measured track width.
-  const trackWidth = items.length * 230 + 120;
-  useEffect(() => {
-    if (still || !items.length) {
-      controller.stop();
-      const el = trackRef.current;
-      if (el) el.style.transform = 'translateX(0px)';
-    } else if (!controller.isAnimating) controller.repeat();
-  }, [controller, still, items.length]);
-  useEffect(() => {
-    const write = () => {
-      const el = trackRef.current;
-      if (el) el.style.transform = `translateX(${-controller.value * trackWidth}px)`;
-    };
-    write();
-    return controller.addListener(write);
-  }, [controller, trackWidth]);
   if (!items.length) return null;
   const tickerItem = (it: MediaItem, key: string) => (
     <button
@@ -1374,14 +1345,7 @@ export function AnimeXTicker({
 
   return (
     <div
-      onMouseEnter={() => controller.stop()}
-      onMouseLeave={() => {
-        if (!still) {
-          controller.repeat();
-          const el = trackRef.current;
-          if (el) el.style.transform = `translateX(${-controller.value * trackWidth}px)`;
-        }
-      }}
+      className={still ? undefined : 'anx-ticker-host'}
       style={{
         maskImage: 'linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 40px), transparent 100%)',
         WebkitMaskImage: 'linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 40px), transparent 100%)',
@@ -1432,7 +1396,7 @@ export function AnimeXTicker({
               'linear-gradient(to right, transparent 0, #fff min(24px, 20%), #fff max(calc(100% - 32px), 80%), transparent 100%)',
           }}
         >
-          <div ref={trackRef} style={{ display: 'flex', alignItems: 'stretch' }}>
+          <div className="anx-ticker-track" style={{ display: 'flex', alignItems: 'stretch' }}>
             {once(0)}
             {once(1)}
           </div>
