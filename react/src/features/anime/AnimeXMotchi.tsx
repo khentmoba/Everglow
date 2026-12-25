@@ -1,5 +1,5 @@
 // Port of animex_motchi_sidebar.dart (AnimeXMotchiSidebar).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../core/services/auth';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
@@ -342,9 +342,7 @@ export function AnimeXMotchiSidebar({
             </div>
           ) : (
             <div style={{ padding: '20px 16px' }}>
-              {messages.map((msg, i) => (
-                <AnimeMsgBubble key={`${msg.timestamp.getTime()}_${i}`} msg={msg} />
-              ))}
+              <AnimeMsgList messages={messages} />
               {isStreaming && (
                 <div style={{ padding: '12px 0' }}>
                   {ai.draftResponse || ai.draftReasoning || ai.activeTools.length > 0 || ai.toolResults.length > 0 ? (
@@ -619,7 +617,17 @@ export function AnimeXMotchiSidebar({
   );
 }
 
-function AnimeMsgBubble({
+const AnimeMsgList = memo(function AnimeMsgList({ messages }: { messages: AIMessage[] }) {
+  return (
+    <>
+      {messages.map((msg, i) => (
+        <AnimeMsgBubble key={`${msg.timestamp.getTime()}_${i}`} msg={msg} />
+      ))}
+    </>
+  );
+});
+
+const AnimeMsgBubble = memo(function AnimeMsgBubble({
   msg,
   streaming = false,
   reasoning,
@@ -711,4 +719,4 @@ function AnimeMsgBubble({
       </div>
     </div>
   );
-}
+});
