@@ -1117,9 +1117,17 @@ function MyListSectionTitle({ title, count }: { title: string; count: number }) 
 
 export function AnimeXMyListPage({ nav }: { nav: AnimeNavActions }) {
   const [source, setSource] = useState(0);
-  const watching = nav.library.filter((x) => x.status === 'watching-self' || x.status === 'watching-together');
-  const toWatch = nav.library.filter((x) => !x.status || x.status === 'to-watch');
-  const watched = nav.library.filter((x) => x.status === 'watched-self' || x.status === 'watched-together');
+  const { watching, toWatch, watched } = useMemo(() => {
+    const w: MediaItem[] = [];
+    const tw: MediaItem[] = [];
+    const done: MediaItem[] = [];
+    for (const x of nav.library) {
+      if (x.status === 'watching-self' || x.status === 'watching-together') w.push(x);
+      else if (!x.status || x.status === 'to-watch') tw.push(x);
+      else if (x.status === 'watched-self' || x.status === 'watched-together') done.push(x);
+    }
+    return { watching: w, toWatch: tw, watched: done };
+  }, [nav.library]);
 
   const sources = ['Everglow', 'AniList', 'MAL'];
   const removeBtn = (it: MediaItem) => (
@@ -1554,12 +1562,15 @@ export function AnimeXDownloadsPage({ nav }: { nav: AnimeNavActions }) {
       />
     ));
 
-  const groups = new Map<string, OfflineMediaItem[]>();
-  for (const item of items) {
-    const list = groups.get(item.mediaId) ?? [];
-    list.push(item);
-    groups.set(item.mediaId, list);
-  }
+  const groups = useMemo(() => {
+    const map = new Map<string, OfflineMediaItem[]>();
+    for (const item of items) {
+      const list = map.get(item.mediaId);
+      if (list) list.push(item);
+      else map.set(item.mediaId, [item]);
+    }
+    return map;
+  }, [items]);
 
   return (
     <div style={{ padding: '24px 24px 64px', maxWidth: AnimeXTokens.pageMaxWidth, margin: '0 auto', minHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
