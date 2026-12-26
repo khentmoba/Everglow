@@ -213,19 +213,23 @@ async function assemblePartsIntoCache(
     let totalBytes = 0;
     let anyPart = false;
     let missingAny = false;
-    for (let i = 0; i < partCount; i++) {
-      const res = await cache.match(cacheKey(partKey(key, i), false));
-      if (!res) {
-        missingAny = true;
-        continue;
+    for (let i = 0; i < partCount; i += CACHE_DELETE_CONCURRENCY) {
+      const end = Math.min(partCount, i + CACHE_DELETE_CONCURRENCY);
+      const batch: Promise<Response | undefined>[] = [];
+      for (let j = i; j < end; j++) batch.push(cache.match(cacheKey(partKey(key, j), false)));
+      for (const res of await Promise.all(batch)) {
+        if (!res) {
+          missingAny = true;
+          continue;
+        }
+        const size = Number(res.headers.get('content-length')) || 0;
+        if (size <= 0) {
+          missingAny = true;
+          continue;
+        }
+        totalBytes += size;
+        anyPart = true;
       }
-      const size = Number(res.headers.get('content-length')) || 0;
-      if (size <= 0) {
-        missingAny = true;
-        continue;
-      }
-      totalBytes += size;
-      anyPart = true;
     }
     if (!anyPart) {
       // No parts stored: the no-reader fallback already wrote the main
