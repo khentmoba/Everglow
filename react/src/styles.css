@@ -574,6 +574,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 }
 .days-hero-shimmer {
   position: relative;
+  display: inline-block;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
