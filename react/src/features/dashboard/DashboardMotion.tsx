@@ -1,5 +1,5 @@
 // Port of lib/features/dashboard/presentation/widgets/dashboard_motion.dart.
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { cloneElement, isValidElement, useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { motionReduced, reduceAmbientMotion } from '../../core/theme/motion';
@@ -45,18 +45,24 @@ export function ShimmerTitle({ children }: { children: ReactNode }) {
   const { width, height } = useViewport();
   const reduceAmbient = reduceAmbientMotion(width, height);
 
-  if (reduceAmbient) return <>{children}</>;
+  if (
+    reduceAmbient ||
+    !isValidElement<{ className?: string; 'data-text'?: string; style?: CSSProperties; children?: ReactNode }>(children)
+  ) {
+    return <>{children}</>;
+  }
+  const childText = typeof children.props.children === 'string' ? children.props.children : undefined;
   return (
-    <div
-      className="title-shimmer"
-      style={{
-        backgroundImage: `linear-gradient(90deg, ${AppColors.petalWhite} 25%, ${AppColors.blushGold} 50%, ${AppColors.petalWhite} 75%)`,
-        WebkitBackgroundClip: 'text',
-        backgroundClip: 'text',
-        color: 'transparent',
-      }}
-    >
-      {children}
+    <div style={children.props.style?.textShadow ? { filter: `drop-shadow(0 0 18px ${withAlpha(AppColors.deepRose, 0.22)})` } : undefined}>
+      {cloneElement(children as ReactElement<{ className?: string; 'data-text'?: string; style?: CSSProperties }>, {
+        className: [children.props.className, 'title-shimmer'].filter(Boolean).join(' '),
+        'data-text': childText,
+        style: {
+          ...children.props.style,
+          backgroundImage: `linear-gradient(90deg, ${AppColors.petalWhite} 25%, ${AppColors.blushGold} 50%, ${AppColors.petalWhite} 75%)`,
+          textShadow: 'none',
+        },
+      })}
     </div>
   );
 }
