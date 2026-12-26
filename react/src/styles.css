@@ -139,19 +139,23 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 .katana-input-shell:focus-within { border-color: var(--katana-accent, #E8923A) !important; box-shadow: 0 0 0 2px color-mix(in srgb, var(--katana-accent, #E8923A) 28%, transparent); }
 .katana-scope ::selection { background: color-mix(in srgb, var(--katana-accent, #E8923A) 32%, transparent); color: var(--katana-text, #F4F1EC); }
 .katana-tabular { font-variant-numeric: tabular-nums; }
-@keyframes katana-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes katana-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .katana-cover-shimmer {
+  position: relative;
+  overflow: hidden;
   background-color: var(--katana-surface-alt, #1C1A22);
-  background-image: linear-gradient(
-    90deg,
-    var(--katana-surface-alt, #1C1A22) 25%,
-    var(--katana-surface-glow, #25222D) 50%,
-    var(--katana-surface-alt, #1C1A22) 75%
-  );
-  background-size: 240% 100%;
-  animation: katana-shimmer 1.4s ease-in-out infinite;
 }
-@media (prefers-reduced-motion: reduce) { .katana-cover-shimmer { animation: none; background-image: none; } }
+.katana-cover-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 20%, var(--katana-surface-glow, #25222D) 50%, transparent 80%);
+  transform: translateX(-100%);
+  animation: katana-shimmer 1.4s ease-in-out infinite;
+  will-change: transform;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) { .katana-cover-shimmer::after { animation: none; background: none; } }
 .katana-item-card { transition: background 140ms ease, border-color 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1); }
 .katana-poster-card { transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1); }
 .katana-poster-card .katana-poster-frame { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); transition: box-shadow 140ms ease; }
@@ -279,8 +283,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   50% { opacity: 0.45; transform: scale(0.84); }
 }
 @keyframes eg-shimmer {
-  from { background-position: 200% 0; }
-  to { background-position: -200% 0; }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
 }
 .eg-view-enter { animation: eg-view-in 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .eg-panel-enter { transform-origin: top center; animation: eg-panel-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
@@ -289,10 +293,19 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 .eg-dialog-enter { animation: eg-dialog-in 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .eg-search-pulse { animation: eg-search-pulse 1.1s ease-in-out infinite; }
 .eg-shimmer {
+  position: relative;
+  overflow: hidden;
   background-color: rgba(255, 255, 255, 0.06);
-  background-image: linear-gradient(90deg, rgba(255, 255, 255, 0.04) 25%, rgba(255, 255, 255, 0.13) 50%, rgba(255, 255, 255, 0.04) 75%);
-  background-size: 240% 100%;
+}
+.eg-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 20%, rgba(255, 255, 255, 0.13) 50%, transparent 80%);
+  transform: translateX(-100%);
   animation: eg-shimmer 1.45s ease-in-out infinite;
+  will-change: transform;
+  pointer-events: none;
 }
 .eg-press { transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, background 160ms ease, border-color 160ms ease, color 160ms ease; }
 .eg-card-press { transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease, border-color 160ms ease; }
@@ -310,10 +323,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   .eg-nav-pop,
   .eg-dialog-enter,
   .eg-search-pulse,
-  .eg-shimmer {
+  .eg-shimmer::after {
     animation: none;
   }
-  .eg-shimmer { background-image: none; }
+  .eg-shimmer::after { background: none; }
   .eg-press,
   .eg-card-press {
     transition: none;
@@ -339,11 +352,21 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 .anx-fade-out { animation: anx-fade-out 700ms linear both; }
 .anx-hero-zoom { animation: anx-hero-zoom 7s cubic-bezier(0.215, 0.61, 0.355, 1) both; }
 /* animex_skeleton.dart: the sliding highlight (off when motion is reduced). */
-@keyframes anx-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes anx-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 .anx-shimmer {
-  background-image: linear-gradient(90deg, #1a1a26 30%, #26263a 50%, #1a1a26 70%);
-  background-size: 300% 100%;
+  position: relative;
+  overflow: hidden;
+  background-color: #1a1a26;
+}
+.anx-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 20%, #26263a 50%, transparent 80%);
+  transform: translateX(-100%);
   animation: anx-shimmer 1.5s linear infinite;
+  will-change: transform;
+  pointer-events: none;
 }
 @keyframes anx-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 .anx-dot-pulse { animation: anx-dot-pulse 3s linear infinite; will-change: opacity; }
@@ -379,7 +402,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
     transition: none;
   }
 }
-@media (prefers-reduced-motion: reduce) { .anx-shimmer { animation: none; background-image: none; } }
+@media (prefers-reduced-motion: reduce) { .anx-shimmer::after { animation: none; background: none; } }
 
 /* staggered_entrance.dart: 420ms easeOutExpo fade + 12px rise. */
 @keyframes shelf-entrance { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
