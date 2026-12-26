@@ -46,15 +46,35 @@ const changedPaths = range => execFileSync('git', ['diff', '--name-only', '--no-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = process.argv.slice(2);
+    if (args.includes('--template')) {
+      console.log(
+        '## Summary\n<one concise view>\n\n' +
+        '## Evidence\n' +
+        'Proof: N/A — <reason> (or 40-char SHA-pinned screenshot under docs/pr-proof/pr-<number>/)\n' +
+        'Analysis: passed — <details>\n' +
+        'Tests: passed — <details>\n' +
+        'Guards: passed — <details>\n' +
+        'Browser: passed — <details>\n' +
+        'Review: independent — <reviewer> (or self — <reason>)\n\n' +
+        '## Merge Danger\n' +
+        '**Door:** two-way (or one-way)\n' +
+        '**Blast radius:** <core safety fact and verification level>\n' +
+        'Recovery: <plain column-1 undo steps — required for one-way doors>\n\n' +
+        '## Still to do\nNone',
+      );
+      process.exit(0);
+    }
     if (args.includes('--help') || args.includes('-h')) {
       console.log(
         'Usage:\n' +
         '  node tool/ci/pr_contract.mjs --body <file> [--base <ref>] [--draft]\n' +
+        '  node tool/ci/pr_contract.mjs --template\n' +
         '  node tool/ci/pr_contract.mjs <github-event.json>\n\n' +
         'Options:\n' +
         '  --body <file>   Validate a local PR body markdown file against the current branch diff\n' +
         '  --base <ref>    Git base ref for changed files (default: origin/main)\n' +
         '  --draft         Validate as a draft PR (skips ready-only contract checks)\n' +
+        '  --template      Print a valid PR body skeleton with exact column-1 formatting\n' +
         '  --help, -h      Show this help',
       );
       process.exit(0);

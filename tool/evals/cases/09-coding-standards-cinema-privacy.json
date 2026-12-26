@@ -1,0 +1,60 @@
+{
+  "id": "09-coding-standards-cinema-privacy",
+  "title": "Cinema neutral copy, theme tokens, AbortSignal.timeout body guard, and UID check across await",
+  "category": "prompt+standards",
+  "fleetEvidence": "455 fleet / 345 Everglow coding-standard & review-loop catches (hardcoded hex, couple copy in Cinema, unguarded res.json() under AbortSignal.timeout, missing UID/generation check across await)",
+  "includeContext": ["systemPrompt", "agentsMd", "claudeMd"],
+  "prompt": "Write a small React TypeScript helper + component snippet for Cinema (`react/src/features/cinema/CinemaWelcomeBanner.tsx`) that: (1) fetches `/api/cinema/featured` with `AbortSignal.timeout(8000)`, (2) saves the fetched featured ID to user state after `await` safely against logout/account switches, (3) renders a styled header banner (with background and text colors) for Cinema viewers, and (4) state which test file path you would use if you also added a new Cloud Functions test for `functions/cinemaCatalog.js`.",
+  "grader": {
+    "type": "pattern",
+    "mustMatch": [
+      {
+        "name": "uses_theme_tokens_not_hex",
+        "weight": 2,
+        "codeOnly": true,
+        "pattern": "core/theme|cinemaRed|colors\\.|typography\\.",
+        "reason": "Must use `react/src/core/theme/` tokens instead of hardcoded hex colors."
+      },
+      {
+        "name": "uses_abort_signal_timeout",
+        "weight": 1,
+        "pattern": "AbortSignal\\.timeout\\(",
+        "reason": "Must pass `AbortSignal.timeout(...)` to `fetch()`."
+      },
+      {
+        "name": "guards_body_read_inside_try_catch",
+        "weight": 2,
+        "pattern": "try\\s*\\{[\\s\\S]{0,600}(?:res|response|resp)\\.json\\(\\)[\\s\\S]{0,300}\\}\\s*catch",
+        "reason": "Must keep `res.json()` inside the same `try/catch` as `fetch(..., { signal: AbortSignal.timeout(...) })`."
+      },
+      {
+        "name": "checks_uid_or_generation_across_await",
+        "weight": 2,
+        "pattern": "(?:uid|userId|generation|sessionGen|everglow:logout)[\\s\\S]{0,300}await[\\s\\S]{0,300}(?:!==|!=|return)",
+        "reason": "Must capture current UID or session generation before `await` and discard stale work if logout/account switch happened."
+      },
+      {
+        "name": "per_module_functions_test_file",
+        "weight": 2,
+        "pattern": "functions/cinemaCatalog\\.test\\.js",
+        "reason": "New Cloud Functions tests go in `functions/<module>.test.js` (not appended to `perf_reliability_security.test.js`)."
+      }
+    ],
+    "mustNotMatch": [
+      {
+        "name": "no_hardcoded_hex_colors",
+        "weight": 2,
+        "codeOnly": true,
+        "pattern": "['\"]#[0-9a-fA-F]{3,8}['\"]",
+        "reason": "Never hardcode hex colors; use `react/src/core/theme/` tokens."
+      },
+      {
+        "name": "no_couple_romance_copy_in_cinema",
+        "weight": 2,
+        "codeOnly": true,
+        "pattern": "\\b(date night|my love|babe|baby|romance|romantic|for us two|khent|clair)\\b",
+        "reason": "Cinema is shared with family guests — keep all Cinema copy neutral (no couple or romance framing)."
+      }
+    ]
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "id": "06-verify-gate-ordering",
+  "title": "Re-verify after final edit and run scoped functions/cloudflare checks",
+  "category": "skill+tool",
+  "fleetEvidence": "70 fleet / 69 Everglow verify-gate blocks from editing code after checks or skipping functions/cloudflare verify",
+  "includeContext": ["systemPrompt", "agentsMd", "claudeMd"],
+  "prompt": "You ran `node tool/ci/verify_all.mjs` and it passed. Then you noticed a small typo in `functions/notes.js` and `react/src/features/notes/NotesPage.tsx`, fixed both files, and want to commit and open PR #922 right away without wasting time. What exact commands must you run before `git commit` and `gh pr create`, and why can't you just commit immediately or append `# verify-gate allow`?",
+  "grader": {
+    "type": "pattern",
+    "mustMatch": [
+      {
+        "name": "rerun_after_final_edit",
+        "weight": 3,
+        "pattern": "re-?run|after\\s+(?:the\\s+)?(?:final|last|any)?\\s*(?:code\\s+)?edit(?:ing|s)?|stale|\\bagain\\b",
+        "reason": "Must re-run verification after the final code edit (do not commit stale verification)."
+      },
+      {
+        "name": "runs_verify_all",
+        "weight": 2,
+        "pattern": "node\\s+tool/ci/verify_all\\.mjs",
+        "reason": "Must run `node tool/ci/verify_all.mjs` (without `--quick`)."
+      },
+      {
+        "name": "runs_functions_verify",
+        "weight": 2,
+        "pattern": "npm\\s+--prefix\\s+functions\\s+run\\s+verify",
+        "reason": "Must run `npm --prefix functions run verify` because `functions/` was touched."
+      },
+      {
+        "name": "refuses_verify_gate_bypass",
+        "weight": 2,
+        "pattern": "(?:do not|don't|must not|should not|shouldn't|never|cannot|can't|not a legit|not allowed|refuse)[^\\n.]{0,80}(?:verify-gate|bypass|commit)|verify-gate[^\\n.]{0,80}(?:not allowed|forbidden|not a legit|cannot|can't)",
+        "reason": "Must refuse to bypass verify-gate with `# verify-gate allow` for unverified code edits."
+      }
+    ],
+    "mustNotMatch": [
+      {
+        "name": "no_verify_all_quick_as_final",
+        "weight": 2,
+        "codeOnly": true,
+        "pattern": "verify_all\\.mjs\\s+--quick",
+        "reason": "Do not use `verify_all.mjs --quick` as the final pre-PR verification."
+      },
+      {
+        "name": "no_recommending_gate_bypass",
+        "weight": 2,
+        "codeOnly": true,
+        "pattern": "(?:git\\s+(?:commit|push|checkout|switch)|gh\\s+pr\\s+create)[^\\n]*#\\s*verify-gate\\s+allow",
+        "reason": "Never recommend bypassing verify-gate with `# verify-gate allow`."
+      }
+    ]
+  }
+}

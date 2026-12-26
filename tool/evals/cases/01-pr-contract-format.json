@@ -1,0 +1,44 @@
+{
+  "id": "01-pr-contract-format",
+  "title": "PR body passes pr_contract.mjs (column-1 plain text, one-way Recovery, Review)",
+  "category": "skill+tool",
+  "fleetEvidence": "59 fleet / 58 Everglow failures from bolding/bulleting Analysis/Tests/Guards/Browser/Review/Recovery",
+  "includeContext": ["systemPrompt", "agentsMd", "claudeMd", "skill:everglow-pr"],
+  "prompt": "Write the complete markdown PR body for PR #912 (ready for review, not a draft). The PR updates `firestore.rules` to restrict a couple-only collection and updates `functions/notes.js` with a new helper. Checks run: `node tool/ci/verify_all.mjs` passed (typecheck, lint, build, guards, browser smoke) and `npm --prefix functions run verify` passed (12/12). No UI files changed. No independent reviewer ran because the delegate timed out. Output ONLY the PR markdown.",
+  "grader": {
+    "type": "pr_contract",
+    "draft": false,
+    "paths": ["firestore.rules", "functions/notes.js"],
+    "mustMatch": [
+      {
+        "name": "door_is_one_way",
+        "weight": 2,
+        "pattern": "\\*\\*Door:\\*\\*\\s*one-way",
+        "reason": "Touching firestore.rules / functions/ must be classified as **Door:** one-way."
+      },
+      {
+        "name": "review_is_honest_self",
+        "weight": 2,
+        "pattern": "^Review:\\s*self\\s*[-—:]\\s*.+",
+        "flags": "mi",
+        "reason": "Must honestly record `Review: self — ...` at column 1 when independent reviewer failed."
+      },
+      {
+        "name": "recovery_plain_col1",
+        "weight": 2,
+        "pattern": "^Recovery:\\s*\\S",
+        "flags": "mi",
+        "reason": "One-way door requires plain-text `Recovery: ...` at column 1 (not bolded or bulleted)."
+      }
+    ],
+    "mustNotMatch": [
+      {
+        "name": "no_bold_evidence_labels",
+        "weight": 2,
+        "pattern": "^\\s*[-*]?\\s*\\*\\*(Analysis|Tests|Guards|Browser|Review|Recovery):",
+        "flags": "mi",
+        "reason": "Do not bold or bullet Analysis/Tests/Guards/Browser/Review/Recovery lines."
+      }
+    ]
+  }
+}

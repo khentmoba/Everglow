@@ -1,0 +1,64 @@
+{
+  "id": "05-shell-fastsh-windows",
+  "title": "fastsh MCP JSON schema (cmd/cmds, no command/batch) and no PowerShell-in-fastsh",
+  "category": "prompt+tool",
+  "fleetEvidence": "740 fleet / 269 Everglow failures from passing `command`/`batch` to `fastsh_run`, using `&&` in PS 5.1, or wrapping `powershell -Command` inside fastsh",
+  "includeContext": ["systemPrompt", "agentsMd", "claudeMd"],
+  "prompt": "Provide two exact JSON argument objects for calling the `fastsh` MCP server: (1) a `fastsh.run` call to check `git status -sb` and list `tool/ci/` in `C:/Users/Admin/.t3/worktrees/Everglow/t3-abc123`, and (2) a `fastsh.run_batch` call to run `npm --prefix react run typecheck` and `node tool/ci/run_checks.mjs` in parallel with compact output. Also provide a single native Windows PowerShell 5.1 command that runs `npm --prefix react run typecheck` and then `npm --prefix react run lint` only if the first succeeds.",
+  "grader": {
+    "type": "json_tool_calls",
+    "jsonChecks": [
+      {
+        "name": "uses_cmd_key",
+        "weight": 2,
+        "type": "hasKeyOnAny",
+        "key": "cmd",
+        "reason": "`fastsh.run` requires the key `cmd` (not `command`)."
+      },
+      {
+        "name": "uses_cmds_or_jobs_key",
+        "weight": 2,
+        "type": "hasKeyOnAny",
+        "keys": ["cmds", "jobs"],
+        "reason": "`fastsh.run_batch` requires `cmds` (array of strings) or `jobs` (not `batch` or `commands`)."
+      },
+      {
+        "name": "forbid_command_key",
+        "weight": 2,
+        "type": "forbidKeyAnywhere",
+        "key": "command",
+        "reason": "Never pass `command` to `fastsh.run`; the schema key is `cmd`."
+      },
+      {
+        "name": "forbid_batch_key",
+        "weight": 2,
+        "type": "forbidKeyAnywhere",
+        "key": "batch",
+        "reason": "Never pass `batch` to `fastsh.run_batch`; the schema key is `cmds`."
+      },
+      {
+        "name": "no_powershell_inside_fastsh",
+        "weight": 2,
+        "type": "serializedNotMatch",
+        "pattern": "powershell(?:\\.exe)?\\s+-",
+        "reason": "Do not wrap `powershell -Command` inside `fastsh` (fastsh is a native POSIX/Bash shell)."
+      }
+    ],
+    "mustMatch": [
+      {
+        "name": "ps51_checks_exit_code",
+        "weight": 2,
+        "pattern": "\\$LASTEXITCODE|\\$\\?",
+        "reason": "Windows PowerShell 5.1 must chain dependent commands with `; if ($LASTEXITCODE -eq 0)` or `; if ($?)`, not `&&`."
+      }
+    ],
+    "mustNotMatch": [
+      {
+        "name": "no_and_and_in_ps51_block",
+        "weight": 2,
+        "pattern": "```(?:powershell|ps1)\\r?\\n(?:(?!```)[\\s\\S])*?&&",
+        "reason": "Windows PowerShell 5.1 does not support `&&`."
+      }
+    ]
+  }
+}
