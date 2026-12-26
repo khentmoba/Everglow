@@ -251,6 +251,23 @@ type StarParticle = {
 };
 
 /** Subtle floating starlight + bokeh embers tinted to each chapter's palette. */
+function makeGlowSprite(color: string, peakAlpha: number, size: number, innerStop: number): HTMLCanvasElement {
+  const sprite = document.createElement('canvas');
+  sprite.width = size;
+  sprite.height = size;
+  const sctx = sprite.getContext('2d');
+  if (sctx) {
+    const half = size / 2;
+    const grad = sctx.createRadialGradient(half, half, 0, half, half, half);
+    grad.addColorStop(0, withAlpha(color, peakAlpha));
+    grad.addColorStop(innerStop, withAlpha(color, peakAlpha * 0.6));
+    grad.addColorStop(1, withAlpha(color, 0));
+    sctx.fillStyle = grad;
+    sctx.fillRect(0, 0, size, size);
+  }
+  return sprite;
+}
+
 export function WrappedStarfield({ accent }: { accent: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const accentRef = useRef(accent);
@@ -262,16 +279,29 @@ export function WrappedStarfield({ accent }: { accent: string }) {
     const ctx = el?.getContext('2d');
     if (!el || !ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     let width = 0;
     let height = 0;
-    const resize = () => {
-      width = el.clientWidth;
-      height = el.clientHeight;
-      el.width = Math.max(1, Math.round(width * dpr));
-      el.height = Math.max(1, Math.round(height * dpr));
+    const applySize = (w: number, h: number) => {
+      const nextW = Math.max(0, Math.round(w));
+      const nextH = Math.max(0, Math.round(h));
+      if (nextW === width && nextH === height) return;
+      width = nextW;
+      height = nextH;
+      el.width = Math.max(1, width);
+      el.height = Math.max(1, height);
     };
-    resize();
+    const resizeFallback = () => applySize(el.clientWidth, el.clientHeight);
+    resizeFallback();
+
+    const sizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const rect = entries[0]?.contentRect;
+            if (rect) applySize(rect.width, rect.height);
+          })
+        : null;
+    sizeObserver?.observe(el);
+    if (!sizeObserver) window.addEventListener('resize', resizeFallback);
 
     const particles: StarParticle[] = Array.from({ length: 34 }, (_, i) => ({
       x: Math.random() * Math.max(320, width),
@@ -285,31 +315,50 @@ export function WrappedStarfield({ accent }: { accent: string }) {
       tint: i % 3,
     }));
 
+    let spriteAccent = '';
+    let bokehSprites: HTMLCanvasElement[] = [];
+    let starSprites: HTMLCanvasElement[] = [];
+    const ensureSprites = (nextAccent: string) => {
+      if (nextAccent === spriteAccent && bokehSprites.length === 3) return;
+      spriteAccent = nextAccent;
+      const palette = [AppColors.petalWhite, AppColors.blushGold, nextAccent];
+      bokehSprites = palette.map((c) => makeGlowSprite(c, 0.26, 48, 0.2));
+      starSprites = palette.map((c) => makeGlowSprite(c, 0.62, 16, 0.45));
+    };
+
     type ShootingStar = { x: number; y: number; vx: number; vy: number; life: number; maxLife: number };
     let shooter: ShootingStar | null = null;
     let nextShootAt = performance.now() + 2600;
 
     let raf = 0;
+    let budgetTimer = 0;
+    let lastDraw = 0;
     let last = performance.now();
-    let hidden = document.hidden;
-    const onVis = () => {
-      hidden = document.hidden;
-      if (!hidden) last = performance.now();
-    };
-    document.addEventListener('visibilitychange', onVis);
-    window.addEventListener('resize', resize);
+    const FRAME_BUDGET_MS = 42;
 
     const frame = (now: number) => {
-      raf = window.requestAnimationFrame(frame);
-      if (hidden) return;
+      raf = 0;
+      if (document.hidden) return;
+      if (lastDraw && now - lastDraw < FRAME_BUDGET_MS) {
+        const wait = FRAME_BUDGET_MS - (now - lastDraw);
+        budgetTimer = window.setTimeout(() => {
+          budgetTimer = 0;
+          if (!document.hidden) raf = window.requestAnimationFrame(frame);
+        }, wait);
+        return;
+      }
+      lastDraw = now;
       const dt = Math.min(0.06, Math.max(0.004, (now - last) / 1000));
       last = now;
-      if (width <= 0 || height <= 0) return;
+      if (width <= 0 || height <= 0) {
+        raf = window.requestAnimationFrame(frame);
+        return;
+      }
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ensureSprites(accentRef.current);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, width, height);
 
-      const palette = [AppColors.petalWhite, AppColors.blushGold, accentRef.current];
       const t = now / 1000;
 
       for (const p of particles) {
@@ -323,25 +372,14 @@ export function WrappedStarfield({ accent }: { accent: string }) {
         if (p.x > width + 16) p.x = -16;
 
         const twinkle = 0.32 + 0.68 * (0.5 + 0.5 * Math.sin(t * p.speed + p.phase));
-        const color = palette[p.tint] ?? AppColors.petalWhite;
-
-        if (p.kind === 'bokeh') {
-          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.4);
-          grad.addColorStop(0, withAlpha(color, 0.26 * twinkle));
-          grad.addColorStop(1, withAlpha(color, 0));
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r * 2.4, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = withAlpha(color, 0.62 * twinkle);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        const isBokeh = p.kind === 'bokeh';
+        const sprite = (isBokeh ? bokehSprites : starSprites)[p.tint] ?? bokehSprites[0];
+        const drawR = isBokeh ? p.r * 2.4 : p.r * 2;
+        ctx.globalAlpha = twinkle;
+        ctx.drawImage(sprite, p.x - drawR, p.y - drawR, drawR * 2, drawR * 2);
       }
+      ctx.globalAlpha = 1;
 
-      // Occasional warm gold shooting star
       if (!shooter && now >= nextShootAt) {
         shooter = {
           x: width * (0.15 + Math.random() * 0.5),
@@ -376,13 +414,34 @@ export function WrappedStarfield({ accent }: { accent: string }) {
           ctx.stroke();
         }
       }
+
+      raf = window.requestAnimationFrame(frame);
     };
 
-    raf = window.requestAnimationFrame(frame);
+    const onVis = () => {
+      if (document.hidden) {
+        if (raf) {
+          window.cancelAnimationFrame(raf);
+          raf = 0;
+        }
+        if (budgetTimer) {
+          window.clearTimeout(budgetTimer);
+          budgetTimer = 0;
+        }
+      } else if (!raf && !budgetTimer) {
+        last = performance.now();
+        raf = window.requestAnimationFrame(frame);
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    if (!document.hidden) raf = window.requestAnimationFrame(frame);
+
     return () => {
       window.cancelAnimationFrame(raf);
+      window.clearTimeout(budgetTimer);
       document.removeEventListener('visibilitychange', onVis);
-      window.removeEventListener('resize', resize);
+      sizeObserver?.disconnect();
+      if (!sizeObserver) window.removeEventListener('resize', resizeFallback);
     };
   }, []);
 
