@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   StreamHealth,
+  buildCanaryDiscordPayload,
   createHealthClient,
   formatCanaryMessage,
   runScheduledCanary,
@@ -82,7 +83,45 @@ test('formatCanaryMessage lists failing cases and a recovery message', () => {
   assert.match(formatCanaryMessage(result, { recovered: true }), /recovered: 3\/4/);
 });
 
-test('runScheduledCanary posts a Discord alert on failure and records the alert only after success', async () => {
+test('buildCanaryDiscordPayload renders an alarm panel and an all-clear panel', () => {
+  const failing = {
+    at: 1766600000000,
+    ok: false,
+    passed: 3,
+    total: 4,
+    cases: [
+      { name: 'movie 1003596', ok: true },
+      { name: 'movie 603', ok: true },
+      { name: 'tv 1399 s1e1', ok: false, error: 'cinema: no playable stream' },
+      { name: 'anime 21 ep1', ok: true },
+    ],
+  };
+  const alarm = buildCanaryDiscordPayload(failing, { event: true });
+  const embed = alarm.embeds[0];
+  assert.match(alarm.content, /ALARM TRIGGERED\*\* · 3\/4 zones/);
+  assert.equal(embed.color, 0xed4245);
+  assert.equal(embed.title, '🚨 ALARM ACTIVE');
+  assert.match(embed.description, /^```\n/);
+  assert.match(embed.description, /STATUS  : ALARM ACTIVE/);
+  assert.match(embed.description, /TRIPPED : 03/);
+  assert.match(embed.description, /ZONES   : 3\/4   \[###-\]/);
+  assert.match(embed.description, /03 TV 1399 S1E1\s+FAIL/);
+  assert.match(embed.description, /-> cinema: no playable stream/);
+  assert.match(embed.footer.text, /<t:1766600000:R>/);
+  assert.deepEqual(alarm.allowed_mentions, { parse: [] });
+
+  const clear = buildCanaryDiscordPayload({ ...failing, ok: true, passed: 4, cases: [] }, {
+    recovered: true,
+    event: true,
+  });
+  assert.match(clear.content, /ALARM CLEARED\*\* · 4\/4 zones/);
+  assert.equal(clear.embeds[0].color, 0x23a55a);
+  assert.equal(clear.embeds[0].title, '✅ ALARM CLEARED');
+  assert.match(clear.embeds[0].description, /TRIPPED : NONE/);
+  assert.match(clear.embeds[0].description, /ZONES   : 4\/4   \[####\]/);
+});
+
+test('runScheduledCanary posts an alarm panel on failure and edits it in place on quiet sweeps', async () => {
   const realFetch = globalThis.fetch;
   const alerts = [];
   try {
@@ -96,6 +135,7 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
       },
       shouldAlert: true,
       recovered: false,
+      panelMessageId: null,
     };
     const env = {
       DISCORD_WEBHOOK_URL: 'https://discord.test/hook',
@@ -121,8 +161,12 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
       }),
     };
     globalThis.fetch = async (url, init) => {
-      alerts.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
-      return new Response(null, { status: 204 });
+      alerts.push({
+        url: String(url),
+        method: init?.method || 'GET',
+        body: JSON.parse(String(init?.body || '{}')),
+      });
+      return new Response(JSON.stringify({ id: 'panel-1' }), { status: 200 });
     };
     const out = await runScheduledCanary(env);
     assert.equal(out.shouldAlert, true);
@@ -131,16 +175,19 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
       ['POST /canary/prepare', 'POST /canary/case', 'POST /canary/finish'],
     );
     assert.equal(alerts.length, 2);
-    const discordAlert = alerts.find((a) => a.url === 'https://discord.test/hook');
+    const discordAlert = alerts.find((a) => a.url.startsWith('https://discord.test/hook'));
     const t3Alert = alerts.find((a) => a.url === 'https://t3.test/hook');
-    assert.ok(discordAlert, 'Discord alert sent');
-    assert.match(discordAlert.body.content, /Everglow canary failing/);
-    assert.match(discordAlert.body.content, /movie 1003596/);
+    assert.equal(discordAlert.method, 'POST');
+    assert.equal(discordAlert.url, 'https://discord.test/hook?wait=true');
+    assert.match(discordAlert.body.content, /ALARM TRIGGERED/);
+    assert.equal(discordAlert.body.embeds[0].color, 0xed4245);
+    assert.match(discordAlert.body.embeds[0].description, /MOVIE 1003596\s+FAIL/);
     assert.ok(t3Alert, 'T3 webhook triggered on failure');
     assert.equal(t3Alert.body.event, 'canary.failing');
     assert.deepEqual(t3Alert.body.failed, [
       { name: 'movie 1003596', error: 'cinema: no playable stream' },
     ]);
+    assert.ok(stubCalls.includes('POST /discord-panel'), 'panel message id saved');
     assert.ok(stubCalls.includes('POST /alerted'), 'alert time recorded after webhook succeeds');
 
     stubCalls.length = 0;
@@ -148,32 +195,83 @@ test('runScheduledCanary posts a Discord alert on failure and records the alert 
     await runScheduledCanary(env);
     assert.ok(!stubCalls.includes('POST /alerted'), 'failed webhook does not start the 6h cooldown');
 
+    const quietPayload = {
+      result: failingPayload.result,
+      shouldAlert: false,
+      recovered: false,
+      panelMessageId: 'panel-1',
+    };
+    env.STREAM_HEALTH = fakeNamespace(async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      stubCalls.push(`${init?.method || 'GET'} ${path}`);
+      if (path === '/canary/finish') return new Response(JSON.stringify(quietPayload), { status: 200 });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+    const quietAlerts = [];
+    globalThis.fetch = async (url, init) => {
+      quietAlerts.push({ url: String(url), method: init?.method, body: JSON.parse(String(init?.body || '{}')) });
+      return new Response(JSON.stringify({ id: 'panel-1' }), { status: 200 });
+    };
+    await runScheduledCanary(env);
+    assert.equal(quietAlerts.length, 1);
+    assert.equal(quietAlerts[0].method, 'PATCH');
+    assert.equal(quietAlerts[0].url, 'https://discord.test/hook/messages/panel-1?wait=true');
+    assert.match(quietAlerts[0].body.content, /ALARM ACTIVE/);
+    assert.ok(!stubCalls.includes('POST /alerted'), 'quiet sweeps do not reset the alert cooldown');
+    assert.ok(!stubCalls.includes('POST /discord-panel'), 'unchanged panel id is not rewritten');
+
+    stubCalls.length = 0;
+    const transientAlerts = [];
+    globalThis.fetch = async (url, init) => {
+      transientAlerts.push({ url: String(url), method: init?.method });
+      return new Response('unavailable', { status: 503 });
+    };
+    await runScheduledCanary(env);
+    assert.deepEqual(
+      transientAlerts.map((a) => a.method),
+      ['PATCH'],
+      'transient edit failure does not post a duplicate panel',
+    );
+    assert.ok(!stubCalls.includes('POST /discord-panel'), 'stale panel id is kept on transient failure');
+
+    stubCalls.length = 0;
+    const staleAlerts = [];
+    globalThis.fetch = async (url, init) => {
+      staleAlerts.push({ url: String(url), method: init?.method });
+      return init?.method === 'PATCH'
+        ? new Response('gone', { status: 404 })
+        : new Response(JSON.stringify({ id: 'panel-2' }), { status: 200 });
+    };
+    await runScheduledCanary(env);
+    assert.deepEqual(
+      staleAlerts.map((a) => a.method),
+      ['PATCH', 'POST'],
+      'missing panel message recreates a fresh one',
+    );
+    assert.ok(stubCalls.includes('POST /discord-panel'), 'new panel message id saved');
+
     const recoveredPayload = {
       result: { ok: true, passed: 4, total: 4, cases: [] },
       shouldAlert: false,
       recovered: true,
+      panelMessageId: 'panel-2',
     };
     env.STREAM_HEALTH = fakeNamespace(async (url) => {
       const path = new URL(String(url)).pathname;
-      if (path === '/canary/prepare') {
-        return new Response(JSON.stringify({ statuses: {}, count: 1 }), { status: 200 });
-      }
-      if (path === '/canary/case') {
-        return new Response(JSON.stringify({ result: { name: 'movie 1003596', ok: true } }), {
-          status: 200,
-        });
-      }
-      return new Response(JSON.stringify(recoveredPayload), { status: 200 });
+      if (path === '/canary/finish') return new Response(JSON.stringify(recoveredPayload), { status: 200 });
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
     });
     const recoveredAlerts = [];
     globalThis.fetch = async (url, init) => {
-      recoveredAlerts.push({ url: String(url), body: JSON.parse(String(init?.body || '{}')) });
-      return new Response(null, { status: 204 });
+      recoveredAlerts.push({ url: String(url), method: init?.method, body: JSON.parse(String(init?.body || '{}')) });
+      return new Response(JSON.stringify({ id: 'panel-3' }), { status: 200 });
     };
     await runScheduledCanary(env);
     assert.equal(recoveredAlerts.length, 1);
-    assert.equal(recoveredAlerts[0].url, 'https://discord.test/hook');
-    assert.match(recoveredAlerts[0].body.content, /Everglow canary recovered/);
+    assert.equal(recoveredAlerts[0].method, 'POST', 'recovery notifies with a fresh message');
+    assert.equal(recoveredAlerts[0].url, 'https://discord.test/hook?wait=true');
+    assert.match(recoveredAlerts[0].body.content, /ALARM CLEARED/);
+    assert.equal(recoveredAlerts[0].body.embeds[0].color, 0x23a55a);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -239,6 +337,26 @@ test('StreamHealth records /alerted timestamps and preserves stored statuses whe
   );
   assert.equal(res.status, 200);
   assert.equal(state.store.get('canaryAlertAt'), 12345);
+
+  const panelRes = await health.fetch(
+    new Request('https://health.everglow.internal/discord-panel', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'panel-99' }),
+    }),
+  );
+  assert.equal(panelRes.status, 200);
+  assert.equal(state.store.get('discordPanelId'), 'panel-99');
+  const fin = await (
+    await health.fetch(
+      new Request('https://health.everglow.internal/canary/finish', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cases: [{ name: 'movie 603', ok: true }] }),
+      }),
+    )
+  ).json();
+  assert.equal(fin.panelMessageId, 'panel-99');
 });
 
 test('createHealthClient snapshots and records through the Durable Object binding', async () => {
