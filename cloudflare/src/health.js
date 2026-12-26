@@ -4,6 +4,8 @@ import { emptyProviderHealth, recordProviderHealth } from './reliability.js';
 const CANARY_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const CANARY_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev/proxyMegavidHls';
 const HEALTH_ORIGIN = 'https://health.everglow.internal';
+const DISCORD_ALARM_RED = 0xed4245;
+const DISCORD_CLEAR_GREEN = 0x23a55a;
 
 const CANARY_CASES = [
   {
@@ -63,6 +65,71 @@ export function formatCanaryMessage(result, { recovered = false } = {}) {
     .join('\n');
   const head = `Everglow canary failing: ${passed}/${total} cases passing.`;
   return (failed ? `${head}\n${failed}` : head).slice(0, 1800);
+}
+
+function cleanLine(value, max = 180) {
+  return String(value || '')
+    .replace(/[\r\n`]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+export function buildCanaryDiscordPayload(result, { recovered = false, event = false } = {}) {
+  const cases = Array.isArray(result?.cases) ? result.cases : [];
+  const total = Number(result?.total) || cases.length || CANARY_CASES.length;
+  const passed = Number(result?.passed) || 0;
+  const failed = cases.filter((c) => !c.ok);
+  const alarm = !Boolean(result?.ok) || failed.length > 0;
+  const at = Number(result?.at) || Date.now();
+  const segments = Math.min(total, 8);
+  const lit = total > 0 ? Math.round((passed / total) * segments) : segments;
+  const gauge = `${'#'.repeat(lit)}${'-'.repeat(Math.max(0, segments - lit))}`;
+  const tripped = cases
+    .map((c, index) => (!c.ok ? String(index + 1).padStart(2, '0') : null))
+    .filter(Boolean)
+    .join(', ');
+  const rule = '------------------------';
+  const lines = [
+    'EVERGLOW // ALARM PANEL',
+    '========================',
+    `STATUS  : ${alarm ? 'ALARM ACTIVE' : 'ALL CLEAR'}`,
+    `TRIPPED : ${tripped || 'NONE'}`,
+    `ZONES   : ${passed}/${total}   [${gauge}]`,
+    rule,
+  ];
+  cases.forEach((c, index) => {
+    const name = cleanLine(c.name, 18).toUpperCase();
+    lines.push(`${String(index + 1).padStart(2, '0')} ${name.padEnd(18)}${c.ok ? 'OK' : 'FAIL'}`);
+    if (!c.ok) lines.push(`    -> ${cleanLine(c.error || 'failed', 29)}`);
+  });
+  lines.push(rule, alarm ? 'ACTION  : CHECK PROVIDERS' : 'ARMED   : 30 MIN AUTO-CHECK');
+  const status = alarm
+    ? event
+      ? '🚨 **ALARM TRIGGERED**'
+      : '🚨 **ALARM ACTIVE**'
+    : event && recovered
+      ? '✅ **ALARM CLEARED**'
+      : '🟢 **ALL CLEAR**';
+  return {
+    content: `${status} · ${passed}/${total} zones`,
+    allowed_mentions: { parse: [] },
+    embeds: [
+      {
+        title: alarm
+          ? '🚨 ALARM ACTIVE'
+          : event && recovered
+            ? '✅ ALARM CLEARED'
+            : '🛡️ ALL CLEAR',
+        description: `\`\`\`\n${lines.join('\n')}\n\`\`\``.slice(0, 4096),
+        color: alarm ? DISCORD_ALARM_RED : DISCORD_CLEAR_GREEN,
+        footer: {
+          text: `Last sweep <t:${Math.floor(at / 1000)}:R> · 30-min auto-check`,
+        },
+        timestamp: new Date(at).toISOString(),
+      },
+    ],
+  };
 }
 
 async function runOneCanaryCase(item, env, opts = {}) {
@@ -216,7 +283,8 @@ export class StreamHealth {
           !result.ok && (wasOk || result.at - lastAlertAt >= CANARY_ALERT_COOLDOWN_MS);
         const recovered = result.ok && Boolean(prev && prev.ok === false);
         await this.state.storage.put('canary', result);
-        return json({ result, shouldAlert, recovered });
+        const panelMessageId = (await this.state.storage.get('discordPanelId')) || null;
+        return json({ result, shouldAlert, recovered, panelMessageId });
       });
     }
     if (url.pathname === '/canary' && request.method === 'POST') {
@@ -238,8 +306,20 @@ export class StreamHealth {
           !result.ok && (wasOk || result.at - lastAlertAt >= CANARY_ALERT_COOLDOWN_MS);
         const recovered = result.ok && Boolean(prev && prev.ok === false);
         await this.state.storage.put('canary', result);
-        return json({ result, shouldAlert, recovered });
+        const panelMessageId = (await this.state.storage.get('discordPanelId')) || null;
+        return json({ result, shouldAlert, recovered, panelMessageId });
       });
+    }
+    if (url.pathname === '/discord-panel' && request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        body = {};
+      }
+      const id = typeof body?.id === 'string' ? body.id.trim().slice(0, 64) : '';
+      if (id) await this.state.storage.put('discordPanelId', id);
+      return json({ ok: true });
     }
     if (url.pathname === '/alerted' && request.method === 'POST') {
       let body;
@@ -342,31 +422,48 @@ export async function getHealthStatus(env) {
   }
 }
 
-export async function postDiscordAlert(env, content) {
+export async function postDiscordPanel(env, payload, messageId = null) {
   const url = String(env?.DISCORD_WEBHOOK_URL || '').trim();
   if (!url) {
     console.warn('[canary] DISCORD_WEBHOOK_URL not configured; alert not sent');
-    return false;
+    return { ok: false, messageId: null };
   }
-  try {
-    const res = await fetchWithTimeout(
-      url,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-      },
-      6000,
-    );
-    if (!res.ok) {
-      console.warn(`[canary] Discord webhook returned ${res.status}`);
-      return false;
+  const requests = [];
+  if (messageId) {
+    requests.push({
+      method: 'PATCH',
+      url: `${url}/messages/${encodeURIComponent(messageId)}?wait=true`,
+    });
+  }
+  requests.push({ method: 'POST', url: `${url}?wait=true` });
+  for (const req of requests) {
+    try {
+      const res = await fetchWithTimeout(
+        req.url,
+        {
+          method: req.method,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+        6000,
+      );
+      if (!res.ok) {
+        console.warn(`[canary] Discord webhook ${req.method} returned ${res.status}`);
+        if (req.method === 'PATCH' && res.status === 404) continue;
+        return { ok: false, messageId: null };
+      }
+      let id = null;
+      try {
+        const data = await res.json();
+        if (data && typeof data.id === 'string') id = data.id;
+      } catch {}
+      return { ok: true, messageId: id };
+    } catch (e) {
+      console.warn(`[canary] Discord ${req.method} failed:`, e?.message || e);
+      return { ok: false, messageId: null };
     }
-    return true;
-  } catch (e) {
-    console.warn('[canary] Discord alert failed:', e?.message || e);
-    return false;
   }
+  return { ok: false, messageId: null };
 }
 
 export async function postCanaryWebhook(env, result) {
@@ -415,6 +512,24 @@ async function markCanaryAlerted(stub, at) {
     if (!res || !res.ok) console.warn(`[canary] could not record alert time: HTTP ${res ? res.status : 'none'}`);
   } catch (e) {
     console.warn('[canary] could not record alert time:', e?.message || e);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function saveDiscordPanelId(stub, id) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1500);
+  try {
+    const res = await stub.fetch(`${HEALTH_ORIGIN}/discord-panel`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id }),
+      signal: ctrl.signal,
+    });
+    if (!res || !res.ok) console.warn(`[canary] could not save panel message: HTTP ${res ? res.status : 'none'}`);
+  } catch (e) {
+    console.warn('[canary] could not save panel message:', e?.message || e);
   } finally {
     clearTimeout(timer);
   }
@@ -485,16 +600,26 @@ export async function runScheduledCanary(env) {
     const payload = fin.data;
     const result = payload?.result;
     if (!result) return null;
-    if (payload.shouldAlert) {
-      const [sent, t3Sent] = await Promise.all([
-        postDiscordAlert(env, formatCanaryMessage(result)),
-        postCanaryWebhook(env, result),
+    if (payload.shouldAlert || payload.recovered) {
+      const [panel, t3Sent] = await Promise.all([
+        postDiscordPanel(
+          env,
+          buildCanaryDiscordPayload(result, { recovered: Boolean(payload.recovered), event: true }),
+        ),
+        payload.shouldAlert ? postCanaryWebhook(env, result) : Promise.resolve(false),
       ]);
-      if (sent || t3Sent) await markCanaryAlerted(stub, result.at);
-    } else if (payload.recovered) {
-      await postDiscordAlert(env, formatCanaryMessage(result, { recovered: true }));
-    } else if (!result.ok) {
-      console.warn(`[canary] ${formatCanaryMessage(result)}`);
+      if (panel.ok && panel.messageId) await saveDiscordPanelId(stub, panel.messageId);
+      if (payload.shouldAlert && (panel.ok || t3Sent)) await markCanaryAlerted(stub, result.at);
+    } else {
+      const panel = await postDiscordPanel(
+        env,
+        buildCanaryDiscordPayload(result),
+        payload.panelMessageId || null,
+      );
+      if (panel.ok && panel.messageId && panel.messageId !== payload.panelMessageId) {
+        await saveDiscordPanelId(stub, panel.messageId);
+      }
+      if (!result.ok) console.warn(`[canary] ${formatCanaryMessage(result)}`);
     }
     return payload;
   } catch (e) {
