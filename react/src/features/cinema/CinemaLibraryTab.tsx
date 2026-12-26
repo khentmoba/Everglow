@@ -193,7 +193,10 @@ export function CinemaLibraryTab({
           {visible.map((m) => {
             const watching = isCurrentlyWatching(m);
             return (
-              <div key={m.id || `${m.mediaType}:${m.tmdbId}`} style={{ position: 'relative' }}>
+              <div
+                key={m.id || `${m.mediaType}:${m.tmdbId}`}
+                style={{ position: 'relative', contentVisibility: 'auto', containIntrinsicSize: 'auto 220px' }}
+              >
                 {/* No remove badge here: "remove from Continue Watching" lives in the
                     tile menu on Home, where the progress it clears is visible. */}
                 <div style={{ aspectRatio: '0.67' }}>

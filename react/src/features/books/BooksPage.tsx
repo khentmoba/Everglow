@@ -1440,14 +1440,15 @@ export function BooksPage() {
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: '18px 14px' }}>
                   {fullLibraryList.map((b) => (
-                    <BookCoverCard
-                      key={b.workKey}
-                      width={Math.floor((width - 40 - (cols - 1) * 14) / cols)}
-                      item={b}
-                      statusBadge={librarySegment === 1 ? bookReadDisplay(b.status) : undefined}
-                      progress={progressMap.get(b.workKey)?.scroll}
-                      onClick={() => openItemDetails(b)}
-                    />
+                    <div key={b.workKey} style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 320px' }}>
+                      <BookCoverCard
+                        width={Math.floor((width - 40 - (cols - 1) * 14) / cols)}
+                        item={b}
+                        statusBadge={librarySegment === 1 ? bookReadDisplay(b.status) : undefined}
+                        progress={progressMap.get(b.workKey)?.scroll}
+                        onClick={() => openItemDetails(b)}
+                      />
+                    </div>
                   ))}
                 </div>
                 {loadOlderControl}

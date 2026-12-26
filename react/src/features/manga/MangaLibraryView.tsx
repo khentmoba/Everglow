@@ -110,6 +110,8 @@ export function MangaLibraryCollectionView({
                 padding: '12px 0',
                 borderBottom: `1px solid ${withAlpha(KatanaColors.border, 0.75)}`,
                 background: selected ? withAlpha(KatanaColors.accent, 0.08) : 'transparent',
+                contentVisibility: 'auto',
+                containIntrinsicSize: 'auto 110px',
               }}
             >
               <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -240,6 +242,8 @@ export function MangaLibraryCollectionView({
               position: 'relative',
               display: 'flex',
               flexDirection: 'column',
+              contentVisibility: 'auto',
+              containIntrinsicSize: 'auto 360px',
             }}
           >
             <div
