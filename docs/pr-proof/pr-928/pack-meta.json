@@ -1,0 +1,38 @@
+{
+  "generatedAt": "2026-12-26T23:37:50.401Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-928/manga-library-phone.png",
+      "route": "/manga?tab=bookmarks&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "ac50b95f4214596f144615c7853f1c9f9b816692cccd85a45f471d4781940fc1"
+    },
+    {
+      "out": "docs/pr-proof/pr-928/manga-library-tablet.png",
+      "route": "/manga?tab=bookmarks&agent=1&hud=0",
+      "viewport": {
+        "width": 820,
+        "height": 1180,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "f71f95bdcfeedae05406c77afe4db0fcd42ff5bb4d5a1d4a3f375b007c81d451"
+    },
+    {
+      "out": "docs/pr-proof/pr-928/cinema-library-phone.png",
+      "route": "/cinema?tab=3&agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "038b386a5b4cdf834bc8d278b083d83884ece0653b5ed05145aede9def767dcb"
+    }
+  ]
+}
