@@ -57,6 +57,7 @@ export function CalendarGrid({
   const sel = selectedDay;
   const selEvents = sel ? eventsFor(sel) : [];
 
+  const cellWidth = cardSize ? Math.max(1, Math.round((cardSize[0] - 22) / 7 - 6)) : 52;
   return (
     <div style={{ padding: '0 16px', flexShrink: 0 }}>
       <div ref={cardRef} style={{ position: 'relative', borderRadius: 24 }}>
@@ -175,6 +176,7 @@ export function CalendarGrid({
                       isSelected={sel != null && sameDay(day, sel)}
                       isHovered={hoveredDay === dayNumber}
                       isWeekend={c >= 5}
+                      cellWidth={cellWidth}
                       onHover={(h) => setHoveredDay(h ? dayNumber : null)}
                       onTap={() => onDaySelected(day)}
                     />
@@ -268,6 +270,7 @@ function DayCell({
   isSelected,
   isHovered,
   isWeekend,
+  cellWidth,
   onHover,
   onTap,
 }: {
@@ -277,14 +280,14 @@ function DayCell({
   isSelected: boolean;
   isHovered: boolean;
   isWeekend: boolean;
+  cellWidth: number;
   onHover: (h: boolean) => void;
   onTap: () => void;
 }) {
-  const [ref, size] = useBoxSize<HTMLDivElement>();
   const label =
     events.length === 0 ? longDate(day) : `${longDate(day)}, ${events.length} ${events.length === 1 ? 'event' : 'events'}`;
   const fill = isSelected
-    ? roseGold(size?.[0] ?? 1, size?.[1] ?? 1)
+    ? roseGold(cellWidth, 52)
     : isToday
       ? withAlpha(AppColors.blushGold, 0.14)
       : isHovered
@@ -307,7 +310,6 @@ function DayCell({
   return (
     <div style={{ flex: 1, minWidth: 0, padding: 3 }}>
       <div
-        ref={ref}
         role="button"
         tabIndex={0}
         aria-label={label}
