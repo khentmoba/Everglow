@@ -42,6 +42,7 @@ export function WrappedPage() {
   const [direction, setDirection] = useState<'next' | 'prev'>('next');
   const [paused, setPaused] = useState(() => searchParams.has('slide'));
   const [holding, setHolding] = useState(false);
+  const [hidden, setHidden] = useState(() => document.hidden);
   const [ripples, setRipples] = useState<TapRipple[]>([]);
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
 
@@ -130,6 +131,12 @@ export function WrappedPage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [goNext, goPrev, goHome]);
+
+  useEffect(() => {
+    const onVis = () => setHidden(document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   const spawnRipple = (x: number, y: number) => {
     if (motionReduced()) return;
@@ -427,7 +434,7 @@ export function WrappedPage() {
                         active && !isLast && !motionReduced()
                           ? `wrapped-bar-grow ${SLIDE_DURATION_MS}ms linear forwards`
                           : undefined,
-                      animationPlayState: active && (paused || holding) ? 'paused' : 'running',
+                      animationPlayState: active && (paused || holding || hidden) ? 'paused' : 'running',
                     }}
                   />
                 </span>
