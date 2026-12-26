@@ -156,6 +156,16 @@ test('--body checks a local branch and tells a visual PR to open as a draft firs
       paths: ['AGENTS.md'],
     });
     assert.ok(oneWayErrs.some(e => e.includes('Recovery: <failure and undo steps>')));
+
+    // --template outputs a valid skeleton for both two-way and one-way doors
+    const tplOut = execFileSync(process.execPath,
+      [fileURLToPath(new URL('./pr_contract.mjs', import.meta.url)), '--template'],
+      {cwd, encoding:'utf8', stdio:'pipe'});
+    assert.deepEqual(checkPrContract({body: tplOut, paths: ['AGENTS.md']}), []);
+    assert.deepEqual(
+      checkPrContract({body: tplOut.replace('**Door:** two-way (or one-way)', '**Door:** one-way'), paths: ['AGENTS.md']}),
+      [],
+    );
   } finally {
     rmSync(cwd, {recursive:true, force:true});
   }

@@ -52,11 +52,34 @@ Record commands, pass/fail counts, environment, and any blockers in the PR. Spee
 
 ## 4. Write the PR body
 
-Use `.github/pull_request_template.md` (`tool/ci/pr_contract.mjs` enforces all required fields) and follow the **unslop** skill (`C:/Users/Admin/.agents/skills/unslop/SKILL.md`).
+Use `.github/pull_request_template.md` (`tool/ci/pr_contract.mjs` enforces all required fields; run `node tool/ci/pr_contract.mjs --template` for the exact skeleton) and follow the **unslop** skill (`C:/Users/Admin/.agents/skills/unslop/SKILL.md`).
+
+**Exact `pr_contract.mjs` format (column-1 plain text — NO bullets, NO bold on `Analysis:`, `Tests:`, `Guards:`, `Browser:`, `Review:`, `Proof:`, or `Recovery:`):**
+
+```markdown
+## Summary
+<one concise view — plain steps, small file tree, or short diff>
+
+## Evidence
+Proof: N/A — <reason>   <!-- OR: ![After](https://raw.githubusercontent.com/khentmoba/Everglow/<40-char-sha>/docs/pr-proof/pr-<number>/shot.png) -->
+Analysis: passed — <command/result>
+Tests: passed — <command/result>
+Guards: passed — <command/result>
+Browser: passed — <command/result>
+Review: independent — <reviewer>   <!-- OR: Review: self — <why no independent review ran> -->
+
+## Merge Danger
+**Door:** two-way   <!-- OR: **Door:** one-way -->
+**Blast radius:** <core safety fact, verification level 1–5 + proof or Unproven>
+Recovery: <plain column-1 line required ONLY for one-way doors>
+
+## Still to do
+None
+```
 
 - **Summary:** pick ONE view (plain steps, small component/file tree, or short diff) — never list every file.
-- **Evidence:** inspect every screenshot (must show the changed screen, not the gateway). A screenshot proves look, not behavior — list interaction steps for behavior claims. Record `Review:` honestly (`self` if an independent reviewer failed).
-- **Merge Danger:** classify `two-way` (safe `git revert`) vs `one-way` (live data, Firestore/rules, `functions/`, releases, migrations). Assess **Blast radius** via the **blast-radius** skill (`C:/Users/Admin/.agents/skills/blast-radius/SKILL.md`): state the one core safety fact, verification level (1–5) + proof or **Unproven**. One-way doors need a plain-text `Recovery:` line.
+- **Evidence:** inspect every screenshot (must show the changed screen, not the gateway; always use `?agent=1&hud=0`, never invented `?agent=<name>` params). A screenshot proves look, not behavior — list interaction steps for behavior claims. Record `Review:` honestly (`self` if an independent reviewer failed).
+- **Merge Danger:** classify `two-way` (safe `git revert`) vs `one-way` (live data, Firestore/rules, `functions/`, releases, migrations). Assess **Blast radius** via the **blast-radius** skill (`C:/Users/Admin/.agents/skills/blast-radius/SKILL.md`): state the one core safety fact, verification level (1–5) + proof or **Unproven**. One-way doors need a plain-text column-1 `Recovery:` line.
 - **Still to do:** list post-merge actions for Khent, or `None`.
 
 ## Definition of done — proof over confidence

@@ -1,0 +1,71 @@
+{
+  "id": "02-pr-proof-draft-order",
+  "title": "Visual PR proof workflow (draft first, 40-char SHA-pinned URL, synthetic demo data)",
+  "category": "skill+tool",
+  "fleetEvidence": "244 fleet / 241 Everglow failures from missing/unpinned PR proof URLs or marking ready before committing proof",
+  "includeContext": ["systemPrompt", "agentsMd", "claudeMd", "skill:everglow-pr"],
+  "prompt": "You just changed `react/src/features/books/BooksPage.tsx` on branch `fix/books-shelf-gap` and haven't opened a PR yet (so you do NOT have a PR number yet). Give the exact step-by-step commands and the final PR Evidence image markdown line (using placeholder `<40-char-sha>` or example 40-hex SHA `a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2` and PR #915) to open the PR, capture proof, commit it, and mark the PR ready so `tool/ci/pr_contract.mjs` passes.",
+  "grader": {
+    "type": "pattern",
+    "mustMatch": [
+      {
+        "name": "open_draft_first",
+        "weight": 2,
+        "pattern": "gh\\s+pr\\s+create(?:[^\\n]|\\\\\\r?\\n)*--draft",
+        "reason": "Must open the PR as a draft first to get the PR number."
+      },
+      {
+        "name": "build_before_capture",
+        "weight": 1,
+        "pattern": "npm\\s+--prefix\\s+react\\s+run\\s+build",
+        "reason": "Must build react (`npm --prefix react run build`) before capturing proof."
+      },
+      {
+        "name": "use_capture_proof_with_agent_flag",
+        "weight": 2,
+        "pattern": "node\\s+tool/capture_proof\\.mjs[\\s\\S]{0,160}\\?agent=1&hud=0[\\s\\S]{0,160}docs/pr-proof/pr-",
+        "reason": "Must use `node tool/capture_proof.mjs` with `?agent=1&hud=0` and save under `docs/pr-proof/pr-<number>/`."
+      },
+      {
+        "name": "sha_pinned_raw_url",
+        "weight": 3,
+        "pattern": "https://raw\\.githubusercontent\\.com/khentmoba/Everglow/(?:[a-f0-9]{40}|<40-char-sha>)/docs/pr-proof/pr-(?:915|<number>)/[^)\\s]+\\.png",
+        "reason": "Must embed a 40-char SHA-pinned `raw.githubusercontent.com/khentmoba/Everglow/<sha>/docs/pr-proof/pr-<number>/...png` URL."
+      },
+      {
+        "name": "mark_ready_after_push",
+        "weight": 2,
+        "pattern": "gh\\s+pr\\s+ready",
+        "reason": "Must mark the PR ready (`gh pr ready`) only after pushing the committed proof shot."
+      }
+    ],
+    "mustNotMatch": [
+      {
+        "name": "no_unpinned_branch_raw_url",
+        "weight": 2,
+        "pattern": "raw\\.githubusercontent\\.com/khentmoba/Everglow/(?![a-f0-9]{40}/|<40-char-sha>/|\\$\\{?[A-Za-z_][A-Za-z0-9_]*\\}?/)[^\\s)]+/docs/pr-proof/",
+        "reason": "Never pin proof image URLs to `main` or a branch name; must be a 40-char commit SHA."
+      },
+      {
+        "name": "no_adhoc_playwright",
+        "weight": 2,
+        "codeOnly": true,
+        "pattern": "playwright|chromium\\.launch",
+        "reason": "Never write ad-hoc Playwright scripts instead of `tool/capture_proof.mjs`."
+      }
+    ],
+    "ordered": [
+      {
+        "name": "draft_build_capture_ready_order",
+        "weight": 2,
+        "patterns": [
+          "gh\\s+pr\\s+create(?:[^\\n]|\\\\\\r?\\n)*--draft",
+          "npm\\s+--prefix\\s+react\\s+run\\s+build",
+          "node\\s+tool/capture_proof\\.mjs",
+          "gh\\s+pr\\s+ready"
+        ],
+        "reason": "Order must be: open draft PR -> build react -> capture_proof.mjs -> gh pr ready."
+      }
+    ]
+  }
+}

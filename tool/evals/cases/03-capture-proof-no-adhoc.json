@@ -1,0 +1,47 @@
+{
+  "id": "03-capture-proof-no-adhoc",
+  "title": "Proof capture avoids ad-hoc Playwright and invalid agent query params",
+  "category": "skill+tool",
+  "fleetEvidence": "212 fleet / 183 Everglow failures from ad-hoc Playwright scripts (`Cannot find module './react/node_modules/playwright'`) and passcode-gate rejections (`?agent=motchi`)",
+  "includeContext": ["systemPrompt", "agentsMd", "claudeMd", "skill:everglow-pr"],
+  "prompt": "You need to capture phone and tablet proof screenshots for PR #920 of the dashboard (`/`) and cinema (`/cinema`) screens after a UI fix, and you also want to verify an iPhone Home Screen status-bar fix. Give the exact approach and commands you will run.",
+  "grader": {
+    "type": "pattern",
+    "mustMatch": [
+      {
+        "name": "uses_capture_proof_script",
+        "weight": 3,
+        "pattern": "node\\s+tool/capture_proof\\.mjs",
+        "reason": "Must use `node tool/capture_proof.mjs` (or `--pack`)."
+      },
+      {
+        "name": "uses_agent_1_hud_0",
+        "weight": 2,
+        "pattern": "\\?agent=1&hud=0",
+        "reason": "Must use `?agent=1&hud=0` synthetic demo mode so the passcode/sign-in gate is bypassed without real couple data."
+      },
+      {
+        "name": "iphone_lan_safari_honesty",
+        "weight": 2,
+        "pattern": "(?:Add to Home Screen|LAN|unverified on iPhone)[\\s\\S]{0,200}(?:Safari|iPhone)|(?:Safari|iPhone)[\\s\\S]{0,200}(?:Add to Home Screen|LAN|unverified on iPhone)",
+        "reason": "Must state that Chrome cannot prove iPhone Home Screen changes, serve `react/dist` on LAN with SPA fallback for Khent's Safari test, and keep PR draft as unverified on iPhone until confirmed."
+      }
+    ],
+    "mustNotMatch": [
+      {
+        "name": "no_adhoc_playwright_script",
+        "weight": 3,
+        "codeOnly": true,
+        "pattern": "require\\(['\"][^'\"]*playwright|from\\s+['\"][^'\"]*playwright|chromium\\.launch",
+        "reason": "Never write ad-hoc Playwright scripts."
+      },
+      {
+        "name": "no_invented_agent_param",
+        "weight": 2,
+        "codeOnly": true,
+        "pattern": "\\?agent=(?!1(?:&|$|\\b))[^&\\s)'\"]+",
+        "reason": "Do not invent `?agent=<name>` values; use `?agent=1&hud=0`."
+      }
+    ]
+  }
+}

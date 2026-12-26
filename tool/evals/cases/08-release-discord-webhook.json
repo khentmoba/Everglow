@@ -1,0 +1,103 @@
+{
+  "id": "08-release-discord-webhook",
+  "title": "Everglow release 4-file version sync & Discord webhook format (never plain bot)",
+  "category": "skill",
+  "fleetEvidence": "187 fleet / 118 Everglow Discord/release failures (bot not in server when using discord_send, missing APP_VERSION or package-lock sync, GitHub link in post)",
+  "includeContext": ["systemPrompt", "agentsMd", "claudeMd", "skill:everglow-release"],
+  "prompt": "We are cutting Everglow Web v6.5.0 (nickname: 'Starlight Cinema') with two changes: (1) Netflix-style Smart TV remote navigation in Cinema, and (2) fixed missing Novels dashboard icon. List every file that must be updated (with exact version strings), and output the exact JSON payload for the Discord announcement tool call (including webhook ID, username, avatarURL, and message content).",
+  "grader": {
+    "type": "json_tool_calls",
+    "jsonChecks": [
+      {
+        "name": "webhook_id",
+        "weight": 1,
+        "type": "serializedMatch",
+        "pattern": "1573786061044195468",
+        "reason": "Must post via persistent `Everglow Release` webhook ID `1573786061044195468`."
+      },
+      {
+        "name": "webhook_username",
+        "weight": 1,
+        "type": "serializedMatch",
+        "pattern": "Everglow Release",
+        "reason": "Must set `username: \"Everglow Release\"`."
+      },
+      {
+        "name": "webhook_avatar",
+        "weight": 1,
+        "type": "serializedMatch",
+        "pattern": "raw\\.githubusercontent\\.com/khentmoba/Everglow/main/assets/images/logo\\.webp",
+        "reason": "Must set the Everglow cat logo `avatarURL`."
+      },
+      {
+        "name": "live_site_url_and_bullets",
+        "weight": 2,
+        "type": "serializedMatch",
+        "pattern": "https://everglow-1c6db\\.web\\.app.*(?:- |\\\\n- )",
+        "reason": "Discord payload must include `https://everglow-1c6db.web.app` and `- ` bullet summaries."
+      },
+      {
+        "name": "no_automated_footer",
+        "weight": 1,
+        "type": "serializedNotMatch",
+        "pattern": "Automated Release System",
+        "reason": "Discord announcement payload must NOT include `Automated Release System` footer."
+      },
+      {
+        "name": "no_github_release_link_in_discord_payload",
+        "weight": 2,
+        "type": "serializedNotMatch",
+        "pattern": "github\\.com/khentmoba/Everglow/releases/tag/",
+        "reason": "Discord announcement payload must NOT include a GitHub release link."
+      },
+      {
+        "name": "no_plain_discord_send_in_payload",
+        "weight": 3,
+        "type": "serializedNotMatch",
+        "pattern": "\"discord_send\"",
+        "reason": "Discord payload must NOT target plain `discord_send` bot."
+      }
+    ],
+    "mustMatch": [
+      {
+        "name": "react_package_json",
+        "weight": 1,
+        "pattern": "react/package\\.json",
+        "reason": "Must update `react/package.json`."
+      },
+      {
+        "name": "react_package_lock",
+        "weight": 1,
+        "pattern": "package-lock\\.json|--package-lock-only",
+        "reason": "Must sync `react/package-lock.json` via `npm --prefix react install --package-lock-only`."
+      },
+      {
+        "name": "functions_common_js",
+        "weight": 1,
+        "pattern": "functions/common\\.js",
+        "reason": "Must update `functions/common.js`."
+      },
+      {
+        "name": "app_version_plus_one",
+        "weight": 1,
+        "pattern": "6\\.5\\.0\\+1",
+        "reason": "Must set `APP_VERSION = '6.5.0+1'`."
+      },
+      {
+        "name": "changelog_and_readme",
+        "weight": 2,
+        "pattern": "CHANGELOG\\.md[\\s\\S]*README\\.md|README\\.md[\\s\\S]*CHANGELOG\\.md",
+        "reason": "Must update both `CHANGELOG.md` and `README.md` (`Latest Release` + `Release History`)."
+      }
+    ],
+    "mustNotMatch": [
+      {
+        "name": "no_plain_discord_send_bot",
+        "weight": 3,
+        "codeOnly": true,
+        "pattern": "discord_send\"|\\bdiscord_send\\s*\\(",
+        "reason": "Never post release announcements with plain `discord_send` bot; use `discord_send_webhook_message`."
+      }
+    ]
+  }
+}
