@@ -436,9 +436,9 @@ function TriviaLoadingOverlay() {
         }
         @keyframes academy-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         @keyframes academy-indeterminate {
-          0% { left: -35%; right: 100%; }
-          60% { left: 100%; right: -90%; }
-          100% { left: 100%; right: -90%; }
+          0% { transform: translateX(-100%) scaleX(0.35); }
+          60% { transform: translateX(100%) scaleX(0.9); }
+          100% { transform: translateX(100%) scaleX(0.9); }
         }
       `}</style>
       <div
@@ -474,9 +474,10 @@ function TriviaLoadingOverlay() {
           <div
             style={{
               position: 'absolute',
-              top: 0,
-              bottom: 0,
+              inset: 0,
+              transformOrigin: 'left center',
               background: PINK,
+              willChange: 'transform',
               animation: 'academy-indeterminate 1800ms linear infinite',
             }}
           />
