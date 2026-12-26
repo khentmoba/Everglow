@@ -35,15 +35,45 @@ function serializeSnapshot(value: unknown): string | null {
   }
 }
 
+function parseDateTag(obj: Record<string, unknown>): Date | null {
+  const ms = obj.__egDate;
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+  if (!Object.prototype.hasOwnProperty.call(obj, '__egDate')) return null;
+  for (const k in obj) {
+    if (k !== '__egDate') return null;
+  }
+  return new Date(ms);
+}
+
+function hydrateSnapshotDates(node: unknown): unknown {
+  if (!node || typeof node !== 'object') return node;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const val = node[i];
+      if (val && typeof val === 'object') {
+        const next = hydrateSnapshotDates(val);
+        if (next !== val) node[i] = next;
+      }
+    }
+    return node;
+  }
+  const obj = node as Record<string, unknown>;
+  const tagged = parseDateTag(obj);
+  if (tagged) return tagged;
+  for (const k in obj) {
+    const val = obj[k];
+    if (val && typeof val === 'object') {
+      const next = hydrateSnapshotDates(val);
+      if (next !== val) obj[k] = next;
+    }
+  }
+  return obj;
+}
+
 function parseSnapshot<T>(raw: string): T | undefined {
   try {
-    return JSON.parse(raw, (_k, v: unknown) => {
-      if (v && typeof v === 'object' && !Array.isArray(v) && '__egDate' in v && Object.keys(v).length === 1) {
-        const ms = (v as { __egDate: unknown }).__egDate;
-        if (typeof ms === 'number' && Number.isFinite(ms)) return new Date(ms);
-      }
-      return v;
-    }) as T;
+    const parsed = JSON.parse(raw) as unknown;
+    return (raw.includes('"__egDate"') ? hydrateSnapshotDates(parsed) : parsed) as T;
   } catch {
     return undefined;
   }
