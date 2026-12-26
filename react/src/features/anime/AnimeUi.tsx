@@ -21,11 +21,13 @@ export function AnimeXBadge({
   label,
   kind = 'episodes',
   dot = false,
+  pulseDot = true,
   icon,
 }: {
   label: string;
   kind?: AnimeBadgeKind;
   dot?: boolean;
+  pulseDot?: boolean;
   icon?: string;
 }) {
   const a = withAlpha;
@@ -61,7 +63,7 @@ export function AnimeXBadge({
         </>
       ) : dot ? (
         <div style={{ paddingRight: 5 }}>
-          <PulsingDot color={fg} still={reduceAmbient} />
+          <PulsingDot color={fg} still={reduceAmbient || !pulseDot} />
         </div>
       ) : null}
       <div style={dmSansStyle({ size: 10.5, color: fg, weight: 700, letterSpacing: 0.07 })}>{label.toUpperCase()}</div>
@@ -1776,7 +1778,7 @@ export function AnimeXPosterCard({
       >
         {airing && (
           <div style={{ paddingBottom: 0 }}>
-            <AnimeXBadge label="Airing" kind="airing" dot />
+            <AnimeXBadge label="Airing" kind="airing" dot pulseDot={false} />
           </div>
         )}
       </div>
