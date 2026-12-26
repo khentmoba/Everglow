@@ -195,6 +195,7 @@ function HeroDaysNumber({ value, label }: { value: number; label: string }) {
       {/* Metallic liquid-gold sweeping numeral */}
       <span
         key={`shimmer-${burstKey}`}
+        data-text={value}
         className={reduced ? 'tabular-nums' : 'tabular-nums days-hero-shimmer'}
         style={{
           position: 'relative',
@@ -209,7 +210,7 @@ function HeroDaysNumber({ value, label }: { value: number; label: string }) {
               }
             : {
                 backgroundImage: `linear-gradient(108deg, ${AppColors.auroraGold} 18%, ${AppColors.blushGold} 38%, ${AppColors.petalWhite} 50%, ${AppColors.auroraRose} 60%, ${AppColors.auroraGold} 80%)`,
-                filter: `drop-shadow(0 2px 12px ${withAlpha(AppColors.auroraGold, 0.42)}) drop-shadow(0 0 20px ${withAlpha(AppColors.auroraRose, 0.22)})`,
+                textShadow: `0 2px 12px ${withAlpha(AppColors.auroraGold, 0.42)}, 0 0 20px ${withAlpha(AppColors.auroraRose, 0.22)}`,
               }),
         }}
       >

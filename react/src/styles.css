@@ -455,8 +455,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 }
 @keyframes emblem-spin { to { transform: rotate(360deg); } }
 @keyframes title-shimmer {
-  0% { background-position: 130% 0; }
-  100% { background-position: -30% 0; }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 @keyframes heart-pulse {
   0% { transform: scale(1); }
@@ -469,9 +469,28 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 }
 .emblem-breath { animation: emblem-breath 6.8s ease-in-out infinite; will-change: transform; }
 .emblem-spin { animation: emblem-spin 14s linear infinite; will-change: transform; }
-.title-shimmer { background-size: 260% 100%; background-position: 50% 0; animation: title-shimmer 4.2s linear 2; }
+.title-shimmer {
+  position: relative;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.title-shimmer[data-text]::after {
+  content: attr(data-text);
+  content: attr(data-text) / "";
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(108deg, #FFF5F5 15%, #E8D5B7 42%, #F5C97B 55%, #FFF5F5 85%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  animation: title-shimmer 4.2s ease-in-out 2;
+}
 @media (max-width: 768px) {
-  .title-shimmer { animation: none; }
+  .title-shimmer[data-text]::after { animation: none; will-change: auto; }
 }
 .heart-pulse { animation: heart-pulse 2.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) infinite; will-change: transform; }
 .heart-glow { animation: heart-glow 2.6s linear infinite; will-change: opacity; }
@@ -489,8 +508,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 .eg-hero-paused, .eg-hero-paused * { animation-play-state: paused !important; }
 
 @keyframes days-gold-sweep {
-  0% { background-position: 140% 50%; }
-  100% { background-position: -40% 50%; }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 @keyframes days-aura-breathe {
   0%, 100% { opacity: 0.45; transform: scale(0.92); }
@@ -505,11 +524,23 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   100% { opacity: 0; transform: translate(var(--bx), var(--by)) scale(0.2) rotate(90deg); }
 }
 .days-hero-shimmer {
-  background-size: 240% 100%;
-  background-position: 50% 50%;
+  position: relative;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+.days-hero-shimmer[data-text]::after {
+  content: attr(data-text);
+  content: attr(data-text) / "";
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(108deg, #FFF5F5 15%, #F5C97B 45%, #FFF5F5 60%, #FF6F91 85%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
   animation: days-gold-sweep 4.6s cubic-bezier(0.4, 0, 0.2, 1) 2;
 }
 .days-hero-aura {
@@ -525,9 +556,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .emblem-breath, .emblem-spin, .title-shimmer, .heart-pulse, .heart-glow,
+  .emblem-breath, .emblem-spin, .title-shimmer[data-text]::after, .heart-pulse, .heart-glow,
   .guardian-float, .mood-heart-pulse,
-  .days-hero-shimmer, .days-hero-aura, .days-hero-sparkle, .days-burst-spark { animation: none; }
+  .days-hero-shimmer[data-text]::after, .days-hero-aura, .days-hero-sparkle, .days-burst-spark { animation: none; will-change: auto; }
   .days-hero-shimmer { background: none; color: #F5C97B; }
 }
 

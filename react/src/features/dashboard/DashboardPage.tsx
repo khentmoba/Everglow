@@ -441,12 +441,15 @@ function DashboardHeader({ width, isWide }: { width: number; isWide: boolean }) 
         </span>
         <ShimmerTitle>
           <span
+            className="title-shimmer"
+            data-text="Forever In Bloom"
             style={{
               ...AppTypography.cormorantBlack,
               fontSize: titleSize,
               lineHeight: 1.02,
               letterSpacing: -0.6,
               display: 'block',
+              backgroundImage: `linear-gradient(90deg, ${AppColors.petalWhite} 25%, ${AppColors.blushGold} 50%, ${AppColors.petalWhite} 75%)`,
               textShadow: `0 0 18px ${withAlpha(AppColors.deepRose, 0.22)}`,
             }}
           >
