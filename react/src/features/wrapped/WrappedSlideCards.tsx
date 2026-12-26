@@ -379,6 +379,7 @@ function PersonaSlide({ data }: { data: Wrapped2026Data }) {
           </div>
           <div
             className="wrapped-text-glow"
+            data-text={data.persona.title}
             style={{
               fontFamily: Fonts.display,
               fontSize: 38,
@@ -450,6 +451,7 @@ function FinaleSlide({
             <br />
             <span
               className="wrapped-text-glow"
+              data-text="Khent & Clair"
               style={{
                 backgroundImage: `linear-gradient(90deg, ${AppColors.roseQuartz}, ${AppColors.auroraGold}, ${AppColors.auroraRose}, ${AppColors.roseQuartz})`,
               }}
