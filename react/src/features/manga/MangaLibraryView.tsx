@@ -242,8 +242,6 @@ export function MangaLibraryCollectionView({
               position: 'relative',
               display: 'flex',
               flexDirection: 'column',
-              contentVisibility: 'auto',
-              containIntrinsicSize: 'auto 360px',
             }}
           >
             <div
@@ -257,6 +255,8 @@ export function MangaLibraryCollectionView({
                 boxShadow: selected
                   ? `0 0 0 2px ${KatanaColors.accent}, 0 6px 18px rgba(0,0,0,0.45)`
                   : '0 6px 18px rgba(0,0,0,0.38)',
+                contentVisibility: 'auto',
+                containIntrinsicSize: 'auto 288px',
               }}
             >
               <button
@@ -403,7 +403,13 @@ export function MangaLibraryCollectionView({
                 type="button"
                 className="bare-button"
                 onClick={() => (librarySelectMode ? onToggleSelectSlug(bm.slug) : onOpenDetail(bm.slug))}
-                style={{ textAlign: 'left', paddingTop: 7, width: '100%' }}
+                style={{
+                  textAlign: 'left',
+                  paddingTop: 7,
+                  width: '100%',
+                  contentVisibility: 'auto',
+                  containIntrinsicSize: 'auto 64px',
+                }}
               >
                 <div
                   className="clamp-2"

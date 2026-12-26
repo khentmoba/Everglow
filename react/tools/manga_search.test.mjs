@@ -100,6 +100,12 @@ test('fuzzy scoring keeps exact scores after the fast-path caches', () => {
   assert.equal(fuzzyTitleScore('solo levling', 'Solo Leveling', ['Ore dake Level Up na Ken']), 0.9343750000000001);
   assert.equal(fuzzyTitleScore('aaa', 'aao', []), 0.63125);
   assert.equal(fuzzyTitleScore('zzzz', 'Solo Leveling', []), 0);
+  // foldRomajiToken is not idempotent: repeated vowels still match after the
+  // second normalization pass the old tokenSimilarity performed.
+  assert.equal(fuzzyTitleScore('oneee piece', 'One Piece', []), 1);
+  assert.equal(fuzzyTitleScore('cooool', 'Cool', []), 1);
+  assert.equal(fuzzyTitleScore('sooolo', 'Solo', []), 1);
+  assert.equal(tokenSimilarity('oneee', 'one'), 0.7232142857142857);
 });
 
 test('fuzzyTitleScore: typo, order-free, alt-name, and Japanese matches', () => {

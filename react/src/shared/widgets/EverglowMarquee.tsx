@@ -21,6 +21,7 @@ export function EverglowMarquee({ children, height }: { children: ReactNode[]; h
   const loopWidthRef = useRef(0);
 
   useEffect(() => {
+    if (reduceAmbient) return;
     const outer = outerRef.current;
     if (!outer || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(
@@ -31,7 +32,7 @@ export function EverglowMarquee({ children, height }: { children: ReactNode[]; h
     );
     io.observe(outer);
     return () => io.disconnect();
-  }, []);
+  }, [reduceAmbient]);
 
   useEffect(() => {
     if (reduceAmbient || children.length === 0) return;

@@ -23,7 +23,7 @@ const normalizeCache = new Map<string, string>();
 const tokenizeCache = new Map<string, string[]>();
 const skeletonCache = new Map<string, string>();
 const charsCache = new Map<string, string[]>();
-const maskCache = new Map<string, number>();
+const maskCache = new Map<string, [number, number]>();
 const pairCache = new Map<string, number>();
 clearOnLogout(normalizeCache, tokenizeCache, skeletonCache, charsCache, maskCache, pairCache);
 
@@ -98,16 +98,21 @@ function charsOf(s: string): string[] {
   return chars;
 }
 
-function letterMaskOf(s: string): number {
+function letterMaskOf(s: string): [number, number] {
   const cached = maskCache.get(s);
   if (cached !== undefined) return cached;
-  let mask = 0;
+  let low = 0;
+  let high = 0;
   for (let i = 0; i < s.length; i++) {
     const code = s.charCodeAt(i);
-    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
-    else if (code >= 48 && code <= 57) mask |= 1 << (26 + code - 48);
-    else if (code > 127) mask |= 1 << 31;
+    if (code >= 97 && code <= 122) low |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) {
+      const digit = code - 48;
+      if (digit < 6) low |= 1 << (26 + digit);
+      else high |= 1 << (digit - 6);
+    } else if (code > 127) high |= 1 << 4;
   }
+  const mask: [number, number] = [low, high];
   setBoundedCache(maskCache, s, mask, MASK_CACHE_MAX);
   return mask;
 }
@@ -319,60 +324,46 @@ function fuzzyTokenAcceptThreshold(minLen: number): number {
 
 function fuzzyCandidateScore(qTokens: string[], cTokens: string[]): number {
   if (qTokens.length === 0 || cTokens.length === 0) return 0;
-  // Exact token matches always score 1 (the highest possible), so the greedy
-  // assignment takes them first; matching them up front avoids all DP work.
-  const cUsed = new Array<boolean>(cTokens.length).fill(false);
-  let matched = 0;
-  const qRemaining: string[] = [];
-  for (const qt of qTokens) {
-    let found = -1;
-    for (let ci = 0; ci < cTokens.length; ci++) {
-      if (!cUsed[ci] && cTokens[ci] === qt) {
-        found = ci;
-        break;
-      }
-    }
-    if (found >= 0) {
-      cUsed[found] = true;
-      matched += 1;
-    } else {
-      qRemaining.push(qt);
-    }
-  }
-  if (qRemaining.length === 0) {
-    return clamp01(0.8 * (matched / qTokens.length) + 0.2 * (matched / cTokens.length));
-  }
-  const cRemaining: string[] = [];
-  for (let ci = 0; ci < cTokens.length; ci++) if (!cUsed[ci]) cRemaining.push(cTokens[ci]);
-
+  // Old tokenSimilarity normalized each already-normalized token again, and
+  // foldRomajiToken is not idempotent (`oneee` -> `onee` -> `one`). Keep that
+  // second pass so scores stay identical, while caching the result.
+  const qSim = qTokens.map(normalizeSearchText);
+  const cSim = cTokens.map(normalizeSearchText);
   const pairs: Array<{ q: number; c: number; sim: number; lenDiff: number }> = [];
-  for (let qi = 0; qi < qRemaining.length; qi++) {
-    const qLen = charsOf(qRemaining[qi]).length;
-    for (let ci = 0; ci < cRemaining.length; ci++) {
-      const cLen = charsOf(cRemaining[ci]).length;
-      const minLen = Math.min(qLen, cLen);
-      const threshold = fuzzyTokenAcceptThreshold(minLen);
-      // <=2-char tokens only pass when identical (already handled above).
-      if (minLen <= 2) continue;
-      const lenDiff = Math.abs(qLen - cLen);
-      // Upper bound: DL ratio <= 1 - lenDiff/avg, other terms <= 1.
-      if (1 - (0.45 * lenDiff) / ((qLen + cLen) / 2) < threshold) continue;
-      // Zero shared letters caps the score at 0.525 (vowel swaps + skeleton), below every bar.
-      if ((letterMaskOf(qRemaining[qi]) & letterMaskOf(cRemaining[ci])) === 0) continue;
+  for (let qi = 0; qi < qTokens.length; qi++) {
+    const qLen = charsOf(qTokens[qi]).length;
+    const qSimLen = charsOf(qSim[qi]).length;
+    for (let ci = 0; ci < cTokens.length; ci++) {
+      const cLen = charsOf(cTokens[ci]).length;
+      const cSimLen = charsOf(cSim[ci]).length;
+      const threshold = fuzzyTokenAcceptThreshold(Math.min(qLen, cLen));
+      const sameSim = qSim[qi] === cSim[ci];
+      // <=2-char tokens only pass when their normalized forms are identical.
+      if (Math.min(qLen, cLen) <= 2 && !sameSim) continue;
+      if (!sameSim) {
+        // Upper bound: DL ratio <= 1 - lenDiff/avg on the double-normalized
+        // tokens, other terms <= 1.
+        if (1 - (0.45 * Math.abs(qSimLen - cSimLen)) / ((qSimLen + cSimLen) / 2) < threshold) continue;
+        // Zero shared letters caps the score at 0.525 (vowel swaps + skeleton), below every bar.
+        const qMask = letterMaskOf(qSim[qi]);
+        const cMask = letterMaskOf(cSim[ci]);
+        if ((qMask[0] & cMask[0]) === 0 && (qMask[1] & cMask[1]) === 0) continue;
+      }
       pairs.push({
         q: qi,
         c: ci,
-        sim: tokenSimilarityNormalized(qRemaining[qi], cRemaining[ci]),
-        lenDiff,
+        sim: tokenSimilarityNormalized(qSim[qi], cSim[ci]),
+        lenDiff: Math.abs(qLen - cLen),
       });
     }
   }
   pairs.sort((x, y) => y.sim - x.sim || x.lenDiff - y.lenDiff || x.q - y.q || x.c - y.c);
-  const usedQ = new Array<boolean>(qRemaining.length).fill(false);
-  const usedC = new Array<boolean>(cRemaining.length).fill(false);
+  const usedQ = new Array<boolean>(qTokens.length).fill(false);
+  const usedC = new Array<boolean>(cTokens.length).fill(false);
+  let matched = 0;
   for (const pair of pairs) {
     if (usedQ[pair.q] || usedC[pair.c]) continue;
-    if (pair.sim < fuzzyTokenAcceptThreshold(Math.min(charsOf(qRemaining[pair.q]).length, charsOf(cRemaining[pair.c]).length))) continue;
+    if (pair.sim < fuzzyTokenAcceptThreshold(Math.min(charsOf(qTokens[pair.q]).length, charsOf(cTokens[pair.c]).length))) continue;
     usedQ[pair.q] = true;
     usedC[pair.c] = true;
     matched += pair.sim;

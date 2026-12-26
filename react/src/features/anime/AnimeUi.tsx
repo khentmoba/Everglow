@@ -2050,10 +2050,7 @@ export function AnimeXGrid({
       }}
     >
       {items.map((item) => (
-        <div
-          key={`${item.anilistId ?? item.tmdbId}-${item.title}`}
-          style={{ minWidth: 0, contentVisibility: 'auto', containIntrinsicSize: 'auto 240px' }}
-        >
+        <div key={`${item.anilistId ?? item.tmdbId}-${item.title}`} style={{ minWidth: 0 }}>
           <AnimeXPosterCard
             item={item}
             width={tileWidth}

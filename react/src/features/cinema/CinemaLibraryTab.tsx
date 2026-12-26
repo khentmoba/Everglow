@@ -195,12 +195,19 @@ export function CinemaLibraryTab({
             return (
               <div
                 key={m.id || `${m.mediaType}:${m.tmdbId}`}
-                style={{ position: 'relative', contentVisibility: 'auto', containIntrinsicSize: 'auto 220px' }}
+                style={{ position: 'relative' }}
               >
                 {/* No remove badge here: "remove from Continue Watching" lives in the
                     tile menu on Home, where the progress it clears is visible. */}
                 <div style={{ aspectRatio: '0.67' }}>
-                  <NetflixPosterCard item={m} compact caption progress={watching ? progressOf(m) : null} onTap={() => onMediaTap(m)} />
+                  <NetflixPosterCard
+                    item={m}
+                    compact
+                    caption
+                    contentVisibility
+                    progress={watching ? progressOf(m) : null}
+                    onTap={() => onMediaTap(m)}
+                  />
                 </div>
               </div>
             );

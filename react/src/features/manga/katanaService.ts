@@ -1467,15 +1467,19 @@ function normalizedManga(m: KatanaManga): NormalizedManga {
   return entry;
 }
 
-function searchLetterMask(text: string): number {
-  let mask = 0;
+function searchLetterMask(text: string): [number, number] {
+  let low = 0;
+  let high = 0;
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i);
-    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
-    else if (code >= 48 && code <= 57) mask |= 1 << (26 + code - 48);
-    else if (code > 127) mask |= 1 << 31;
+    if (code >= 97 && code <= 122) low |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) {
+      const digit = code - 48;
+      if (digit < 6) low |= 1 << (26 + digit);
+      else high |= 1 << (digit - 6);
+    } else if (code > 127) high |= 1 << 4;
   }
-  return mask;
+  return [low, high];
 }
 
 export function searchLocalMangaCache(queryText: string, limit = 8): KatanaManga[] {
@@ -1503,9 +1507,16 @@ export function searchLocalMangaCache(queryText: string, limit = 8): KatanaManga
       // with no shared letters can score at most 0.525 (below the 0.55 bar),
       // so skip the expensive scorer for unrelated titles.
       const slugWords = m.slug.replace(/[-_]+/g, ' ');
-      let cMask = searchLetterMask(title) | searchLetterMask(slugNorm);
-      for (const alt of altNames) cMask |= searchLetterMask(alt);
-      if ((qMask & cMask) !== 0) {
+      const titleMask = searchLetterMask(title);
+      const slugMask = searchLetterMask(slugNorm);
+      let cLow = titleMask[0] | slugMask[0];
+      let cHigh = titleMask[1] | slugMask[1];
+      for (const alt of altNames) {
+        const altMask = searchLetterMask(alt);
+        cLow |= altMask[0];
+        cHigh |= altMask[1];
+      }
+      if ((qMask[0] & cLow) !== 0 || (qMask[1] & cHigh) !== 0) {
         const fuzzy = fuzzyTitleScore(queryText, m.title, [...(m.altNames ?? []), slugWords]);
         if (fuzzy >= 0.55) score = Math.round(fuzzy * 55);
       }
