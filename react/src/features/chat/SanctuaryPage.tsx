@@ -230,8 +230,9 @@ export function SanctuaryPage() {
     const from = el.scrollTop;
     const start = performance.now();
     const step = (now: number) => {
+      if (!el.isConnected) return;
       const t = Math.min(1, (now - start) / 300);
-      el.scrollTop = from + (el.scrollHeight - el.clientHeight - from) * Curves.easeOut(t);
+      el.scrollTop = from + (target - from) * Curves.easeOut(t);
       if (t < 1) scrollAnim.current = requestAnimationFrame(step);
     };
     scrollAnim.current = requestAnimationFrame(step);
@@ -991,6 +992,10 @@ function InputArea({
   useLayoutEffect(() => {
     const el = field.current;
     if (!el) return;
+    if (text === '') {
+      el.style.height = '52px';
+      return;
+    }
     el.style.height = '0px';
     el.style.height = `${Math.min(Math.max(el.scrollHeight, 52), 4 * 24 + 28)}px`;
   }, [text]);
