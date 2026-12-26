@@ -840,7 +840,43 @@ async function resetSession(): Promise<void> {
   if (data?.response_code === 0) Prefs.set(TOKEN_TIME_KEY, Date.now());
 }
 
+const COMMON_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  ndash: '\u2013',
+  mdash: '\u2014',
+  hellip: '\u2026',
+  lsquo: '\u2018',
+  rsquo: '\u2019',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+};
+
 function unescapeHtml(s: string): string {
+  if (!s || !s.includes('&')) return s;
+  let needsDomFallback = false;
+  const fast = s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);?/g, (match, body: string) => {
+    if (!match.endsWith(';')) {
+      needsDomFallback = true;
+      return match;
+    }
+    if (body[0] === '#') {
+      const code =
+        body[1] === 'x' || body[1] === 'X'
+          ? Number.parseInt(body.slice(2), 16)
+          : Number.parseInt(body.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+    }
+    const mapped = COMMON_HTML_ENTITIES[body.toLowerCase()];
+    if (mapped !== undefined) return mapped;
+    needsDomFallback = true;
+    return match;
+  });
+  if (!needsDomFallback) return fast;
   return new DOMParser().parseFromString(s, 'text/html').documentElement.textContent ?? s;
 }
 
