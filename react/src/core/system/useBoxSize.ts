@@ -33,8 +33,10 @@ export function useBoxSize<T extends HTMLElement>(): [React.RefObject<T | null>,
     const apply: SizeListener = (w, h) => {
       setSize((s) => (s && s[0] === w && s[1] === h ? s : [w, h]));
     };
-    apply(el.offsetWidth, el.offsetHeight);
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      apply(el.offsetWidth, el.offsetHeight);
+      return;
+    }
     const ro = getSharedObserver();
     listeners.set(el, apply);
     ro.observe(el);
