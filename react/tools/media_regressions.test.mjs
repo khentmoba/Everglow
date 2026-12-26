@@ -267,6 +267,62 @@ test('Dashboard: Watching Now splits by owner with elapsed time while Cinema Vau
   });
 });
 
+test('Dashboard: stale TMDB cover photo recovers from TMDB details when stored poster 404s', async () => {
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+    const page = await context.newPage();
+    let failedHits = 0;
+    const okPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    await page.route('**/images/demo/poster-2.jpg', (route) => {
+      failedHits += 1;
+      return route.fulfill({ status: 404, body: '' });
+    });
+    await page.route('**/image.tmdb.org/t/p/w342/xlaY2zyzMfkhk0HSC5VUwzoZPU1.jpg', (route) =>
+      route.fulfill({ status: 200, contentType: 'image/png', body: okPng }),
+    );
+    await page.goto(`${baseUrl}/dashboard?agent=1&lowend=1`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Jump to Play' }).click();
+    await page.waitForSelector('[data-shelf="cinema-vault"]', { timeout: 10_000 });
+    await page.locator('[data-shelf="cinema-vault"]').scrollIntoViewIfNeeded();
+
+    const ok = await page
+      .waitForFunction(
+        () => {
+          const img = document.querySelector('[data-shelf="cinema-vault"] img[alt="Demo Sunset Story"]');
+          return Boolean(
+            img &&
+              img.getAttribute('src')?.includes('xlaY2zyzMfkhk0HSC5VUwzoZPU1.jpg') &&
+              img.complete &&
+              img.naturalWidth > 0,
+          );
+        },
+        null,
+        { timeout: 10_000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    const diag = await page.evaluate(() => {
+      const shelf = document.querySelector('[data-shelf="cinema-vault"]');
+      const img = shelf?.querySelector('img[alt="Demo Sunset Story"]');
+      return {
+        src: img?.getAttribute('src') ?? null,
+        complete: img?.complete ?? null,
+        naturalWidth: img?.naturalWidth ?? null,
+        text: shelf?.textContent?.slice(0, 120) ?? '',
+      };
+    });
+    assert.ok(
+      ok,
+      `expected Cinema Vault card to recover fresh TMDB cover after 404 (hits=${failedHits}): ${JSON.stringify(diag)}`,
+    );
+
+    await context.close();
+  });
+});
+
 test('Cinema & Anime: hover details appear and Anime Continue Watching excludes finished series', async () => {
   await withDistServer(async (baseUrl, browser) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
