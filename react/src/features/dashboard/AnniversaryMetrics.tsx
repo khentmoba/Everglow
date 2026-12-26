@@ -194,27 +194,35 @@ function HeroDaysNumber({ value, label }: { value: number; label: string }) {
 
       {/* Metallic liquid-gold sweeping numeral */}
       <span
-        key={`shimmer-${burstKey}`}
-        data-text={value}
-        className={reduced ? 'tabular-nums' : 'tabular-nums days-hero-shimmer'}
         style={{
-          position: 'relative',
-          ...AppTypography.cormorantExtraBold,
-          fontSize: 52,
-          lineHeight: 0.92,
-          letterSpacing: -1.2,
-          ...(reduced
-            ? {
-                color: AppColors.auroraGold,
-                textShadow: `0 2px 14px ${withAlpha(AppColors.auroraGold, 0.4)}`,
-              }
-            : {
-                backgroundImage: `linear-gradient(108deg, ${AppColors.auroraGold} 18%, ${AppColors.blushGold} 38%, ${AppColors.petalWhite} 50%, ${AppColors.auroraRose} 60%, ${AppColors.auroraGold} 80%)`,
-                textShadow: `0 2px 12px ${withAlpha(AppColors.auroraGold, 0.42)}, 0 0 20px ${withAlpha(AppColors.auroraRose, 0.22)}`,
-              }),
+          display: 'inline-block',
+          filter: reduced
+            ? undefined
+            : `drop-shadow(0 2px 12px ${withAlpha(AppColors.auroraGold, 0.42)}) drop-shadow(0 0 20px ${withAlpha(AppColors.auroraRose, 0.22)})`,
         }}
       >
-        {value}
+        <span
+          key={`shimmer-${burstKey}`}
+          data-text={value}
+          className={reduced ? 'tabular-nums' : 'tabular-nums days-hero-shimmer'}
+          style={{
+            position: 'relative',
+            ...AppTypography.cormorantExtraBold,
+            fontSize: 52,
+            lineHeight: 0.92,
+            letterSpacing: -1.2,
+            ...(reduced
+              ? {
+                  color: AppColors.auroraGold,
+                  textShadow: `0 2px 14px ${withAlpha(AppColors.auroraGold, 0.4)}`,
+                }
+              : {
+                  backgroundImage: `linear-gradient(108deg, ${AppColors.auroraGold} 18%, ${AppColors.blushGold} 38%, ${AppColors.petalWhite} 50%, ${AppColors.auroraRose} 60%, ${AppColors.auroraGold} 80%)`,
+                }),
+          }}
+        >
+          {value}
+        </span>
       </span>
     </button>
   );

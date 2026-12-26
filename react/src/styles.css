@@ -484,6 +484,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  text-shadow: none;
   pointer-events: none;
   opacity: 0;
   will-change: opacity;
@@ -538,6 +539,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  text-shadow: none;
   pointer-events: none;
   opacity: 0;
   will-change: opacity;
