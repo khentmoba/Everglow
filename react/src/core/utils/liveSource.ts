@@ -19,19 +19,20 @@ const memorySnapshots = new Map<string, unknown>();
 const lastWrittenRaw = new Map<string, string>();
 
 function serializeSnapshot(value: unknown): string | null {
+  const origDateToJson = Date.prototype.toJSON;
   try {
-    const raw = JSON.stringify(value, function (this: Record<string, unknown>, k: string, v: unknown) {
-      const original = this ? this[k] : v;
-      if (original instanceof Date) {
-        const ms = original.getTime();
-        return Number.isFinite(ms) ? { __egDate: ms } : null;
-      }
-      return v;
-    });
+    // Avoid V8's per-property JS replacer callback; temporarily encode Dates via toJSON.
+    (Date.prototype as unknown as { toJSON: () => unknown }).toJSON = function (this: Date) {
+      const ms = this.getTime();
+      return Number.isFinite(ms) ? { __egDate: ms } : null;
+    };
+    const raw = JSON.stringify(value);
     if (!raw || raw.length > SNAPSHOT_MAX_CHARS) return null;
     return raw;
   } catch {
     return null;
+  } finally {
+    Date.prototype.toJSON = origDateToJson;
   }
 }
 
