@@ -62,6 +62,9 @@ function stopList(list: Array<[string, number]>, map: (p: number) => number = (p
   return list.map(([c, p]) => `${c} ${(map(p) * 100).toFixed(3)}%`).join(', ');
 }
 
+const LINEAR_CACHE_MAX = 512;
+const linearCache = new Map<string, string>();
+
 /**
  * Flutter `LinearGradient(begin, end, colors, stops)` on a box of size w x h.
  * Pass the box size whenever begin/end are diagonal.
@@ -73,6 +76,9 @@ export function linear(
   const begin = opts.begin ?? Align.centerLeft;
   const end = opts.end ?? Align.centerRight;
   const [w, h] = opts.size ?? [1, 1];
+  const key = `${colors.join(',')}|${begin[0]},${begin[1]}|${end[0]},${end[1]}|${opts.stops?.join(',') ?? ''}|${w},${h}`;
+  const hit = linearCache.get(key);
+  if (hit) return hit;
   const p0 = [((begin[0] + 1) / 2) * w, ((begin[1] + 1) / 2) * h];
   const p1 = [((end[0] + 1) / 2) * w, ((end[1] + 1) / 2) * h];
   const dx = p1[0] - p0[0];
@@ -87,7 +93,13 @@ export function linear(
   const t0 = project(p0);
   const t1 = project(p1);
   const list = stops(colors, opts.stops);
-  return `linear-gradient(${angle.toFixed(4)}deg, ${stopList(list, (p) => t0 + p * (t1 - t0))})`;
+  const result = `linear-gradient(${angle.toFixed(4)}deg, ${stopList(list, (p) => t0 + p * (t1 - t0))})`;
+  if (linearCache.size >= LINEAR_CACHE_MAX) {
+    const oldest = linearCache.keys().next().value;
+    if (oldest !== undefined) linearCache.delete(oldest);
+  }
+  linearCache.set(key, result);
+  return result;
 }
 
 /**

@@ -56,30 +56,57 @@ export const ReaderPaper = {
 
 export type Rgba = [r: number, g: number, b: number, a: number];
 
+const PARSE_CACHE_MAX = 512;
+const ALPHA_CACHE_MAX = 1024;
+const parseCache = new Map<string, Rgba>();
+const alphaCache = new Map<string, string>();
+
 /** Reads `#RRGGBB`, `#RRGGBBAA` or `rgba(r, g, b, a)`. */
 export function parse(color: string): Rgba {
+  const hit = parseCache.get(color);
+  if (hit) return hit;
+  let result: Rgba;
   // Flutter's Colors.transparent is transparent black.
-  if (color === 'transparent') return [0, 0, 0, 0];
-  if (color.startsWith('rgb')) {
+  if (color === 'transparent') {
+    result = [0, 0, 0, 0];
+  } else if (color.startsWith('rgb')) {
     const [r, g, b, a = 1] = color.slice(color.indexOf('(') + 1, -1).split(',').map(Number);
-    return [r, g, b, a];
+    result = [r, g, b, a];
+  } else {
+    const hex = color.replace('#', '');
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
+    result = [r, g, b, a];
   }
-  const hex = color.replace('#', '');
-  const r = parseInt(hex.slice(0, 2), 16);
-  const g = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
-  const a = hex.length === 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
-  return [r, g, b, a];
+  if (parseCache.size >= PARSE_CACHE_MAX) {
+    const oldest = parseCache.keys().next().value;
+    if (oldest !== undefined) parseCache.delete(oldest);
+  }
+  parseCache.set(color, result);
+  return result;
 }
 
 /** Flutter's `color.withValues(alpha: a)`: replaces the alpha. */
 export function withAlpha(color: string, a: number): string {
+  const key = `${color}|${a}`;
+  const hit = alphaCache.get(key);
+  if (hit) return hit;
+  let result: string;
   if (color.startsWith('var(') || color.startsWith('color-mix(')) {
     const pct = Math.max(0, Math.min(100, Math.round(a * 10000) / 100));
-    return `color-mix(in srgb, ${color} ${pct}%, transparent)`;
+    result = `color-mix(in srgb, ${color} ${pct}%, transparent)`;
+  } else {
+    const [r, g, b] = parse(color);
+    result = css([r, g, b, a]);
   }
-  const [r, g, b] = parse(color);
-  return css([r, g, b, a]);
+  if (alphaCache.size >= ALPHA_CACHE_MAX) {
+    const oldest = alphaCache.keys().next().value;
+    if (oldest !== undefined) alphaCache.delete(oldest);
+  }
+  alphaCache.set(key, result);
+  return result;
 }
 
 export function css([r, g, b, a]: Rgba): string {
