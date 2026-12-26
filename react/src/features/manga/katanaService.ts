@@ -1451,9 +1451,37 @@ export function prefetchKatanaChapterPages(slug: string, chapterId: string, pref
  * Zero-latency local search over cached Home, Catalog, and Detail entries so the
  * search dropdown populates in <1ms while the live network query is in flight.
  */
+type NormalizedManga = { title: string; slug: string; altNames: string[]; authors: string[] };
+const normalizedMangaCache = new WeakMap<KatanaManga, NormalizedManga>();
+
+function normalizedManga(m: KatanaManga): NormalizedManga {
+  const cached = normalizedMangaCache.get(m);
+  if (cached) return cached;
+  const entry: NormalizedManga = {
+    title: normalizeSearchText(m.title),
+    slug: normalizeSearchText(m.slug),
+    altNames: (m.altNames ?? []).map(normalizeSearchText),
+    authors: (m.authors ?? []).map(normalizeSearchText),
+  };
+  normalizedMangaCache.set(m, entry);
+  return entry;
+}
+
+function searchLetterMask(text: string): number {
+  let mask = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 97 && code <= 122) mask |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) mask |= 1 << (26 + code - 48);
+    else if (code > 127) mask |= 1 << 31;
+  }
+  return mask;
+}
+
 export function searchLocalMangaCache(queryText: string, limit = 8): KatanaManga[] {
   const q = normalizeSearchText(queryText);
   if (q.length < 2) return [];
+  const qMask = searchLetterMask(q);
   const seen = new Set<string>();
   const scored: Array<{ manga: KatanaManga; score: number }> = [];
   const consider = (m: KatanaManga) => {
@@ -1462,22 +1490,25 @@ export function searchLocalMangaCache(queryText: string, limit = 8): KatanaManga
     // Folded (lowercase + diacritic/punct-stripped) comparison only, so
     // "pokemon" finds "Pokémon" and "solo leveling" finds slug "solo-leveling"
     // instantly from the warm cache.
-    const title = normalizeSearchText(m.title);
-    const slugNorm = normalizeSearchText(m.slug);
+    const { title, slug: slugNorm, altNames, authors } = normalizedManga(m);
     let score = 0;
     if (title === q || slugNorm === q) score = 100;
     else if (title.startsWith(q) || slugNorm.startsWith(q)) score = 80;
     else if (title.includes(q) || slugNorm.includes(q)) score = 60;
-    else if (m.altNames?.some((a) => normalizeSearchText(a).includes(q))) score = 45;
-    else if (m.authors?.some((a) => normalizeSearchText(a).includes(q))) score = 35;
+    else if (altNames.some((a) => a.includes(q))) score = 45;
+    else if (authors.some((a) => a.includes(q))) score = 35;
     if (score === 0) {
       // Typo-tolerant fallback (SULU -> Solo Leveling): the same fuzzy scorer
-      // used for ranking, applied to title + altNames + slug words.
-      const fuzzy = fuzzyTitleScore(queryText, m.title, [
-        ...(m.altNames ?? []),
-        m.slug.replace(/[-_]+/g, ' '),
-      ]);
-      if (fuzzy >= 0.55) score = Math.round(fuzzy * 55);
+      // used for ranking, applied to title + altNames + slug words. A query
+      // with no shared letters can score at most 0.525 (below the 0.55 bar),
+      // so skip the expensive scorer for unrelated titles.
+      const slugWords = m.slug.replace(/[-_]+/g, ' ');
+      let cMask = searchLetterMask(title) | searchLetterMask(slugNorm);
+      for (const alt of altNames) cMask |= searchLetterMask(alt);
+      if ((qMask & cMask) !== 0) {
+        const fuzzy = fuzzyTitleScore(queryText, m.title, [...(m.altNames ?? []), slugWords]);
+        if (fuzzy >= 0.55) score = Math.round(fuzzy * 55);
+      }
     }
     if (score > 0) scored.push({ manga: m, score });
   };
