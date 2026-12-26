@@ -233,12 +233,12 @@ export const AgentFixtures = {
     createdAt: new Date(),
     updatedAt: new Date(),
   }),
-  demoGardenStats: (): GardenStatsFixture => ({
-    currentStage: 3,
+  demoGardenStats: (plantType = 'lily', currentStage = 5): GardenStatsFixture => ({
+    currentStage,
     lastVisit: new Date(),
     streakCount: 42,
     totalInteractions: 128,
-    plantType: 'lily',
+    plantType,
   }),
   demoStars: (): StarNoteFixture[] => [
     {

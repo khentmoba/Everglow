@@ -159,7 +159,8 @@ class GardenStore {
       return;
     }
     if (AgentMode.demo) {
-      this.stats.value = AgentFixtures.demoGardenStats();
+      const isKhent = AgentMode.activeProfile.value === 'khentsgdz';
+      this.stats.value = AgentFixtures.demoGardenStats(isKhent ? 'rose' : 'lily');
       return;
     }
     const cached = readInstantSnapshot<GardenStats | null>(`dash:garden:${uid}`, null);
@@ -188,7 +189,8 @@ class GardenStore {
       return;
     }
     if (AgentMode.demo) {
-      this.partnerStats.value = AgentFixtures.demoGardenStats();
+      const isKhent = AgentMode.activeProfile.value === 'khentsgdz';
+      this.partnerStats.value = AgentFixtures.demoGardenStats(isKhent ? 'lily' : 'rose');
       return;
     }
     const cached = readInstantSnapshot<GardenStats | null>(`dash:garden:${partnerUid}`, null);
