@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
-import { motionReduced } from '../../core/theme/motion';
+import { reduceAmbientMotion } from '../../core/theme/motion';
+import { useViewport } from '../../core/system/viewport';
 import { Align, insetBorder, letterSpacing, linear, radial, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { useVisibleInterval } from '../../core/utils/liveSource';
@@ -106,7 +107,8 @@ function FourPointStar({ size, color }: { size: number; color: string }) {
 
 function HeroDaysNumber({ value, label }: { value: number; label: string }) {
   const [burstKey, setBurstKey] = useState(0);
-  const reduced = motionReduced();
+  const { width, height } = useViewport();
+  const reduced = reduceAmbientMotion(width, height);
 
   return (
     <button
