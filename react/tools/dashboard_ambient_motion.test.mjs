@@ -71,6 +71,30 @@ async function inspectHero(browser, origin, width, height, query = '') {
   }
 }
 
+async function inspectMarquee(browser, origin, width, height, query = '') {
+  const context = await browser.newContext({ viewport: { width, height } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${origin}/dashboard?agent=1&hud=0${query}`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('button[aria-label*="together"]', { timeout: 15_000 });
+    await page.evaluate(() => {
+      const scroller = [...document.querySelectorAll('div')].find(
+        (d) => d.scrollHeight > d.clientHeight + 500 && d.clientHeight > 400 && getComputedStyle(d).overflowY !== 'visible',
+      );
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    });
+    await page.getByText('Watching Now').first().waitFor({ timeout: 15_000 });
+    return await page.evaluate(() => {
+      const tracks = [...document.querySelectorAll('div')].filter(
+        (d) => getComputedStyle(d).willChange === 'transform' && d.getBoundingClientRect().height > 150,
+      );
+      return { tracks: tracks.length };
+    });
+  } finally {
+    await context.close();
+  }
+}
+
 test('dashboard hero ambient animations respect the phone and low-end motion gate', async () => {
   const { server, origin } = await startDistServer();
   let browser;
@@ -99,6 +123,11 @@ test('dashboard hero ambient animations respect the phone and low-end motion gat
     const tablet = await inspectHero(browser, origin, 820, 1080, '&lowend=0');
     assert.equal(tablet.aura, true, 'tablet keeps the breathing aura');
     assert.ok(tablet.anims.includes('days-aura-breathe'), 'tablet keeps ambient hero motion');
+
+    const phoneMarquee = await inspectMarquee(browser, origin, 430, 932, '&lowend=0');
+    assert.equal(phoneMarquee.tracks, 0, 'phone must not mount the rAF marquee track');
+    const tabletMarquee = await inspectMarquee(browser, origin, 820, 1080, '&lowend=0');
+    assert.ok(tabletMarquee.tracks > 0, 'tablet keeps the rAF marquee track');
   } finally {
     await browser.close();
     server.close();
