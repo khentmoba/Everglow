@@ -220,13 +220,17 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
     // every animation frame (layout thrash on the dashboard).
     let cachedW = 0;
     let cachedH = 0;
+    const hasRO = typeof ResizeObserver !== 'undefined';
     const sizeObserver =
-      typeof ResizeObserver !== 'undefined' && canvasRef.current
-        ? new ResizeObserver(() => {
-            const c = canvasRef.current;
-            if (!c) return;
-            cachedW = c.clientWidth;
-            cachedH = c.clientHeight;
+      hasRO && canvasRef.current
+        ? new ResizeObserver((entries) => {
+            const rect = entries[0]?.contentRect;
+            if (!rect) return;
+            cachedW = Math.round(rect.width);
+            cachedH = Math.round(rect.height);
+            if (!raf && !budgetTimer && (reduceAmbient || (inView && !document.hidden))) {
+              raf = requestAnimationFrame(render);
+            }
           })
         : null;
     if (sizeObserver && canvasRef.current) sizeObserver.observe(canvasRef.current);
@@ -251,9 +255,15 @@ export function GardenPlantView({ plantType, stage }: { plantType: PlantType; st
         }, wait);
         return;
       }
-      lastDraw = now;
       const canvas = canvasRef.current;
       if (!canvas) return;
+      if (hasRO && (cachedW <= 0 || cachedH <= 0)) {
+        // Wait for ResizeObserver to deliver the laid-out size instead of
+        // reading canvas.clientWidth inside rAF (165ms forced layout on boot).
+        raf = 0;
+        return;
+      }
+      lastDraw = now;
       const w = cachedW || canvas.clientWidth || 190;
       const h = cachedH || canvas.clientHeight || 190;
       if (cachedW !== w) cachedW = w;
