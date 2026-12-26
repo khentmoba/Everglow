@@ -1,6 +1,6 @@
 // Port of lib/features/entry/presentation/widgets/animated_door.dart.
 import { useEffect, useRef, type ReactNode } from 'react';
-import { useController, useDomController } from '../../core/anim/controller';
+import { useController } from '../../core/anim/controller';
 import { isLowEndDevice, reduceAmbientMotion } from '../../core/system/device';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -39,12 +39,6 @@ export function AnimatedDoor({ isUnlocked, isError, isRevealing, keypad, onEntra
   const swing = useController(orZero(1700));
   const handle = useController(orZero(700));
   const zoom = useController(orZero(1100));
-  // DOM controller: the breathe loop drives refs (this wrapper's transform
-  // and the Halo/Sparkles canvases) instead of re-rendering the whole door
-  // every frame. One-shot entrance/swing/zoom keep `useController`.
-  const breathe = useDomController(3000);
-  const doorRef = useRef<HTMLDivElement>(null);
-  const otherScaleRef = useRef(1);
   const entranceDone = useRef(false);
   const wasUnlocked = useRef(isUnlocked);
   const wasRevealing = useRef(isRevealing);
@@ -62,23 +56,6 @@ export function AnimatedDoor({ isUnlocked, isError, isRevealing, keypad, onEntra
   }, []);
 
   const ambientOff = reduceAmbientMotion(viewport);
-  useEffect(() => {
-    if (ambientOff) breathe.stop();
-    else if (!breathe.isAnimating) breathe.repeat({ reverse: true });
-  }, [ambientOff, breathe]);
-
-  // Breathe writer: no React renders. Updates the wrapper transform only;
-  // Halo and Sparkles subscribe to the same controller through refs.
-  useEffect(() => {
-    const write = () => {
-      const el = doorRef.current;
-      if (el) {
-        el.style.transform = `scale(${otherScaleRef.current * (1 + 0.012 * breathe.value)})`;
-      }
-    };
-    write();
-    return breathe.addListener(write);
-  }, [breathe]);
 
   useEffect(() => {
     if (isUnlocked && !wasUnlocked.current) {
@@ -105,93 +82,94 @@ export function AnimatedDoor({ isUnlocked, isError, isRevealing, keypad, onEntra
   const zoomScale = 1 + 4 * z;
   const entranceBounce = 0.92 + 0.08 * e;
   const opacity = Math.min(1, Math.max(0, e * (1 - z)));
-  otherScaleRef.current = entranceBounce * zoomScale * scale;
+  const doorTransformScale = entranceBounce * zoomScale * scale;
 
   return (
     <div
-      ref={(node) => {
-        doorRef.current = node;
-        if (node) node.style.transform = `scale(${otherScaleRef.current * (1 + 0.012 * breathe.value)})`;
-      }}
       style={{
         position: 'relative',
         width: 330,
         height: 560,
         flexShrink: 0,
         opacity,
+        transform: `scale(${doorTransformScale})`,
       }}
     >
-      <Halo controller={breathe} />
-      <Sparkles controller={breathe} />
-      {isUnlocked && <LightBloom t={s} />}
-      <DoorFrame />
       <div
-        style={{
-          position: 'absolute',
-          left: 7,
-          top: 7,
-          width: 316,
-          height: 546,
-          transformOrigin: 'left center',
-          transform: `perspective(1000px) rotateY(${90 * s}deg)`,
-        }}
+        className={ambientOff ? undefined : 'door-breathe'}
+        style={{ position: 'relative', width: 330, height: 560 }}
       >
-        <DoorPanel swing={s} handle={h} isError={isError} isUnlocked={isUnlocked} keypad={keypad} />
+        <Halo animate={!ambientOff} />
+        <Sparkles animate={!ambientOff} />
+        {isUnlocked && <LightBloom t={s} />}
+        <DoorFrame />
+        <div
+          style={{
+            position: 'absolute',
+            left: 7,
+            top: 7,
+            width: 316,
+            height: 546,
+            transformOrigin: 'left center',
+            transform: `perspective(1000px) rotateY(${90 * s}deg)`,
+          }}
+        >
+          <DoorPanel swing={s} handle={h} isError={isError} isUnlocked={isUnlocked} keypad={keypad} />
+        </div>
       </div>
     </div>
   );
 }
 
-function Halo({ controller }: { controller: { value: number; addListener: (l: () => void) => () => void } }) {
-  const refs = useRef<Array<HTMLDivElement | null>>([]);
-  useEffect(() => {
-    const write = () => {
-      const breathe = controller.value;
-      const shadows: BoxShadow[] = [
-        { color: withAlpha(AppColors.deepRose, 0.22 + 0.08 * breathe), blur: 90, spread: 24 },
-        { color: withAlpha(AppColors.blushGold, 0.1), blur: 140, spread: 40 },
-      ];
-      // BoxShape.circle in a 330x560 box: a 330px circle in the middle.
-      // Refs only: the breathe loop must not re-render the door every frame.
-      // shadowLayer returns numeric insets (spread offsets); CSSOM needs px
-      // strings or it drops unitless numbers, unlike React's style prop.
-      shadows.forEach((sh, i) => {
-        const el = refs.current[i];
-        if (!el) return;
-        const layer = shadowLayer(sh, { circle: true });
-        el.style.position = layer.position ?? '';
-        el.style.left = typeof layer.left === 'number' ? `${layer.left}px` : String(layer.left ?? '');
-        el.style.top = typeof layer.top === 'number' ? `${layer.top}px` : String(layer.top ?? '');
-        el.style.right = typeof layer.right === 'number' ? `${layer.right}px` : String(layer.right ?? '');
-        el.style.bottom = typeof layer.bottom === 'number' ? `${layer.bottom}px` : String(layer.bottom ?? '');
-        el.style.background = layer.background != null ? String(layer.background) : '';
-        el.style.borderRadius =
-          typeof layer.borderRadius === 'number' ? `${layer.borderRadius}px` : String(layer.borderRadius ?? '');
-        el.style.filter = layer.filter ?? '';
-        el.style.pointerEvents = layer.pointerEvents ?? '';
-      });
-    };
-    write();
-    return controller.addListener(write);
-  }, [controller]);
+const HALO_PRIMARY_STYLE = {
+  position: 'absolute' as const,
+  inset: -114,
+  borderRadius: '50%',
+  background: radial([AppColors.deepRose, withAlpha(AppColors.deepRose, 0.35), AppColors.transparent], {
+    stops: [0, 0.45, 1],
+    size: [558, 558],
+  }),
+  pointerEvents: 'none' as const,
+};
+const HALO_SECONDARY_STYLE = {
+  position: 'absolute' as const,
+  inset: -180,
+  borderRadius: '50%',
+  background: radial([withAlpha(AppColors.blushGold, 0.14), withAlpha(AppColors.blushGold, 0.04), AppColors.transparent], {
+    stops: [0, 0.45, 1],
+    size: [690, 690],
+  }),
+  pointerEvents: 'none' as const,
+};
+
+function Halo({ animate }: { animate: boolean }) {
   return (
     <div style={{ position: 'absolute', left: 0, top: 115, width: 330, height: 330, pointerEvents: 'none' }}>
-      {[0, 1].map((i) => (
-        <div
-          key={i}
-          ref={(node) => {
-            refs.current[i] = node;
-          }}
-        />
-      ))}
+      <div
+        className={animate ? 'door-halo-pulse' : undefined}
+        style={{ ...HALO_PRIMARY_STYLE, opacity: animate ? undefined : 0.22 }}
+      />
+      <div style={HALO_SECONDARY_STYLE} />
     </div>
   );
 }
 
-function Sparkles({ controller }: { controller: { value: number; addListener: (l: () => void) => () => void } }) {
+const SPARKLE_BUCKETS = 4;
+const SPARKLE_DOTS = Array.from({ length: 26 }, (_, i) => {
+  const seed = i * 137.0;
+  const x = ((seed * 1.61) % 1.0) * 330;
+  const y = ((seed * 3.71) % 1.0) * 560;
+  const radius = 0.8 + (seed % 1.0) * 1.4;
+  const phase = (((seed / (Math.PI * 2)) % 1) + 1) % 1;
+  const bucket = Math.floor(phase * SPARKLE_BUCKETS) % SPARKLE_BUCKETS;
+  return { x, y, radius, bucket };
+});
+
+function SparkleLayer({ bucket, animate }: { bucket: number; animate: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    const canvas = ref.current!;
+    const canvas = ref.current;
+    if (!canvas) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = 330;
     const h = 560;
@@ -199,27 +177,43 @@ function Sparkles({ controller }: { controller: { value: number; addListener: (l
       canvas.width = w * dpr;
       canvas.height = h * dpr;
     }
-    const ctx = canvas.getContext('2d')!;
-    const paint = () => {
-      const progress = controller.value;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
-      for (let i = 0; i < 26; i++) {
-        const seed = i * 137.0;
-        const x = ((seed * 1.61) % 1.0) * w;
-        const y = ((seed * 3.71) % 1.0) * h;
-        const twinkle = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(progress * Math.PI * 4 + seed));
-        const radius = 0.8 + (seed % 1.0) * 1.4;
-        ctx.fillStyle = withAlpha(AppColors.auroraGold, twinkle * 0.55);
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    };
-    paint();
-    return controller.addListener(paint);
-  }, [controller]);
-  return <canvas ref={ref} style={{ position: 'absolute', inset: 0, width: 330, height: 560, pointerEvents: 'none' }} />;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = AppColors.auroraGold;
+    for (const dot of SPARKLE_DOTS) {
+      if (dot.bucket !== bucket) continue;
+      ctx.beginPath();
+      ctx.arc(dot.x, dot.y, dot.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, [bucket]);
+  return (
+    <canvas
+      ref={ref}
+      className={animate ? 'door-sparkle-layer' : undefined}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: 330,
+        height: 560,
+        pointerEvents: 'none',
+        opacity: animate ? undefined : 0.28,
+        animationDelay: animate ? `${-(bucket * 750) / SPARKLE_BUCKETS}ms` : undefined,
+      }}
+    />
+  );
+}
+
+function Sparkles({ animate }: { animate: boolean }) {
+  return (
+    <>
+      {Array.from({ length: SPARKLE_BUCKETS }, (_, bucket) => (
+        <SparkleLayer key={bucket} bucket={bucket} animate={animate} />
+      ))}
+    </>
+  );
 }
 
 function LightBloom({ t }: { t: number }) {

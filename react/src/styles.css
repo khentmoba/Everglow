@@ -449,6 +449,25 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 .vinyl-spin { animation: vinyl-spin 4s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .vinyl-spin { animation: none; } }
 
+@keyframes door-breathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.012); }
+}
+@keyframes door-halo-pulse {
+  from { opacity: 0.22; }
+  to { opacity: 0.30; }
+}
+@keyframes door-sparkle-twinkle {
+  from { opacity: 0.14; }
+  to { opacity: 0.44; }
+}
+.door-breathe { animation: door-breathe 3s ease-in-out infinite alternate; will-change: transform; }
+.door-halo-pulse { animation: door-halo-pulse 3s ease-in-out infinite alternate; will-change: opacity; }
+.door-sparkle-layer { animation: door-sparkle-twinkle 750ms ease-in-out infinite alternate; will-change: opacity; }
+@media (prefers-reduced-motion: reduce) {
+  .door-breathe, .door-halo-pulse, .door-sparkle-layer { animation: none; will-change: auto; }
+}
+
 @keyframes emblem-breath {
   0%, 100% { transform: scale(0.968); }
   50% { transform: scale(1.032); }
