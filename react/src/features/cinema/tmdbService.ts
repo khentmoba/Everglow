@@ -1255,6 +1255,7 @@ async function updateProgressUnlocked(
     if (existing) {
       const old = existing.data();
       if (item.posterPath && !old.posterPath) data.posterPath = item.posterPath;
+      if (item.backdropPath && !old.backdropPath) data.backdropPath = item.backdropPath;
       if (item.title && !old.title) data.title = item.title;
       await withGetTimeout(fs.updateDoc(existing.ref, data), 'watch progress update', 15_000, true);
       if (guard()) return;

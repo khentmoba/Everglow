@@ -161,6 +161,16 @@ const DEMO_BOOKS: OurBooksItem[] = [
   },
 ];
 
+const BAD_IMAGE_TOKENS = new Set(['null', 'undefined', 'false', 'none', 'nan']);
+
+function firstImageUrl(...candidates: unknown[]): string {
+  for (const raw of candidates) {
+    const trimmed = String(raw ?? '').trim();
+    if (trimmed && !BAD_IMAGE_TOKENS.has(trimmed.toLowerCase())) return trimmed;
+  }
+  return '';
+}
+
 function mapWatchSnap(s: QuerySnapshot<DocumentData>): WatchMediaItem[] {
   return s.docs
     .map((d) => {
@@ -174,8 +184,8 @@ function mapWatchSnap(s: QuerySnapshot<DocumentData>): WatchMediaItem[] {
         tmdbId: Number(data.tmdbId ?? 0),
         anilistId: typeof data.anilistId === 'number' ? data.anilistId : undefined,
         title: String(data.title ?? ''),
-        posterUrl: String(data.posterUrl ?? data.posterPath ?? ''),
-        backdropPath: String(data.backdropPath ?? ''),
+        posterUrl: firstImageUrl(data.posterUrl, data.posterPath),
+        backdropPath: firstImageUrl(data.backdropPath),
         year: String(data.year ?? ''),
         synopsis: String(data.synopsis ?? ''),
         airingStatus: String(data.airingStatus ?? ''),

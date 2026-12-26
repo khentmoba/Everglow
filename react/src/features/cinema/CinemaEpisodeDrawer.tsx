@@ -532,7 +532,8 @@ export function CinemaEpisodeDrawer({
     }
   };
 
-  const posterParam = item.posterPath ? `&poster=${encodeURIComponent(item.posterPath)}` : '';
+  const resolvedPoster = resolvePoster().posterPath;
+  const posterParam = resolvedPoster ? `&poster=${encodeURIComponent(resolvedPoster)}` : '';
   const malIdParam = isAnimeSourced ? `&malId=${malId}` : '';
   const rawLang =
     typeof details?.original_language === 'string' && details.original_language.trim()

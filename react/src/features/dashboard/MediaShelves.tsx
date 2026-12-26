@@ -33,6 +33,7 @@ import {
 } from '../novels/novelsService';
 import { DASHBOARD_SNAPSHOT_KEYS, useDashboardSection } from './dashboardLive';
 import { SHELF_ACCENTS, ShelfCard, ShelfHeader, type ShelfAccentKey, type ShelfOwner } from './ShelfWidgets';
+import { WatchShelfCard } from './WatchShelfCard';
 
 const isSeriesCompleted = (m: WatchMediaItem) => {
   const isMovie = m.mediaType.trim().toLowerCase() !== 'tv' || m.format.trim().toLowerCase() === 'movie';
@@ -284,11 +285,10 @@ function watchCards(list: Shared<WatchMediaItem>[], accent: ShelfAccentKey, onTa
   return list.map((s) => {
     const info = withProgress && s.owners.length === 1 ? episodeInfo(s.item) : undefined;
     return (
-      <ShelfCard
+      <WatchShelfCard
         key={s.key}
+        item={s.item}
         accent={accent}
-        imageUrl={s.item.posterUrl || s.item.backdropPath}
-        title={s.item.title}
         subtitle={info?.label}
         progress={info?.progress}
         owners={owners(s)}
@@ -306,11 +306,10 @@ export function watchingSubtitle(item: WatchMediaItem, now: Date = new Date()): 
 
 function ownerWatchingCards(items: WatchMediaItem[], onTap: () => void) {
   return items.map((m) => (
-    <ShelfCard
+    <WatchShelfCard
       key={`${m.userName}:${watchKey(m)}`}
+      item={m}
       accent="cinema"
-      imageUrl={m.posterUrl || m.backdropPath}
-      title={m.title}
       subtitle={watchingSubtitle(m)}
       progress={episodeProgress(m)}
       onTap={onTap}

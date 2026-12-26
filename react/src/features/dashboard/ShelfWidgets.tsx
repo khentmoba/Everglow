@@ -164,12 +164,15 @@ export const ShelfCard = memo(function ShelfCard({
   progress,
   priority = false,
   deferFallback = false,
+  onExhausted,
   onTap,
 }: {
   accent: ShelfAccentKey;
   imageUrl: string;
   /** Optional fallback URL resolver (step 1..5) invoked when the primary image fails to load. */
   fallbackSrc?: (step: number) => string;
+  /** Called once when the primary image and all fallback steps fail to load. */
+  onExhausted?: () => void;
   title: string;
   subtitle?: string;
   topBadge?: string;
@@ -255,6 +258,7 @@ export const ShelfCard = memo(function ShelfCard({
               setImgState({ base: baseSrc, step: nextStep, failed: false });
             } else {
               setImgState({ base: baseSrc, step: active.step, failed: true });
+              onExhausted?.();
             }
           }}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
