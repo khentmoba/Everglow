@@ -101,6 +101,7 @@ export function CoverSlide({ data, onStart }: { data: Wrapped2026Data; onStart: 
             <br />
             <span
               className="wrapped-text-glow"
+              data-text="2026 Wrapped"
               style={{
                 backgroundImage: `linear-gradient(90deg, ${AppColors.roseQuartz}, ${AppColors.auroraGold}, ${AppColors.auroraRose}, ${AppColors.roseQuartz})`,
               }}

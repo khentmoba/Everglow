@@ -42,10 +42,10 @@ export function WrappedPage() {
   const [direction, setDirection] = useState<'next' | 'prev'>('next');
   const [paused, setPaused] = useState(() => searchParams.has('slide'));
   const [holding, setHolding] = useState(false);
+  const [hidden, setHidden] = useState(() => document.hidden);
   const [ripples, setRipples] = useState<TapRipple[]>([]);
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
 
-  const activeFillRef = useRef<HTMLDivElement>(null);
   const touchStartRef = useRef<{ x: number; y: number; at: number } | null>(null);
   const rippleSeqRef = useRef(0);
   const heartSeqRef = useRef(0);
@@ -132,49 +132,11 @@ export function WrappedPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [goNext, goPrev, goHome]);
 
-  // Progress bar auto-advance: writes directly to DOM ref (no per-frame React state)
-  // and pauses automatically while document.hidden, paused, holding, or reduced-motion.
   useEffect(() => {
-    const bar = activeFillRef.current;
-    if (!bar) return;
-    if (slides.length === 0 || isLast || motionReduced()) {
-      bar.style.transform = 'scaleX(1)';
-      return;
-    }
-    let elapsed = 0;
-    let lastTs = performance.now();
-    let raf = 0;
-    let hidden = document.hidden;
-    bar.style.transform = 'scaleX(0)';
-
-    const onVis = () => {
-      hidden = document.hidden;
-      if (!hidden) lastTs = performance.now();
-    };
+    const onVis = () => setHidden(document.hidden);
     document.addEventListener('visibilitychange', onVis);
-
-    const tick = (now: number) => {
-      const dt = Math.min(250, Math.max(0, now - lastTs));
-      lastTs = now;
-      if (!hidden && !paused && !holding) {
-        elapsed += dt;
-        const pct = Math.min(1, elapsed / SLIDE_DURATION_MS);
-        bar.style.transform = `scaleX(${pct.toFixed(4)})`;
-        if (pct >= 1) {
-          setDirection('next');
-          setIndex((i) => Math.min(slides.length - 1, i + 1));
-          return;
-        }
-      }
-      raf = window.requestAnimationFrame(tick);
-    };
-    raf = window.requestAnimationFrame(tick);
-
-    return () => {
-      window.cancelAnimationFrame(raf);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [safeIndex, slides.length, isLast, paused, holding]);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   const spawnRipple = (x: number, y: number) => {
     if (motionReduced()) return;
@@ -451,7 +413,15 @@ export function WrappedPage() {
                   }}
                 >
                   <span
-                    ref={active ? activeFillRef : undefined}
+                    key={active ? `active-${safeIndex}` : undefined}
+                    onAnimationEnd={
+                      active && !isLast
+                        ? () => {
+                            setDirection('next');
+                            setIndex((prev) => Math.min(slides.length - 1, prev + 1));
+                          }
+                        : undefined
+                    }
                     style={{
                       display: 'block',
                       width: '100%',
@@ -459,7 +429,12 @@ export function WrappedPage() {
                       background: active ? theme.accent : AppColors.petalWhite,
                       boxShadow: active ? `0 0 8px ${theme.accent}` : undefined,
                       transformOrigin: 'left center',
-                      transform: done ? 'scaleX(1)' : 'scaleX(0)',
+                      transform: done || (active && (isLast || motionReduced())) ? 'scaleX(1)' : 'scaleX(0)',
+                      animation:
+                        active && !isLast && !motionReduced()
+                          ? `wrapped-bar-grow ${SLIDE_DURATION_MS}ms linear forwards`
+                          : undefined,
+                      animationPlayState: active && (paused || holding || hidden) ? 'paused' : 'running',
                     }}
                   />
                 </span>

@@ -85,8 +85,8 @@ export const WRAPPED_KEYFRAMES_CSS = `
   to { transform: scaleX(1); }
 }
 @keyframes wrapped-text-shimmer {
-  0% { background-position: 0% 50%; }
-  100% { background-position: 200% 50%; }
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
 }
 @keyframes wrapped-sparkle-twinkle {
   0%, 100% { opacity: 0.35; transform: scale(0.82) rotate(0deg); }
@@ -154,11 +154,26 @@ export const WRAPPED_KEYFRAMES_CSS = `
   will-change: transform;
 }
 .wrapped-text-glow {
-  background-size: 200% auto;
+  position: relative;
+  display: inline-block;
+  background-size: 100% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: wrapped-text-shimmer 5s linear infinite;
+}
+.wrapped-text-glow[data-text]::after {
+  content: attr(data-text);
+  content: attr(data-text) / "";
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(108deg, ${AppColors.petalWhite} 15%, ${AppColors.auroraGold} 45%, ${AppColors.petalWhite} 65%, ${AppColors.auroraRose} 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  pointer-events: none;
+  opacity: 0;
+  will-change: opacity;
+  animation: wrapped-text-shimmer 5s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .wrapped-stage-next,
@@ -177,7 +192,7 @@ export const WRAPPED_KEYFRAMES_CSS = `
   .wrapped-bar-grow,
   .wrapped-sparkle,
   .wrapped-shimmer-sheen::after,
-  .wrapped-text-glow,
+  .wrapped-text-glow[data-text]::after,
   .wrapped-col-grow {
     animation: none !important;
   }
