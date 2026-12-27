@@ -31,6 +31,11 @@ export function isDialogOpen(): boolean {
   return stack.value.length > 0;
 }
 
+/** Reactive dialog-open flag so TV spatial nav stays enabled inside modal sheets. */
+export function useDialogOpen(): boolean {
+  return useValue(stack).length > 0;
+}
+
 const stack = new ValueNotifier<Entry[]>([]);
 let nextId = 1;
 
