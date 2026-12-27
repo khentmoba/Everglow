@@ -906,6 +906,14 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'window.location.origin.indexOf("https://")===0&&' +
     'window.location.pathname==="/proxyAnime";}' +
     'var syncMode=/[?&]sync=1(?:&|$)/.test(window.location.search||"");' +
+    'var debugMode=/[?&]debug=1(?:&|$)/.test(window.location.search||"");' +
+    'var lastDbgCt=-1;' +
+    'function emitDbg(ev,detail){if(!debugMode)return;post({type:"everglow-debug",ev:ev,ct:Number.isFinite(v.currentTime)?v.currentTime:0,dur:Number.isFinite(v.duration)?v.duration:0,detail:(detail||"")+(timeLbl?" lbl="+timeLbl.textContent:"")});}' +
+    'if(debugMode){' +
+    '["loadedmetadata","durationchange","seeking","seeked","emptied","waiting","stalled","error"].forEach(function(nm){' +
+    'v.addEventListener(nm,function(){var det="";if(nm==="error"&&v.error)det="code="+v.error.code+":"+(v.error.message||"");emitDbg(nm,det);});});' +
+    'v.addEventListener("timeupdate",function(){if(lastDbgCt>=0&&(v.currentTime<lastDbgCt-0.5||v.currentTime>lastDbgCt+2.5)){emitDbg("jump","from="+lastDbgCt.toFixed(2));}lastDbgCt=v.currentTime;});' +
+    'emitDbg("init","hls="+(!!(window.Hls&&Hls.isSupported()))+" cur="+(currentServer||""));}' +
     'window.addEventListener("message",function(e){' +
     'if(e.source!==window.parent||(!trustedParent(e.origin)&&' +
     '!(nativeBridge()&&e.origin===window.location.origin))){return;}' +
@@ -1635,6 +1643,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
       : 'var h=new Hls({maxBufferLength:30,maxMaxBufferLength:60,backBufferLength:30,startFragPrefetch:true,lowLatencyMode:false,maxBufferHole:0.5,nudgeMaxRetry:5,fragLoadingTimeOut:20000,manifestLoadingTimeOut:15000,levelLoadingTimeOut:15000,fragLoadingMaxRetry:4,fragLoadingRetryDelay:500});') +
     'hlsInst=h;hlsDead=false;fatal=0;audioTracks=[];' +
     'h.on(Hls.Events.ERROR,function(ev,data){' +
+    'if(debugMode&&data)emitDbg("hls-err",(data.type||"")+":"+(data.details||"")+(data.fatal?":fatal":"")+(data.reason?":"+data.reason:""));' +
     'if(!data||!data.fatal){return;}fatal++;' +
     'if(fatal>3){hlsDead=true;try{h.destroy();}catch(e){}giveUp();return;}' +
     'var ET=Hls.ErrorTypes||{};' +
@@ -1644,6 +1653,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'else if(fatal<3){h.startLoad();}' +
     'else{hlsDead=true;h.destroy();giveUp();}' +
     '}catch(e){hlsDead=true;try{h.destroy();}catch(x){}giveUp();}});' +
+    'if(debugMode&&Hls.Events.LEVEL_SWITCHED){h.on(Hls.Events.LEVEL_SWITCHED,function(ev,d){emitDbg("hls-lvl","level="+(d&&d.level));});}' +
     'if(Hls.Events.AUDIO_TRACKS_UPDATED){h.on(Hls.Events.AUDIO_TRACKS_UPDATED,function(ev,d){' +
     'audioTracks=(d&&Array.isArray(d.audioTracks))?d.audioTracks:(Array.isArray(h.audioTracks)?h.audioTracks:[]);' +
     'buildCcMenu();if(moreMenu&&!moreMenu.hidden)buildMoreMenu();});}' +
