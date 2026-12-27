@@ -426,7 +426,7 @@ export function DashboardPage() {
             <DashboardPair left={<UpcomingCountdowns />} right={<LetterboxView />} />
           </DeferredTodaySection>
           <div style={{ height: 14 }} />
-          <DeferredTodaySection minHeight={531} scrollRef={scrollRef} forceMount={keyboardNav}>
+          <DeferredTodaySection minHeight={auth.isCoupleUser ? 531 : 489} scrollRef={scrollRef} forceMount={keyboardNav}>
             <DailyBloom />
           </DeferredTodaySection>
 

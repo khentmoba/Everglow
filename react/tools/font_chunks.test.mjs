@@ -42,7 +42,11 @@ test('GSUB ligature components stay in the same emoji chunk', () => {
   const skin = [0x270d, 0x1f3fb, 0x1f3fc, 0x1f3fd, 0x1f3fe, 0x1f3ff, 0x1f449, 0x1f491, 0x1f64f];
   const heart = [0x200d, 0x2764, 0x1f525];
   for (const group of [skin, heart]) {
-    const chunks = new Set(group.map(chunkOf));
+    const chunks = new Set(group.map((cp) => {
+      const chunk = chunkOf(cp);
+      assert.ok(chunk, `U+${cp.toString(16)} is missing from every emoji chunk`);
+      return chunk;
+    }));
     assert.equal(chunks.size, 1, `ligature components split across ${[...chunks].join(', ')}`);
   }
 });

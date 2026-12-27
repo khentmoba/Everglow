@@ -31,27 +31,56 @@ EMOJI_CHUNKS = {
 }
 
 
-def emoji_ligature_codepoints(font):
-    """Every GSUB ligature as the set of code points it combines."""
+def _coverage_glyphs(cov):
+    if cov is None:
+        return []
+    if isinstance(cov, list):
+        out = []
+        for item in cov:
+            out.extend(_coverage_glyphs(item))
+        return out
+    return list(getattr(cov, 'glyphs', []))
+
+
+def _subtable_groups(subtable):
+    groups = []
+    for first, lig_list in getattr(subtable, 'ligatures', {}).items():
+        for lig in lig_list:
+            groups.append([first] + list(lig.Component))
+    for attr in ('Coverage', 'InputCoverage', 'BacktrackCoverage', 'LookAheadCoverage'):
+        glyphs = _coverage_glyphs(getattr(subtable, attr, None))
+        if glyphs:
+            groups.append(glyphs)
+    return groups
+
+
+def emoji_gsub_groups(font):
+    """Glyph groups that GSUB combines or contextually matches together."""
     cmap = font.getBestCmap()
     rev = {}
     for cp, glyph in cmap.items():
         rev.setdefault(glyph, []).append(cp)
-    ligatures = []
+    groups = []
     if 'GSUB' not in font:
-        return ligatures
+        return groups
     for lookup in font['GSUB'].table.LookupList.Lookup:
-        if lookup.LookupType != 4:
+        lookup_type = lookup.LookupType
+        subtables = list(lookup.SubTable)
+        if lookup_type == 7:
+            subtables = [st.ExtSubTable for st in subtables]
+            lookup_type = subtables[0].LookupType if subtables else 0
+        # Types 4 (ligature), 5/6 (contextual/chaining) and 8 (reverse
+        # chaining) can combine glyphs; 1/2/3 substitute one glyph at a time.
+        if lookup_type not in (4, 5, 6, 8):
             continue
-        for subtable in lookup.SubTable:
-            for first, lig_list in getattr(subtable, 'ligatures', {}).items():
-                for lig in lig_list:
-                    cps = set()
-                    for glyph in [first] + list(lig.Component):
-                        cps.update(rev.get(glyph, []))
-                    if cps:
-                        ligatures.append(cps)
-    return ligatures
+        for subtable in subtables:
+            for glyphs in _subtable_groups(subtable):
+                cps = set()
+                for glyph in glyphs:
+                    cps.update(rev.get(glyph, []))
+                if cps:
+                    groups.append(cps)
+    return groups
 SOURCES = [
     (
         'Emoji',
@@ -95,7 +124,7 @@ with TemporaryDirectory() as temp:
         font.save(output)
         print(f'{kind}: {len(runes)} code points, {output.stat().st_size} bytes')
         if kind == 'Emoji':
-            ligatures = emoji_ligature_codepoints(font)
+            gsub_groups = emoji_gsub_groups(font)
             # Only code points covered by the React @font-face rules are
             # shipped; the rest fall back to the system emoji font as before.
             covered = [cp for cp in runes
@@ -126,14 +155,14 @@ with TemporaryDirectory() as temp:
             missing = set(covered) - set(chunk_of)
             if missing:
                 raise ValueError(f'Emoji: unassigned React chunk code points: {sorted(missing)}')
-            for ligature in ligatures:
-                parts = [cp for cp in ligature if cp in chunk_of]
+            for group in gsub_groups:
+                parts = [cp for cp in group if cp in chunk_of]
                 if not parts:
                     continue
-                if len(parts) != len(ligature):
+                if len(parts) != len(group):
                     raise ValueError(
-                        f'Emoji: ligature {sorted(hex(cp) for cp in ligature)} mixes covered and uncovered code points')
-                names = {chunk_of[cp] for cp in ligature}
+                        f'Emoji: GSUB group {sorted(hex(cp) for cp in group)} mixes covered and uncovered code points')
+                names = {chunk_of[cp] for cp in group}
                 if len(names) > 1:
                     raise ValueError(
-                        f'Emoji: ligature {sorted(hex(cp) for cp in ligature)} spans chunks {sorted(names)}')
+                        f'Emoji: GSUB group {sorted(hex(cp) for cp in group)} spans chunks {sorted(names)}')
