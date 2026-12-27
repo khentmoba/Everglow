@@ -66,3 +66,21 @@ test('player pins hls.js 1.7.5 so Chrome PTS-overlap video freezes stay fixed', 
   assert.equal((html.match(/hls\.js@1\.7\.5\/dist\/hls\.min\.js/g) || []).length, 2, 'preload and script both use 1.7.5');
   assert.ok(!html.includes('hls.js@1.6.15'), 'stale 1.6.15 pin must not come back');
 });
+
+test('player caps MSE buffers on Smart TVs and breaks mediaSourceRequiresReset loops without 00:00 flicker', () => {
+  const html = hlsPlayerHtml({
+    src: 'https://cdn.example/movie.m3u8',
+    title: 'Test Title',
+    tracks: [],
+    token: '',
+    kind: 'cinema',
+  });
+  const src = playerScript(html);
+  new vm.Script(src);
+  assert.match(src, /isConstrainedTv=\/vidaa\|odin\|toshiba/);
+  assert.match(src, /maxBufferLength:isConstrainedTv\?12:30/);
+  assert.match(src, /backBufferLength:isConstrainedTv\?5:30/);
+  assert.match(src, /det==="bufferAppendNoProgress"/);
+  assert.match(src, /det==="mediaSourceRequiresReset"/);
+  assert.match(src, /resetHoldUntil=Date\.now\(\)\+3000/);
+});

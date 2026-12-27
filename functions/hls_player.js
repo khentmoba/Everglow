@@ -868,7 +868,11 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'v.addEventListener("progress",updateBuffer);' +
     'function formatTimeLabel(p,d){return prefs.timeElapsed?(fmt(p)+" / "+fmt(d)):("-"+fmt(Math.max(0,d-p)));}' +
     'if(timeLbl)timeLbl.addEventListener("click",function(){prefs.timeElapsed=!prefs.timeElapsed;savePrefs();updateUi();});' +
-    'function updateUi(){var p=v.currentTime,d=v.duration;' +
+    'var lastGoodTime=0,resetHoldUntil=0;' +
+    'v.addEventListener("emptied",function(){if(lastGoodTime>1)resetHoldUntil=Date.now()+3000;});' +
+    'function updateUi(){var rawP=v.currentTime,d=v.duration;' +
+    'if(Number.isFinite(rawP)&&rawP>1)lastGoodTime=rawP;' +
+    'var p=(Number.isFinite(rawP)&&rawP<1&&lastGoodTime>1&&Date.now()<resetHoldUntil)?lastGoodTime:rawP;' +
     'if(Number.isFinite(p)&&Number.isFinite(d)&&d>0){' +
     'var pctStr=Math.min(100,Math.max(0,p/d*100))+"%";' +
     'if(sFill&&!dragging)sFill.style.width=pctStr;' +
@@ -1635,15 +1639,26 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'list.push({name:tr.label||tr.language||("Audio "+(i+1)),lang:tr.language||"",enabled:!!tr.enabled,nativeIdx:i});}' +
     'audioTracks=list;buildCcMenu();if(moreMenu&&!moreMenu.hidden)buildMoreMenu();}' +
     'if(window.Hls&&Hls.isSupported()){' +
-    'var fatal=0;' +
+    'var fatal=0,resetHits=[];' +
+    'var isConstrainedTv=/vidaa|odin|toshiba|hisense|tizen|webos|vewd|smarttv|armv7l/i.test((typeof navigator!=="undefined"&&navigator.userAgent)||"");' +
     'v.addEventListener("playing",function(){fatal=0;});' +
     'makeHls=function(){' +
+    'var hlsCfg={maxBufferLength:isConstrainedTv?12:30,maxMaxBufferLength:isConstrainedTv?20:60,backBufferLength:isConstrainedTv?5:30,maxBufferSize:isConstrainedTv?15000000:60000000,startFragPrefetch:!isConstrainedTv,lowLatencyMode:false,maxBufferHole:0.5,nudgeMaxRetry:5,fragLoadingTimeOut:20000,manifestLoadingTimeOut:15000,levelLoadingTimeOut:15000,fragLoadingMaxRetry:4,fragLoadingRetryDelay:500};' +
     (token
-      ? 'var h=new Hls({maxBufferLength:30,maxMaxBufferLength:60,backBufferLength:30,startFragPrefetch:true,lowLatencyMode:false,maxBufferHole:0.5,nudgeMaxRetry:5,fragLoadingTimeOut:20000,manifestLoadingTimeOut:15000,levelLoadingTimeOut:15000,fragLoadingMaxRetry:4,fragLoadingRetryDelay:500,xhrSetup:function(x,u){try{if(new URL(u,location.href).origin===location.origin){x.setRequestHeader("Authorization","Bearer "+' + safeScriptJson(String(token)) + ');}}catch(e){}}});'
-      : 'var h=new Hls({maxBufferLength:30,maxMaxBufferLength:60,backBufferLength:30,startFragPrefetch:true,lowLatencyMode:false,maxBufferHole:0.5,nudgeMaxRetry:5,fragLoadingTimeOut:20000,manifestLoadingTimeOut:15000,levelLoadingTimeOut:15000,fragLoadingMaxRetry:4,fragLoadingRetryDelay:500});') +
-    'hlsInst=h;hlsDead=false;fatal=0;audioTracks=[];' +
+      ? 'hlsCfg.xhrSetup=function(x,u){try{if(new URL(u,location.href).origin===location.origin){x.setRequestHeader("Authorization","Bearer "+' + safeScriptJson(String(token)) + ');}}catch(e){}};'
+      : '') +
+    'var h=new Hls(hlsCfg);' +
+    'hlsInst=h;hlsDead=false;fatal=0;resetHits=[];audioTracks=[];' +
     'h.on(Hls.Events.ERROR,function(ev,data){' +
     'if(debugMode&&data)emitDbg("hls-err",(data.type||"")+":"+(data.details||"")+(data.fatal?":fatal":"")+(data.reason?":"+data.reason:""));' +
+    'var det=data&&data.details;' +
+    'if(det==="bufferAppendNoProgress"||det==="bufferFullError"||det==="bufferAppendingError"){' +
+    'if(h.config){h.config.maxBufferLength=Math.max(6,Math.floor((h.config.maxBufferLength||12)*0.7));h.config.maxMaxBufferLength=Math.max(10,Math.floor((h.config.maxMaxBufferLength||20)*0.7));h.config.backBufferLength=2;h.config.maxBufferSize=8000000;}}' +
+    'if(det==="mediaSourceRequiresReset"){' +
+    'if(lastGoodTime>1)resetHoldUntil=Date.now()+3000;' +
+    'var nowMs=Date.now();resetHits=resetHits.filter(function(ts){return nowMs-ts<20000;});resetHits.push(nowMs);' +
+    'if(resetHits.length>=2&&Array.isArray(h.levels)&&h.levels.length>1&&h.currentLevel>0){var down=h.currentLevel-1;h.autoLevelCapping=down;h.nextLevel=down;}' +
+    'if(resetHits.length>=3&&lastGoodTime>1){pendingSeek=lastGoodTime+0.5;hasMetadata=false;silentSeek=true;}}' +
     'if(!data||!data.fatal){return;}fatal++;' +
     'if(fatal>3){hlsDead=true;try{h.destroy();}catch(e){}giveUp();return;}' +
     'var ET=Hls.ErrorTypes||{};' +
