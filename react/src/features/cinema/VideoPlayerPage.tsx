@@ -177,6 +177,8 @@ class PlayerController {
   positionSeconds = 0;
   durationSeconds = 0;
   private isPaused = true;
+  private pendingSeekTarget: number | null = null;
+  private pendingSeekUntil = 0;
   // Playback ticks (~1/s from the embed) update this notifier instead of
   // rerendering the whole screen; only the episode navigator subscribes.
   readonly playbackPosition = new ValueNotifier<{ position: number; duration: number }>({ position: 0, duration: 0 });
@@ -327,8 +329,10 @@ class PlayerController {
       this.navigateToProvider(this.selectedProvider);
       this.restartLoadTimer();
     } else if (!this.mediaTokenWaiting && this.iframe.src && this.iframe.src !== 'about:blank' && this.iframe.src !== '') {
-      // Token rotated while the embed is up: rebuild so ?t= stays fresh.
-      this.navigateToProvider(this.selectedProvider);
+      // Do not reload a live playing embed on routine token rotation: the Worker
+      // already signed the HLS stream URL, and reassigning iframe.src resets
+      // playback back to 00:00 (or the mount-time start time).
+      if (this.positionSeconds > 0) this.resolvedStartSeconds = this.positionSeconds;
     }
   }
 
@@ -789,6 +793,8 @@ class PlayerController {
     this.cancelUpNext();
     this.tokenRetryAttempted = false;
     this.durationSeconds = 0;
+    this.pendingSeekTarget = null;
+    this.pendingSeekUntil = 0;
     this.playbackPosition.value = { position: this.positionSeconds, duration: 0 };
     this.durationWarning = null;
     this.durationWarningDismissed = false;
@@ -859,6 +865,8 @@ class PlayerController {
       { type: 'user-picked', provider: provider.id },
     ).state;
     this.durationSeconds = 0;
+    this.pendingSeekTarget = null;
+    this.pendingSeekUntil = 0;
     this.playbackPosition.value = { position: this.positionSeconds, duration: 0 };
     this.durationWarning = null;
     this.durationWarningDismissed = false;
@@ -937,6 +945,8 @@ class PlayerController {
     this.tokenRetryAttempted = false;
     this.positionSeconds = 0;
     this.durationSeconds = 0;
+    this.pendingSeekTarget = null;
+    this.pendingSeekUntil = 0;
     this.playbackPosition.value = { position: 0, duration: 0 };
     this.setState(() => {
       this.currentSeason = season;
@@ -972,6 +982,8 @@ class PlayerController {
     this.resetUpNextForNewEpisode();
     this.positionSeconds = 0;
     this.durationSeconds = 0;
+    this.pendingSeekTarget = null;
+    this.pendingSeekUntil = 0;
     this.playbackPosition.value = { position: 0, duration: 0 };
     this.setState(() => {
       this.currentSeason = season;
@@ -1064,9 +1076,27 @@ class PlayerController {
     });
   }
 
+  private shouldAcceptSeekPosition(nextSeconds: number): boolean {
+    if (this.pendingSeekTarget == null) return true;
+    const now = Date.now();
+    if (now >= this.pendingSeekUntil || Math.abs(nextSeconds - this.pendingSeekTarget) <= 3) {
+      this.pendingSeekTarget = null;
+      this.pendingSeekUntil = 0;
+      return true;
+    }
+    return false;
+  }
+
   private onPlaybackTick(position: number, duration: number) {
     if (!this.mounted) return;
     if (duration > 0 && this.handleMovieDuration(duration)) return;
+    if (!this.shouldAcceptSeekPosition(position)) {
+      if (duration > 0 && duration !== this.durationSeconds) {
+        this.durationSeconds = duration;
+        this.playbackPosition.value = { position: this.positionSeconds, duration };
+      }
+      return;
+    }
     if (position !== this.positionSeconds || duration !== this.durationSeconds) {
       if (position > this.positionSeconds) this.isPaused = false;
       this.positionSeconds = position;
@@ -1335,8 +1365,11 @@ class PlayerController {
           Number.isFinite(raw.currentTime) &&
           raw.currentTime >= 0
         ) {
-          this.positionSeconds = Math.round(raw.currentTime);
-          this.playbackPosition.value = { position: this.positionSeconds, duration: this.durationSeconds };
+          const nextPos = Math.round(raw.currentTime);
+          if (this.shouldAcceptSeekPosition(nextPos)) {
+            this.positionSeconds = nextPos;
+            this.playbackPosition.value = { position: this.positionSeconds, duration: this.durationSeconds };
+          }
         }
       }
       const cfg = this.providerById(id);
@@ -1430,6 +1463,8 @@ class PlayerController {
           const cap = this.durationSeconds > 0 ? this.durationSeconds : Number.POSITIVE_INFINITY;
           const target = Math.max(0, Math.min(cap, this.positionSeconds + delta));
           this.positionSeconds = Math.round(target);
+          this.pendingSeekTarget = this.positionSeconds;
+          this.pendingSeekUntil = Date.now() + 2500;
           this.playbackPosition.value = { position: this.positionSeconds, duration: this.durationSeconds };
           this.iframe.contentWindow?.postMessage({ type: 'cinesrc:command', command: 'seek', args: [target] }, targetOrigin);
           return true;
@@ -1485,6 +1520,9 @@ class PlayerController {
         ? ' '
         : resolveEverglowPlayerKey(raw);
     if (!key) return;
+    // Ignore digit-percent seek shortcuts (0=00:00, 1-9=10%-90%) on TV remotes
+    // so accidental remote presses cannot jump playback to random positions.
+    if (TvMode.isTvMode.value && this.isFullscreen && /^[0-9]$/.test(key)) return;
     if (this.sendRemoteKey(key)) {
       event.preventDefault();
     }
@@ -1803,14 +1841,16 @@ function VideoPlayerScreen(props: PlayerProps) {
     if (dir === 'left' || event.key === 'MediaRewind') {
       event.preventDefault();
       if (c.sendRemoteKey('ArrowLeft')) {
-        flashTvFeedback(c.durationSeconds > 0 ? `-10s · ${clockOf(c.positionSeconds)}` : '-10s');
+        const showClock = c.selectedProvider.id !== 'everglow-embed' && c.durationSeconds > 0;
+        flashTvFeedback(showClock ? `-10s · ${clockOf(c.positionSeconds)}` : '-10s');
       }
       return true;
     }
     if (dir === 'right' || event.key === 'MediaFastForward') {
       event.preventDefault();
       if (c.sendRemoteKey('ArrowRight')) {
-        flashTvFeedback(c.durationSeconds > 0 ? `+10s · ${clockOf(c.positionSeconds)}` : '+10s');
+        const showClock = c.selectedProvider.id !== 'everglow-embed' && c.durationSeconds > 0;
+        flashTvFeedback(showClock ? `+10s · ${clockOf(c.positionSeconds)}` : '+10s');
       }
       return true;
     }
@@ -2084,10 +2124,16 @@ function VideoPlayerScreen(props: PlayerProps) {
                     hideTvHud();
                   }}
                   onSeekBack={() => {
-                    if (c.sendRemoteKey('ArrowLeft')) flashTvFeedback(c.durationSeconds > 0 ? `-10s · ${clockOf(c.positionSeconds)}` : '-10s');
+                    if (c.sendRemoteKey('ArrowLeft')) {
+                      const showClock = c.selectedProvider.id !== 'everglow-embed' && c.durationSeconds > 0;
+                      flashTvFeedback(showClock ? `-10s · ${clockOf(c.positionSeconds)}` : '-10s');
+                    }
                   }}
                   onSeekForward={() => {
-                    if (c.sendRemoteKey('ArrowRight')) flashTvFeedback(c.durationSeconds > 0 ? `+10s · ${clockOf(c.positionSeconds)}` : '+10s');
+                    if (c.sendRemoteKey('ArrowRight')) {
+                      const showClock = c.selectedProvider.id !== 'everglow-embed' && c.durationSeconds > 0;
+                      flashTvFeedback(showClock ? `+10s · ${clockOf(c.positionSeconds)}` : '+10s');
+                    }
                   }}
                   onToggleCaptions={() => {
                     if (c.sendRemoteKey('c')) flashTvFeedback('Captions');
