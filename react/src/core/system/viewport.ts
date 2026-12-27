@@ -54,6 +54,7 @@ function scheduleResize(force = false): void {
       return;
     }
     size.height = height;
+    syncAmbientMotionClass();
   });
 }
 

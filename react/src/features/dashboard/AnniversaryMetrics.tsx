@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AppColors, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
-import { reduceAmbientMotion } from '../../core/theme/motion';
+import { motionReduced, reduceAmbientMotion } from '../../core/theme/motion';
 import { useViewport } from '../../core/system/viewport';
 import { Align, insetBorder, letterSpacing, linear, radial, shadowLayer } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
@@ -109,13 +109,14 @@ function HeroDaysNumber({ value, label }: { value: number; label: string }) {
   const [burstKey, setBurstKey] = useState(0);
   const { width, height } = useViewport();
   const reduced = reduceAmbientMotion(width, height);
+  const burstReduced = motionReduced();
 
   return (
     <button
       type="button"
       className="bare-button"
       aria-label={`${value} ${label} — tap for sparkle`}
-      onClick={() => !reduced && setBurstKey((k) => k + 1)}
+      onClick={() => !burstReduced && setBurstKey((k) => k + 1)}
       style={{
         position: 'relative',
         display: 'inline-flex',
@@ -163,7 +164,7 @@ function HeroDaysNumber({ value, label }: { value: number; label: string }) {
         ))}
 
       {/* Tap celebration sparkle burst */}
-      {burstKey > 0 && !reduced && (
+      {burstKey > 0 && !burstReduced && (
         <span
           key={burstKey}
           aria-hidden

@@ -16,6 +16,11 @@ import { NetflixColors, TmdbImages, type MediaItem } from './cinemaTypes';
 import { showNetflixTouchPreview } from './NetflixTouchPreview';
 import { fetchMediaDetails } from './tmdbService';
 
+const supportsOverflowAnchor =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('overflow-anchor', 'auto');
+
 export interface NetflixNavLink {
   label: string;
   tab: number;
@@ -732,7 +737,7 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        ...(contentVisibility ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 220px' } : {}),
+        ...(contentVisibility && supportsOverflowAnchor ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 220px' } : {}),
       }}
     >
       {posterUrl && !imgErr ? (

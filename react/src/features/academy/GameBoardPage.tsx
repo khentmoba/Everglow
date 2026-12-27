@@ -453,7 +453,7 @@ function TriviaLoadingOverlay() {
           animation: 'academy-bounce-in-down 1000ms ease-out both',
         }}
       >
-        <div style={{ display: 'flex', animation: 'academy-spin 3000ms linear infinite' }}>
+        <div className="eg-gate-spin" style={{ display: 'flex', animation: 'academy-spin 3000ms linear infinite' }}>
           <Icon name="auto_awesome" size={50} color={PINK} />
         </div>
         <div style={{ height: 24 }} />
@@ -472,6 +472,7 @@ function TriviaLoadingOverlay() {
           }}
         >
           <div
+            className="eg-gate-indeterminate"
             style={{
               position: 'absolute',
               inset: 0,

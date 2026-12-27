@@ -196,6 +196,8 @@ export const WRAPPED_KEYFRAMES_CSS = `
   .wrapped-col-grow {
     animation: none !important;
   }
+  .wrapped-shimmer-sheen::after { opacity: 0; }
+  .wrapped-heart-ring { opacity: 0.45; }
 }
 `;
 
