@@ -46,6 +46,7 @@ function scheduleResize(force = false): void {
     const width = window.innerWidth;
     const height = window.innerHeight;
     if (width === size.width && height === size.height) return;
+    const prevGate = reduceAmbientMotion(size.width, size.height);
     if (width !== size.width || forced || Math.abs(height - notifiedHeight) >= HEIGHT_NOTIFY_THRESHOLD_PX) {
       size = { width, height };
       notifiedHeight = height;
@@ -53,8 +54,11 @@ function scheduleResize(force = false): void {
       for (const l of listeners) l();
       return;
     }
-    size.height = height;
+    size = { width, height };
     syncAmbientMotionClass();
+    if (reduceAmbientMotion(width, height) !== prevGate) {
+      for (const l of listeners) l();
+    }
   });
 }
 

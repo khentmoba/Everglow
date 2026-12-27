@@ -478,7 +478,6 @@ function TriviaLoadingOverlay() {
               inset: 0,
               transformOrigin: 'left center',
               background: PINK,
-              willChange: 'transform',
               animation: 'academy-indeterminate 1800ms linear infinite',
             }}
           />
