@@ -868,6 +868,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'v.addEventListener("progress",updateBuffer);' +
     'function formatTimeLabel(p,d){return prefs.timeElapsed?(fmt(p)+" / "+fmt(d)):("-"+fmt(Math.max(0,d-p)));}' +
     'if(timeLbl)timeLbl.addEventListener("click",function(){prefs.timeElapsed=!prefs.timeElapsed;savePrefs();updateUi();});' +
+    'var isConstrainedTv=/vidaa|odin|toshiba|hisense|tizen|webos|vewd|smarttv|armv7l/i.test((typeof navigator!=="undefined"&&navigator.userAgent)||"");' +
     'var lastGoodTime=0,resetHoldUntil=0;' +
     'v.addEventListener("emptied",function(){if(lastGoodTime>1)resetHoldUntil=Date.now()+3000;});' +
     'function updateUi(){var rawP=v.currentTime,d=v.duration;' +
@@ -886,6 +887,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'function applySeek(){if(!hasMetadata||pendingSeek===null||!Number.isFinite(v.duration)||v.duration<=0){return;}' +
     'var target=Math.min(pendingSeek,v.duration);var silent=silentSeek;silentSeek=false;' +
     'try{v.currentTime=target;pendingSeek=null;updateUi();' +
+    'if(silent&&!syncMode)tryPlay();' +
     'if(!silent&&target>15)showToast("Resumed from "+fmt(target),"Restart",function(){seekTo(0);});}catch(e){}}' +
     'v.addEventListener("loadedmetadata",function(){hasMetadata=true;applySeek();updateChapters();updateUi();buildSpeedMenu();buildMoreMenu();applySpeed();syncMediaSession();});' +
     'v.addEventListener("durationchange",function(){applySeek();updateChapters();updateUi();});' +
@@ -1007,7 +1009,8 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'stallT=setTimeout(function(){stallT=null;if(v.paused||v.ended)return;' +
     'if(Number.isFinite(v.currentTime)&&Math.abs(v.currentTime-stallAt)>0.1){stallRecovered=false;setBuffering(false);return;}' +
     'if(started&&hlsInst&&!hlsDead&&!stallRecovered){stallRecovered=true;try{hlsInst.startLoad();}catch(e){}armStall();return;}' +
-    'giveUp();},started?25000:15000);}}' +
+    'if(typeof autoFailoverServer==="function"&&autoFailoverServer())return;' +
+    'giveUp();},started?(isConstrainedTv?12000:25000):15000);}}' +
     'v.addEventListener("playing",function(){started=true;awaitingPlay=false;stallRecovered=false;clearStall();hideBoot();' +
     'if(finePointer)ensurePreview();' +
     'if(document.body&&document.body.classList){document.body.classList.remove("is-paused");}' +
@@ -1111,7 +1114,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'function autoFailoverServer(){if(picking)return false;if(currentServer)failedServers[currentServer]=true;' +
     'var next=nextAutoServer();if(!next)return false;' +
     'if(debugMode)emitDbg("auto-sv","to="+next.id+" from="+(currentServer||""));' +
-    'pickServer(next,true);return true;}' +
+    'setBuffering(true);pickServer(next,true);return true;}' +
     'function pickServer(s,auto){if(!s||!s.url)return;' +
     'var seq=++pickSeq;picking=true;' +
     'if(btnSv)btnSv.textContent="Loading\u2026";' +
@@ -1653,7 +1656,6 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'audioTracks=list;buildCcMenu();if(moreMenu&&!moreMenu.hidden)buildMoreMenu();}' +
     'if(window.Hls&&Hls.isSupported()){' +
     'var fatal=0,resetHits=[];' +
-    'var isConstrainedTv=/vidaa|odin|toshiba|hisense|tizen|webos|vewd|smarttv|armv7l/i.test((typeof navigator!=="undefined"&&navigator.userAgent)||"");' +
     'v.addEventListener("playing",function(){fatal=0;});' +
     'makeHls=function(){' +
     'var hlsCfg={maxBufferLength:isConstrainedTv?12:30,maxMaxBufferLength:isConstrainedTv?20:60,backBufferLength:isConstrainedTv?5:30,maxBufferSize:isConstrainedTv?15000000:60000000,startFragPrefetch:!isConstrainedTv,lowLatencyMode:false,maxBufferHole:0.5,nudgeMaxRetry:5,fragLoadingTimeOut:20000,manifestLoadingTimeOut:15000,levelLoadingTimeOut:15000,fragLoadingMaxRetry:4,fragLoadingRetryDelay:500};' +
@@ -1670,7 +1672,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'if(det==="mediaSourceRequiresReset"){' +
     'if(lastGoodTime>1)resetHoldUntil=Date.now()+4000;' +
     'var nowMs=Date.now();resetHits=resetHits.filter(function(ts){return nowMs-ts<20000;});resetHits.push(nowMs);' +
-    'if(resetHits.length>=2){' +
+    'if(resetHits.length>=(isConstrainedTv?1:2)){' +
     'if(autoFailoverServer())return;' +
     'if(Array.isArray(h.levels)&&h.levels.length>1&&h.currentLevel>0){var down=h.currentLevel-1;h.autoLevelCapping=down;h.nextLevel=down;}' +
     'if(lastGoodTime>1){pendingSeek=lastGoodTime+7;hasMetadata=false;silentSeek=true;}}}' +
