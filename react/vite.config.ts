@@ -491,7 +491,10 @@ function webShellPlugin(): Plugin {
           if (hit) routeChunkMap[route] = `/assets/${hit}`;
         }
         const preloadScript = `<script>window.__EVERGLOW_BUILD__=${JSON.stringify(build)};</script><script>(function(){var m=${JSON.stringify(routeChunkMap)};var p=location.pathname;var q=new URLSearchParams(location.search);var a=(q.get('agent')||q.get('demo')||'').toLowerCase().trim();if(p==='/'&&a&&m['/'+a])p='/'+a;var h=m[p];if(!h)return;var l=document.createElement('link');l.rel='modulepreload';l.href=h;document.head.appendChild(l);})();</script>`;
-        const criticalFonts = assetFiles.filter((n) => /^(?:Outfit-Medium|material-icons-round|material-icons-outlined)-.*\.woff2$/.test(n));
+        // Preload only fonts the first screen needs on every route. The
+        // outlined icon font is used by some pages, not all; preloading it
+        // made every dashboard boot pay 36 KB for icons it never renders.
+        const criticalFonts = assetFiles.filter((n) => /^(?:Outfit-Medium|material-icons-round)-.*\.woff2$/.test(n));
         const fontPreloads = criticalFonts
           .map((n) => `<link rel="preload" as="font" type="font/woff2" href="/assets/${n}" crossorigin>`)
           .join('\n    ');
@@ -521,12 +524,15 @@ function webShellPlugin(): Plugin {
         // install costs mobile data for a path most opens never take.
         ...htmlAssets,
       ]);
-      const dashChunks = assetFiles.filter((n) => /^(?:DashboardPage|DashboardLowerZones)-.*\.js$/.test(n));
+      const dashChunks = assetFiles.filter((n) => /^DashboardPage-.*\.js$/.test(n));
       // Depth-1 only: the transitive walk pulled warm-route chunks (Manga,
       // Jukebox, Spotify) into the offline precache, so every deploy
       // re-downloaded far more than the dashboard needs on mobile data.
-      // Lower zones already degrade to a retry card when their chunk is
-      // missing offline, so depth-1 keeps the Today zone fully offline.
+      // Lower zones are lazy and already degrade to a retry card when their
+      // chunk is missing offline; leaving DashboardLowerZones out of the
+      // install precache saves ~17 KB per deploy, and the fetch handler
+      // still runtime-caches it (and its imports) once the user scrolls
+      // down while online, so offline lower zones keep working after that.
       const PRECACHE_SKIP = /^(?:katanaService|JukeboxPage|SpotifyCallbackPage|StarlightPage)-.*\.js$/;
       if (dashChunks.length > 0) {
         for (const name of dashChunks) {

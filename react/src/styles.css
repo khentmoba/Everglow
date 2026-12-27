@@ -9,7 +9,15 @@
 @font-face { font-family: 'Cormorant Garamond'; src: url('./assets/fonts/CormorantGaramond-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Caveat'; src: url('./assets/fonts/Caveat-Regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Dancing Script'; src: url('./assets/fonts/DancingScript-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
-@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji.woff2') format('woff2') tech(color-COLRv1); unicode-range: U+200D, U+2600-27BF, U+FE0F, U+1F000-1FAFF; font-display: swap; }
+/* Split by code-point range so a page only downloads the emoji chunks it
+   actually renders (the full set is ~140 KB; the dashboard loads ~31 KB on
+   first paint and ~58 KB after scrolling to the Today cards). */
+@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji-misc.woff2') format('woff2') tech(color-COLRv1); unicode-range: U+200D, U+2600-2601, U+2615, U+265F, U+2665, U+26A0, U+26C5, U+2705, U+2708, U+270D, U+270F, U+2728, U+274C, U+2764, U+27A1, U+1F0CF; font-display: swap; }
+@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji-flags.woff2') format('woff2') tech(color-COLRv1); unicode-range: U+1F1E8, U+1F1EF-1F1F0, U+1F1F3, U+1F1F5, U+1F1F7-1F1F8, U+1F1FA; font-display: swap; }
+@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji-1f3.woff2') format('woff2') tech(color-COLRv1); unicode-range: U+1F30C, U+1F310, U+1F319, U+1F31F, U+1F327, U+1F337-1F339, U+1F33B, U+1F343, U+1F35C, U+1F361, U+1F370, U+1F37D, U+1F37F, U+1F381-1F382, U+1F389, U+1F393, U+1F3A8, U+1F3AC-1F3AF, U+1F3B4-1F3B5, U+1F3C6, U+1F3D3-1F3D4, U+1F3F7, U+1F3FB-1F3FF; font-display: swap; }
+@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji-1f4.woff2') format('woff2') tech(color-COLRv1); unicode-range: U+1F431, U+1F43E, U+1F449, U+1F451, U+1F464, U+1F48A, U+1F48C-1F48D, U+1F491, U+1F495-1F496, U+1F49B-1F49C, U+1F49E, U+1F4A1, U+1F4AB-1F4AD, U+1F4B3, U+1F4B8, U+1F4BC, U+1F4BE, U+1F4C4-1F4C5, U+1F4CA-1F4CE, U+1F4D4, U+1F4D6, U+1F4DA, U+1F4DD, U+1F4E6, U+1F4F7-1F4F8, U+1F4FA, U+1F501, U+1F50D, U+1F511-1F512, U+1F516, U+1F525, U+1F534-1F535, U+1F538-1F539, U+1F579, U+1F5D1, U+1F5D3, U+1F5FA; font-display: swap; }
+@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji-1f6.woff2') format('woff2') tech(color-COLRv1); unicode-range: U+1F60A, U+1F60C, U+1F610, U+1F622-1F623, U+1F634, U+1F63F, U+1F64F, U+1F680, U+1F6CD, U+1F6F0, U+1F6F5, U+1F7E0-1F7E3; font-display: swap; }
+@font-face { font-family: 'Everglow Emoji'; src: url('./assets/fonts/EverglowEmoji-1f8.woff2') format('woff2') tech(color-COLRv1); unicode-range: U+1F914, U+1F929, U+1F92B, U+1F942, U+1F970, U+1F9E0, U+1F9ED, U+1F9F0, U+1F9FE; font-display: swap; }
 @font-face { font-family: 'Everglow Symbols'; src: url('./assets/fonts/EverglowSymbols.woff2') format('woff2'); font-display: swap; }
 /* Flutter web falls back to Google's Noto Sans Symbols 2 for glyphs the app fonts lack (chess pieces). */
 @font-face { font-family: 'Noto Sans Symbols 2'; src: url('./assets/fonts/NotoSansSymbols2-Chess.woff2') format('woff2'); unicode-range: U+2654-265F; font-display: swap; }

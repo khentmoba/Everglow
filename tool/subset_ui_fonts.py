@@ -8,6 +8,17 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parent.parent
+REACT_FONTS = ROOT / 'react/src/assets/fonts'
+# The React app loads emoji by unicode-range chunk so a page only downloads
+# the glyphs it renders. Keep these ranges in sync with react/src/styles.css.
+EMOJI_CHUNKS = {
+    'misc': lambda cp: cp < 0x1F000 or cp == 0x1F0CF,
+    'flags': lambda cp: 0x1F1E6 <= cp <= 0x1F1FF,
+    '1f3': lambda cp: 0x1F300 <= cp < 0x1F400,
+    '1f4': lambda cp: 0x1F400 <= cp < 0x1F600,
+    '1f6': lambda cp: 0x1F600 <= cp < 0x1F800,
+    '1f8': lambda cp: 0x1F800 <= cp <= 0x1FAFF,
+}
 SOURCES = [
     (
         'Emoji',
@@ -50,3 +61,30 @@ with TemporaryDirectory() as temp:
         output = ROOT / f'assets/google_fonts/Everglow{kind}.ttf'
         font.save(output)
         print(f'{kind}: {len(runes)} code points, {output.stat().st_size} bytes')
+        if kind == 'Emoji':
+            # Only code points covered by the React @font-face rules are
+            # shipped; the rest fall back to the system emoji font as before.
+            covered = [cp for cp in runes
+                       if cp == 0x200D or 0x2600 <= cp <= 0x27BF or cp == 0xFE0F
+                       or 0x1F000 <= cp <= 0x1FAFF]
+            assigned = set()
+            for name, matches in EMOJI_CHUNKS.items():
+                chunk = [cp for cp in covered if matches(cp)]
+                if not chunk:
+                    continue
+                assigned.update(chunk)
+                chunk_font = TTFont(output, recalcTimestamp=False)
+                chunk_subsetter = subset.Subsetter(options=options)
+                chunk_subsetter.populate(unicodes=chunk)
+                chunk_subsetter.subset(chunk_font)
+                for record in chunk_font['name'].names:
+                    if record.nameID in (1, 4, 6, 16):
+                        family = 'EverglowEmoji' if record.nameID == 6 else 'Everglow Emoji'
+                        record.string = family.encode(record.getEncoding())
+                chunk_font.flavor = 'woff2'
+                chunk_output = REACT_FONTS / f'EverglowEmoji-{name}.woff2'
+                chunk_font.save(chunk_output)
+                print(f'  react {name}: {len(chunk)} code points, {chunk_output.stat().st_size} bytes')
+            missing = set(covered) - assigned
+            if missing:
+                raise ValueError(f'Emoji: unassigned React chunk code points: {sorted(missing)}')

@@ -34,7 +34,9 @@ export async function loadNamedModule<T extends Record<string, unknown>, K exten
   } catch (err: unknown) {
     if (typeof window !== 'undefined' && isChunkLoadError(err)) {
       try {
-        if (window.sessionStorage.getItem(guardKey) !== '1') {
+        // Offline, reloading cannot fetch the missing chunk; let the caller's
+        // boundary show its retry state instead of bouncing the page.
+        if (window.navigator?.onLine !== false && window.sessionStorage.getItem(guardKey) !== '1') {
           window.sessionStorage.setItem(guardKey, '1');
           globalThis.setTimeout(() => window.location.reload(), 0);
         }
