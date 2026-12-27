@@ -820,6 +820,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'var pendingSeek=start!==null&&/^\\d+(?:\\.\\d+)?$/.test(start)?Number(start):null;' +
     'if(!Number.isFinite(pendingSeek)){pendingSeek=null;}' +
     'var hasMetadata=false;' +
+    'var silentSeek=false;' +
     'function updateChapters(){var d=v.duration;if(!Number.isFinite(d)||d<=0)return;' +
     'if(sOp){if(opRange&&opRange[1]>opRange[0]&&opRange[0]<d){' +
     'sOp.style.left=Math.max(0,opRange[0]/d*100)+"%";' +
@@ -879,9 +880,9 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'scrub.setAttribute("aria-valuetext",fmt(p)+" of "+fmt(d));}}' +
     'updateBuffer();renderCues();updateSkipBtn();updateNextBtn();updateStats();}' +
     'function applySeek(){if(!hasMetadata||pendingSeek===null||!Number.isFinite(v.duration)||v.duration<=0){return;}' +
-    'var target=Math.min(pendingSeek,v.duration);' +
+    'var target=Math.min(pendingSeek,v.duration);var silent=silentSeek;silentSeek=false;' +
     'try{v.currentTime=target;pendingSeek=null;updateUi();' +
-    'if(target>15)showToast("Resumed from "+fmt(target),"Restart",function(){seekTo(0);});}catch(e){}}' +
+    'if(!silent&&target>15)showToast("Resumed from "+fmt(target),"Restart",function(){seekTo(0);});}catch(e){}}' +
     'v.addEventListener("loadedmetadata",function(){hasMetadata=true;applySeek();updateChapters();updateUi();buildSpeedMenu();buildMoreMenu();applySpeed();syncMediaSession();});' +
     'v.addEventListener("durationchange",function(){applySeek();updateChapters();updateUi();});' +
     'function setHudTitle(raw){var s=String(raw||""),i=s.lastIndexOf(" \u00b7 ");' +
@@ -1639,7 +1640,7 @@ function hlsPlayerHtml({ src, title, tracks, token, ep, audio, kind, servers, cu
     'var ET=Hls.ErrorTypes||{};' +
     'try{' +
     'if(data.type===ET.NETWORK_ERROR){h.startLoad();}' +
-    'else if(data.type===ET.MEDIA_ERROR){if(fatal===2&&typeof h.swapAudioCodec==="function"){h.swapAudioCodec();}h.recoverMediaError();}' +
+    'else if(data.type===ET.MEDIA_ERROR){var recAt=Number.isFinite(v.currentTime)?v.currentTime:0;if(recAt>1){pendingSeek=recAt;hasMetadata=false;silentSeek=true;}if(fatal===2&&typeof h.swapAudioCodec==="function"){h.swapAudioCodec();}h.recoverMediaError();}' +
     'else if(fatal<3){h.startLoad();}' +
     'else{hlsDead=true;h.destroy();giveUp();}' +
     '}catch(e){hlsDead=true;try{h.destroy();}catch(x){}giveUp();}});' +
