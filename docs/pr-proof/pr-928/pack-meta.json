@@ -1,38 +1,38 @@
 {
-  "generatedAt": "2026-12-26T23:58:58.122Z",
+  "generatedAt": "2026-12-27T00:51:42.855Z",
   "shots": [
     {
-      "out": "docs/pr-proof/pr-928/manga-library-phone.png",
-      "route": "/manga?tab=bookmarks&agent=1&hud=0",
+      "out": "docs/pr-proof/pr-928/jukebox-phone.png",
+      "route": "/jukebox?agent=1&hud=0",
       "viewport": {
         "width": 430,
         "height": 932,
         "deviceScaleFactor": 2,
         "mobile": true
       },
-      "sha256": "1b8c9bed69690322562d623bf453204072859eed6283d2ae896c4667d7facfc6"
+      "sha256": "92331906c6fa4d0bdaeb2d3dd69f00bd3c44843de66a3d49e60a6a6773ec6d74"
     },
     {
-      "out": "docs/pr-proof/pr-928/manga-library-tablet.png",
-      "route": "/manga?tab=bookmarks&agent=1&hud=0",
+      "out": "docs/pr-proof/pr-928/jukebox-tablet.png",
+      "route": "/jukebox?agent=1&hud=0",
       "viewport": {
         "width": 820,
         "height": 1180,
         "deviceScaleFactor": 2,
         "mobile": true
       },
-      "sha256": "05bb46e9a719bebd0cea7a6f842d8a93dbbdc2c4606d9ed158c77a87f144be9d"
+      "sha256": "2fb6230e2a08337aaa50d3fa289e1362fb7d5ac77deb3065a7a6799e349682a1"
     },
     {
-      "out": "docs/pr-proof/pr-928/cinema-library-phone.png",
-      "route": "/cinema?tab=3&agent=1&hud=0",
+      "out": "docs/pr-proof/pr-928/dashboard-full-phone.png",
+      "route": "/dashboard?agent=1&hud=0",
       "viewport": {
         "width": 430,
-        "height": 932,
+        "height": 5089,
         "deviceScaleFactor": 2,
         "mobile": true
       },
-      "sha256": "546591facaca057d9911a0122267c5e4d243d3e665557172fbfbacd31866ae00"
+      "sha256": "ba60f6ceec2d5a5a7e81619ceefcf98ca1cb24823cfa8dca331584b14d9e8a0a"
     }
   ]
 }
