@@ -82,5 +82,7 @@ test('player caps MSE buffers on Smart TVs and breaks mediaSourceRequiresReset l
   assert.match(src, /backBufferLength:isConstrainedTv\?5:30/);
   assert.match(src, /det==="bufferAppendNoProgress"/);
   assert.match(src, /det==="mediaSourceRequiresReset"/);
-  assert.match(src, /resetHoldUntil=Date\.now\(\)\+3000/);
+  assert.match(src, /resetHoldUntil=Date\.now\(\)\+4000/);
+  assert.match(src, /function autoFailoverServer\(\)/);
+  assert.match(src, /if\(autoFailoverServer\(\)\)return;/);
 });
