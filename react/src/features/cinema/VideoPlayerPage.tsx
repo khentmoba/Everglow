@@ -338,7 +338,7 @@ class PlayerController {
 
   buildPlayerUrl(provider: VideoSourceConfig) {
     const id = this.p.isAnime ? (this.activeTmdbId ?? this.externalId) : this.externalId;
-    return buildVideoSourceUrl(provider, {
+    const base = buildVideoSourceUrl(provider, {
       mediaType: this.p.mediaType,
       id: String(id),
       season: this.currentSeason,
@@ -347,6 +347,10 @@ class PlayerController {
       title: playerDisplayTitle(this.p.title),
       originalLanguage: this.originalLanguage,
     });
+    if (provider.id === 'everglow-embed' && typeof window !== 'undefined' && window.__everglowTvDebug) {
+      return `${base}${base.includes('?') ? '&' : '?'}debug=1`;
+    }
+    return base;
   }
 
   init() {

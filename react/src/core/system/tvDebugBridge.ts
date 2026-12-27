@@ -61,6 +61,14 @@ export interface TvDebugErrorEvent {
   message: string;
 }
 
+export interface TvDebugPlayerEvent {
+  at: number;
+  type: string;
+  pos?: number;
+  dur?: number;
+  detail?: string;
+}
+
 export interface TvDebugSnapshot {
   sessionId: string;
   seq: number;
@@ -117,6 +125,7 @@ export interface TvDebugSnapshot {
   }>;
   recentKeys: TvDebugKeyEvent[];
   errors: TvDebugErrorEvent[];
+  playerEvents?: TvDebugPlayerEvent[];
 }
 
 interface TvDebugHandle {
@@ -257,6 +266,14 @@ export function initTvDebugBridge(sessionId: string): void {
   let unsubCmd: (() => void) | null = null;
   const recentKeys: TvDebugKeyEvent[] = [];
   const errors: TvDebugErrorEvent[] = [];
+  const playerEvents: TvDebugPlayerEvent[] = [];
+  let lastProgressPos = -1;
+
+  const pushPlayerEvent = (ev: TvDebugPlayerEvent) => {
+    playerEvents.push(ev);
+    if (playerEvents.length > 30) playerEvents.shift();
+    scheduleFlush('player');
+  };
 
   const pushError = (source: TvDebugErrorEvent['source'], message: string) => {
     errors.push({ at: Date.now(), source, message: cleanText(message, 220) });
@@ -361,6 +378,7 @@ export function initTvDebugBridge(sessionId: string): void {
       visibleHeadings,
       recentKeys: [...recentKeys],
       errors: [...errors],
+      playerEvents: [...playerEvents],
     };
     lastSnapshot = snap;
     return snap;
@@ -376,6 +394,7 @@ export function initTvDebugBridge(sessionId: string): void {
       feedback: snap.player.tvFeedback,
       keys: snap.recentKeys.length ? snap.recentKeys[snap.recentKeys.length - 1].at : 0,
       errs: snap.errors.length,
+      pevs: snap.playerEvents?.length ? snap.playerEvents[snap.playerEvents.length - 1].at : 0,
       scrollY: snap.viewport.scrollY,
       interactiveCount: snap.visibleInteractive.length,
     });
@@ -493,6 +512,49 @@ export function initTvDebugBridge(sessionId: string): void {
     origConsoleError(...args);
     pushError('console', args.map((a) => (typeof a === 'string' ? a : String(a))).join(' '));
   };
+
+  window.addEventListener('message', (e: MessageEvent) => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    const t = typeof (d as Record<string, unknown>).type === 'string' ? ((d as Record<string, unknown>).type as string) : '';
+    if (!t) return;
+    if (t === 'everglow-debug') {
+      const rec = d as Record<string, unknown>;
+      pushPlayerEvent({
+        at: Date.now(),
+        type: cleanText(String(rec.ev ?? 'dbg'), 32),
+        pos: typeof rec.ct === 'number' && Number.isFinite(rec.ct) ? Math.round(rec.ct * 100) / 100 : undefined,
+        dur: typeof rec.dur === 'number' && Number.isFinite(rec.dur) ? Math.round(rec.dur * 100) / 100 : undefined,
+        detail: rec.detail ? cleanText(String(rec.detail), 120) : undefined,
+      });
+      return;
+    }
+    if (t === 'animex-progress' || t === 'cinesrc:timeupdate') {
+      const rec = d as Record<string, unknown>;
+      const rawPos = typeof rec.position === 'number' ? rec.position : typeof rec.currentTime === 'number' ? rec.currentTime : -1;
+      const rawDur = typeof rec.duration === 'number' ? rec.duration : undefined;
+      if (rawPos >= 0 && (lastProgressPos < 0 || Math.abs(rawPos - lastProgressPos) > 2.5 || rawPos < lastProgressPos)) {
+        pushPlayerEvent({
+          at: Date.now(),
+          type: t,
+          pos: Math.round(rawPos * 100) / 100,
+          dur: rawDur != null && Number.isFinite(rawDur) ? Math.round(rawDur) : undefined,
+          detail: lastProgressPos >= 0 ? `from=${Math.round(lastProgressPos * 100) / 100}` : 'first',
+        });
+      }
+      if (rawPos >= 0) lastProgressPos = rawPos;
+      return;
+    }
+    if (t === 'cinesrc:seeking' || t === 'cinesrc:seeked' || t === 'cinesrc:play' || t === 'cinesrc:pause' || t === 'animex-content-error') {
+      const rec = d as Record<string, unknown>;
+      pushPlayerEvent({
+        at: Date.now(),
+        type: t,
+        pos: typeof rec.currentTime === 'number' && Number.isFinite(rec.currentTime) ? Math.round(rec.currentTime * 100) / 100 : undefined,
+        dur: typeof rec.duration === 'number' && Number.isFinite(rec.duration) ? Math.round(rec.duration) : undefined,
+      });
+    }
+  });
 
   onAuthStateChanged(auth, (user) => {
     if (user?.uid) {
