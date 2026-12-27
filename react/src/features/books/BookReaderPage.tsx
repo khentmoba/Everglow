@@ -674,6 +674,14 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     if (scrollRafRef.current != null) window.cancelAnimationFrame(scrollRafRef.current);
   }, []);
 
+  const perPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
+  const pageCount = Math.max(1, Math.ceil(paragraphs.length / perPage));
+  const safePageIdx = Math.min(pageIdx, pageCount - 1);
+  const visibleParagraphs = useMemo(
+    () => (settings.pageTurn ? paragraphs.slice(safePageIdx * perPage, (safePageIdx + 1) * perPage) : paragraphs),
+    [paragraphs, settings.pageTurn, safePageIdx, perPage],
+  );
+
   if (!book) {
     return (
       <div style={{ height: '100%', background: BookColors.black, color: BookColors.white, display: 'grid', placeItems: 'center', padding: 24 }}>
@@ -701,11 +709,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     );
   }
 
-  const perPage = Math.max(3, Math.min(14, Math.floor(readerHeight / (settings.fontSize * settings.lineHeight * 2.1))));
-  const pageCount = Math.max(1, Math.ceil(paragraphs.length / perPage));
-  const safePageIdx = Math.min(pageIdx, pageCount - 1);
   pageWindowStartRef.current = settings.pageTurn ? safePageIdx * perPage : 0;
-  const visibleParagraphs = settings.pageTurn ? paragraphs.slice(safePageIdx * perPage, (safePageIdx + 1) * perPage) : paragraphs;
   const chapterProgress = settings.pageTurn ? (safePageIdx + 1) / pageCount : scrollPct;
   const overallPct = chapters.length > 0 ? Math.round(((chapterIdx + chapterProgress) / chapters.length) * 100) : 0;
   const wordsFromIdx = Math.min(paragraphs.length, settings.pageTurn ? safePageIdx * perPage : Math.floor(scrollPct * paragraphs.length));
