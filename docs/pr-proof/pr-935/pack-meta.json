@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-27T17:14:20.191Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-935/dashboard-phone.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "2beef788bcf7a0bb32654c3d288ceafb15622e104c4348176cb86c0d807975ae"
+    },
+    {
+      "out": "docs/pr-proof/pr-935/dashboard-tablet.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 820,
+        "height": 1180,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "787f530903970cd30d20c3c69ce455770f4cf8a5403f3bad41d3caf3f5dc0bf1"
+    },
+    {
+      "out": "docs/pr-proof/pr-935/dashboard-full-phone.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 5090,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "9c68755319df8d4c86abcaeb7aaeb5486a6a243ec841c72067a739ab2cded7f0"
+    },
+    {
+      "out": "docs/pr-proof/pr-935/cinema-phone.png",
+      "route": "/cinema?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "752958491d242c3b58bfcf3b38d62df2210689bc5724bbef4189380a6f675077"
+    },
+    {
+      "out": "docs/pr-proof/pr-935/gallery-phone.png",
+      "route": "/gallery?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "b3640ca6b386bbc9455af67df7bf746de38eeafd2e9dc19a10ab5dc77cac90cb"
+    }
+  ]
+}

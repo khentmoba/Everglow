@@ -231,7 +231,10 @@ class GardenStore {
 
   /** `GardenProvider.recordInteraction`: the daily visit that grows the plant. */
   async recordInteraction() {
-    const uid = this.uid;
+    // The dashboard records the daily visit even when the deferred garden
+    // card has not mounted yet, so fall back to the signed-in uid instead of
+    // requiring updateUserId() to have started the stats listener.
+    const uid = this.uid ?? auth.currentUser?.uid ?? null;
     if (!uid) return;
     // Owner guard (tmdbService.watchGuard pattern): capture the logout epoch
     // + signed-in UID before the transaction, re-check after every await

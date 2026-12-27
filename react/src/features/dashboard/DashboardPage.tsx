@@ -1,5 +1,5 @@
 // Everglow Dashboard — intimate night-sanctuary home for Khent & Clair.
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { loadNamedModule } from '../../core/router/routeChunks';
 import { useAuth } from '../../core/services/auth';
@@ -14,6 +14,7 @@ import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowBackground, type RadialGlow } from '../../shared/widgets/EverglowBackground';
 import { Icon } from '../../shared/widgets/Icon';
 import { DailyBloom } from '../daily_bloom/DailyBloom';
+import { gardenStore } from '../daily_bloom/gardenService';
 import { guardianService } from '../guardian/guardianService';
 import { moodController } from '../heartbeat/moodService';
 import { XpProgressSection } from '../xp/XpProgressSection';
@@ -182,6 +183,60 @@ import { TonightCard } from './TonightCard';
 import { UpcomingCountdowns } from './UpcomingCountdowns';
 import { WrappedDashboardCard } from '../wrapped/WrappedDashboardCard';
 
+/**
+ * Below-fold Today sections mount only once they enter the scroller viewport,
+ * matching the lower zones' deferral. The placeholder keeps the section's
+ * measured height so the scroller and jump-bar offsets stay stable; the
+ * observer is rooted on the scroller so the section mounts at the fold.
+ */
+function DeferredTodaySection({
+  minHeight,
+  scrollRef,
+  forceMount,
+  children,
+}: {
+  minHeight: number;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  forceMount: boolean;
+  children: ReactNode;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (mounted) return;
+    if (forceMount) {
+      setMounted(true);
+      return;
+    }
+    const host = hostRef.current;
+    const root = scrollRef.current;
+    if (!host || !root || typeof IntersectionObserver === 'undefined') {
+      setMounted(true);
+      return;
+    }
+    if (host.getBoundingClientRect().bottom < 0) {
+      setMounted(true);
+      return;
+    }
+    let done = false;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (done) return;
+        if (!entries.some((e) => e.isIntersecting || e.boundingClientRect.bottom < 0)) return;
+        done = true;
+        setMounted(true);
+        observer.disconnect();
+      },
+      { root },
+    );
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [mounted, scrollRef, forceMount]);
+
+  return <div ref={hostRef}>{mounted ? children : <div style={{ minHeight }} aria-hidden />}</div>;
+}
+
 const DASHBOARD_GLOWS: RadialGlow[] = [
   { color: AppColors.deepRose, alignment: [-0.7, -0.85], size: 0.9, opacity: 0.16 },
   { color: AppColors.softLavender, alignment: [0.85, 0.95], size: 0.8, opacity: 0.11 },
@@ -218,6 +273,16 @@ export function DashboardPage() {
   useRememberedScroll('dashboard', scrollRef, auth.isReady, { persist: false });
   const { activeZone, registerZone, jumpTo } = useDashboardZones(scrollRef, auth.isReady);
   const [lowerZonesRequested, setLowerZonesRequested] = useState(false);
+  // Keyboard users tab through the whole Today zone: mount deferred sections
+  // on the first Tab so no link is skipped from the tab order.
+  const [keyboardNav, setKeyboardNav] = useState(false);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') setKeyboardNav(true);
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, []);
   const jump = useCallback(
     (id: DashboardZoneId) => {
       if (id !== 'zone-today') setLowerZonesRequested(true);
@@ -257,6 +322,15 @@ export function DashboardPage() {
     }
     return () => clearTimeout(t);
   }, [auth.isReady, auth.currentUser]);
+
+  // dashboard_screen.dart `_syncGarden`: count today's visit 1.5s after the
+  // uid arrives. Kept here (not inside the deferred garden card) so opening
+  // Home without scrolling still advances the streak and daily XP.
+  useEffect(() => {
+    if (!auth.uid) return;
+    const timer = window.setTimeout(() => void gardenStore.recordInteraction(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [auth.uid]);
 
   if (!auth.isReady) {
     return (
@@ -348,9 +422,13 @@ export function DashboardPage() {
             <TonightCard />
           </div>
           <div style={{ height: 14 }} />
-          <DashboardPair left={<UpcomingCountdowns />} right={<LetterboxView />} />
+          <DeferredTodaySection minHeight={isWide ? 256 : 525} scrollRef={scrollRef} forceMount={keyboardNav}>
+            <DashboardPair left={<UpcomingCountdowns />} right={<LetterboxView />} />
+          </DeferredTodaySection>
           <div style={{ height: 14 }} />
-          <DailyBloom />
+          <DeferredTodaySection minHeight={auth.isCoupleUser ? 531 : 489} scrollRef={scrollRef} forceMount={keyboardNav}>
+            <DailyBloom />
+          </DeferredTodaySection>
 
           <DeferredLowerZones width={width} registerZone={registerZone} forceMount={lowerZonesRequested} />
 

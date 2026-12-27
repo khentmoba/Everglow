@@ -37,6 +37,18 @@ Dart app copy; no live/private couple content or environment files are inputs.
 Skin-tone modifiers, joiners, flags and keycap components used by those glyphs
 are retained. FontTools retains layout/color glyph dependencies automatically.
 
+For the React app the script also writes eight WOFF2 emoji chunks to
+`react/src/assets/fonts/EverglowEmoji-*.woff2` (misc symbols, flags, skin-tone
+sequences, heart-on-fire, and the 1F3/1F4/1F6/1F8 blocks). `react/src/styles.css`
+declares one `@font-face` per chunk with an exact `unicode-range`, so a page
+only downloads the chunks for the emoji it actually renders (the dashboard
+loads ~28 KB on first paint and ~55 KB after scrolling to the Today cards,
+instead of the full ~146 KB). Components of a GSUB ligature (skin-tone
+sequences and the heart-on-fire ZWJ sequence) must stay in the same chunk;
+the script fails if any ligature spans chunks. Keep the chunk predicates in
+the script and the `unicode-range` values in `styles.css` in sync when adding
+code points.
+
 When adding UI characters, only extend the list after checking the source font
 covers them, rebuild, and verify the appearance and fallback requests in a
 release browser. Rebuild is optional: a character outside the list still uses
