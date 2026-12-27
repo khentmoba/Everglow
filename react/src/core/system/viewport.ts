@@ -1,5 +1,6 @@
 // Flutter's `MediaQuery.sizeOf(context)`.
 import { useSyncExternalStore } from 'react';
+import { reduceAmbientMotion } from '../theme/motion';
 
 const hasWindow = typeof window !== 'undefined';
 let size = hasWindow ? { width: window.innerWidth, height: window.innerHeight } : { width: 0, height: 0 };
@@ -8,6 +9,12 @@ const HEIGHT_NOTIFY_THRESHOLD_PX = 120;
 const listeners = new Set<() => void>();
 let resizeRaf = 0;
 let resizeForced = false;
+
+/** Lets CSS-only ambient loops honor the same phone/low-end gate as JS effects. */
+function syncAmbientMotionClass(): void {
+  if (!hasWindow) return;
+  document.documentElement.classList.toggle('eg-reduce-ambient', reduceAmbientMotion(size.width, size.height));
+}
 
 function isIosStandalone(): boolean {
   if (!hasWindow) return false;
@@ -42,6 +49,7 @@ function scheduleResize(force = false): void {
     if (width !== size.width || forced || Math.abs(height - notifiedHeight) >= HEIGHT_NOTIFY_THRESHOLD_PX) {
       size = { width, height };
       notifiedHeight = height;
+      syncAmbientMotionClass();
       for (const l of listeners) l();
       return;
     }
@@ -54,6 +62,7 @@ if (hasWindow) {
   window.addEventListener('orientationchange', () => scheduleResize(true));
   window.visualViewport?.addEventListener('resize', () => scheduleResize());
   syncIosStandaloneHeight();
+  syncAmbientMotionClass();
 }
 
 function subscribeViewport(l: () => void): () => void {

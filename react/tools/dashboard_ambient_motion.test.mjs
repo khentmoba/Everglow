@@ -88,7 +88,11 @@ async function inspectMarquee(browser, origin, width, height, query = '') {
       const tracks = [...document.querySelectorAll('div')].filter(
         (d) => getComputedStyle(d).willChange === 'transform' && d.getBoundingClientRect().height > 150,
       );
-      return { tracks: tracks.length };
+      const runningAnims = [...document.getAnimations()]
+        .filter((a) => a.playState === 'running')
+        .map((a) => a.animationName)
+        .filter(Boolean);
+      return { tracks: tracks.length, runningAnims };
     });
   } finally {
     await context.close();
@@ -126,8 +130,13 @@ test('dashboard hero ambient animations respect the phone and low-end motion gat
 
     const phoneMarquee = await inspectMarquee(browser, origin, 430, 932, '&lowend=0');
     assert.equal(phoneMarquee.tracks, 0, 'phone must not mount the rAF marquee track');
+    for (const name of ['stats-shimmer', 'sparkle-pulse', 'vinyl-spin']) {
+      assert.ok(!phoneMarquee.runningAnims.includes(name), `phone must not run the ${name} ambient loop`);
+    }
     const tabletMarquee = await inspectMarquee(browser, origin, 820, 1080, '&lowend=0');
     assert.ok(tabletMarquee.tracks > 0, 'tablet keeps the rAF marquee track');
+    assert.ok(tabletMarquee.runningAnims.includes('stats-shimmer'), 'tablet keeps the stats shimmer');
+    assert.ok(tabletMarquee.runningAnims.includes('vinyl-spin'), 'tablet keeps the vinyl spin');
   } finally {
     await browser.close();
     server.close();
