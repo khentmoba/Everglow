@@ -3181,6 +3181,44 @@ export function MangaReaderView({
     [chapterId, params.slug, params.seriesFormat, isWebtoon, scrollToWebtoonPage],
   );
 
+  // Stable per-page callbacks so memoized ReaderPageImage children do not
+  // re-render every page when the reader's page index or chrome changes.
+  const pageHandlersRef = useRef({ onDimensions: handlePageDimensions, onErrorChange: handlePageErrorChange });
+  pageHandlersRef.current = { onDimensions: handlePageDimensions, onErrorChange: handlePageErrorChange };
+  const pageCallbacksRef = useRef(
+    new Map<
+      string,
+      {
+        onDimensions: (w: number, h: number) => void;
+        onErrorChange: (err: boolean) => void;
+        onLongPress: (url: string, num: number) => void;
+        onPanelsDetected: (panels: GuidedPanelRect[]) => void;
+      }
+    >(),
+  );
+  useEffect(() => () => pageCallbacksRef.current.clear(), []);
+  const handleCdnStepResolved = useCallback((step: number) => {
+    workingCdnStepRef.current = step;
+  }, []);
+  const getPageCallbacks = (segChapterId: string, idx: number) => {
+    const key = `${segChapterId}:${idx}`;
+    let callbacks = pageCallbacksRef.current.get(key);
+    if (!callbacks) {
+      callbacks = {
+        onDimensions: (w, h) => pageHandlersRef.current.onDimensions(segChapterId, idx, w, h),
+        onErrorChange: (err) => pageHandlersRef.current.onErrorChange(key, err),
+        onLongPress: (resolvedUrl, num) => {
+          lastSwipeAtRef.current = Date.now();
+          setPageAction({ url: resolvedUrl, pageNumber: num, key });
+        },
+        onPanelsDetected: (panels) =>
+          setDetectedPanelsByKey((prev) => (prev[key] ? prev : { ...prev, [key]: panels })),
+      };
+      pageCallbacksRef.current.set(key, callbacks);
+    }
+    return callbacks;
+  };
+
   // RTL-mirrored slide page animations
   const pageAnimClass = useMemo(() => {
     if (settings.pageTransition === 'none') return '';
@@ -3208,6 +3246,7 @@ export function MangaReaderView({
     horizontal: boolean,
   ) => {
     const key = `${seg.chapter.id}:${idx}`;
+    const pageCallbacks = getPageCallbacks(seg.chapter.id, idx);
     const isActiveSeg = seg.chapter.id === chapterId;
     const pendingIdx = !horizontal && pendingResumeRef.current?.chapterId === seg.chapter.id ? pendingResumeRef.current.pageIdx : -1;
     const eagerForResume = pendingIdx >= 0 && idx <= pendingIdx;
@@ -3260,13 +3299,10 @@ export function MangaReaderView({
           sampleEdgeColor={settings.background === 'auto' && isActiveSeg && idx === pageIdx}
           onEdgeColor={setAdaptiveBgColor}
           colorFilter={stageFilter}
-          onDimensions={(w, h) => handlePageDimensions(seg.chapter.id, idx, w, h)}
-          onCdnStepResolved={(s) => { workingCdnStepRef.current = s; }}
-          onErrorChange={(err) => handlePageErrorChange(key, err)}
-          onLongPress={(resolvedUrl, num) => {
-            lastSwipeAtRef.current = Date.now();
-            setPageAction({ url: resolvedUrl, pageNumber: num, key });
-          }}
+          onDimensions={pageCallbacks.onDimensions}
+          onCdnStepResolved={handleCdnStepResolved}
+          onErrorChange={pageCallbacks.onErrorChange}
+          onLongPress={pageCallbacks.onLongPress}
         />
       </div>
     );
@@ -3744,6 +3780,7 @@ export function MangaReaderView({
             {visualSpreadOrder.map((slot) => {
               const key = `${chapterId}:${slot.pageIndex}:${slot.cropHalf ?? 'full'}`;
               const rawKey = `${chapterId}:${slot.pageIndex}`;
+              const pageCallbacks = getPageCallbacks(chapterId, slot.pageIndex);
               return (
                 <ReaderPageImage
                   key={key}
@@ -3760,14 +3797,9 @@ export function MangaReaderView({
                   detectPanels={settings.guidedPanelZoom}
                   knownAspect={aspectMapRef.current.get(rawKey)}
                   reloadToken={pageReloadTokens[rawKey] ?? 0}
-                  onDimensions={(w, h) => handlePageDimensions(chapterId, slot.pageIndex, w, h)}
-                  onPanelsDetected={(panels) =>
-                    setDetectedPanelsByKey((prev) => (prev[rawKey] ? prev : { ...prev, [rawKey]: panels }))
-                  }
-                  onLongPress={(resolvedUrl, num) => {
-                    lastSwipeAtRef.current = Date.now();
-                    setPageAction({ url: resolvedUrl, pageNumber: num, key: rawKey });
-                  }}
+                  onDimensions={pageCallbacks.onDimensions}
+                  onPanelsDetected={pageCallbacks.onPanelsDetected}
+                  onLongPress={pageCallbacks.onLongPress}
                 />
               );
             })}
