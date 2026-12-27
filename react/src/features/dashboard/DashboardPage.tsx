@@ -14,6 +14,7 @@ import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { EverglowBackground, type RadialGlow } from '../../shared/widgets/EverglowBackground';
 import { Icon } from '../../shared/widgets/Icon';
 import { DailyBloom } from '../daily_bloom/DailyBloom';
+import { gardenStore } from '../daily_bloom/gardenService';
 import { guardianService } from '../guardian/guardianService';
 import { moodController } from '../heartbeat/moodService';
 import { XpProgressSection } from '../xp/XpProgressSection';
@@ -321,6 +322,15 @@ export function DashboardPage() {
     }
     return () => clearTimeout(t);
   }, [auth.isReady, auth.currentUser]);
+
+  // dashboard_screen.dart `_syncGarden`: count today's visit 1.5s after the
+  // uid arrives. Kept here (not inside the deferred garden card) so opening
+  // Home without scrolling still advances the streak and daily XP.
+  useEffect(() => {
+    if (!auth.uid) return;
+    const timer = window.setTimeout(() => void gardenStore.recordInteraction(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [auth.uid]);
 
   if (!auth.isReady) {
     return (
