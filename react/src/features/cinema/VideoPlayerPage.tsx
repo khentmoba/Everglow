@@ -31,7 +31,7 @@ import {
   parseEmbedScrollDelta,
   PLAYER_MESSAGE_TYPES,
 } from '../../shared/utils/playerProtocol';
-import { isDialogOpen, showModalBottomSheet } from '../../shared/widgets/Dialogs';
+import { isDialogOpen, showModalBottomSheet, useDialogOpen } from '../../shared/widgets/Dialogs';
 import { isEditableTarget, resolveEverglowPlayerKey } from '../../shared/widgets/everglowPlayerKeys';
 import { Icon } from '../../shared/widgets/Icon';
 import { OfflineVideoHud } from '../../shared/widgets/OfflineVideoHud';
@@ -1699,6 +1699,7 @@ function VideoPlayerScreen(props: PlayerProps) {
   const navigate = useNavigate();
   const { width, height } = useViewport();
   const isTvMode = useValue(TvMode.isTvMode);
+  const dialogOpen = useDialogOpen();
   const rootRef = useRef<HTMLDivElement>(null);
   const tvBarRef = useRef<HTMLDivElement>(null);
   const [tvHudVisible, setTvHudVisible] = useState(false);
@@ -1877,7 +1878,7 @@ function VideoPlayerScreen(props: PlayerProps) {
     return false;
   };
   useTvSpatialNav({
-    enabled: isTvMode && (!full || c.iframeFailed || tvControlsFocused),
+    enabled: isTvMode && (!full || c.iframeFailed || tvControlsFocused || dialogOpen),
     scopeRef: rootRef,
   });
 

@@ -212,8 +212,29 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
       Boolean(document.activeElement?.closest('[aria-label="TV Player Controls"]')),
     );
     assert.equal(toolbarFocused, true, 'ArrowDown in TV fullscreen player must focus TV Player Controls toolbar');
-    // Back hides the top menu, second Back returns straight to Cinema.
+    // Open Switch Server sheet from the Quick Bar and verify D-pad Down moves between providers.
+    for (let i = 0; i < 5; i++) {
+      const lbl = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+      if (lbl.includes('Switch Server')) break;
+      await page.keyboard.press('ArrowRight');
+    }
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[role="dialog"]', { timeout: 5_000 });
+    await page.waitForFunction(
+      () => Boolean(document.activeElement?.closest('[role="dialog"]')),
+      null,
+      { timeout: 5_000 },
+    );
+    const beforeProvider = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+    await page.keyboard.press('ArrowDown');
+    const afterProvider = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
+    assert.ok(
+      afterProvider && afterProvider !== beforeProvider,
+      `ArrowDown inside Switch Provider popup must move focus to next server (before="${beforeProvider}", after="${afterProvider}")`,
+    );
+    // Close Switch Provider popup, then Back returns straight to Cinema.
     await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), null, { timeout: 5_000 });
     await page.keyboard.press('Escape');
     await page.waitForURL(/\/cinema(\?|$)/, { timeout: 10_000 });
 

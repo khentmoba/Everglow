@@ -20,7 +20,7 @@ import {
   type FailoverState,
 } from '../../shared/utils/playerFailover';
 import { CircularProgress } from '../../shared/widgets/CircularProgress';
-import { isDialogOpen, showModalBottomSheet } from '../../shared/widgets/Dialogs';
+import { isDialogOpen, showModalBottomSheet, useDialogOpen } from '../../shared/widgets/Dialogs';
 import { Icon } from '../../shared/widgets/Icon';
 import { blankMediaItem, type MediaItem, TmdbImages } from '../cinema/cinemaTypes';
 import { PlayerMemoryService } from '../cinema/playerServices';
@@ -1794,8 +1794,9 @@ export function AnimeXWatchPage({ controller }: { controller: AnimexWatchControl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isTvMode, hideTvHud, wakeTvHud, flashTvFeedback]);
 
+  const dialogOpen = useDialogOpen();
   useTvSpatialNav({
-    enabled: isTvMode && (tvControlsFocused || !url),
+    enabled: isTvMode && (tvControlsFocused || !url || dialogOpen),
     scopeRef: tvRootRef,
   });
 
