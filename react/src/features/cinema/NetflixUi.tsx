@@ -16,6 +16,11 @@ import { NetflixColors, TmdbImages, type MediaItem } from './cinemaTypes';
 import { showNetflixTouchPreview } from './NetflixTouchPreview';
 import { fetchMediaDetails } from './tmdbService';
 
+const supportsOverflowAnchor =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('overflow-anchor', 'auto');
+
 export interface NetflixNavLink {
   label: string;
   tab: number;
@@ -572,6 +577,7 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
   height,
   progressLabel,
   caption = false,
+  contentVisibility = false,
   onFocusItem,
 }: {
   item: MediaItem;
@@ -590,6 +596,8 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
   height?: number;
   /** Name the title under the art: a grid of posters alone cannot confirm a match. */
   caption?: boolean;
+  /** Skip offscreen paint/layout in long poster grids; the card owns its own shadow/transform. */
+  contentVisibility?: boolean;
   onFocusItem?: (item: MediaItem) => void;
 }) {
   const { width: vw } = useViewport();
@@ -729,6 +737,7 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        ...(contentVisibility && supportsOverflowAnchor ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 220px' } : {}),
       }}
     >
       {posterUrl && !imgErr ? (

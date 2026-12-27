@@ -1,13 +1,15 @@
 // Port of lib/shared/widgets/everglow/everglow_marquee.dart.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { motionReduced } from '../../core/theme/motion';
+import { useViewport } from '../../core/system/viewport';
+import { reduceAmbientMotion } from '../../core/theme/motion';
 import { startVisibleRaf } from '../../core/utils/liveSource';
 
 const MARQUEE_PX_PER_SEC = 34;
 const MARQUEE_GAP = 12;
 
 export function EverglowMarquee({ children, height }: { children: ReactNode[]; height: number }) {
-  const reduceAmbient = motionReduced();
+  const { width: viewportWidth, height: viewportHeight } = useViewport();
+  const reduceAmbient = reduceAmbientMotion(viewportWidth, viewportHeight);
   const outerRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const firstSetRef = useRef<HTMLDivElement>(null);
@@ -19,6 +21,7 @@ export function EverglowMarquee({ children, height }: { children: ReactNode[]; h
   const loopWidthRef = useRef(0);
 
   useEffect(() => {
+    if (reduceAmbient) return;
     const outer = outerRef.current;
     if (!outer || typeof IntersectionObserver === 'undefined') return;
     const io = new IntersectionObserver(
@@ -29,7 +32,7 @@ export function EverglowMarquee({ children, height }: { children: ReactNode[]; h
     );
     io.observe(outer);
     return () => io.disconnect();
-  }, []);
+  }, [reduceAmbient]);
 
   useEffect(() => {
     if (reduceAmbient || children.length === 0) return;

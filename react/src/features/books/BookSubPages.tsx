@@ -214,7 +214,7 @@ export function BookDetailPage() {
         <div style={{ textAlign: 'center', padding: 24 }}>
           {resolving ? (
             <>
-              <div style={{ width: 34, height: 34, borderRadius: '50%', border: `3px solid ${withAlpha(AppColors.roseQuartz, 0.25)}`, borderTopColor: AppColors.roseQuartz, margin: '0 auto 14px', animation: 'spin 900ms linear infinite' }} />
+              <div className="eg-gate-spin" style={{ width: 34, height: 34, borderRadius: '50%', border: `3px solid ${withAlpha(AppColors.roseQuartz, 0.25)}`, borderTopColor: AppColors.roseQuartz, margin: '0 auto 14px', animation: 'spin 900ms linear infinite' }} />
               <div style={{ fontFamily: Fonts.display, fontSize: 21 }}>Opening this book…</div>
             </>
           ) : (

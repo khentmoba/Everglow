@@ -100,6 +100,11 @@ function ClothCover({ title, author, width }: { title: string; author: string; w
 }
 
 /** A 2:3 cover with a soft spine highlight and a lettered cloth fallback. */
+const supportsOverflowAnchor =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('overflow-anchor', 'auto');
+
 export function BookCover({
   imageUrl,
   title,
@@ -137,6 +142,7 @@ export function BookCover({
         boxShadow: reduceAmbientMotion(viewport)
           ? undefined
           : boxShadow([{ color: withAlpha('#000000', 0.45), blur: 14, offset: [0, 8] }]),
+        ...(supportsOverflowAnchor ? { contentVisibility: 'auto', containIntrinsicSize: `auto ${width * 1.5}px` } : {}),
       }}
     >
       <div style={{ position: 'absolute', inset: 0, borderRadius: radius, overflow: 'hidden' }}>

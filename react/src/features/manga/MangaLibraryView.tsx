@@ -18,6 +18,11 @@ import { loadResumeAnchor } from './readerSettings';
 
 import { STATUS_LABELS } from './mangaPageHelpers';
 
+const supportsOverflowAnchor =
+  typeof CSS !== 'undefined' &&
+  typeof CSS.supports === 'function' &&
+  CSS.supports('overflow-anchor', 'auto');
+
 export interface MangaLibraryCollectionViewProps {
   savedBookmarks: KatanaBookmark[];
   filteredLibrary: KatanaBookmark[];
@@ -110,6 +115,7 @@ export function MangaLibraryCollectionView({
                 padding: '12px 0',
                 borderBottom: `1px solid ${withAlpha(KatanaColors.border, 0.75)}`,
                 background: selected ? withAlpha(KatanaColors.accent, 0.08) : 'transparent',
+                ...(supportsOverflowAnchor ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 110px' } : {}),
               }}
             >
               <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -253,6 +259,7 @@ export function MangaLibraryCollectionView({
                 boxShadow: selected
                   ? `0 0 0 2px ${KatanaColors.accent}, 0 6px 18px rgba(0,0,0,0.45)`
                   : '0 6px 18px rgba(0,0,0,0.38)',
+                ...(supportsOverflowAnchor ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 288px' } : {}),
               }}
             >
               <button
@@ -399,7 +406,12 @@ export function MangaLibraryCollectionView({
                 type="button"
                 className="bare-button"
                 onClick={() => (librarySelectMode ? onToggleSelectSlug(bm.slug) : onOpenDetail(bm.slug))}
-                style={{ textAlign: 'left', paddingTop: 7, width: '100%' }}
+                style={{
+                  textAlign: 'left',
+                  paddingTop: 7,
+                  width: '100%',
+                  ...(supportsOverflowAnchor ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 64px' } : {}),
+                }}
               >
                 <div
                   className="clamp-2"

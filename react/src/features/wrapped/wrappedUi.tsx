@@ -483,6 +483,7 @@ export function MusicEqualizer({ accent = AppColors.auroraTeal }: { accent?: str
       {bars.map((b, i) => (
         <span
           key={i}
+          className="eg-gate-eq"
           style={{
             width: 3,
             height: '100%',

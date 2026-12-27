@@ -472,6 +472,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
 .stats-sparkle { animation: sparkle-pulse 1.1s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .stats-shimmer::after, .stats-sparkle { animation: none; }
+  .stats-shimmer::after { opacity: 0; }
 }
 
 @keyframes vinyl-spin { to { transform: rotate(360deg); } }
@@ -752,4 +753,58 @@ html[data-tv-mode="1"] .tv-sidebar-item:focus {
     transform: none !important;
     transition: none;
   }
+}
+
+/* Phone/low-end ambient motion gate (mirrors reduceAmbientMotion). */
+html.eg-reduce-ambient .stats-shimmer::after,
+html.eg-reduce-ambient .stats-sparkle,
+html.eg-reduce-ambient .vinyl-spin,
+html.eg-reduce-ambient .player-pulse-ring,
+html.eg-reduce-ambient .player-loader-ring,
+html.eg-reduce-ambient .player-loader-bar,
+html.eg-reduce-ambient .skeleton-pulse,
+html.eg-reduce-ambient .katana-cover-shimmer::after,
+html.eg-reduce-ambient .katana-search-pulse,
+html.eg-reduce-ambient .eg-search-pulse,
+html.eg-reduce-ambient .eg-shimmer::after,
+html.eg-reduce-ambient .anx-shimmer::after,
+html.eg-reduce-ambient .anx-dot-pulse,
+html.eg-reduce-ambient .anx-ticker-track,
+html.eg-reduce-ambient .door-breathe,
+html.eg-reduce-ambient .door-halo-pulse,
+html.eg-reduce-ambient .door-sparkle-layer,
+html.eg-reduce-ambient .emblem-breath,
+html.eg-reduce-ambient .emblem-spin,
+html.eg-reduce-ambient .heart-pulse,
+html.eg-reduce-ambient .heart-glow,
+html.eg-reduce-ambient .guardian-float,
+html.eg-reduce-ambient .mood-heart-pulse,
+html.eg-reduce-ambient .days-hero-aura,
+html.eg-reduce-ambient .days-hero-sparkle,
+html.eg-reduce-ambient .wrapped-orb-a,
+html.eg-reduce-ambient .wrapped-orb-b,
+html.eg-reduce-ambient .wrapped-orb-c,
+html.eg-reduce-ambient .wrapped-spin-slow,
+html.eg-reduce-ambient .wrapped-vinyl-spin,
+html.eg-reduce-ambient .wrapped-motchi-bob,
+html.eg-reduce-ambient .wrapped-heart-ring,
+html.eg-reduce-ambient .wrapped-sparkle,
+html.eg-reduce-ambient .wrapped-shimmer-sheen::after,
+html.eg-reduce-ambient .wrapped-text-glow[data-text]::after,
+html.eg-reduce-ambient .eg-gate-spin,
+html.eg-reduce-ambient .eg-gate-indeterminate,
+html.eg-reduce-ambient .eg-gate-eq {
+  animation: none !important;
+  will-change: auto;
+}
+html.eg-reduce-ambient .stats-shimmer::after,
+html.eg-reduce-ambient .wrapped-shimmer-sheen::after {
+  opacity: 0;
+}
+html.eg-reduce-ambient .wrapped-heart-ring {
+  opacity: 0.45;
+}
+html.eg-reduce-ambient .katana-cover-shimmer::after,
+html.eg-reduce-ambient .anx-shimmer::after {
+  background: none;
 }

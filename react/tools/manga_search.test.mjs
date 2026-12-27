@@ -89,6 +89,25 @@ test('tokenSimilarity stays guarded for very short tokens', () => {
   assert.ok(tokenSimilarity('sol', 'solo') < 1);
 });
 
+test('fuzzy scoring keeps exact scores after the fast-path caches', () => {
+  assert.equal(tokenSimilarity('sulu', 'solo'), 0.7625);
+  assert.equal(tokenSimilarity('pice', 'piece'), 0.7833333333333334);
+  assert.equal(tokenSimilarity('levelling', 'leveling'), 0.919281045751634);
+  assert.equal(tokenSimilarity('piece garden sword', 'academy one punch'), 0.2604761904761904);
+  assert.equal(fuzzyTitleScore('solo leveling', 'Solo Leveling', []), 1);
+  assert.equal(fuzzyTitleScore('leveling solo', 'Solo Leveling', []), 1);
+  assert.equal(fuzzyTitleScore('solo solo', 'Solo Leveling', []), 0.5);
+  assert.equal(fuzzyTitleScore('solo levling', 'Solo Leveling', ['Ore dake Level Up na Ken']), 0.9343750000000001);
+  assert.equal(fuzzyTitleScore('aaa', 'aao', []), 0.63125);
+  assert.equal(fuzzyTitleScore('zzzz', 'Solo Leveling', []), 0);
+  // foldRomajiToken is not idempotent: repeated vowels still match after the
+  // second normalization pass the old tokenSimilarity performed.
+  assert.equal(fuzzyTitleScore('oneee piece', 'One Piece', []), 1);
+  assert.equal(fuzzyTitleScore('cooool', 'Cool', []), 1);
+  assert.equal(fuzzyTitleScore('sooolo', 'Solo', []), 1);
+  assert.equal(tokenSimilarity('oneee', 'one'), 0.7232142857142857);
+});
+
 test('fuzzyTitleScore: typo, order-free, alt-name, and Japanese matches', () => {
   assert.ok(
     fuzzyTitleScore('SULU', soloLeveling.title, soloLeveling.altNames) >= 0.6,

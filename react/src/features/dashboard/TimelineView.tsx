@@ -2,7 +2,8 @@
 // and milestone_photo.dart.
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Curves, motionReduced } from '../../core/theme/motion';
+import { Curves, reduceAmbientMotion } from '../../core/theme/motion';
+import { useViewport } from '../../core/system/viewport';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius, AppSpacing } from '../../core/theme/layout';
 import { Align, linear } from '../../core/theme/paint';
@@ -192,7 +193,8 @@ export function TimelineView() {
   const glideRafRef = useRef<number | null>(null);
   const focusRafRef = useRef<number | null>(null);
   const isGlidingRef = useRef(false);
-  const reduceAmbient = motionReduced();
+  const { width: viewportWidth, height: viewportHeight } = useViewport();
+  const reduceAmbient = reduceAmbientMotion(viewportWidth, viewportHeight);
   const cardWidth = useTimelineCardWidth();
 
   // Latest milestones length for callbacks/effects that must not re-run on

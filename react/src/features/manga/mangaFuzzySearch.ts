@@ -6,7 +6,26 @@
  * mangaSearchAndTrust.ts to keep that file under the repo lint line budget;
  * re-exported from there so existing imports keep working.
  */
+import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+
 const COMBINING_MARKS_RE = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/g;
+
+// Search runs these helpers over every cached title on every keystroke, so
+// the same strings and token pairs repeat hundreds of times. Bounded caches
+// keep the pure results without retaining unbounded catalog text.
+const NORMALIZE_CACHE_MAX = 4096;
+const TOKENIZE_CACHE_MAX = 4096;
+const SKELETON_CACHE_MAX = 4096;
+const CHARS_CACHE_MAX = 4096;
+const MASK_CACHE_MAX = 4096;
+const PAIR_CACHE_MAX = 8192;
+const normalizeCache = new Map<string, string>();
+const tokenizeCache = new Map<string, string[]>();
+const skeletonCache = new Map<string, string>();
+const charsCache = new Map<string, string[]>();
+const maskCache = new Map<string, [number, number]>();
+const pairCache = new Map<string, number>();
+clearOnLogout(normalizeCache, tokenizeCache, skeletonCache, charsCache, maskCache, pairCache);
 
 /** NFKD + combining-mark strip (so `Pokémon` -> `pokemon`), recomposed and lowercased. */
 function stripDiacritics(raw: string): string {
@@ -56,16 +75,46 @@ function foldRomajiToken(token: string): string {
  */
 export function normalizeSearchText(s: string): string {
   if (!s) return '';
+  const cached = normalizeCache.get(s);
+  if (cached !== undefined) return cached;
   const collapsed = stripDiacritics(s)
     .replace(/[^a-z0-9\u3040-\u30ff\u31f0-\u31ff\u4e00-\u9fff\uac00-\ud7af]+/g, ' ')
     .trim()
     .replace(/\s+/g, ' ');
-  if (!collapsed) return '';
-  return collapsed.split(' ').map(foldRomajiToken).join(' ');
+  const result = collapsed ? collapsed.split(' ').map(foldRomajiToken).join(' ') : '';
+  setBoundedCache(normalizeCache, s, result, NORMALIZE_CACHE_MAX);
+  return result;
 }
 
 function clamp01(n: number): number {
   return Math.max(0, Math.min(1, n));
+}
+
+function charsOf(s: string): string[] {
+  const cached = charsCache.get(s);
+  if (cached !== undefined) return cached;
+  const chars = Array.from(s);
+  setBoundedCache(charsCache, s, chars, CHARS_CACHE_MAX);
+  return chars;
+}
+
+function letterMaskOf(s: string): [number, number] {
+  const cached = maskCache.get(s);
+  if (cached !== undefined) return cached;
+  let low = 0;
+  let high = 0;
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code >= 97 && code <= 122) low |= 1 << (code - 97);
+    else if (code >= 48 && code <= 57) {
+      const digit = code - 48;
+      if (digit < 6) low |= 1 << (26 + digit);
+      else high |= 1 << (digit - 6);
+    } else if (code > 127) high |= 1 << 4;
+  }
+  const mask: [number, number] = [low, high];
+  setBoundedCache(maskCache, s, mask, MASK_CACHE_MAX);
+  return mask;
 }
 
 /** Substitution cost: non-initial vowel<->vowel swaps cost 0.5 (the `sulu`~`solo` typo class). */
@@ -77,31 +126,35 @@ function substitutionCost(a: string, b: string, i: number, j: number): number {
 
 /** Optimal-string-alignment Damerau-Levenshtein distance over Unicode code points. */
 function damerauLevenshtein(a: string, b: string): number {
-  const aChars = Array.from(a);
-  const bChars = Array.from(b);
+  const aChars = charsOf(a);
+  const bChars = charsOf(b);
   const aLen = aChars.length;
   const bLen = bChars.length;
   if (aLen === 0) return bLen;
   if (bLen === 0) return aLen;
-  const dp: number[][] = Array.from({ length: aLen + 1 }, () => Array.from({ length: bLen + 1 }, () => 0));
-  for (let i = 0; i <= aLen; i++) dp[i][0] = i;
-  for (let j = 0; j <= bLen; j++) dp[0][j] = j;
+  let prevPrev: Float64Array | null = null;
+  let prev = new Float64Array(bLen + 1);
+  for (let j = 0; j <= bLen; j++) prev[j] = j;
   for (let i = 1; i <= aLen; i++) {
+    const cur = new Float64Array(bLen + 1);
+    cur[0] = i;
     for (let j = 1; j <= bLen; j++) {
       const cost = substitutionCost(aChars[i - 1], bChars[j - 1], i - 1, j - 1);
-      let best = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      let best = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
       if (
         i > 1 &&
         j > 1 &&
         aChars[i - 1] === bChars[j - 2] &&
         aChars[i - 2] === bChars[j - 1]
       ) {
-        best = Math.min(best, dp[i - 2][j - 2] + 1);
+        best = Math.min(best, prevPrev![j - 2] + 1);
       }
-      dp[i][j] = best;
+      cur[j] = best;
     }
+    prevPrev = prev;
+    prev = cur;
   }
-  return dp[aLen][bLen];
+  return prev[bLen];
 }
 
 function ratioFromDistance(distance: number, lenA: number, lenB: number): number {
@@ -111,11 +164,11 @@ function ratioFromDistance(distance: number, lenA: number, lenB: number): number
 }
 
 function longestCommonSubsequenceLength(a: string, b: string): number {
-  const aChars = Array.from(a);
-  const bChars = Array.from(b);
-  let prev = Array.from({ length: bChars.length + 1 }, () => 0);
+  const aChars = charsOf(a);
+  const bChars = charsOf(b);
+  let prev = new Uint16Array(bChars.length + 1);
   for (let i = 1; i <= aChars.length; i++) {
-    const cur = Array.from({ length: bChars.length + 1 }, () => 0);
+    const cur = new Uint16Array(bChars.length + 1);
     for (let j = 1; j <= bChars.length; j++) {
       cur[j] =
         aChars[i - 1] === bChars[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
@@ -126,8 +179,8 @@ function longestCommonSubsequenceLength(a: string, b: string): number {
 }
 
 function commonPrefixLength(a: string, b: string): number {
-  const aChars = Array.from(a);
-  const bChars = Array.from(b);
+  const aChars = charsOf(a);
+  const bChars = charsOf(b);
   let n = 0;
   while (n < aChars.length && n < bChars.length && aChars[n] === bChars[n]) n += 1;
   return n;
@@ -141,9 +194,14 @@ function commonPrefixLength(a: string, b: string): number {
  * Non-latin tokens (CJK) keep themselves; their similarity is distance-based.
  */
 function phoneticSkeleton(normalized: string): string {
+  const cached = skeletonCache.get(normalized);
+  if (cached !== undefined) return cached;
   const token = normalized.replace(/\s+/g, '');
   if (!token) return '';
-  if (!/^[a-z0-9]+$/.test(token)) return token;
+  if (!/^[a-z0-9]+$/.test(token)) {
+    setBoundedCache(skeletonCache, normalized, token, SKELETON_CACHE_MAX);
+    return token;
+  }
   let s = token
     .replace(/tchi/g, 'chi')
     .replace(/sya/g, 'sha')
@@ -178,30 +236,26 @@ function phoneticSkeleton(normalized: string): string {
     .replace(/q/g, 'k')
     .replace(/c/g, 'k');
   let out = '';
-  const chars = Array.from(s);
+  const chars = charsOf(s);
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
     const mapped = i > 0 && 'aeiou'.includes(ch) ? 'V' : ch;
     if (mapped !== 'V' && out.endsWith(mapped)) continue;
     out += mapped;
   }
+  setBoundedCache(skeletonCache, normalized, out, SKELETON_CACHE_MAX);
   return out;
 }
 
-/**
- * Typo-tolerant token similarity in [0, 1]: blend of Damerau-Levenshtein ratio (0.45),
- * subsequence/prefix score (0.25), and phonetic-skeleton similarity (0.30).
- * Inputs are run through `normalizeSearchText` first, so diacritic/romaji variants of the
- * same token score 1. Non-initial vowel<->vowel swaps cost half an edit (the `sulu`~`solo`
- * typo class). Tokens of <=2 chars never score above 0.49 unless identical.
- */
-export function tokenSimilarity(a: string, b: string): number {
-  const na = normalizeSearchText(a);
-  const nb = normalizeSearchText(b);
+/** `tokenSimilarity` for tokens that are already normalized (skips re-normalizing). */
+function tokenSimilarityNormalized(na: string, nb: string): number {
   if (!na || !nb) return 0;
   if (na === nb) return 1;
-  const aLen = Array.from(na).length;
-  const bLen = Array.from(nb).length;
+  const pairKey = na < nb ? `${na}\u0000${nb}` : `${nb}\u0000${na}`;
+  const cached = pairCache.get(pairKey);
+  if (cached !== undefined) return cached;
+  const aLen = charsOf(na).length;
+  const bLen = charsOf(nb).length;
   const dlRatio = ratioFromDistance(damerauLevenshtein(na, nb), aLen, bLen);
   const maxLen = Math.max(aLen, bLen);
   const subseqPrefix = Math.max(
@@ -216,32 +270,53 @@ export function tokenSimilarity(a: string, b: string): number {
   } else if (!/^[a-z0-9\s]+$/.test(na) || !/^[a-z0-9\s]+$/.test(nb)) {
     skeletonSim = dlRatio;
   } else if (aSkel === bSkel) {
-    skeletonSim = Array.from(aSkel).length <= 1 ? 0.55 : 1;
+    skeletonSim = charsOf(aSkel).length <= 1 ? 0.55 : 1;
   } else {
     skeletonSim = ratioFromDistance(
       damerauLevenshtein(aSkel, bSkel),
-      Array.from(aSkel).length,
-      Array.from(bSkel).length,
+      charsOf(aSkel).length,
+      charsOf(bSkel).length,
     );
   }
   let score = 0.45 * dlRatio + 0.25 * subseqPrefix + 0.3 * skeletonSim;
   const minLen = Math.min(aLen, bLen);
   if (minLen <= 2) score = Math.min(score, 0.49);
   else if (minLen === 3) score = Math.min(score, 0.92);
-  return clamp01(score);
+  const result = clamp01(score);
+  setBoundedCache(pairCache, pairKey, result, PAIR_CACHE_MAX);
+  return result;
+}
+
+/**
+ * Typo-tolerant token similarity in [0, 1]: blend of Damerau-Levenshtein ratio (0.45),
+ * subsequence/prefix score (0.25), and phonetic-skeleton similarity (0.30).
+ * Inputs are run through `normalizeSearchText` first, so diacritic/romaji variants of the
+ * same token score 1. Non-initial vowel<->vowel swaps cost half an edit (the `sulu`~`solo`
+ * typo class). Tokens of <=2 chars never score above 0.49 unless identical.
+ */
+export function tokenSimilarity(a: string, b: string): number {
+  const na = normalizeSearchText(a);
+  const nb = normalizeSearchText(b);
+  return tokenSimilarityNormalized(na, nb);
 }
 
 function tokenizeForFuzzySearch(raw: string): string[] {
+  const cached = tokenizeCache.get(raw);
+  if (cached !== undefined) return cached;
   const normalized = normalizeSearchText(raw);
-  if (!normalized) return [];
+  if (!normalized) {
+    setBoundedCache(tokenizeCache, raw, [], TOKENIZE_CACHE_MAX);
+    return [];
+  }
   const tokens = normalized.split(' ').filter(Boolean);
   const meaningful = tokens.filter((t) => t !== 'the' && t !== 'a' && t !== 'an');
-  return meaningful.length > 0 ? meaningful : tokens;
+  const result = meaningful.length > 0 ? meaningful : tokens;
+  setBoundedCache(tokenizeCache, raw, result, TOKENIZE_CACHE_MAX);
+  return result;
 }
 
 /** Per-token acceptance bar: exact for <=2 chars, strong for 3, standard otherwise. */
-function fuzzyTokenAcceptThreshold(a: string, b: string): number {
-  const minLen = Math.min(Array.from(a).length, Array.from(b).length);
+function fuzzyTokenAcceptThreshold(minLen: number): number {
   if (minLen <= 2) return 0.99;
   if (minLen === 3) return 0.78;
   return 0.55;
@@ -249,24 +324,46 @@ function fuzzyTokenAcceptThreshold(a: string, b: string): number {
 
 function fuzzyCandidateScore(qTokens: string[], cTokens: string[]): number {
   if (qTokens.length === 0 || cTokens.length === 0) return 0;
+  // Old tokenSimilarity normalized each already-normalized token again, and
+  // foldRomajiToken is not idempotent (`oneee` -> `onee` -> `one`). Keep that
+  // second pass so scores stay identical, while caching the result.
+  const qSim = qTokens.map(normalizeSearchText);
+  const cSim = cTokens.map(normalizeSearchText);
   const pairs: Array<{ q: number; c: number; sim: number; lenDiff: number }> = [];
   for (let qi = 0; qi < qTokens.length; qi++) {
+    const qLen = charsOf(qTokens[qi]).length;
+    const qSimLen = charsOf(qSim[qi]).length;
     for (let ci = 0; ci < cTokens.length; ci++) {
+      const cLen = charsOf(cTokens[ci]).length;
+      const cSimLen = charsOf(cSim[ci]).length;
+      const threshold = fuzzyTokenAcceptThreshold(Math.min(qLen, cLen));
+      const sameSim = qSim[qi] === cSim[ci];
+      // <=2-char tokens only pass when their normalized forms are identical.
+      if (Math.min(qLen, cLen) <= 2 && !sameSim) continue;
+      if (!sameSim) {
+        // Upper bound: DL ratio <= 1 - lenDiff/avg on the double-normalized
+        // tokens, other terms <= 1.
+        if (1 - (0.45 * Math.abs(qSimLen - cSimLen)) / ((qSimLen + cSimLen) / 2) < threshold) continue;
+        // Zero shared letters caps the score at 0.525 (vowel swaps + skeleton), below every bar.
+        const qMask = letterMaskOf(qSim[qi]);
+        const cMask = letterMaskOf(cSim[ci]);
+        if ((qMask[0] & cMask[0]) === 0 && (qMask[1] & cMask[1]) === 0) continue;
+      }
       pairs.push({
         q: qi,
         c: ci,
-        sim: tokenSimilarity(qTokens[qi], cTokens[ci]),
-        lenDiff: Math.abs(Array.from(qTokens[qi]).length - Array.from(cTokens[ci]).length),
+        sim: tokenSimilarityNormalized(qSim[qi], cSim[ci]),
+        lenDiff: Math.abs(qLen - cLen),
       });
     }
   }
   pairs.sort((x, y) => y.sim - x.sim || x.lenDiff - y.lenDiff || x.q - y.q || x.c - y.c);
-  const usedQ = Array.from({ length: qTokens.length }, () => false);
-  const usedC = Array.from({ length: cTokens.length }, () => false);
+  const usedQ = new Array<boolean>(qTokens.length).fill(false);
+  const usedC = new Array<boolean>(cTokens.length).fill(false);
   let matched = 0;
   for (const pair of pairs) {
     if (usedQ[pair.q] || usedC[pair.c]) continue;
-    if (pair.sim < fuzzyTokenAcceptThreshold(qTokens[pair.q], cTokens[pair.c])) continue;
+    if (pair.sim < fuzzyTokenAcceptThreshold(Math.min(charsOf(qTokens[pair.q]).length, charsOf(cTokens[pair.c]).length))) continue;
     usedQ[pair.q] = true;
     usedC[pair.c] = true;
     matched += pair.sim;
@@ -301,7 +398,7 @@ export function fuzzyTitleScore(
     if (score > best) best = score;
     if (best >= 1) return 1;
   }
-  const queryChars = qTokens.reduce((n, t) => n + Array.from(t).length, 0);
+  const queryChars = qTokens.reduce((n, t) => n + charsOf(t).length, 0);
   if (queryChars < 4 && best < 1) best *= 0.75;
   return clamp01(best);
 }

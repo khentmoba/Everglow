@@ -1,0 +1,38 @@
+{
+  "generatedAt": "2026-12-27T00:51:42.855Z",
+  "shots": [
+    {
+      "out": "docs/pr-proof/pr-928/jukebox-phone.png",
+      "route": "/jukebox?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 932,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "92331906c6fa4d0bdaeb2d3dd69f00bd3c44843de66a3d49e60a6a6773ec6d74"
+    },
+    {
+      "out": "docs/pr-proof/pr-928/jukebox-tablet.png",
+      "route": "/jukebox?agent=1&hud=0",
+      "viewport": {
+        "width": 820,
+        "height": 1180,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "2fb6230e2a08337aaa50d3fa289e1362fb7d5ac77deb3065a7a6799e349682a1"
+    },
+    {
+      "out": "docs/pr-proof/pr-928/dashboard-full-phone.png",
+      "route": "/dashboard?agent=1&hud=0",
+      "viewport": {
+        "width": 430,
+        "height": 5089,
+        "deviceScaleFactor": 2,
+        "mobile": true
+      },
+      "sha256": "ba60f6ceec2d5a5a7e81619ceefcf98ca1cb24823cfa8dca331584b14d9e8a0a"
+    }
+  ]
+}
