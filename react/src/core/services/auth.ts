@@ -138,18 +138,18 @@ class AuthService {
                 this.hasResolvedAuthState = true;
                 this.hasSyncedUserDoc = false;
                 this.userDocSyncRetries = 0;
-                if (user && this.currentUser != null) {
-                  if (user.isAnonymous && this.isCoupleUser) {
-                    Logger.e(`[AuthService] clearing anonymous session for couple user ${this.currentUser} — real login required`);
-                    void import('./notifications')
-                      .then(({ notificationService }) => notificationService.syncAuthSession(false))
-                      .catch((e) => Logger.e('[AuthService] FCM session clear after anonymous cleanup failed (bg)', e));
-                    void withGetTimeout(signOut(auth), 'auth anonymous-session signOut', 15_000, true).catch((e) =>
-                      Logger.e('[AuthService] anonymous-session signOut failed', e),
-                    );
-                  } else {
-                    void this.syncUserDoc();
-                  }
+                // Anonymous tokens fail proxyTmdb and Firestore rules for every
+                // profile; auto-login must not enter /cinema on one.
+                if (user?.isAnonymous) {
+                  Logger.e(`[AuthService] clearing anonymous session for ${this.currentUser ?? 'signed-out'} profile — real login required`);
+                  void import('./notifications')
+                    .then(({ notificationService }) => notificationService.syncAuthSession(false))
+                    .catch((e) => Logger.e('[AuthService] FCM session clear after anonymous cleanup failed (bg)', e));
+                  void withGetTimeout(signOut(auth), 'auth anonymous-session signOut', 15_000, true).catch((e) =>
+                    Logger.e('[AuthService] anonymous-session signOut failed', e),
+                  );
+                } else if (user && this.currentUser != null) {
+                  void this.syncUserDoc();
                 } else if (Prefs.getString('fcm_device_token')) {
                   void import('./notifications')
                     .then(({ notificationService }) => notificationService.syncAuthSession(false))
@@ -193,8 +193,7 @@ class AuthService {
 
   get hasActiveSession(): boolean {
     if (this.isAgentSession || this.isOfflineMode) return true;
-    if (this.user == null) return false;
-    if (this.user.isAnonymous && this.isCoupleUser) return false;
+    if (this.user == null || this.user.isAnonymous) return false;
     return true;
   }
 
@@ -243,7 +242,7 @@ class AuthService {
   }
 
   get isReady(): boolean {
-    return this.currentUser != null && (this.user != null || this.isOfflineMode);
+    return this.currentUser != null && ((this.user != null && !this.user.isAnonymous) || this.isOfflineMode);
   }
 
   get partnerName(): string {
