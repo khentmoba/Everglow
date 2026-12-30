@@ -10,6 +10,9 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.endsWith('/core/services/firebase')) {
     return { url: 'mock:firebase', shortCircuit: true };
   }
+  if (specifier.endsWith('/core/services/firebaseApp')) {
+    return { url: 'mock:firebaseApp', shortCircuit: true };
+  }
   if (specifier.endsWith('/core/system/logger')) {
     return { url: 'mock:logger', shortCircuit: true };
   }
@@ -78,6 +81,17 @@ export async function load(url, context, nextLoad) {
       source: \`
         export const auth = { currentUser: { uid: 'clair-uid' } };
         export const db = {};
+      \`,
+    };
+  }
+  if (url === 'mock:firebaseApp') {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: \`
+        import * as fs from 'firebase/firestore';
+        export const auth = { currentUser: { uid: 'clair-uid' } };
+        export const loadFirestore = async () => ({ db: {}, fs });
       \`,
     };
   }

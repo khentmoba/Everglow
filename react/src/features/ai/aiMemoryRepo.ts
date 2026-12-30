@@ -1,26 +1,14 @@
 // Port of lib/features/ai/data/services/ai_memory_repo.dart.
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  updateDoc,
-  where,
-} from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { withGetTimeout } from '../../core/utils/liveSource';
 import { memoryFactFromJson, monthDayOf, parseFactStructure, type MemoryFact } from './memory';
 
-const factsRef = () => collection(doc(db, 'ai_memories', 'shared'), 'facts');
+const factsRef = async () => {
+  const { db, fs } = await loadFirestore();
+  return { fs, col: fs.collection(fs.doc(db, 'ai_memories', 'shared'), 'facts') };
+};
 
 export class AIMemoryRepository {
   private memories: string[] = [];
@@ -51,8 +39,9 @@ export class AIMemoryRepository {
     if (this.loadPromise) return this.loadPromise;
     this.loadPromise = (async () => {
       try {
+        const { fs, col } = await factsRef();
         const snap = await withGetTimeout(
-          getDocs(query(factsRef(), orderBy('createdAt', 'desc'), limit(150))),
+          fs.getDocs(fs.query(col, fs.orderBy('createdAt', 'desc'), fs.limit(150))),
           'AI memories load',
         );
         this.memories = snap.docs.map((d) => d.data().fact).filter((f): f is string => typeof f === 'string' && f !== '');
@@ -75,17 +64,18 @@ export class AIMemoryRepository {
     const clean = fact.trim();
     if (clean === '') return;
     try {
+      const { fs, col } = await factsRef();
       const refId = `fact_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const ref = doc(factsRef(), refId);
-      const existing = await withGetTimeout(getDoc(ref), 'AI memory save dup-check');
+      const ref = fs.doc(col, refId);
+      const existing = await withGetTimeout(fs.getDoc(ref), 'AI memory save dup-check');
       if (!existing.exists()) {
         await withGetTimeout(
-          setDoc(ref, {
+          fs.setDoc(ref, {
             fact: clean,
             category,
             monthDay: monthDayOf(new Date()),
             addedBy: this.uid,
-            createdAt: serverTimestamp(),
+            createdAt: fs.serverTimestamp(),
             confidence: 1.0,
             accessCount: 0,
             lastAccessed: null,
@@ -115,18 +105,20 @@ export class AIMemoryRepository {
           Logger.e('Failed to delete memory: fact has no id and no text to look up');
           throw new Error('Could not identify the memory to forget.');
         }
+        const { fs, col } = await factsRef();
         const snap = await withGetTimeout(
-          getDocs(query(factsRef(), where('fact', '==', lookup), limit(1))),
+          fs.getDocs(fs.query(col, fs.where('fact', '==', lookup), fs.limit(1))),
           'AI memory lookup',
         );
         for (const d of snap.docs) {
-          await withGetTimeout(deleteDoc(d.ref), 'AI memory delete', 15_000, true);
+          await withGetTimeout(fs.deleteDoc(d.ref), 'AI memory delete', 15_000, true);
           this.memories = this.memories.filter((m) => m !== lookup);
           this.factList = this.factList.filter((f) => f.fact !== lookup);
         }
         return;
       }
-      await withGetTimeout(deleteDoc(doc(factsRef(), factId)), 'AI memory delete', 15_000, true);
+      const { fs, col } = await factsRef();
+      await withGetTimeout(fs.deleteDoc(fs.doc(col, factId)), 'AI memory delete', 15_000, true);
       const removed = new Set(this.factList.filter((f) => f.id === factId).map((f) => f.fact));
       const index = this.memories.findIndex((m) => removed.has(m));
       if (index >= 0) this.memories.splice(index, 1);
@@ -140,7 +132,8 @@ export class AIMemoryRepository {
   async setPinned(factId: string, pinned: boolean): Promise<void> {
     if (factId === '') return;
     try {
-      await withGetTimeout(updateDoc(doc(factsRef(), factId), { pinned }), 'AI memory pin', 15_000, true);
+      const { fs, col } = await factsRef();
+      await withGetTimeout(fs.updateDoc(fs.doc(col, factId), { pinned }), 'AI memory pin', 15_000, true);
       this.factList = this.factList.map((f) => (f.id === factId ? { ...f, pinned } : f));
     } catch (e) {
       Logger.e(`Failed to pin memory: ${e}`, e);
@@ -166,21 +159,22 @@ export class AIMemoryRepository {
     const clean = fact.trim();
     if (clean === '') return;
     try {
+      const { fs, col } = await factsRef();
       const [s, r, o] = parseFactStructure(fact);
       const fields = { subject: subject ?? s, relation: relation ?? r, object: object ?? o };
       const refId = `fact_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const ref = doc(factsRef(), refId);
-      const existing = await withGetTimeout(getDoc(ref), 'AI memory save dup-check');
+      const ref = fs.doc(col, refId);
+      const existing = await withGetTimeout(fs.getDoc(ref), 'AI memory save dup-check');
       if (!existing.exists()) {
         await withGetTimeout(
-          setDoc(ref, {
+          fs.setDoc(ref, {
             fact: clean,
             category,
             monthDay: monthDayOf(occurredAt ?? new Date()),
             ...fields,
-            ...(occurredAt ? { occurredAt: Timestamp.fromDate(occurredAt) } : {}),
+            ...(occurredAt ? { occurredAt: fs.Timestamp.fromDate(occurredAt) } : {}),
             addedBy: this.uid,
-            createdAt: serverTimestamp(),
+            createdAt: fs.serverTimestamp(),
             confidence: 1.0,
             accessCount: 0,
             lastAccessed: null,

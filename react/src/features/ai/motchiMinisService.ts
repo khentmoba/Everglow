@@ -1,20 +1,9 @@
 // Port of lib/features/ai/data/services/motchi_minis_service.dart and domain/models/mini_game.dart.
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  type QuerySnapshot,
-} from 'firebase/firestore';
+import type { QuerySnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { just, parseTimestampOrNull as parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, lazySource, parseTimestampOrNull as parseTimestamp, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export type MiniGame = { id: string; title: string; html: string; createdBy: string; createdAt: Date | null };
 
@@ -24,23 +13,27 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 export const motchiMinisService = {
   watchMinis(): Source<MiniGame[]> {
     if (AgentMode.demo) return just([]);
-    return withFirestoreTimeout(
-      snapshots<QuerySnapshot, MiniGame[]>(
-        (next, error) =>
-          onSnapshot(query(collection(db, 'motchi_games'), orderBy('createdAt', 'desc'), limit(SHELF_LIMIT)), next, error),
-        (snap) =>
-          snap.docs.map((d) => {
-            const data = d.data();
-            return {
-              id: d.id,
-              title: str(data.title),
-              html: str(data.html),
-              createdBy: str(data.createdBy),
-              createdAt: parseTimestamp(data.createdAt),
-            };
-          }),
+    return lazySource(() =>
+      loadFirestore().then(({ db, fs }) =>
+        withFirestoreTimeout(
+          snapshots<QuerySnapshot, MiniGame[]>(
+            (next, error) =>
+              fs.onSnapshot(fs.query(fs.collection(db, 'motchi_games'), fs.orderBy('createdAt', 'desc'), fs.limit(SHELF_LIMIT)), next, error),
+            (snap) =>
+              snap.docs.map((d) => {
+                const data = d.data();
+                return {
+                  id: d.id,
+                  title: str(data.title),
+                  html: str(data.html),
+                  createdBy: str(data.createdBy),
+                  createdAt: parseTimestamp(data.createdAt),
+                };
+              }),
+          ),
+          { label: 'motchi-minis', idleMs: 240_000 },
+        ),
       ),
-      { label: 'motchi-minis', idleMs: 240_000 },
     );
   },
 
@@ -49,12 +42,13 @@ export const motchiMinisService = {
     if (html.trim() === '') return false;
     if (AgentMode.demo) return true;
     try {
+      const { db, fs } = await loadFirestore();
       await withGetTimeout(
-        addDoc(collection(db, 'motchi_games'), {
+        fs.addDoc(fs.collection(db, 'motchi_games'), {
           title: clean.length > 80 ? `${clean.slice(0, 80)}…` : clean,
           html,
           createdBy,
-          createdAt: serverTimestamp(),
+          createdAt: fs.serverTimestamp(),
         }),
         'mini save',
         15_000,
@@ -70,7 +64,8 @@ export const motchiMinisService = {
   async deleteMini(id: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await withGetTimeout(deleteDoc(doc(db, 'motchi_games', id)), 'mini delete', 15_000, true);
+      const { db, fs } = await loadFirestore();
+      await withGetTimeout(fs.deleteDoc(fs.doc(db, 'motchi_games', id)), 'mini delete', 15_000, true);
     } catch (e) {
       Logger.e('Error deleting mini game', e);
       // Rethrow like every sibling delete: the shelf page must not claim

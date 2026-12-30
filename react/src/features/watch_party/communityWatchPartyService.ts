@@ -1,23 +1,12 @@
-import {
-  collection,
-  deleteDoc,
-  deleteField,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  updateDoc,
-  type DocumentData,
-  type QuerySnapshot,
+import type {
+  DocumentData,
+  QuerySnapshot,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
-import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import {
   createRoomChatStream,
   EVERGLOW_SERVER,
@@ -173,14 +162,18 @@ export function communityRoomsStream(): Source<CommunityWatchPartyRoom[]> {
     seedDemoCommunityRooms();
     return demoCommunityChanges.source;
   }
-  const q = query(collection(db, 'community_watch_rooms'), orderBy('updatedAt', 'desc'), limit(30));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, CommunityWatchPartyRoom[]>(
-      (next, error) => onSnapshot(q, next, error),
-      (snap) => snap.docs.map((d) => fromFirestoreCommunityRoom(d.data(), d.id)),
-    ),
-    // The room list changes rarely; 240s avoids 90s re-attach re-reads.
-    { label: 'community-watch-rooms', idleMs: 240_000 },
+  return lazySource(() =>
+    loadFirestore().then(({ db, fs }) => {
+      const q = fs.query(fs.collection(db, 'community_watch_rooms'), fs.orderBy('updatedAt', 'desc'), fs.limit(30));
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, CommunityWatchPartyRoom[]>(
+          (next, error) => fs.onSnapshot(q, next, error),
+          (snap) => snap.docs.map((d) => fromFirestoreCommunityRoom(d.data(), d.id)),
+        ),
+        // The room list changes rarely; 240s avoids 90s re-attach re-reads.
+        { label: 'community-watch-rooms', idleMs: 240_000 },
+      );
+    }),
   );
 }
 
@@ -198,14 +191,18 @@ export function communityRoomStream(roomId: string): Source<CommunityWatchPartyR
         data: (list) => l.data(list.find((r) => r.id === roomId) ?? null),
       });
   }
-  const ref = doc(db, 'community_watch_rooms', roomId);
-  return withFirestoreTimeout(
-    snapshots<DocumentData, CommunityWatchPartyRoom | null>(
-      (next, error) => onSnapshot(ref, (snap) => next(snap), error),
-      (snap) => (snap.exists() ? fromFirestoreCommunityRoom(snap.data(), snap.id) : null),
-    ),
-    // A paused room is quiet for hours; 240s avoids 90s re-attach churn.
-    { label: `community-watch-room-${roomId}`, idleMs: 240_000 },
+  return lazySource(() =>
+    loadFirestore().then(({ db, fs }) => {
+      const ref = fs.doc(db, 'community_watch_rooms', roomId);
+      return withFirestoreTimeout(
+        snapshots<DocumentData, CommunityWatchPartyRoom | null>(
+          (next, error) => fs.onSnapshot(ref, (snap) => next(snap), error),
+          (snap) => (snap.exists() ? fromFirestoreCommunityRoom(snap.data(), snap.id) : null),
+        ),
+        // A paused room is quiet for hours; 240s avoids 90s re-attach churn.
+        { label: `community-watch-room-${roomId}`, idleMs: 240_000 },
+      );
+    }),
   );
 }
 
@@ -214,8 +211,9 @@ export async function checkCommunityRoomMembership(roomId: string, uid: string):
   if (isCommunityRoomUnlocked(roomId)) return true;
   if (AgentMode.demo) return false;
   try {
+    const { db, fs } = await loadFirestore();
     const snap = await withGetTimeout(
-      getDoc(doc(db, 'community_watch_rooms', roomId, 'members', uid)),
+      fs.getDoc(fs.doc(db, 'community_watch_rooms', roomId, 'members', uid)),
       'community watch room membership',
     );
     if (snap.exists()) {
@@ -398,11 +396,12 @@ export async function updateCommunityWatchPartyRoom(
     }
     return;
   }
+  const { db, fs } = await loadFirestore();
   await withGetTimeout(
-    updateDoc(doc(db, 'community_watch_rooms', roomId), {
+    fs.updateDoc(fs.doc(db, 'community_watch_rooms', roomId), {
       ...safePatch,
-      updatedAt: serverTimestamp(),
-      ...(safePatch.state != null || safePatch.currentTime != null ? { positionAt: serverTimestamp() } : {}),
+      updatedAt: fs.serverTimestamp(),
+      ...(safePatch.state != null || safePatch.currentTime != null ? { positionAt: fs.serverTimestamp() } : {}),
     }),
     'community watch-party room update',
     15_000,
@@ -436,19 +435,20 @@ export async function updateCommunityRoomMedia(
     return;
   }
   try {
-    await withGetTimeout(updateDoc(doc(db, 'community_watch_rooms', roomId), {
+    const { db, fs } = await loadFirestore();
+    await withGetTimeout(fs.updateDoc(fs.doc(db, 'community_watch_rooms', roomId), {
       ...roomMediaFields(media),
-      malId: media.malId ?? deleteField(),
-      season: media.season ?? deleteField(),
-      episode: media.episode ?? deleteField(),
-      episodeCount: media.episodeCount ?? deleteField(),
+      malId: media.malId ?? fs.deleteField(),
+      season: media.season ?? fs.deleteField(),
+      episode: media.episode ?? fs.deleteField(),
+      episodeCount: media.episodeCount ?? fs.deleteField(),
       serverType: EVERGLOW_SERVER.serverType,
       serverName: EVERGLOW_SERVER.serverName,
       serverHost: EVERGLOW_SERVER.serverHost,
       state: EVERGLOW_SERVER.state,
       currentTime: EVERGLOW_SERVER.currentTime,
-      positionAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      positionAt: fs.serverTimestamp(),
+      updatedAt: fs.serverTimestamp(),
       updatedBy,
     }), 'community watch-party update media', 15_000, true);
   } catch (e) {
@@ -463,7 +463,8 @@ export async function deleteCommunityWatchPartyRoom(roomId: string): Promise<voi
     demoCommunityChanges.emit();
     return;
   }
-  await withGetTimeout(deleteDoc(doc(db, 'community_watch_rooms', roomId)), 'community watch-party room delete', 15_000, true);
+  const { db, fs } = await loadFirestore();
+  await withGetTimeout(fs.deleteDoc(fs.doc(db, 'community_watch_rooms', roomId)), 'community watch-party room delete', 15_000, true);
 }
 
 export function communityRoomChatStream(roomId: string): Source<WatchPartyChatMessage[]> {

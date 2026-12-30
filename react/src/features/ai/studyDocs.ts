@@ -1,24 +1,10 @@
 // Port of lib/features/ai/data/services/study_doc_service.dart and
 // study_history_service.dart.
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  Timestamp,
-  type DocumentSnapshot,
-} from 'firebase/firestore';
+import type { DocumentSnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { withGetTimeout } from '../../core/utils/liveSource';
+import { parseTimestamp, withGetTimeout } from '../../core/utils/liveSource';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 
 export const kMaxStudyPdfBytes = 10 * 1024 * 1024;
@@ -171,15 +157,13 @@ export function studySessionTitle(turns: StudyTurn[]): string {
   return 'Untitled study';
 }
 
-const sessionsRef = () => collection(doc(db, 'ai_memories', 'shared'), 'study_sessions');
+const sessionsRef = async () => {
+  const { db, fs } = await loadFirestore();
+  return { fs, col: fs.collection(fs.doc(db, 'ai_memories', 'shared'), 'study_sessions') };
+};
 
 function readTime(value: unknown): Date {
-  if (value instanceof Timestamp) return value.toDate();
-  if (typeof value === 'string') {
-    const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? new Date() : d;
-  }
-  return new Date();
+  return parseTimestamp(value);
 }
 
 function fromDoc(snap: DocumentSnapshot): StudySession {
@@ -217,20 +201,21 @@ export const studyHistory = {
         ? `${sources.length} source${sources.length === 1 ? '' : 's'} — ${sources[0].fileName}`
         : studySessionTitle(turns);
     const storedTurns = turns.length > 60 ? turns.slice(turns.length - 60) : turns;
+    const { fs, col } = await sessionsRef();
     const payload: Record<string, unknown> = {
       title,
       sourceNames: sources.map((d) => d.fileName),
       sources: trimSourcesForStorage(sources).map((d) => ({ fileName: d.fileName, text: d.text, truncated: d.truncated })),
       messages: storedTurns.map((t) => ({ role: t.fromUser ? 'user' : 'assistant', content: t.text })),
       messageCount: storedTurns.length,
-      updatedAt: serverTimestamp(),
+      updatedAt: fs.serverTimestamp(),
     };
     try {
       if (sessionId == null) {
-        payload.createdAt = serverTimestamp();
-        return (await withGetTimeout(addDoc(sessionsRef(), payload), 'study session save')).id;
+        payload.createdAt = fs.serverTimestamp();
+        return (await withGetTimeout(fs.addDoc(col, payload), 'study session save')).id;
       }
-      await withGetTimeout(setDoc(doc(sessionsRef(), sessionId), payload, { merge: true }), 'study session save');
+      await withGetTimeout(fs.setDoc(fs.doc(col, sessionId), payload, { merge: true }), 'study session save');
       return sessionId;
     } catch (e) {
       Logger.e('[StudyHistory] save failed', e);
@@ -240,16 +225,17 @@ export const studyHistory = {
 
   async listSessions(max = 30): Promise<StudySession[]> {
     if (AgentMode.demo) return [];
+    const { fs, col } = await sessionsRef();
     try {
       const snap = await withGetTimeout(
-        getDocs(query(sessionsRef(), orderBy('updatedAt', 'desc'), limit(max))),
+        fs.getDocs(fs.query(col, fs.orderBy('updatedAt', 'desc'), fs.limit(max))),
         'study sessions list',
       );
       return snap.docs.map(fromDoc);
     } catch {
       try {
         const snap = await withGetTimeout(
-          getDocs(query(sessionsRef(), orderBy('createdAt', 'desc'), limit(max))),
+          fs.getDocs(fs.query(col, fs.orderBy('createdAt', 'desc'), fs.limit(max))),
           'study sessions list (fallback)',
         );
         return snap.docs.map(fromDoc).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
@@ -263,7 +249,8 @@ export const studyHistory = {
   async loadSession(sessionId: string): Promise<StudySession | null> {
     if (AgentMode.demo) return null;
     try {
-      const snap = await withGetTimeout(getDoc(doc(sessionsRef(), sessionId)), 'study session load');
+      const { fs, col } = await sessionsRef();
+      const snap = await withGetTimeout(fs.getDoc(fs.doc(col, sessionId)), 'study session load');
       if (!snap.exists()) return null;
       return fromDoc(snap);
     } catch (e) {
@@ -275,7 +262,8 @@ export const studyHistory = {
   async deleteSession(sessionId: string): Promise<void> {
     if (AgentMode.demo) return;
     try {
-      await withGetTimeout(deleteDoc(doc(sessionsRef(), sessionId)), 'study session delete', 15_000, true);
+      const { fs, col } = await sessionsRef();
+      await withGetTimeout(fs.deleteDoc(fs.doc(col, sessionId)), 'study session delete', 15_000, true);
     } catch (e) {
       Logger.e('[StudyHistory] delete failed', e);
       throw e;
