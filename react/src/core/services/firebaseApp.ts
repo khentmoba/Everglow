@@ -35,6 +35,23 @@ export function loadFirestore() {
   return firestorePromise;
 }
 
+let firestoreLitePromise: Promise<{
+  db: import('firebase/firestore/lite').Firestore;
+  fs: typeof import('firebase/firestore/lite');
+}> | null = null;
+
+export function loadFirestoreLite() {
+  if (!firestoreLitePromise) {
+    firestoreLitePromise = import('firebase/firestore/lite')
+      .then((fs) => ({ db: fs.getFirestore(app), fs }))
+      .catch((e: unknown) => {
+        firestoreLitePromise = null;
+        throw e;
+      });
+  }
+  return firestoreLitePromise;
+}
+
 let storagePromise: Promise<{
   storage: import('firebase/storage').FirebaseStorage;
   mod: typeof import('firebase/storage');

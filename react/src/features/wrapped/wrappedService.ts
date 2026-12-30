@@ -3,7 +3,7 @@
 // results are discarded if the account switches or logs out across await.
 import type { DocumentData } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, loadFirestore } from '../../core/services/firebaseApp';
+import { auth, loadFirestoreLite } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { parseTimestampOrNull, withGetTimeout } from '../../core/utils/liveSource';
@@ -165,7 +165,7 @@ export async function loadWrapped2026(
   }
 
   const task = (async (): Promise<Wrapped2026Data> => {
-    const { db, fs } = await loadFirestore();
+    const { db, fs } = await loadFirestoreLite();
     if (!isCurrent()) throw new Error('Session changed while loading Wrapped 2026.');
 
     const MSG_LIMIT = 1000;
