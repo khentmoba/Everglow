@@ -148,8 +148,12 @@ export function EverglowErrorState({ message, onRetry, icon = 'cloud_off' }: {
 
 function EverglowLoadingState() {
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-      <CircularProgress size={24} strokeWidth={2} color={AppColors.deepRose} />
+    <div
+      role="status"
+      aria-label="Loading"
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', minHeight: 120 }}
+    >
+      <CircularProgress size={32} strokeWidth={2.5} color={AppColors.auroraRose} />
     </div>
   );
 }
@@ -253,7 +257,7 @@ export function EverglowStreamView<T>({
   );
 }
 
-/** `EverglowSkeleton`: a placeholder block (the shimmer is ambient motion, so phones show it still). */
+/** `EverglowSkeleton`: a placeholder block with a lightweight GPU-composited shimmer. */
 export function EverglowSkeleton({ width = '100%', height = 16, radius = 12 }: { width?: number | string; height?: number; radius?: number }) {
-  return <div style={{ width, height, borderRadius: radius, background: AppColors.shimmerBase, flexShrink: 0 }} />;
+  return <div className="eg-skeleton" aria-hidden style={{ width, height, borderRadius: radius, background: AppColors.shimmerBase, flexShrink: 0 }} />;
 }

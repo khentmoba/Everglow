@@ -123,7 +123,9 @@ export function DashboardLoadVeil({
       }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        <Icon name="favorite" size={26} color={AppColors.auroraRose} />
+        <div className="eg-veil-heart" style={{ display: 'flex' }}>
+          <Icon name="favorite" size={26} color={AppColors.auroraRose} />
+        </div>
         <div style={{ height: 10 }} />
         <div
           style={{

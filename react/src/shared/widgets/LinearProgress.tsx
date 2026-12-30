@@ -1,17 +1,5 @@
-// Flutter's LinearProgressIndicator: determinate when `value` is given,
-// otherwise the indeterminate two-line sweep with Flutter's curves.
-import { useEffect, useRef } from 'react';
-import { cubic } from '../../core/theme/motion';
-import { startVisibleRaf } from '../../core/utils/liveSource';
-
-const PERIOD = 1800;
-const seg = (start: number, length: number, curve: (t: number) => number) => (ms: number) =>
-  curve(Math.min(1, Math.max(0, (ms - start) / length)));
-const line1Head = seg(0, 750, cubic(0.2, 0, 0.8, 1));
-const line1Tail = seg(333, 750, cubic(0.4, 0, 1, 1));
-const line2Head = seg(1000, 567, cubic(0, 0, 0.65, 1));
-const line2Tail = seg(1267, 533, cubic(0.1, 0, 0.45, 1));
-
+// Determinate progress bar when `value` is given, otherwise a pure CSS
+// GPU-composited indeterminate sweep (zero JS rAF loop, zero layout writes).
 export function LinearProgress({
   value,
   height = 4,
@@ -25,34 +13,29 @@ export function LinearProgress({
   background?: string;
   radius?: number;
 }) {
-  const bar1 = useRef<HTMLDivElement>(null);
-  const bar2 = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (value != null) return;
-    const start = performance.now();
-    return startVisibleRaf((now) => {
-      const ms = (now - start) % PERIOD;
-      const place = (el: HTMLDivElement | null, head: number, tail: number) => {
-        if (!el) return;
-        el.style.left = `${tail * 100}%`;
-        el.style.width = `${Math.max(0, head - tail) * 100}%`;
-      };
-      place(bar1.current, line1Head(ms), line1Tail(ms));
-      place(bar2.current, line2Head(ms), line2Tail(ms));
-    });
-  }, [value]);
-  const bar = { position: 'absolute' as const, top: 0, bottom: 0, background: color };
+  const barStyle = {
+    background: color,
+    borderRadius: radius,
+  };
   return (
     <div
       role="progressbar"
       style={{ position: 'relative', height, width: '100%', overflow: 'hidden', background, borderRadius: radius }}
     >
       {value != null ? (
-        <div style={{ ...bar, left: 0, width: `${Math.min(1, Math.max(0, value)) * 100}%` }} />
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            transformOrigin: 'left center',
+            transform: `scaleX(${Math.min(1, Math.max(0, value))})`,
+            ...barStyle,
+          }}
+        />
       ) : (
         <>
-          <div ref={bar1} style={bar} />
-          <div ref={bar2} style={bar} />
+          <div className="eg-lp-bar eg-lp-bar1" style={barStyle} />
+          <div className="eg-lp-bar eg-lp-bar2" style={barStyle} />
         </>
       )}
     </div>

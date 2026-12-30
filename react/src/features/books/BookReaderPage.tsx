@@ -8,6 +8,7 @@ import { AppColors, ReaderPaper, withAlpha } from '../../core/theme/colors';
 import { Fonts } from '../../core/theme/typography';
 import { useSourceState } from '../../core/utils/liveSource';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
+import { CircularProgress } from '../../shared/widgets/CircularProgress';
 import { Icon } from '../../shared/widgets/Icon';
 import { canPop } from '../../shared/widgets/MaterialFields';
 import {
@@ -698,7 +699,9 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
             </>
           ) : workKeyParam ? (
             <>
-              <div className="eg-gate-spin" style={{ width: 34, height: 34, borderRadius: '50%', border: `3px solid ${withAlpha(AppColors.roseQuartz, 0.25)}`, borderTopColor: AppColors.roseQuartz, margin: '0 auto 14px', animation: 'spin 900ms linear infinite' }} />
+              <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 14 }}>
+                <CircularProgress size={34} strokeWidth={3} color={AppColors.roseQuartz} />
+              </div>
               <div style={{ fontFamily: Fonts.display, fontSize: 21 }}>Opening this book…</div>
             </>
           ) : (
