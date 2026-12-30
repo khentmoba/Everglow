@@ -3,10 +3,11 @@
 // downloads the whole 150 KB manga catalog/reader service.
 import { withMediaToken } from '../../core/utils/mediaToken';
 
+const EDGE_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev';
 const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
-const PROXY_IMAGE_URL = `${FUNCTIONS_BASE}/proxyMangaKatana`;
-const PROXY_MANGA_IMAGE_URL = `${FUNCTIONS_BASE}/proxyMangaImage`;
-const PROXY_SCANLATION_URL = `${FUNCTIONS_BASE}/proxyScanlation`;
+const PROXY_IMAGE_URL = `${EDGE_BASE}/proxyMangaKatana`;
+const PROXY_MANGA_IMAGE_URL = `${EDGE_BASE}/proxyMangaImage`;
+const PROXY_SCANLATION_URL = `${EDGE_BASE}/proxyScanlation`;
 
 const CDN_HOSTS = ['i1', 'i6', 'i7', 'i5', 'i2'];
 
@@ -116,7 +117,13 @@ export function katanaCdnFallback(url: string, step: number): string {
       if (step === others.length + 1 && /\.webp($|[?&#])/i.test(raw)) {
         return raw.replace(/\.webp(?=$|[?&#])/i, '.jpg');
       }
+      if (url.startsWith(EDGE_BASE)) {
+        return withMediaToken(url.replace(EDGE_BASE, FUNCTIONS_BASE));
+      }
       return url;
+    }
+    if (url.startsWith(EDGE_BASE)) {
+      return withMediaToken(url.replace(EDGE_BASE, FUNCTIONS_BASE));
     }
     if (step === 1 && /\.webp($|[?&#])/i.test(raw)) {
       return raw.replace(/\.webp(?=$|[?&#])/i, '.jpg');

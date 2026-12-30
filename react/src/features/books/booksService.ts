@@ -4,6 +4,7 @@ import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { EDGE_WORKER_BASE, fetchEdgeWithFallback } from '../../core/network/edgeProxy';
 import { clearOnLogout, logoutEpochNow, serialiseByKey, setBoundedCache } from '../../core/utils/boundedCache';
 import { timestampMillis } from '../../core/utils/timestamp';
 import { Changes, just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
@@ -28,11 +29,13 @@ export const catalogFailureAt = (): number => lastCatalogFailure;
 async function catalogGet(source: 'openlibrary' | 'gutendex' | 'archive', path: string, params?: Record<string, string>): Promise<Record<string, unknown> | null> {
   const user = auth.currentUser;
   const rawQuery = params && Object.keys(params).length ? `?${new URLSearchParams(params).toString()}` : '';
-  const url = `${CATALOG_PROXY}?${new URLSearchParams({ base: source, path: `${path}${rawQuery}` }).toString()}`;
+  const qs = new URLSearchParams({ base: source, path: `${path}${rawQuery}` }).toString();
+  const url = `${CATALOG_PROXY}?${qs}`;
+  const edgeUrl = `${EDGE_WORKER_BASE}/proxyCatalog?${qs}`;
   try {
     const token = await getIdTokenBounded(user);
     const headers: Record<string, string> = { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
-    const resp = await fetchBounded(url, { headers }, 12000);
+    const resp = await fetchEdgeWithFallback(`proxyCatalog:${source}`, edgeUrl, url, { headers }, 12000);
     if (!resp.ok) {
       lastCatalogFailure = Date.now();
       return null;

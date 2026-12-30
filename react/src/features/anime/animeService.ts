@@ -1,6 +1,7 @@
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
+import { EDGE_WORKER_BASE, fetchEdgeWithFallback } from '../../core/network/edgeProxy';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { type Source } from '../../core/utils/liveSource';
 import type { MediaItem } from '../cinema/cinemaTypes';
@@ -390,7 +391,14 @@ async function jikanFallback(opts: {
     path = `top/anime?filter=airing&page=${opts.page ?? 1}&limit=${opts.perPage ?? 18}`;
   }
   try {
-    const resp = await fetchBounded(`${JIKAN_PROXY}?${new URLSearchParams({ base: 'jikan', path }).toString()}`, { headers }, 12000);
+    const qs = new URLSearchParams({ base: 'jikan', path }).toString();
+    const resp = await fetchEdgeWithFallback(
+      'proxyCatalog:jikan',
+      `${EDGE_WORKER_BASE}/proxyCatalog?${qs}`,
+      `${JIKAN_PROXY}?${qs}`,
+      { headers },
+      12000,
+    );
     if (!resp.ok) return null;
     const json = (await resp.json()) as { data?: Record<string, unknown>[] };
     const list = json.data ?? [];

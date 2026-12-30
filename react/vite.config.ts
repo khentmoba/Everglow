@@ -69,7 +69,10 @@ const MEDIA_IMG_CACHE = "everglow-media-img-v2";
 const MANGA_IMG_CACHE = "everglow-manga-img-v1";
 const PRIVATE_MEDIA_CACHE = "everglow-private-media-v1";
 const PRESERVED = new Set([SHELL, OFFLINE_PHOTOS, OFFLINE_MEDIA, OFFLINE_MANGA, MEDIA_IMG_CACHE, MANGA_IMG_CACHE, PRIVATE_MEDIA_CACHE]);
-const MANGA_PROXY_HOST = "us-central1-everglow-1c6db.cloudfunctions.net";
+const MANGA_PROXY_HOSTS = new Set([
+  "us-central1-everglow-1c6db.cloudfunctions.net",
+  "everglow-stream.khentplaysmoba.workers.dev",
+]);
 const MANGA_PROXY_IMG_PATHS = new Set([
   "/proxyMangaKatana",
   "/proxyMangaImage",
@@ -192,7 +195,7 @@ self.addEventListener("fetch", (event) => {
   }
   if (url.origin !== self.location.origin) {
     const host = url.hostname.toLowerCase();
-    if (host === MANGA_PROXY_HOST && MANGA_PROXY_IMG_PATHS.has(url.pathname)) {
+    if (MANGA_PROXY_HOSTS.has(host) && MANGA_PROXY_IMG_PATHS.has(url.pathname)) {
       const normalizedKey = canonicalImageKey(req.url);
       event.respondWith(
         caches.open(OFFLINE_MANGA).then(async (offlineCache) => {
