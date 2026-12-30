@@ -243,10 +243,10 @@ function readHomeCache(cacheKey: string, allowStale = false): NovelSummary[] | n
     return mem.items;
   }
   try {
-    const raw = Prefs.getString(cacheKey);
+    const raw = Prefs.get(cacheKey);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { at?: number; items?: NovelSummary[] };
-    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as { at?: number; items?: NovelSummary[] };
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items) || parsed.items.length === 0) return null;
     const at = typeof parsed.at === 'number' ? parsed.at : 0;
     homeListMemory.set(cacheKey, { at, items: parsed.items });
     if (allowStale || Date.now() - at < HOME_CACHE_TTL_MS) return parsed.items;
@@ -261,7 +261,7 @@ function writeHomeCache(cacheKey: string, items: NovelSummary[]): void {
   const entry = { at: Date.now(), items };
   homeListMemory.set(cacheKey, entry);
   try {
-    Prefs.set(cacheKey, JSON.stringify(entry));
+    Prefs.set(cacheKey, entry);
   } catch {
     return;
   }

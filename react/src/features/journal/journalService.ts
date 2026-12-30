@@ -213,9 +213,9 @@ class JournalService {
   loadPreviewCache(): JournalEntry[] {
     if (this.cachedPreviewList.length > 0) return this.cachedPreviewList;
     try {
-      const raw = Prefs.getString(PREVIEW_CACHE_KEY);
+      const raw = Prefs.get(PREVIEW_CACHE_KEY);
       if (!raw) return this.cachedPreviewList;
-      const decoded: unknown = JSON.parse(raw);
+      const decoded: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (!Array.isArray(decoded)) return this.cachedPreviewList;
       const entries: JournalEntry[] = [];
       for (const item of decoded) {
@@ -235,7 +235,7 @@ class JournalService {
 
   private savePreviewCache(entries: JournalEntry[]) {
     try {
-      Prefs.set(PREVIEW_CACHE_KEY, JSON.stringify(entries.map(toCacheJson)));
+      Prefs.set(PREVIEW_CACHE_KEY, entries.map(toCacheJson));
     } catch (e) {
       Logger.w(`Journal: failed to save preview cache: ${e}`);
     }

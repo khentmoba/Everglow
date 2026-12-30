@@ -21,10 +21,10 @@ class LetterboxService {
   private diskCacheLength = 0;
 
   constructor() {
-    const raw = Prefs.getString(CACHE_KEY);
+    const raw = Prefs.get(CACHE_KEY);
     if (raw) {
       try {
-        const list = JSON.parse(raw) as Array<{
+        const list = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Array<{
           id: string;
           title: string;
           content: string;
@@ -92,7 +92,7 @@ class LetterboxService {
     const notes = this.pendingCacheNotes;
     this.pendingCacheNotes = null;
     try {
-      Prefs.set(CACHE_KEY, JSON.stringify(notes.map((n) => ({ ...n, unlockDate: n.unlockDate.toISOString() }))));
+      Prefs.set(CACHE_KEY, notes.map((n) => ({ ...n, unlockDate: n.unlockDate.toISOString() })));
     } catch (e) {
       // A corrupt cached unlockDate must not escape uncaught from the
       // idle/pagehide callback (the old saveCache swallowed this).

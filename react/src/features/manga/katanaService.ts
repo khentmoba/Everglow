@@ -426,6 +426,15 @@ function blocksOfClass(html: string, cls: string, start = 0, end = -1): string[]
 }
 
 const CH_PAT = '(?:v\\d+)?c[^"/]+|fc';
+const EXPANDED_CHAPTER_RE = new RegExp(
+  `<div class="chapter"><a href="[^"]*/(${CH_PAT})"[^>]*>([^<]*)</a></div>` +
+    String.raw`\s*</div>\s*<div class="uk-width-2-10"><div class="update_time">([^<]*)</div>`,
+  'gs',
+);
+const FALLBACK_CHAPTER_RE = new RegExp(
+  `<a href="https?://mangakatana\\.com/manga/[^"]*/(${CH_PAT})"[^>]*>([^<]*)</a>`,
+  'g',
+);
 
 const katanaMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -578,13 +587,9 @@ function parseExpandedItem(block: string): KatanaManga | null {
   // Same as Flutter's `_reExpandedChapters`: a chapter only counts when its
   // update time sits next to it.
   const recentChapters: KatanaChapter[] = [];
-  const recRe = new RegExp(
-    `<div class="chapter"><a href="[^"]*/(${CH_PAT})"[^>]*>([^<]*)</a></div>` +
-      String.raw`\s*</div>\s*<div class="uk-width-2-10"><div class="update_time">([^<]*)</div>`,
-    'gs',
-  );
+  EXPANDED_CHAPTER_RE.lastIndex = 0;
   let rm: RegExpExecArray | null;
-  while ((rm = recRe.exec(block))) {
+  while ((rm = EXPANDED_CHAPTER_RE.exec(block))) {
     recentChapters.push({
       id: rm[1],
       num: katanaChapterNumFromId(rm[1]),
@@ -598,10 +603,10 @@ function parseExpandedItem(block: string): KatanaManga | null {
   let latestChapter: KatanaChapter | undefined =
     recentChapters.find((c) => c.id !== 'fc') ?? recentChapters[0];
   if (!latestChapter) {
-    const chRe = new RegExp(`<a href="https?://mangakatana\\.com/manga/[^"]*/(${CH_PAT})"[^>]*>([^<]*)</a>`, 'g');
+    FALLBACK_CHAPTER_RE.lastIndex = 0;
     let chM: RegExpExecArray | null;
     let firstLink: KatanaChapter | undefined;
-    while ((chM = chRe.exec(block))) {
+    while ((chM = FALLBACK_CHAPTER_RE.exec(block))) {
       const candidate: KatanaChapter = {
         id: chM[1],
         num: katanaChapterNumFromId(chM[1]),

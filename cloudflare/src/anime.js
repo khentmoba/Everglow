@@ -29,7 +29,7 @@ const MEGAPLAY_ORIGIN = 'https://megaplay.buzz';
 const FRAMEXTV_ORIGIN = 'https://framextv.fun';
 const FRAMEXTV_API = 'https://api.framextv.tech/api/stream';
 const FRAMEXTV_PROVIDERS_API = 'https://api.framextv.tech/api/providers';
-const VIDNEST_HEDGE_MS = 2500;
+const VIDNEST_HEDGE_MS = 1200;
 
 const MEGAVID_HOSTS = new Set(['megavid.buzz', 'cdn.api-webs.com', 'megavid.se']);
 const MEGAVID_EXACT_HOSTS = new Set(['cdnx.aniwatchtv.site']);
@@ -92,7 +92,7 @@ const CINEMA_PICK_PLAYLIST_MS = 12000;
 // row; the window only stops a fast-but-not-instant tap from being replaced. A
 // dead row rejects quickly and falls through at once. A row that hangs costs its
 // 10s fetch, which leaves the fallbacks 4.5s of the 14.5s budget.
-const CINEMA_PICK_HEDGE_MS = 8000;
+const CINEMA_PICK_HEDGE_MS = 3000;
 // A movie stream shorter than this is a preview/decoy, not the feature (some
 // providers list a ~20-minute sample for pre-release titles like Avengers:
 // Doomsday). Feature films are ~70+ minutes, so 35 minutes is safely below any
@@ -105,7 +105,7 @@ const YUME_BUDGET_MS = 12000;
 const YUME_AUTO_SERVER_MS = 4500;
 const YUME_HEDGE_MS = 1800;
 const EVERGLOW_BUDGET_MS = 12000;
-const EVERGLOW_HEDGE_MS = 2500;
+const EVERGLOW_HEDGE_MS = 1200;
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -2253,12 +2253,24 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   let fallbackSubs = null;
   let hedgeTimer = null;
   let vidnestTimer = null;
+  let everglowSubsDone = false;
+  let everglowSubsResolved = [];
   const everglowSubsPromise =
     opts.tmdbApiKey || opts.imdbId
       ? fetchEverglowSubtitles(mediaType, tmdbId, season, ep, {
           tmdbApiKey: opts.tmdbApiKey,
           imdbId: opts.imdbId,
-        }).catch(() => [])
+        })
+          .then((tracks) => {
+            everglowSubsDone = true;
+            everglowSubsResolved = Array.isArray(tracks) ? tracks : [];
+            return everglowSubsResolved;
+          })
+          .catch(() => {
+            everglowSubsDone = true;
+            everglowSubsResolved = [];
+            return [];
+          })
       : null;
   try {
     const attemptRow = async (row, verifyOpts, candidateLimit, signal) => {
@@ -2527,27 +2539,32 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   }
 
   const audioLang = selectPreferredTsAudioLang(verified, preferredLang);
-  let everglowSubs = [];
-  if (everglowSubsPromise) {
-    let subGraceTimer;
-    try {
-      everglowSubs = await Promise.race([
-        everglowSubsPromise,
-        new Promise((resolve) => {
-          subGraceTimer = setTimeout(() => resolve([]), 1200);
-        }),
-      ]);
-    } catch {
-      everglowSubs = [];
-    } finally {
-      clearTimeout(subGraceTimer);
-    }
-  }
   let hostSubs = selectCinemaSubtitleTracks(hit.subtitles, hit.baseOrigin);
   let subProvider = hit.provider;
   if (!hostSubs.length && fallbackSubs) {
     hostSubs = fallbackSubs.tracks;
     subProvider = fallbackSubs.provider;
+  }
+  const hostHasEnglish = hostSubs.some((t) => /\benglish\b|\beng\b|^en\b/i.test(t.label || ''));
+  let everglowSubs = [];
+  if (everglowSubsPromise) {
+    if (everglowSubsDone) {
+      everglowSubs = everglowSubsResolved;
+    } else if (!hostHasEnglish) {
+      let subGraceTimer;
+      try {
+        everglowSubs = await Promise.race([
+          everglowSubsPromise,
+          new Promise((resolve) => {
+            subGraceTimer = setTimeout(() => resolve([]), 1200);
+          }),
+        ]);
+      } catch {
+        everglowSubs = [];
+      } finally {
+        clearTimeout(subGraceTimer);
+      }
+    }
   }
   const mergedSubs = [
     ...everglowSubs.map((t) => ({ file: t.file, label: t.label, provider: 'everglow-subs' })),
