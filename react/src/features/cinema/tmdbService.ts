@@ -295,10 +295,60 @@ function fromFirestoreDoc(data: Record<string, unknown>, id: string): MediaItem 
 
 const TMDB_CACHE_TTL_MS = 5 * 60 * 1000;
 const TMDB_CACHE_MAX = 120;
+const TMDB_PERSIST_KEY = 'tmdb_http_cache_v1';
+const TMDB_PERSIST_MAX = 40;
 const tmdbCache = new Map<string, { data: Record<string, unknown>; ts: number }>();
 const tmdbInFlight = new Map<string, Promise<Record<string, unknown> | null>>();
+let tmdbPersistLoaded = false;
+
+clearOnLogout(tmdbCache);
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    tmdbPersistLoaded = false;
+    Prefs.remove(TMDB_PERSIST_KEY);
+  });
+}
+
+function hydrateTmdbCache(): void {
+  if (tmdbPersistLoaded) return;
+  tmdbPersistLoaded = true;
+  try {
+    const entries = Prefs.get(TMDB_PERSIST_KEY) as Array<[string, { data: Record<string, unknown>; ts: number }]> | null;
+    if (!Array.isArray(entries)) return;
+    const now = Date.now();
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [k, v] = entry;
+      if (typeof k !== 'string' || !v || typeof v.ts !== 'number' || now - v.ts > TMDB_CACHE_TTL_MS) continue;
+      tmdbCache.set(k, v);
+    }
+  } catch {
+    return;
+  }
+}
+
+let tmdbPersistTimer: number | null = null;
+function schedulePersistTmdbCache(): void {
+  if (typeof window === 'undefined' || tmdbPersistTimer != null) return;
+  tmdbPersistTimer = window.setTimeout(() => {
+    tmdbPersistTimer = null;
+    try {
+      const now = Date.now();
+      const fresh: Array<[string, { data: Record<string, unknown>; ts: number }]> = [];
+      for (const [k, v] of tmdbCache.entries()) {
+        if (now - v.ts <= TMDB_CACHE_TTL_MS) fresh.push([k, v]);
+      }
+      const trimmed = fresh.slice(-TMDB_PERSIST_MAX);
+      Prefs.set(TMDB_PERSIST_KEY, trimmed);
+    } catch {
+      return;
+    }
+  }, 500);
+}
 
 function getCachedTmdb(key: string): Record<string, unknown> | null {
+  hydrateTmdbCache();
   const entry = tmdbCache.get(key);
   if (!entry) return null;
   if (Date.now() - entry.ts > TMDB_CACHE_TTL_MS) {
@@ -312,6 +362,7 @@ function getCachedTmdb(key: string): Record<string, unknown> | null {
 
 function setCachedTmdb(key: string, data: Record<string, unknown>): void {
   setBoundedCache(tmdbCache, key, { data, ts: Date.now() }, TMDB_CACHE_MAX);
+  schedulePersistTmdbCache();
 }
 
 async function tmdbJson(pathWithQuery: string): Promise<Record<string, unknown> | null> {

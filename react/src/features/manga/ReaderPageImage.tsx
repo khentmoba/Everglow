@@ -60,8 +60,8 @@ interface SampleAnalysis {
  */
 function analyzePageCanvas(img: HTMLImageElement): SampleAnalysis {
   try {
-    const sampleW = 96;
-    const sampleH = Math.max(48, Math.min(180, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * sampleW)));
+    const sampleW = 32;
+    const sampleH = Math.max(24, Math.min(64, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * sampleW)));
     const canvas = document.createElement('canvas');
     canvas.width = sampleW;
     canvas.height = sampleH;

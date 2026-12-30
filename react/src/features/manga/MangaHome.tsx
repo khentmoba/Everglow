@@ -196,8 +196,8 @@ function FeaturedHero({
             height: '100%',
             objectFit: 'cover',
             objectPosition: compact ? 'center 18%' : 'center 24%',
-            filter: !compact && allowBlur ? 'blur(18px) saturate(1.1) brightness(0.45)' : 'brightness(0.76)',
-            transform: !compact && allowBlur ? 'scale(1.12)' : undefined,
+            filter: !compact && allowBlur ? 'brightness(0.45) saturate(1.08)' : 'brightness(0.76)',
+            transform: !compact && allowBlur ? 'scale(1.06)' : undefined,
             pointerEvents: 'none',
           }}
         />

@@ -140,14 +140,19 @@ export function chapterNumberFromId(id: string): number {
   return slug ? Number(slug[1]) : 0;
 }
 
+const CHAPTER_TITLE_PREFIX_CACHE = new Map<number, RegExp>();
+
 /** "Martial Peak – Chapter 1, The Servant Who Sweeps" reads as "The Servant Who Sweeps". */
 export function chapterDisplayTitle(title: string, n: number): string {
   if (!title) return '';
   if (n > 0) {
-    const stripped = title.replace(
-      new RegExp(`^.*?chapter\\s*${n}\\s*(?:[:,\\-–—]\\s*)?`, 'i'),
-      '',
-    );
+    let pattern = CHAPTER_TITLE_PREFIX_CACHE.get(n);
+    if (!pattern) {
+      pattern = new RegExp(`^.*?chapter\\s*${n}\\s*(?:[:,\\-–—]\\s*)?`, 'i');
+      if (CHAPTER_TITLE_PREFIX_CACHE.size >= 256) CHAPTER_TITLE_PREFIX_CACHE.clear();
+      CHAPTER_TITLE_PREFIX_CACHE.set(n, pattern);
+    }
+    const stripped = title.replace(pattern, '');
     if (stripped && stripped !== title) return stripped.trim();
   }
   return title;

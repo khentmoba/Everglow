@@ -79,10 +79,16 @@ const MANGA_PROXY_IMG_PATHS = new Set([
 const PUBLIC_IMG_HOSTS = new Set([
   "image.tmdb.org",
   "s4.anilist.co",
+  "cdn.myanimelist.net",
   "covers.openlibrary.org",
   "i.scdn.co",
   "lastfm.freetls.fastly.net",
   "books.google.com",
+  "www.divinedaolibrary.com",
+  "divinedaolibrary.com",
+  "book-pic.webnovel.com",
+  "novelfull.net",
+  "freewebnovel.com",
 ]);
 const PRIVATE_IMG_HOSTS = new Set([
   "firebasestorage.googleapis.com",
@@ -477,7 +483,13 @@ function webShellPlugin(): Plugin {
           '/cinema': 'CinemaPage-',
           '/anime': 'AnimePage-',
           '/manga': 'MangaPage-',
+          '/manga/reader': 'MangaReaderPage-',
           '/books': 'BooksPage-',
+          '/books/reader': 'BookReaderPage-',
+          '/novels': 'NovelsPage-',
+          '/novels/detail': 'NovelDetailPage-',
+          '/novels/reader': 'NovelReaderPage-',
+          '/global-chat': 'GlobalChatPage-',
           '/sanctuary': 'SanctuaryPage-',
           '/gallery': 'GalleryPage-',
           '/journal': 'JournalPage-',
@@ -491,7 +503,7 @@ function webShellPlugin(): Plugin {
           if (hit) routeChunkMap[route] = `/assets/${hit}`;
         }
         const preloadScript = `<script>window.__EVERGLOW_BUILD__=${JSON.stringify(build)};</script><script>(function(){var m=${JSON.stringify(routeChunkMap)};var p=location.pathname;var q=new URLSearchParams(location.search);var a=(q.get('agent')||q.get('demo')||'').toLowerCase().trim();if(p==='/'&&a&&m['/'+a])p='/'+a;var h=m[p];if(!h)return;var l=document.createElement('link');l.rel='modulepreload';l.href=h;document.head.appendChild(l);})();</script>`;
-        const criticalFonts = assetFiles.filter((n) => /^(?:Outfit-Medium|material-icons-round|material-icons-outlined)-.*\.woff2$/.test(n));
+        const criticalFonts = assetFiles.filter((n) => /^(?:Outfit-(?:Medium|SemiBold|Bold)|material-icons-round|material-icons-outlined)-.*\.woff2$/.test(n));
         const fontPreloads = criticalFonts
           .map((n) => `<link rel="preload" as="font" type="font/woff2" href="/assets/${n}" crossorigin>`)
           .join('\n    ');
