@@ -6,7 +6,7 @@ import { Align, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { EverglowCard } from '../../shared/widgets/EverglowCard';
 import { Icon } from '../../shared/widgets/Icon';
-import { AuthorDot } from './JournalDetailSheet';
+import { AuthorDot } from './JournalAuthorDot';
 import { categoryInfo, isLong, moodEmoji, preview, type JournalEntry } from './journalService';
 import {
   journalAuthorName,

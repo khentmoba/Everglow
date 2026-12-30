@@ -1,33 +1,16 @@
 // Port of lib/features/journal/data/services/journal_service.dart + models/journal_entry.dart.
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  deleteField,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  runTransaction,
-  setDoc,
-  startAfter,
-  Timestamp,
-  updateDoc,
-  where,
-  type DocumentData,
-  type DocumentSnapshot,
-  type QueryDocumentSnapshot,
-  type QuerySnapshot,
+import type {
+  DocumentData,
+  DocumentSnapshot,
+  QueryDocumentSnapshot,
+  QuerySnapshot,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
-import { just, parseTimestamp as parseTs, snapshots, TimeoutError, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, lazySource, parseTimestamp as parseTs, snapshots, TimeoutError, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { monthDay } from '../../shared/utils/text';
 
 export type JournalCategory = 'daily' | 'gratitude' | 'memory' | 'letter' | 'dream' | 'idea';
@@ -135,7 +118,7 @@ export function entryFromMap(data: DocumentData, id: string, isSyncing = false):
 
 const fromDoc = (d: DocumentSnapshot<DocumentData>) => entryFromMap(d.data() ?? {}, d.id);
 
-export function toFirestore(e: JournalEntry): DocumentData {
+export function toFirestore(e: JournalEntry, fromDate: (d: Date) => unknown): DocumentData {
   return {
     ...(e.bucketItemId != null ? { bucketItemId: e.bucketItemId } : {}),
     ...(e.calendarEventId != null ? { calendarEventId: e.calendarEventId } : {}),
@@ -144,8 +127,8 @@ export function toFirestore(e: JournalEntry): DocumentData {
     title: e.title,
     content: e.content,
     author: e.author.toLowerCase(),
-    createdAt: Timestamp.fromDate(e.createdAt),
-    updatedAt: Timestamp.fromDate(e.updatedAt),
+    createdAt: fromDate(e.createdAt),
+    updatedAt: fromDate(e.updatedAt),
     category: e.category,
     ...(e.mood != null ? { mood: e.mood } : {}),
     tags: e.tags,
@@ -159,7 +142,16 @@ export function toFirestore(e: JournalEntry): DocumentData {
 }
 
 function toCacheJson(e: JournalEntry) {
-  return { ...toFirestore(e), createdAt: e.createdAt.toISOString(), updatedAt: e.updatedAt.toISOString(), id: e.id };
+  return { ...toFirestore(e, (d) => d.toISOString()), id: e.id };
+}
+
+const AUTO_ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+function generateFirestoreId(): string {
+  const bytes = new Uint8Array(20);
+  crypto.getRandomValues(bytes);
+  let id = '';
+  for (let i = 0; i < 20; i++) id += AUTO_ID_CHARS[bytes[i] % AUTO_ID_CHARS.length];
+  return id;
 }
 
 export function newEntry(
@@ -264,12 +256,16 @@ class JournalService {
         };
       };
     }
-    return withFirestoreTimeout(
-      snapshots<DocumentSnapshot<DocumentData>, JournalEntry | null>(
-        (next, error) => onSnapshot(doc(db, COLLECTION, initial.id), next, error),
-        (d) => (d.exists() ? fromDoc(d) : null),
+    return lazySource(() =>
+      loadFirestore().then(({ db, fs }) =>
+        withFirestoreTimeout(
+          snapshots<DocumentSnapshot<DocumentData>, JournalEntry | null>(
+            (next, error) => fs.onSnapshot(fs.doc(db, COLLECTION, initial.id), next, error),
+            (d) => (d.exists() ? fromDoc(d) : null),
+          ),
+          { label: 'journal-entry' },
+        ),
       ),
-      { label: 'journal-entry' },
     );
   }
 
@@ -286,8 +282,9 @@ class JournalService {
       bucketItemId != null ? `bucket_${bucketItemId}` : calendarEventId != null ? `event_${calendarEventId}` : `photo_${photoId}`;
     const id = `memory_${source}`;
     if (photoId != null && !AgentMode.isActive.value) {
+      const { db, fs } = await loadFirestore();
       const linked = await withGetTimeout(
-        getDocs(query(collection(db, COLLECTION), where('photoIds', 'array-contains', photoId), limit(1))),
+        fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.where('photoIds', 'array-contains', photoId), fs.limit(1))),
         'photo memory lookup',
       );
       if (!linked.empty) return fromDoc(linked.docs[0]);
@@ -310,18 +307,19 @@ class JournalService {
       return this.demoMemories.get(id)!;
     }
     try {
-      const ref = doc(db, COLLECTION, id);
-      return await withGetTimeout(runTransaction(db, async (tx) => {
+      const { db, fs } = await loadFirestore();
+      const ref = fs.doc(db, COLLECTION, id);
+      return await withGetTimeout(fs.runTransaction(db, async (tx) => {
         const current = await tx.get(ref);
         if (current.exists()) {
           const saved = fromDoc(current);
           if (calendarEventId != null && saved.calendarEventId == null) {
             tx.update(ref, { calendarEventId });
-            return entryFromMap({ ...toFirestore(saved), calendarEventId }, id);
+            return entryFromMap({ ...toFirestore(saved, (d) => fs.Timestamp.fromDate(d)), calendarEventId }, id);
           }
           return saved;
         }
-        tx.set(ref, toFirestore(entry));
+        tx.set(ref, toFirestore(entry, (d) => fs.Timestamp.fromDate(d)));
         return entry;
       }), 'journal open shared memory', 15_000, true);
     } catch (e) {
@@ -341,7 +339,8 @@ class JournalService {
       return;
     }
     try {
-      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { [`perspectives.${username}`]: words.trim(), updatedAt: Timestamp.now() }), 'journal perspective save', 15_000, true);
+      const { db, fs } = await loadFirestore();
+      await withGetTimeout(fs.updateDoc(fs.doc(db, COLLECTION, id), { [`perspectives.${username}`]: words.trim(), updatedAt: fs.Timestamp.now() }), 'journal perspective save', 15_000, true);
     } catch (e) {
       Logger.e('Could not save memory contribution', e);
       throw e;
@@ -357,7 +356,8 @@ class JournalService {
       return;
     }
     try {
-      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { photoIds: unique, updatedAt: Timestamp.now() }), 'journal memory photos save', 15_000, true);
+      const { db, fs } = await loadFirestore();
+      await withGetTimeout(fs.updateDoc(fs.doc(db, COLLECTION, id), { photoIds: unique, updatedAt: fs.Timestamp.now() }), 'journal memory photos save', 15_000, true);
     } catch (e) {
       Logger.e('Could not link memory photos', e);
       throw e;
@@ -369,13 +369,14 @@ class JournalService {
       return this.setMemoryPhotos(id, [...new Set([...this.demoEntry(id).photoIds, photoId])]);
     }
     try {
-      const ref = doc(db, COLLECTION, id);
-      await withGetTimeout(runTransaction(db, async (tx) => {
+      const { db, fs } = await loadFirestore();
+      const ref = fs.doc(db, COLLECTION, id);
+      await withGetTimeout(fs.runTransaction(db, async (tx) => {
         const current = await tx.get(ref);
         if (!current.exists()) throw new Error('Memory no longer exists');
         const photos = [...new Set([...fromDoc(current).photoIds, photoId])];
         if (photos.length > 20) throw new Error('Memory already has 20 photos');
-        tx.update(ref, { photoIds: photos, updatedAt: Timestamp.now() });
+        tx.update(ref, { photoIds: photos, updatedAt: fs.Timestamp.now() });
       }), 'journal add memory photo', 15_000, true);
     } catch (e) {
       Logger.e('Could not add memory photo', e);
@@ -385,28 +386,32 @@ class JournalService {
 
   watchAll(): Source<JournalEntry[]> {
     if (isDemo()) return just(demoEntries());
-    const subscribe = () =>
-      snapshots<QuerySnapshot<DocumentData>, JournalEntry[]>(
-        (next, error) =>
-          onSnapshot(
-            query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), limit(100)),
-            { includeMetadataChanges: true },
-            next,
-            error,
-          ),
-        (snap) => {
-          const out: JournalEntry[] = [];
-          for (const d of snap.docs) {
-            try {
-              out.push(entryFromMap(d.data(), d.id, d.metadata.hasPendingWrites));
-            } catch (e) {
-              Logger.e(`Journal: skipping malformed entry ${d.id}`, e);
-            }
-          }
-          return out;
-        },
-      );
-    return withFirestoreTimeout(subscribe(), { resubscribe: subscribe, label: 'journal-all', maxAttempts: 3 });
+    return lazySource(() =>
+      loadFirestore().then(({ db, fs }) => {
+        const subscribe = () =>
+          snapshots<QuerySnapshot<DocumentData>, JournalEntry[]>(
+            (next, error) =>
+              fs.onSnapshot(
+                fs.query(fs.collection(db, COLLECTION), fs.orderBy('createdAt', 'desc'), fs.limit(100)),
+                { includeMetadataChanges: true },
+                next,
+                error,
+              ),
+            (snap) => {
+              const out: JournalEntry[] = [];
+              for (const d of snap.docs) {
+                try {
+                  out.push(entryFromMap(d.data(), d.id, d.metadata.hasPendingWrites));
+                } catch (e) {
+                  Logger.e(`Journal: skipping malformed entry ${d.id}`, e);
+                }
+              }
+              return out;
+            },
+          );
+        return withFirestoreTimeout(subscribe(), { resubscribe: subscribe, label: 'journal-all', maxAttempts: 3 });
+      }),
+    );
   }
 
   /**
@@ -422,21 +427,22 @@ class JournalService {
     // Narrow to the boundary millisecond window first, then page from the
     // last doc in it. Entries sharing the millisecond are included via the
     // [date, date] window ordered by doc id, then deduped by the caller.
-    const boundaryTs = Timestamp.fromDate(date);
+    const { db, fs } = await loadFirestore();
+    const boundaryTs = fs.Timestamp.fromDate(date);
     const windowSnap = await withGetTimeout(
-      getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), where('createdAt', '==', boundaryTs), limit(50))),
+      fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('createdAt', 'desc'), fs.where('createdAt', '==', boundaryTs), fs.limit(50))),
       'journal older boundary',
     );
     const boundary = windowSnap.docs[windowSnap.docs.length - 1];
     if (!boundary) {
       const snap = await withGetTimeout(
-        getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), startAfter(boundaryTs), limit(max))),
+        fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('createdAt', 'desc'), fs.startAfter(boundaryTs), fs.limit(max))),
         'journal older entries',
       );
       return { items: snap.docs.map(fromDoc), nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] };
     }
     const snap = await withGetTimeout(
-      getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), startAfter(boundary), limit(max))),
+      fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('createdAt', 'desc'), fs.startAfter(boundary), fs.limit(max))),
       'journal older entries',
     );
     return { items: snap.docs.map(fromDoc), nextCursor: snap.docs.length < max ? null : snap.docs[snap.docs.length - 1] };
@@ -444,13 +450,14 @@ class JournalService {
 
   async fetchPage(cursor: QueryDocumentSnapshot<DocumentData> | null, max = 20, deadlineMs?: number): Promise<JournalPage> {
     if (isDemo()) return { items: demoEntries().slice(0, max), nextCursor: null };
-    const base = query(collection(db, COLLECTION), orderBy('createdAt', 'desc'));
+    const { db, fs } = await loadFirestore();
+    const base = fs.query(fs.collection(db, COLLECTION), fs.orderBy('createdAt', 'desc'));
     // deadlineMs (absolute wall-clock) bounds the in-flight read too: pass
     // respectMs so a caller deadline beats withGetTimeout's 25s floor
     // instead of only being re-checked after the page returns.
     const timeoutOpts = deadlineMs != null ? { ms: Math.max(250, deadlineMs - Date.now()), respectMs: true } : {};
     const snap = await withGetTimeout(
-      getDocs(cursor ? query(base, startAfter(cursor), limit(max)) : query(base, limit(max))),
+      fs.getDocs(cursor ? fs.query(base, fs.startAfter(cursor), fs.limit(max)) : fs.query(base, fs.limit(max))),
       'firestore page',
       timeoutOpts.ms,
       timeoutOpts.respectMs,
@@ -460,29 +467,33 @@ class JournalService {
 
   watchPreview(max = 12): Source<JournalEntry[]> {
     if (isDemo()) return just(demoEntries().slice(0, max));
-    const subscribe = () =>
-      snapshots<QuerySnapshot<DocumentData>, JournalEntry[]>(
-        (next, error) => onSnapshot(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), limit(max)), next, error),
-        (snap) => {
-          const entries = snap.docs.map(fromDoc);
-          if (entries.length > 0) {
-            this.cachedPreviewList = entries;
-            this.savePreviewCache(entries);
-          }
-          return entries;
-        },
-      );
-    const cachedFirst: Source<JournalEntry[]> = (l) => {
-      let live = true;
-      const cached = this.cachedPreviewList;
-      if (cached.length > 0) queueMicrotask(() => live && l.data(cached));
-      const unsub = subscribe()(l);
-      return () => {
-        live = false;
-        unsub();
-      };
-    };
-    return withFirestoreTimeout(cachedFirst, { resubscribe: subscribe, label: 'journal-preview', maxAttempts: 3 });
+    return lazySource(() =>
+      loadFirestore().then(({ db, fs }) => {
+        const subscribe = () =>
+          snapshots<QuerySnapshot<DocumentData>, JournalEntry[]>(
+            (next, error) => fs.onSnapshot(fs.query(fs.collection(db, COLLECTION), fs.orderBy('createdAt', 'desc'), fs.limit(max)), next, error),
+            (snap) => {
+              const entries = snap.docs.map(fromDoc);
+              if (entries.length > 0) {
+                this.cachedPreviewList = entries;
+                this.savePreviewCache(entries);
+              }
+              return entries;
+            },
+          );
+        const cachedFirst: Source<JournalEntry[]> = (l) => {
+          let live = true;
+          const cached = this.cachedPreviewList;
+          if (cached.length > 0) queueMicrotask(() => live && l.data(cached));
+          const unsub = subscribe()(l);
+          return () => {
+            live = false;
+            unsub();
+          };
+        };
+        return withFirestoreTimeout(cachedFirst, { resubscribe: subscribe, label: 'journal-preview', maxAttempts: 3 });
+      }),
+    );
   }
 
   private matches(q: string) {
@@ -531,14 +542,15 @@ class JournalService {
     if (isDemo()) return [];
     const now = new Date();
     try {
+      const { db, fs } = await loadFirestore();
       const snap = await withGetTimeout(
-        getDocs(query(collection(db, COLLECTION), where('monthDay', '==', monthDay(now)), limit(50))),
+        fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.where('monthDay', '==', monthDay(now)), fs.limit(50))),
         'journal on-this-day',
       );
       const entries = snap.docs.map(fromDoc).filter((e) => e.createdAt.getFullYear() !== now.getFullYear());
       if (entries.length > 0) return entries;
       const fallback = await withGetTimeout(
-        getDocs(query(collection(db, COLLECTION), orderBy('createdAt', 'desc'), limit(50))),
+        fs.getDocs(fs.query(fs.collection(db, COLLECTION), fs.orderBy('createdAt', 'desc'), fs.limit(50))),
         'journal on-this-day fallback',
       );
       return fallback.docs
@@ -558,7 +570,7 @@ class JournalService {
   }
 
   newEntryId(): string {
-    return isDemo() ? `demo-${Date.now()}000` : doc(collection(db, COLLECTION)).id;
+    return isDemo() ? `demo-${Date.now()}000` : generateFirestoreId();
   }
 
   async add(entry: JournalEntry, id?: string): Promise<void> {
@@ -567,8 +579,10 @@ class JournalService {
       return;
     }
     try {
-      if (id == null) await withGetTimeout(addDoc(collection(db, COLLECTION), toFirestore(entry)), 'journal add', 15_000, true);
-      else await withGetTimeout(setDoc(doc(db, COLLECTION, id), toFirestore(entry)), 'journal add', 15_000, true);
+      const { db, fs } = await loadFirestore();
+      const data = toFirestore(entry, (d) => fs.Timestamp.fromDate(d));
+      if (id == null) await withGetTimeout(fs.addDoc(fs.collection(db, COLLECTION), data), 'journal add', 15_000, true);
+      else await withGetTimeout(fs.setDoc(fs.doc(db, COLLECTION, id), data), 'journal add', 15_000, true);
       Logger.i(`Journal added: ${entry.title}`);
     } catch (e) {
       Logger.e('Error adding journal', e);
@@ -577,7 +591,8 @@ class JournalService {
   }
 
   async get(id: string): Promise<JournalEntry> {
-    const snapshot = await withGetTimeout(getDoc(doc(db, COLLECTION, id)), 'journal entry load');
+    const { db, fs } = await loadFirestore();
+    const snapshot = await withGetTimeout(fs.getDoc(fs.doc(db, COLLECTION, id)), 'journal entry load');
     const data = snapshot.data();
     if (!snapshot.exists() || data == null) throw new Error(`Journal entry ${id} no longer exists`);
     return entryFromMap(data, id);
@@ -588,25 +603,26 @@ class JournalService {
       Logger.i(`Agent session simulated journal update: ${entry.id}`);
       return;
     }
+    const { db, fs } = await loadFirestore();
     const changes: DocumentData = {};
     if (entry.title !== original.title) changes.title = entry.title;
     if (entry.content !== original.content) changes.content = entry.content;
     if (entry.createdAt.getTime() !== original.createdAt.getTime()) {
-      changes.createdAt = Timestamp.fromDate(entry.createdAt);
+      changes.createdAt = fs.Timestamp.fromDate(entry.createdAt);
       changes.monthDay = monthDay(entry.createdAt);
     }
     if (entry.category !== original.category) changes.category = entry.category;
-    if (entry.mood !== original.mood) changes.mood = entry.mood ?? deleteField();
+    if (entry.mood !== original.mood) changes.mood = entry.mood ?? fs.deleteField();
     if (!sameStrings(entry.tags, original.tags)) changes.tags = entry.tags;
     if (entry.isPinned !== original.isPinned) changes.isPinned = entry.isPinned;
     if (entry.isLocked !== original.isLocked) changes.isLocked = entry.isLocked;
-    if (entry.coverColor !== original.coverColor) changes.coverColor = entry.coverColor ?? deleteField();
+    if (entry.coverColor !== original.coverColor) changes.coverColor = entry.coverColor ?? fs.deleteField();
     if (entry.wordCount !== original.wordCount || entry.content !== original.content) changes.wordCount = entry.wordCount;
     if (Object.keys(changes).length === 0) return;
 
     try {
-      const ref = doc(db, COLLECTION, entry.id);
-      await withGetTimeout(runTransaction(db, async (tx) => {
+      const ref = fs.doc(db, COLLECTION, entry.id);
+      await withGetTimeout(fs.runTransaction(db, async (tx) => {
         const snapshot = await tx.get(ref);
         const data = snapshot.data();
         if (!snapshot.exists() || data == null) throw new Error(`Journal entry ${entry.id} no longer exists`);
@@ -614,7 +630,7 @@ class JournalService {
         const currentContent = typeof data.content === 'string' ? data.content : '';
         if ('title' in changes && currentTitle !== original.title) throw new JournalEditConflict();
         if ('content' in changes && currentContent !== original.content) throw new JournalEditConflict();
-        const patch: DocumentData = { ...changes, updatedAt: Timestamp.fromDate(entry.updatedAt) };
+        const patch: DocumentData = { ...changes, updatedAt: fs.Timestamp.fromDate(entry.updatedAt) };
         if ('title' in changes || 'content' in changes) {
           const title: string = changes.title ?? currentTitle;
           const content: string = changes.content ?? currentContent;
@@ -635,7 +651,8 @@ class JournalService {
       return;
     }
     try {
-      await withGetTimeout(deleteDoc(doc(db, COLLECTION, id)), 'journal delete', 15_000, true);
+      const { db, fs } = await loadFirestore();
+      await withGetTimeout(fs.deleteDoc(fs.doc(db, COLLECTION, id)), 'journal delete', 15_000, true);
       Logger.i(`Journal deleted: ${id}`);
     } catch (e) {
       Logger.e('Error deleting journal', e);
@@ -649,7 +666,8 @@ class JournalService {
       return;
     }
     try {
-      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { isPinned: pinned, updatedAt: Timestamp.now() }), 'journal toggle pin', 15_000, true);
+      const { db, fs } = await loadFirestore();
+      await withGetTimeout(fs.updateDoc(fs.doc(db, COLLECTION, id), { isPinned: pinned, updatedAt: fs.Timestamp.now() }), 'journal toggle pin', 15_000, true);
     } catch (e) {
       Logger.e('Error toggling pin', e);
       throw e;
@@ -662,7 +680,8 @@ class JournalService {
       return;
     }
     try {
-      await withGetTimeout(updateDoc(doc(db, COLLECTION, id), { isLocked: locked, updatedAt: Timestamp.now() }), 'journal toggle lock', 15_000, true);
+      const { db, fs } = await loadFirestore();
+      await withGetTimeout(fs.updateDoc(fs.doc(db, COLLECTION, id), { isLocked: locked, updatedAt: fs.Timestamp.now() }), 'journal toggle lock', 15_000, true);
       Logger.i(`Journal lock toggled: ${id} -> ${locked}`);
     } catch (e) {
       Logger.e('Error toggling lock', e);
