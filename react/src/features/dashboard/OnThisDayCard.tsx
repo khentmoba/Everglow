@@ -2,6 +2,7 @@
 // + lib/core/services/on_this_day_service.dart.
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
 import { AppColors, withAlpha } from '../../core/theme/colors';
@@ -10,6 +11,7 @@ import { orZero } from '../../core/theme/motion';
 import { Align, boxShadow, linear, lineHeight } from '../../core/theme/paint';
 import { AppTypography } from '../../core/theme/typography';
 import { readInstantSnapshot, writeInstantSnapshot } from '../../core/utils/liveSource';
+import { useMediaToken } from '../../core/utils/mediaToken';
 import { isoDay } from '../../shared/utils/text';
 
 /**
@@ -72,7 +74,7 @@ async function getAllMemories(): Promise<MemoriesResult> {
         date: p.uploadedAt,
         title: p.caption.length > 0 ? p.caption : 'A photo memory',
         subtitle: 'Gallery photo',
-        imageUrl: displayGalleryUrl(p.imageUrl, true),
+        imageUrl: p.imageUrl,
       })),
       ...items.map((item) => ({
         source: 'cinema' as const,
@@ -135,6 +137,7 @@ function loadAllMemoriesShared(key: string): Promise<MemoriesResult> {
 
 export function OnThisDayCard() {
   const navigate = useNavigate();
+  const authPending = useOptimisticAuthPending();
   const { width } = useViewport();
   const hPad = AppSpacing.pageH(width);
   const [memories, setMemories] = useState<OnThisDayMemory[]>(() => {
@@ -145,6 +148,7 @@ export function OnThisDayCard() {
   const [revealed, setRevealed] = useState(() => memories.length > 0);
 
   useEffect(() => {
+    if (authPending) return;
     let alive = true;
     const key = todayCacheKey();
     // A completed same-day snapshot (including a genuinely empty one) does not
@@ -171,8 +175,7 @@ export function OnThisDayCard() {
     return () => {
       alive = false;
     };
-    // Mount-only: memories.length is the initial snapshot check.
-  }, []);
+  }, [authPending]);
 
   if (memories.length === 0) return null;
 
@@ -214,18 +217,40 @@ export function OnThisDayCard() {
   );
 }
 
+function resolveMemoryGalleryUrl(raw: string): string {
+  if (!raw) return '';
+  if (raw.includes('proxyGalleryImage')) {
+    try {
+      const inner = new URL(raw).searchParams.get('url');
+      if (inner) return displayGalleryUrl(inner, true);
+    } catch {
+      // fall through
+    }
+  }
+  return displayGalleryUrl(raw, true);
+}
+
+function resolveMemoryPosterUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+  if (trimmed.startsWith('assets/')) return `/${trimmed.slice('assets/'.length)}`;
+  if (trimmed.startsWith('/') && trimmed.indexOf('/', 1) !== -1) return trimmed;
+  return `${TmdbImages.poster}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+}
+
 function MemoryCard({ memory, onTap }: { memory: OnThisDayMemory; onTap: () => void }) {
+  const mediaToken = useMediaToken();
   const [hovered, setHovered] = useState(false);
   const [pressed, setPressed] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failedState, setFailedState] = useState<{ key: string; failed: boolean }>({ key: '', failed: false });
   const yearsAgo = new Date().getFullYear() - memory.date.getFullYear();
-  const poster = memory.posterUrl
-    ? memory.posterUrl.startsWith('http')
-      ? memory.posterUrl
-      : `${TmdbImages.poster}${memory.posterUrl}`
-    : '';
-  const url = memory.imageUrl ?? poster;
-  const hasImage = !!memory.imageUrl || !!memory.posterUrl;
+  const galleryUrl = memory.imageUrl ? resolveMemoryGalleryUrl(memory.imageUrl) : '';
+  const poster = memory.posterUrl ? resolveMemoryPosterUrl(memory.posterUrl) : '';
+  const url = galleryUrl || poster;
+  const imgKey = `${url}|${mediaToken ?? ''}`;
+  const failed = failedState.key === imgKey && failedState.failed;
+  const hasImage = !!url;
   const icon = SOURCE_ICON[memory.source];
   const color = SOURCE_COLOR[memory.source];
   const scale = pressed ? 0.96 : hovered ? 1.04 : 1;
@@ -270,7 +295,10 @@ function MemoryCard({ memory, onTap }: { memory: OnThisDayMemory; onTap: () => v
               alt=""
               loading="lazy"
               decoding="async"
-              onError={() => setFailed(true)}
+              onError={() => {
+                if (!mediaToken && url.includes('proxyGalleryImage')) return;
+                setFailedState({ key: imgKey, failed: true });
+              }}
               style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
             />
             <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(transparent, rgba(0,0,0,0.45))' }} />

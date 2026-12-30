@@ -102,7 +102,7 @@ async function trimCache(cache, maxEntries) {
     // ignore cache trim errors
   }
 }
-function canonicalImageKey(reqUrl) {
+function stripTokenKey(reqUrl) {
   try {
     const u = new URL(reqUrl);
     // Media-proxy URLs rotate ?t=; direct Storage URLs rotate ?token=.
@@ -114,6 +114,33 @@ function canonicalImageKey(reqUrl) {
   } catch {
     return reqUrl;
   }
+}
+function canonicalImageKey(reqUrl) {
+  try {
+    const stripped = stripTokenKey(reqUrl);
+    const u = new URL(stripped);
+    // Unify Edge Worker, same-origin /api/v2, and us-central1 Functions proxy
+    // URLs onto the legacy us-central1 key so offline downloads (OFFLINE_MANGA,
+    // OFFLINE_PHOTOS) and cross-proxy fallbacks always hit the same cache entry.
+    const host = u.hostname.toLowerCase();
+    if (u.pathname.endsWith("/proxyGalleryImage")) {
+      return "https://us-central1-everglow-1c6db.cloudfunctions.net/proxyGalleryImage" + u.search;
+    }
+    if (MANGA_PROXY_HOSTS.has(host) && MANGA_PROXY_IMG_PATHS.has(u.pathname)) {
+      return "https://us-central1-everglow-1c6db.cloudfunctions.net" + u.pathname + u.search;
+    }
+    return stripped;
+  } catch {
+    return reqUrl;
+  }
+}
+async function matchCachedKeys(cache, keys, req) {
+  for (const k of keys) {
+    if (!k) continue;
+    const hit = await cache.match(k);
+    if (hit) return hit;
+  }
+  return cache.match(req);
 }
 let imagePutCounter = 0;
 async function serveCachedImage(cacheName, req, maxEntries, cacheKey, allowOpaque = true) {
@@ -184,10 +211,18 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.pathname.endsWith("/proxyGalleryImage")) {
     const normalizedKey = canonicalImageKey(req.url);
+    const strippedKey = stripTokenKey(req.url);
+    const lookupKeys = strippedKey !== normalizedKey ? [normalizedKey, strippedKey] : [normalizedKey];
     event.respondWith(
       caches.open(OFFLINE_PHOTOS).then(async (cache) => {
-        const hit = (await cache.match(normalizedKey)) || (await cache.match(req));
+        const hit = await matchCachedKeys(cache, lookupKeys, req);
         if (hit) return hit;
+        const priv = await caches.open(PRIVATE_MEDIA_CACHE);
+        const cached = await matchCachedKeys(priv, lookupKeys, req);
+        if (cached) return cached;
+        if (!url.searchParams.has("t") && !req.headers.get("authorization")) {
+          return new Response(null, { status: 401, statusText: "Token pending" });
+        }
         return serveCachedImage(PRIVATE_MEDIA_CACHE, req, 220, normalizedKey);
       })
     );
@@ -197,12 +232,14 @@ self.addEventListener("fetch", (event) => {
     const host = url.hostname.toLowerCase();
     if (MANGA_PROXY_HOSTS.has(host) && MANGA_PROXY_IMG_PATHS.has(url.pathname)) {
       const normalizedKey = canonicalImageKey(req.url);
+      const strippedKey = stripTokenKey(req.url);
+      const lookupKeys = strippedKey !== normalizedKey ? [normalizedKey, strippedKey] : [normalizedKey];
       event.respondWith(
         caches.open(OFFLINE_MANGA).then(async (offlineCache) => {
-          const offlineHit = (await offlineCache.match(normalizedKey)) || (await offlineCache.match(req));
+          const offlineHit = await matchCachedKeys(offlineCache, lookupKeys, req);
           if (offlineHit) return offlineHit;
           const imgCache = await caches.open(MANGA_IMG_CACHE);
-          const cached = await imgCache.match(normalizedKey);
+          const cached = await matchCachedKeys(imgCache, lookupKeys, req);
           if (cached && !(req.mode === "cors" && cached.type === "opaque")) return cached;
           if (!url.searchParams.has("t") && !req.headers.get("authorization")) {
             return new Response(null, { status: 401, statusText: "Token pending" });

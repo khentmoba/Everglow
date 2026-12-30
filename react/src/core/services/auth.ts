@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { AgentMode } from '../agent/agentMode';
 import { RouteMemory } from '../router/routeMemory';
 import { setCachedMediaToken } from '../utils/mediaToken';
+import { setOptimisticAuthPending } from './optimisticAuth';
 import { resetLogoutGeneration } from '../utils/boundedCache';
 import { clearInstantSnapshots } from '../utils/liveSource';
 import { fetchBounded, getIdTokenBounded } from '../utils/abortTimeout';
@@ -267,6 +268,7 @@ class AuthService {
   getVersion = () => this.version;
 
   private notify() {
+    setOptimisticAuthPending(this.hasOptimisticSession);
     this.version++;
     for (const l of this.listeners) l();
   }

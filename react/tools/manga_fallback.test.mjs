@@ -26,6 +26,41 @@ test('katanaCdnFallback unwraps proxied MangaKatana cover URLs, rotates shards, 
   assert.equal(step4, 'https://i2.mangakatana.com/token/demo/cover.webp');
   const step5 = katanaCdnFallback(proxied, 5);
   assert.equal(step5, 'https://i1.mangakatana.com/token/demo/cover.jpg');
+
+  // Edge-proxied (or raw) MangaKatana URLs hop to us-central1 Functions on step 1,
+  // rotate shards via Functions on steps 2..5, and fall back from .webp/.avif to .jpg on step 6.
+  const rawAvif = 'https://i1.mangakatana.com/token/demo/cover.avif';
+  assert.equal(
+    katanaCdnFallback(rawAvif, 1),
+    'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaKatana?url=' +
+      encodeURIComponent('https://i1.mangakatana.com/token/demo/cover.webp'),
+  );
+  assert.equal(
+    katanaCdnFallback(rawAvif, 2),
+    'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaKatana?url=' +
+      encodeURIComponent('https://i6.mangakatana.com/token/demo/cover.webp'),
+  );
+  assert.equal(
+    katanaCdnFallback(rawAvif, 6),
+    'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyMangaKatana?url=' +
+      encodeURIComponent('https://i1.mangakatana.com/token/demo/cover.jpg'),
+  );
+
+  // Edge-wrapped scanlation URLs (hosts outside proxyKatanaImageUrl's allowlist) must also
+  // rebase directly to us-central1 Functions preserving /proxyScanlation.
+  const edgeAsura =
+    'https://everglow-stream.khentplaysmoba.workers.dev/proxyScanlation?url=' +
+    encodeURIComponent('https://cdn.asurascans.com/p1.webp');
+  assert.equal(
+    katanaCdnFallback(edgeAsura, 1),
+    'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyScanlation?url=' +
+      encodeURIComponent('https://cdn.asurascans.com/p1.webp'),
+  );
+  assert.equal(
+    katanaCdnFallback(edgeAsura, 2),
+    'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyScanlation?url=' +
+      encodeURIComponent('https://cdn.asurascans.com/p1.jpg'),
+  );
 });
 
 test('filterHomeCatalogByType separates manga, manhwa, and manhua instantly from home catalog', () => {

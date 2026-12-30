@@ -1,6 +1,7 @@
 // Unified live-section subscription, deduplication, and snapshot-key owner for Dashboard previews.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AgentMode } from '../../core/agent/agentMode';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { clearOnLogout } from '../../core/utils/boundedCache';
 import {
   readInstantSnapshot,
@@ -194,6 +195,7 @@ export function useDashboardSection<T>(
   make: () => Source<T>,
   fallback: T,
 ): DashboardSectionSnapshot<T> & { retry: () => void } {
+  const authPending = useOptimisticAuthPending();
   const [state, setState] = useState<DashboardSectionSnapshot<T>>(() => {
     const initial = readInstantSnapshot<T>(key, fallback);
     return {
@@ -206,6 +208,7 @@ export function useDashboardSection<T>(
   makeRef.current = make;
 
   useEffect(() => {
+    if (authPending) return;
     const hasInitial = hasUsableInitial(state.data);
     return subscribeDashboardSection<T>({
       key,
@@ -215,7 +218,7 @@ export function useDashboardSection<T>(
       onError: () => setState((prev) => ({ ...prev, phase: 'error' })),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, retrySeq]);
+  }, [key, retrySeq, authPending]);
 
   const retry = useCallback(() => {
     setState((prev) => ({ ...prev, phase: 'loading' }));

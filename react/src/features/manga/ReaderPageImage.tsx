@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { stripMediaToken } from '../../core/utils/mediaToken';
 import { Icon } from '../../shared/widgets/Icon';
-import { katanaCdnFallback, proxyKatanaImageUrl, resolveCorsProxyImageUrl } from './katanaService';
+import { KATANA_CDN_MAX_FALLBACK_STEP, katanaCdnFallback, proxyKatanaImageUrl, resolveCorsProxyImageUrl } from './katanaService';
 import { KatanaColors, KatanaType } from './katanaTokens';
 import type { FitMode } from './readerSettings';
 import { WIDE_ASPECT_THRESHOLD, type GuidedPanelRect } from './readerSpread';
@@ -464,7 +464,7 @@ const ReaderPageImageImpl = function ReaderPageImage({
   };
 
   const handleError = () => {
-    if (step < 4 && !src.startsWith('blob:') && !src.startsWith('data:') && !src.startsWith('/')) {
+    if (step < KATANA_CDN_MAX_FALLBACK_STEP && !src.startsWith('blob:') && !src.startsWith('data:') && !src.startsWith('/')) {
       setStep((s) => s + 1);
     } else {
       setStatus('error');

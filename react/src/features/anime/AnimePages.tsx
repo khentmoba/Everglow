@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { formattedDuration, formattedSize, offlineMedia, useOfflineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { Logger } from '../../core/system/logger';
 import { useValue } from '../../core/system/store';
 import { TvMode } from '../../core/system/tvMode';
@@ -46,11 +47,13 @@ function useAnimexPage(opts: {
   deps: unknown[];
   logLabel: string;
 }) {
+  const authPending = useOptimisticAuthPending();
   const [data, setData] = useState<AnimexMediaPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (authPending) return;
     let alive = true;
     setLoading(true);
     setFailed(false);
@@ -72,7 +75,7 @@ function useAnimexPage(opts: {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...opts.deps, retry]);
+  }, [...opts.deps, retry, authPending]);
   return { data, loading, failed, retry: () => setRetry((r) => r + 1) };
 }
 
@@ -794,9 +797,11 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
     [nav.titleJapanese],
   );
 
+  const authPending = useOptimisticAuthPending();
   // An empty search box is not a dead end: show the selected discovery mode
   // immediately; typed queries debounce so stale responses never win.
   useEffect(() => {
+    if (authPending) return;
     const q = queryText.trim();
     if (!q) {
       runSearch('', mode);
@@ -804,7 +809,7 @@ export function AnimeXSearchPage({ nav }: { nav: AnimeNavActions }) {
     }
     const t = window.setTimeout(() => runSearch(q, mode), 450);
     return () => window.clearTimeout(t);
-  }, [queryText, mode, runSearch]);
+  }, [queryText, mode, runSearch, authPending]);
 
   return (
     <div style={{ padding: '20px 24px 64px', minHeight: '100%', display: 'flex', flexDirection: 'column' }}>

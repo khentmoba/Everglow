@@ -232,7 +232,13 @@ export interface KatanaHomeData {
   sourceLabel?: string;
 }
 
-export { katanaCdnFallback, katanaChapterNumFromId, proxyKatanaImageUrl, resolveCorsProxyImageUrl } from './katanaImageUrls';
+export {
+  KATANA_CDN_MAX_FALLBACK_STEP,
+  katanaCdnFallback,
+  katanaChapterNumFromId,
+  proxyKatanaImageUrl,
+  resolveCorsProxyImageUrl,
+} from './katanaImageUrls';
 
 export function chapterDisplayTitle(c: KatanaChapter): string {
   if (c.title) return c.title;

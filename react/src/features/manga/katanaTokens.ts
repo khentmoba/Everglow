@@ -335,6 +335,10 @@ function sampleDominantCoverPalette(img: HTMLImageElement): SeriesVisualAccent |
     const bgEnd = rgbToHex(Math.round(r2 * 0.11 + 11), Math.round(g2 * 0.11 + 13), Math.round(b2 * 0.11 + 19));
     return { accent, secondary, bgStart, bgEnd, stripe: accent };
   } catch {
+    // Discard the shared canvas if a non-CORS image tainted it; clearRect does
+    // not reset the origin-clean flag, so keeping it would poison every later cover.
+    sharedPaletteCanvas = null;
+    sharedPaletteCtx = null;
     return null;
   }
 }

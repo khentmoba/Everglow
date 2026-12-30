@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { Prefs } from '../../core/system/prefs';
 import { useValue } from '../../core/system/store';
 import { TvMode } from '../../core/system/tvMode';
@@ -232,6 +233,7 @@ export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
     ];
   });
   const [retryCount, setRetryCount] = useState(0);
+  const authPending = useOptimisticAuthPending();
 
   useEffect(() => {
     const cached = readAnimeHomeCache(nav.titleJapanese);
@@ -242,6 +244,7 @@ export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
       setRows((prev) => prev.map((r) => ({ ...r, loading: false, items: cached.rows[r.id] ?? r.items })));
       return;
     }
+    if (authPending) return;
     let alive = true;
     const { season, year } = currentAnimeSeason();
     const specs: { id: string; opts: Parameters<typeof fetchAnimexPage>[0] }[] = [
@@ -278,7 +281,7 @@ export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
     return () => {
       alive = false;
     };
-  }, [nav.titleJapanese, retryCount]);
+  }, [nav.titleJapanese, retryCount, authPending]);
 
   const cardWidth = nav.width < 600 ? AnimeXTokens.rowPosterWidthMobile : AnimeXTokens.rowPosterWidthDesktop;
   const continueWidth =
