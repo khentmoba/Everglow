@@ -249,18 +249,36 @@ function sanitizeNonPinkRgb(r: number, g: number, b: number): [number, number, n
   return [r, g, b];
 }
 
+const SAMPLE_W = 24;
+const SAMPLE_H = 32;
+let sharedPaletteCanvas: HTMLCanvasElement | null = null;
+let sharedPaletteCtx: CanvasRenderingContext2D | null = null;
+const bucketR = new Float64Array(12);
+const bucketG = new Float64Array(12);
+const bucketB = new Float64Array(12);
+const bucketW = new Float64Array(12);
+
+function getSharedPaletteCtx(): CanvasRenderingContext2D | null {
+  if (sharedPaletteCtx) return sharedPaletteCtx;
+  if (typeof document === 'undefined') return null;
+  sharedPaletteCanvas = document.createElement('canvas');
+  sharedPaletteCanvas.width = SAMPLE_W;
+  sharedPaletteCanvas.height = SAMPLE_H;
+  sharedPaletteCtx = sharedPaletteCanvas.getContext('2d', { willReadFrequently: true });
+  return sharedPaletteCtx;
+}
+
 function sampleDominantCoverPalette(img: HTMLImageElement): SeriesVisualAccent | null {
   try {
-    const w = 24;
-    const h = 32;
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = getSharedPaletteCtx();
     if (!ctx) return null;
-    ctx.drawImage(img, 0, 0, w, h);
-    const data = ctx.getImageData(0, 0, w, h).data;
-    const buckets = Array.from({ length: 12 }, () => ({ r: 0, g: 0, b: 0, weight: 0 }));
+    ctx.clearRect(0, 0, SAMPLE_W, SAMPLE_H);
+    ctx.drawImage(img, 0, 0, SAMPLE_W, SAMPLE_H);
+    const data = ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data;
+    bucketR.fill(0);
+    bucketG.fill(0);
+    bucketB.fill(0);
+    bucketW.fill(0);
 
     for (let i = 0; i < data.length; i += 4) {
       const a = data[i + 3];
@@ -281,17 +299,20 @@ function sampleDominantCoverPalette(img: HTMLImageElement): SeriesVisualAccent |
       }
       const bIdx = Math.floor(hue / 30) % 12;
       const wgt = sat * (1 - Math.abs(lum - 135) / 160);
-      buckets[bIdx].r += r * wgt;
-      buckets[bIdx].g += g * wgt;
-      buckets[bIdx].b += b * wgt;
-      buckets[bIdx].weight += wgt;
+      bucketR[bIdx] += r * wgt;
+      bucketG[bIdx] += g * wgt;
+      bucketB[bIdx] += b * wgt;
+      bucketW[bIdx] += wgt;
     }
 
-    const ranked = buckets
-      .map((b, idx) => ({ ...b, idx }))
-      .filter((b) => b.weight > 0.25)
-      .sort((a, b) => b.weight - a.weight);
+    const ranked: Array<{ idx: number; r: number; g: number; b: number; weight: number }> = [];
+    for (let idx = 0; idx < 12; idx++) {
+      if (bucketW[idx] > 0.25) {
+        ranked.push({ idx, r: bucketR[idx], g: bucketG[idx], b: bucketB[idx], weight: bucketW[idx] });
+      }
+    }
     if (ranked.length === 0) return null;
+    ranked.sort((a, b) => b.weight - a.weight);
 
     const top = ranked[0];
     const sec = ranked.find((b) => Math.abs(b.idx - top.idx) >= 2) ?? ranked[1] ?? top;
