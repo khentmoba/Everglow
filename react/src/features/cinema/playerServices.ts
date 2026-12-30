@@ -2,9 +2,8 @@
 // video_source_url_builder.dart, video_source_service.dart,
 // player_memory_service.dart, playback_progress_writer.dart,
 // next_episode.dart / next_episode_service.dart and torrent_index_service.dart.
-import { doc, getDoc } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { ValueNotifier } from '../../core/system/store';
@@ -313,7 +312,8 @@ async function fetchVideoSources() {
   providersLastAttemptAt = Date.now();
   try {
     if (!AgentMode.demo) {
-      const snap = await withGetTimeout(getDoc(doc(db, 'config', 'video_sources')), 'video sources config');
+      const { db, fs } = await loadFirestore();
+      const snap = await withGetTimeout(fs.getDoc(fs.doc(db, 'config', 'video_sources')), 'video sources config');
       const raw = snap.exists() ? (snap.data().sources as unknown) : null;
       if (Array.isArray(raw) && raw.length) {
         // An all-retired/malformed Firestore list filters to [] in

@@ -294,7 +294,7 @@ export async function fetchRecentBooks(limitCount = 12, offset = 0): Promise<Boo
   const fiction = olDocs(await catalogGet('openlibrary', 'search.json', { subject: 'fiction', fields: OL_FIELDS, limit: String(limitCount * 2), sort: 'trending' }));
   const withCovers = fiction.filter(usable);
   if (withCovers.length) return withCovers.slice(0, limitCount);
-  return olDocs(await catalogGet('openlibrary', 'search.json', { subject: 'fiction', fields: OL_FIELDS, limit: String(limitCount), sort: 'trending' }));
+  return fiction.slice(0, limitCount);
 }
 
 export async function fetchBooksBySubject(subject: string, limitCount = 24, offset = 0): Promise<BookSearchResult[]> {
