@@ -372,6 +372,7 @@ function streamHostPrefix(url) {
 }
 
 const SEAL_AAD = 'everglow.seal.v1';
+const SEAL_AAD_BYTES = enc.encode(SEAL_AAD);
 const sealCiphers = new Map();
 
 async function sealCipher(key) {
@@ -402,7 +403,7 @@ async function sealTarget(key, payload) {
   const body = enc.encode(JSON.stringify(wrapped));
   const ct = new Uint8Array(
     await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv, additionalData: enc.encode(SEAL_AAD) },
+      { name: 'AES-GCM', iv, additionalData: SEAL_AAD_BYTES },
       await cipher,
       body,
     ),
@@ -425,7 +426,7 @@ async function openSeal(key, token) {
   if (raw.length < 29) return null;
   try {
     const plain = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: raw.subarray(0, 12), additionalData: enc.encode(SEAL_AAD) },
+      { name: 'AES-GCM', iv: raw.subarray(0, 12), additionalData: SEAL_AAD_BYTES },
       await cipher,
       raw.subarray(12),
     );

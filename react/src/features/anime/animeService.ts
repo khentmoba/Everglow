@@ -1,7 +1,8 @@
 import { auth } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
+import { Prefs } from '../../core/system/prefs';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
-import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
+import { clearOnLogout, isAfterLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { type Source } from '../../core/utils/liveSource';
 import type { MediaItem } from '../cinema/cinemaTypes';
 import { clearWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
@@ -333,7 +334,64 @@ const PAGE_CACHE_MAX = 60;
 const DETAIL_CACHE_MAX = 40;
 const SCHEDULE_CACHE_MAX = 14;
 
+const ANIME_PAGE_CACHE_KEY = 'anime_page_cache_v1';
+const ANIME_PAGE_PERSIST_MAX = 24;
+let persistTimer: number | null = null;
+let pageCacheHydrated = false;
+
+function hydratePageCache(): void {
+  if (pageCacheHydrated) return;
+  pageCacheHydrated = true;
+  try {
+    const raw = Prefs.get(ANIME_PAGE_CACHE_KEY);
+    if (!raw) return;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Array<[string, { at: number; data: AnimexMediaPage }]>;
+    if (!Array.isArray(parsed)) return;
+    const now = Date.now();
+    for (const entry of parsed) {
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [key, val] = entry;
+      if (typeof key !== 'string' || !val || typeof val.at !== 'number' || !val.data || now - val.at >= CACHE_TTL) continue;
+      if (!Array.isArray(val.data.items)) continue;
+      const items = val.data.items.map((item) => ({
+        ...item,
+        addedAt: item.addedAt instanceof Date ? item.addedAt : new Date(item.addedAt || now),
+      }));
+      setBoundedCache(pageCache, key, { at: val.at, data: { ...val.data, items } }, PAGE_CACHE_MAX);
+    }
+  } catch {
+    // Ignore malformed cache entries.
+  }
+}
+
+function schedulePersistPageCache(): void {
+  if (persistTimer != null || isAfterLogout()) return;
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    if (isAfterLogout()) return;
+    try {
+      const now = Date.now();
+      const fresh = [...pageCache.entries()]
+        .filter(([, val]) => now - val.at < CACHE_TTL)
+        .slice(-ANIME_PAGE_PERSIST_MAX);
+      Prefs.set(ANIME_PAGE_CACHE_KEY, fresh);
+    } catch {
+      // Storage full or unavailable.
+    }
+  }, 400);
+}
+
 clearOnLogout(pageCache, detailCache, scheduleCache);
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    if (persistTimer != null) {
+      window.clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    pageCacheHydrated = false;
+    Prefs.remove(ANIME_PAGE_CACHE_KEY);
+  });
+}
 
 async function postAniList(queryStr: string, variables: Record<string, unknown>): Promise<Record<string, unknown> | null> {
   const body = JSON.stringify({ query: queryStr, variables });
@@ -447,6 +505,7 @@ export async function fetchAnimexPage(opts: {
   japaneseTitle?: boolean;
 }): Promise<AnimexMediaPage> {
   const key = JSON.stringify(opts);
+  hydratePageCache();
   const cached = pageCache.get(key);
   if (cached && Date.now() - cached.at < CACHE_TTL) {
     return cached.data;
@@ -499,6 +558,7 @@ export async function fetchAnimexPage(opts: {
     hasNextPage: pageInfo.hasNextPage === true,
   };
   setBoundedCache(pageCache, key, { at: Date.now(), data: result }, PAGE_CACHE_MAX);
+  schedulePersistPageCache();
   return result;
 }
 
