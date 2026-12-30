@@ -22,6 +22,7 @@ import {
   getHealthStatus,
   runScheduledCanary,
 } from './health.js';
+import { EDGE_PROXY_PATHS, handleEdgeProxy } from './edge_proxies.js';
 
 const ALLOWED_ORIGINS = new Set([
   'https://everglow-1c6db.web.app',
@@ -1283,6 +1284,16 @@ export default {
     const { pathname } = url;
     if (pathname === '/proxyAnime') return handleProxyAnime(request, env, ctx);
     if (pathname === '/proxyMegavidHls') return handleProxyHls(request, env, ctx);
+    if (EDGE_PROXY_PATHS.has(pathname)) {
+      return handleEdgeProxy(request, env, ctx, {
+        verifyWorkerToken,
+        corsHeaders,
+        jsonResponse,
+        getEdgeCache,
+        cachePut,
+        isAllowedOriginUrl,
+      });
+    }
     if (pathname === '/health') {
       if (url.searchParams.get('deep') === '1') return handleDeepHealth(request, env);
       return new Response('ok', { headers: corsHeaders(request) });
