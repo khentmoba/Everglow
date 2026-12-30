@@ -4,7 +4,7 @@ import { AgentMode } from '../agent/agentMode';
 import { Logger } from '../system/logger';
 import { Prefs } from '../system/prefs';
 import { sha256Hex } from '../../shared/utils/text';
-import { app, auth, loadFirestore } from './firebaseApp';
+import { app, auth, loadFirestoreLite } from './firebaseApp';
 import { withGetTimeout } from '../utils/liveSource';
 
 const COUPLE = new Set(['khentsgdz', 'clairjassen']);
@@ -253,7 +253,7 @@ class NotificationService {
   }
 
   private async deviceDoc(username: string, token: string) {
-    const [{ db, fs }, hash] = await Promise.all([loadFirestore(), sha256Hex(token)]);
+    const [{ db, fs }, hash] = await Promise.all([loadFirestoreLite(), sha256Hex(token)]);
     return { ref: fs.doc(db, 'fcm_tokens', username, 'devices', hash), fs };
   }
 

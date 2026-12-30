@@ -2,7 +2,7 @@
 // and ai_date_idea_generator.dart.
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type DateIdeaFixture } from '../../core/agent/fixtures';
-import { loadFirestore } from '../../core/services/firebaseApp';
+import { loadFirestoreLite } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded } from '../../core/utils/abortTimeout';
 import { withGetTimeout } from '../../core/utils/liveSource';
@@ -43,7 +43,7 @@ class DateIdeaService {
 
   private async loadIdeas(max: number): Promise<void> {
     try {
-      const { db, fs } = await loadFirestore();
+      const { db, fs } = await loadFirestoreLite();
       const q = fs.query(fs.collection(db, 'date_ideas'), fs.limit(max));
       let snap = await withGetTimeout(fs.getDocs(q), 'date ideas load');
       if (snap.empty) {
@@ -60,7 +60,7 @@ class DateIdeaService {
 
   private async seedIdeas(): Promise<void> {
     try {
-      const { db, fs } = await loadFirestore();
+      const { db, fs } = await loadFirestoreLite();
       const existing = await withGetTimeout(fs.getDocs(fs.query(fs.collection(db, 'date_ideas'), fs.limit(1))), 'date ideas seed check');
       if (!existing.empty) return;
       const resp = await fetchBounded('/data/date_ideas_seed.json', undefined, 15_000);

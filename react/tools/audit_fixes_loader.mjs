@@ -46,7 +46,7 @@ export async function load(url, context, nextLoad) {
     return {
       format: 'module',
       shortCircuit: true,
-      source: 'import * as fs from "firebase/firestore"; export const loadFirestore = async () => ({ db: {}, fs });',
+      source: 'import * as fs from "firebase/firestore"; export const loadFirestore = async () => ({ db: {}, fs }); export const loadFirestoreLite = async () => ({ db: {}, fs });',
     };
   }
   if (url === 'mock:logger') {

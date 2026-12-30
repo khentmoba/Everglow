@@ -579,6 +579,13 @@ export default defineConfig({
           if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/') || id.includes('node_modules/scheduler') || id.includes('node_modules/react-router')) {
             return 'react-vendor';
           }
+          if (
+            id.includes('node_modules/firebase/firestore/lite') ||
+            id.includes('node_modules/@firebase/firestore/dist/lite') ||
+            id.includes('node_modules/@firebase/firestore/lite')
+          ) {
+            return 'firestore-lite';
+          }
           if (id.includes('node_modules/firebase/firestore') || id.includes('node_modules/@firebase/firestore')) {
             return 'firebase-firestore';
           }

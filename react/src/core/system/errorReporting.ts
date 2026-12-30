@@ -3,7 +3,7 @@
 // collection. Console logging stays in `Logger`; this module only moves
 // crashes (route boundary calls `reportError` too) somewhere Khent can see.
 
-import { auth, loadFirestore } from '../services/firebaseApp';
+import { auth, loadFirestoreLite } from '../services/firebaseApp';
 
 const MAX_REPORTS_PER_HOUR = 20;
 const REPORT_WINDOW_MS = 60 * 60_000;
@@ -135,7 +135,7 @@ async function drainQueue(): Promise<void> {
         break;
       }
       try {
-        const { db, fs: mod } = await loadFirestore();
+        const { db, fs: mod } = await loadFirestoreLite();
         // Bound the write itself: one hung write on flaky network must not
         // wedge reporting=true forever and silence every later report.
         // setDoc with a client-generated id (the same id on every retry)

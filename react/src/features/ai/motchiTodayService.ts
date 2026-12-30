@@ -1,7 +1,7 @@
 // Port of lib/features/ai/data/services/motchi_today_service.dart.
-import type { QuerySnapshot } from 'firebase/firestore';
+import type { QuerySnapshot } from 'firebase/firestore/lite';
 import { AgentMode } from '../../core/agent/agentMode';
-import { loadFirestore } from '../../core/services/firebaseApp';
+import { loadFirestoreLite } from '../../core/services/firebaseApp';
 import { Prefs } from '../../core/system/prefs';
 import { Logger } from '../../core/system/logger';
 import { withGetTimeout } from '../../core/utils/liveSource';
@@ -61,7 +61,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
   const monthDay = monthDayOf(now);
   const day = isoDay(now);
   try {
-    const { db, fs } = await loadFirestore();
+    const { db, fs } = await loadFirestoreLite();
     const fetchMemories = async (): Promise<QuerySnapshot> => {
       if (memoriesCache?.day === day) {
         return { docs: memoriesCache.docs } as unknown as QuerySnapshot;
