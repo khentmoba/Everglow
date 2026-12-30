@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Prefs } from '../../core/system/prefs';
 import { useValue } from '../../core/system/store';
 import { TvMode } from '../../core/system/tvMode';
@@ -176,6 +176,41 @@ function writeAnimeHomeCache(japaneseTitle: boolean, rows: Record<string, MediaI
   } catch {
     // Ignore storage quota failures.
   }
+}
+
+function DeferredAnimeRow({
+  eager,
+  fallback,
+  children,
+}: {
+  eager: boolean;
+  fallback: ReactNode;
+  children: ReactNode;
+}) {
+  const [visible, setVisible] = useState(eager);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (visible) return;
+    const node = hostRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '320px 0px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  return <div ref={hostRef}>{visible ? children : fallback}</div>;
 }
 
 export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
@@ -382,7 +417,7 @@ export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
 
       <div style={{ height: 40 }} />
 
-      {rows.map((row) => (
+      {rows.map((row, rowIndex) => (
         <div key={row.id} style={{ paddingBottom: 40 }}>
           <div style={{ padding: '0 24px' }}>
             <AnimeXSectionHeader icon={row.icon} title={row.title} onViewAll={() => viewAllForRow(row.id)} />
@@ -409,7 +444,9 @@ export function AnimeXHomePage({ nav }: { nav: AnimeNavActions }) {
               </div>
             </div>
           ) : (
-            <AnimeXPosterRow items={row.items} cardWidth={cardWidth} onSelect={(it) => nav.onWatch(it)} />
+            <DeferredAnimeRow eager={rowIndex < 2} fallback={<AnimeXRowSkeleton cardWidth={cardWidth} />}>
+              <AnimeXPosterRow items={row.items} cardWidth={cardWidth} onSelect={(it) => nav.onWatch(it)} />
+            </DeferredAnimeRow>
           )}
         </div>
       ))}
