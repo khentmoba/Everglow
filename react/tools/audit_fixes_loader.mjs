@@ -5,6 +5,7 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier === 'firebase/firestore') return { url: 'mock:firestore', shortCircuit: true };
   if (specifier.endsWith('/agent/agentMode')) return { url: 'mock:agentMode', shortCircuit: true };
   if (specifier.endsWith('/services/firebase')) return { url: 'mock:firebase', shortCircuit: true };
+  if (specifier.endsWith('/services/firebaseApp')) return { url: 'mock:firebaseApp', shortCircuit: true };
   if (specifier.endsWith('/system/logger')) return { url: 'mock:logger', shortCircuit: true };
   if (specifier.endsWith('/utils/liveSource')) return { url: 'mock:liveSource', shortCircuit: true };
   if (specifier.endsWith('/utils/mediaToken')) return { url: 'mock:mediaToken', shortCircuit: true };
@@ -41,6 +42,13 @@ export async function load(url, context, nextLoad) {
   if (url === 'mock:firebase') {
     return { format: 'module', shortCircuit: true, source: 'export const db = {}; export const auth = { currentUser: null };' };
   }
+  if (url === 'mock:firebaseApp') {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: 'import * as fs from "firebase/firestore"; export const loadFirestore = async () => ({ db: {}, fs });',
+    };
+  }
   if (url === 'mock:logger') {
     return { format: 'module', shortCircuit: true, source: 'export const Logger = { e() {}, w() {}, i() {} };' };
   }
@@ -54,7 +62,8 @@ export async function load(url, context, nextLoad) {
         'export function snapshots() { return () => () => {}; }',
         'export function withFirestoreTimeout(s) { return s; }',
         'export function withGetTimeout(p) { return p; }',
-        "export function isPermissionDeniedError(e) { return !!e && typeof e === 'object' && e.code === 'permission-denied'; }",
+        'export function isPermissionDeniedError(e) { return !!e && typeof e === \'object\' && e.code === \'permission-denied\'; }',
+        'export function lazySource() { return () => () => {}; }',
       ].join('\n'),
     };
   }
