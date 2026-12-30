@@ -4,23 +4,21 @@ const common = require('./common.js');
 const { httpRoute, isAllowedBookTextUrl } = common;
 const { safeUrlPath } = require('./media_proxy_core.js');
 const { readWithIdle } = require('./stream_media_body.js');
-const { MAX_BOOK_TEXT_BYTES, bindVaultKey, readBookFromVault, saveBookToVault } = require('./book_vault.js');
 
 const MAX_URLS = 10;
+const MAX_TEXT_BYTES = 32 * 1024 * 1024;
 const MAX_TEXT_CHUNK_CHARS = 2 * 1024 * 1024;
 const MAX_EPUB_BYTES = 7 * 1024 * 1024;
 const OVERALL_BUDGET_MS = 40_000;
 
-function sendBookText(res, text, usedUrl, offset, extra = {}) {
+function sendBookText(res, text, usedUrl, offset, attempted) {
   const start = Number.isInteger(offset) && offset > 0 ? offset : 0;
   const chunk = text.slice(start, start + MAX_TEXT_CHUNK_CHARS);
   const nextOffset = start + chunk.length;
   res.json({
     text: chunk,
     usedUrl,
-    attempted: extra.attempted || [],
-    ...(extra.vault ? { vault: true } : {}),
-    ...(extra.stored ? { stored: true } : {}),
+    attempted,
     ...(nextOffset < text.length ? { nextOffset, length: text.length } : {}),
   });
 }
@@ -48,9 +46,7 @@ async function readStreamCapped(body, maxBytes, idleTimeoutMs = 15000) {
   }
 }
 
-function createBookProxy({
-  endpoint, headers, accept, timeoutMs, handleResponse, failField, failLabel, useVault = false,
-}) {
+function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse, failField, failLabel }) {
   return httpRoute(
     {
       maxInstances: 10,
@@ -70,18 +66,7 @@ function createBookProxy({
 
       const candidates = urls.slice(0, MAX_URLS);
       const offset = Number.isInteger(req.body?.offset) && req.body.offset > 0 ? req.body.offset : 0;
-      const allowedCandidates = candidates.filter((url) => typeof url === 'string' && isAllowedBookTextUrl(url));
-      const vaultKey = useVault
-        ? bindVaultKey(typeof req.body?.key === 'string' ? req.body.key.trim().slice(0, 300) : '', allowedCandidates)
-        : '';
       const deadline = Date.now() + OVERALL_BUDGET_MS;
-      if (useVault) {
-        const stored = await readBookFromVault(allowedCandidates, vaultKey);
-        if (stored) {
-          sendBookText(res, stored.text, stored.usedUrl, offset, { vault: true });
-          return;
-        }
-      }
       for (let i = 0; i < candidates.length; i++) {
         const remaining = deadline - Date.now();
         if (remaining <= 1000) break;
@@ -105,7 +90,7 @@ function createBookProxy({
             isAllowedUrl: (u) => isAllowedBookTextUrl(u.toString()),
           });
           clearTimeout(timer);
-          if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1), { vaultKey, offset })) return;
+          if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1), { offset })) return;
         } catch (e) {
           console.warn(`${endpoint} attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
         } finally {
@@ -129,14 +114,13 @@ const proxyBookText = createBookProxy({
   timeoutMs: 12000,
   failField: 'text',
   failLabel: 'readable text',
-  useVault: true,
-  async handleResponse(_req, res, response, url, attempted, { vaultKey, offset } = {}) {
+  async handleResponse(_req, res, response, url, attempted, { offset } = {}) {
     const contentType = response.headers.get('content-type') || '';
     if (!response.ok || !contentType.toLowerCase().includes('text/plain')) {
       await response.body?.cancel().catch(() => {});
       return false;
     }
-    const buf = await readStreamCapped(response.body, MAX_BOOK_TEXT_BYTES);
+    const buf = await readStreamCapped(response.body, MAX_TEXT_BYTES);
     if (!buf) return false;
     const text = buf.toString('utf8');
     const trimmedStart = text.trimStart().toLowerCase();
@@ -145,8 +129,7 @@ const proxyBookText = createBookProxy({
       trimmedStart.startsWith('<html') ||
       (trimmedStart.startsWith('<') && text.trim().length < 4096);
     if (text.trim().length > 0 && !looksLikeHtml) {
-      const stored = await saveBookToVault(vaultKey, url, text);
-      sendBookText(res, text, url, offset, { attempted, ...(stored ? { stored: true } : {}) });
+      sendBookText(res, text, url, offset, attempted);
       return true;
     }
     return false;

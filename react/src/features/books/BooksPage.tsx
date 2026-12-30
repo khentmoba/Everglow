@@ -40,6 +40,7 @@ import {
   saveCoupleGoal,
   fetchPopularBooks,
   fetchRecentBooks,
+  normalizeSearchText,
   searchBooksCatalog,
   watchAllReaderProgress,
   watchBookDownloads,
@@ -497,7 +498,7 @@ export function BooksPage() {
         if (!alive) return;
         let list = res.results;
         if (appliedAdv.exact) {
-          const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+          const norm = (s: string) => normalizeSearchText(s).split(' ').filter(Boolean).sort().join(' ');
           const targetTitle = norm(appliedAdv.title);
           const targetAuthor = norm(appliedAdv.author);
           const targetQuery = norm(q);

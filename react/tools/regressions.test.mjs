@@ -511,23 +511,33 @@ test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back b
       }
     });
     await page.route('https://everglow-1c6db.web.app/api/proxyBookText**', async (route) => {
+      const fullText = [
+        '*** START OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
+        '',
+        'CHAPTER I',
+        'You will rejoice to hear that no disaster has accompanied the commencement of an enterprise.',
+        '',
+        'CHAPTER II',
+        'I am already far north of London, and as I walk in the streets of Petersburgh, I feel a cold northern breeze.',
+        '',
+        '*** END OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
+      ].join('\n');
+      const splitAt = fullText.indexOf('CHAPTER II');
+      const firstPart = fullText.slice(0, splitAt);
+      const secondPart = fullText.slice(splitAt);
+      const usedUrl = 'https://www.gutenberg.org/files/84/84-0.txt';
+      const body = JSON.parse(route.request().postData() || '{}');
+      const offset = Number(body.offset || 0);
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          usedUrl: 'https://www.gutenberg.org/files/84/84-0.txt',
-          text: [
-            '*** START OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
-            '',
-            'CHAPTER I',
-            'You will rejoice to hear that no disaster has accompanied the commencement of an enterprise.',
-            '',
-            'CHAPTER II',
-            'I am already far north of London, and as I walk in the streets of Petersburgh, I feel a cold northern breeze.',
-            '',
-            '*** END OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
-          ].join('\n'),
-        }),
+        body: JSON.stringify(
+          offset === 0
+            ? { usedUrl, text: firstPart, nextOffset: firstPart.length, length: fullText.length }
+            : offset === firstPart.length
+              ? { usedUrl, text: secondPart }
+              : { usedUrl: '', text: '', error: 'bad offset' },
+        ),
       });
     });
 

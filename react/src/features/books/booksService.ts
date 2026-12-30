@@ -150,6 +150,28 @@ function safeHttpUrl(raw: unknown): string {
   return /^https?:\/\//i.test(trimmed) ? trimmed : '';
 }
 
+function formatUrl(formats: Record<string, string>, prefix: string): string {
+  const keys = Object.keys(formats).filter((key) => key.toLowerCase().startsWith(prefix));
+  const key = keys.find((k) => /utf-8/i.test(k)) ?? keys[0];
+  return key ? safeHttpUrl(formats[key]) : '';
+}
+
+export function normalizeSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function matchesAllTokens(field: string, filter: string): boolean {
+  const needed = normalizeSearchText(filter).split(' ').filter(Boolean);
+  if (needed.length === 0) return true;
+  const have = normalizeSearchText(field).split(' ').filter(Boolean);
+  return needed.every((token) => have.some((word) => word.startsWith(token)));
+}
+
 function mapGutendexBook(b: Record<string, unknown>): BookSearchResult {
   const id = Number(b.id ?? 0);
   const title = String(b.title ?? '');
@@ -159,9 +181,9 @@ function mapGutendexBook(b: Record<string, unknown>): BookSearchResult {
   const downloadUrls: Record<string, string> = {};
   const epub = safeHttpUrl(formats['application/epub+zip']);
   if (epub) downloadUrls.epub = epub;
-  const txt = safeHttpUrl(formats['text/plain; charset=utf-8'] ?? formats['text/plain; charset=us-ascii'] ?? formats['text/plain']);
+  const txt = formatUrl(formats, 'text/plain');
   if (txt) downloadUrls.txt = txt;
-  const html = safeHttpUrl(formats['text/html; charset=utf-8'] ?? formats['text/html']);
+  const html = formatUrl(formats, 'text/html');
   if (html) downloadUrls.html = html;
   const subjects = Array.isArray(b.subjects)
     ? b.subjects.map((x) => String(x).replace(/\s*--\s*/g, ' · ')).filter((x) => x.trim() !== '').slice(0, 8)
@@ -263,15 +285,15 @@ function fallbackSearch(
   const format = opts?.filetype?.toLowerCase() ?? '';
   const lang = opts?.language ? GUTENDEX_LANG[opts.language] : undefined;
   if (lang && lang !== 'en') return [];
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const title = opts?.title?.trim().toLowerCase() ?? '';
-  const author = opts?.author?.trim().toLowerCase() ?? '';
+  const tokens = normalizeSearchText(query).split(' ').filter(Boolean);
+  const title = opts?.title?.trim() ?? '';
+  const author = opts?.author?.trim() ?? '';
   return FALLBACK_BOOKS.filter((b) => {
     if (format && !b.downloadUrls[format]) return false;
-    if (title && !b.title.toLowerCase().includes(title)) return false;
-    if (author && !b.author.toLowerCase().includes(author)) return false;
-    const haystack = `${b.title} ${b.author} ${b.subjects.join(' ')}`.toLowerCase();
-    return tokens.every((token) => haystack.includes(token));
+    if (title && !matchesAllTokens(b.title, title)) return false;
+    if (author && !matchesAllTokens(b.author, author)) return false;
+    const haystack = normalizeSearchText(`${b.title} ${b.author} ${b.subjects.join(' ')}`).split(' ').filter(Boolean);
+    return tokens.every((token) => haystack.some((word) => word.startsWith(token)));
   });
 }
 
@@ -322,12 +344,12 @@ export async function searchBooksCatalog(
     sort: opts?.sort === 'newest' ? 'descending' : 'popular',
     ...(lang ? { languages: lang } : {}),
   };
-  const title = opts?.title?.trim().toLowerCase() ?? '';
-  const author = opts?.author?.trim().toLowerCase() ?? '';
+  const title = opts?.title?.trim() ?? '';
+  const author = opts?.author?.trim() ?? '';
   const matches = (r: BookSearchResult) => {
     if (format && !r.downloadUrls[format]) return false;
-    if (title && !r.title.toLowerCase().includes(title)) return false;
-    if (author && !r.author.toLowerCase().includes(author)) return false;
+    if (title && !matchesAllTokens(r.title, title)) return false;
+    if (author && !matchesAllTokens(r.author, author)) return false;
     return true;
   };
   const windowSize = Math.max(lim, GUTENDEX_PAGE_SIZE);
@@ -494,7 +516,7 @@ async function readBookTextCache(url: string): Promise<string | null> {
   return null;
 }
 
-export async function fetchBookText(candidates: string[], key = ''): Promise<{ text: string; usedUrl: string; error?: string; vault?: boolean }> {
+export async function fetchBookText(candidates: string[]): Promise<{ text: string; usedUrl: string; error?: string }> {
   if (!candidates.length) return { text: '', usedUrl: '', error: 'No read source URLs available.' };
   if (AgentMode.demo) {
     const demoText = [
@@ -525,7 +547,8 @@ export async function fetchBookText(candidates: string[], key = ''): Promise<{ t
     const parts: string[] = [];
     let offset = 0;
     let usedUrl = '';
-    let vault = false;
+    let expectedLength = 0;
+    let complete = false;
     while (true) {
       // Split header/body budgets: 48s to headers, then an idle deadline for
       // the book body — a slow-but-valid full text must not be discarded.
@@ -537,7 +560,10 @@ export async function fetchBookText(candidates: string[], key = ''): Promise<{ t
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          body: JSON.stringify({ urls: candidates, ...(key ? { key } : {}), ...(offset > 0 ? { offset } : {}) }),
+          body: JSON.stringify({
+            urls: offset > 0 && usedUrl ? [usedUrl] : candidates,
+            ...(offset > 0 ? { offset } : {}),
+          }),
         },
         48000,
       );
@@ -546,25 +572,34 @@ export async function fetchBookText(candidates: string[], key = ''): Promise<{ t
         text?: string;
         usedUrl?: string;
         error?: string;
-        vault?: boolean;
         nextOffset?: number;
+        length?: number;
       };
       if (!data.text) {
         if (parts.length === 0) return { text: '', usedUrl: '', error: data.error || 'Proxy returned empty response.' };
         break;
       }
+      if (offset === 0) {
+        usedUrl = data.usedUrl ?? candidates[0];
+        if (typeof data.length === 'number' && data.length > 0) expectedLength = data.length;
+      } else if (data.usedUrl && data.usedUrl !== usedUrl) {
+        break;
+      }
       parts.push(data.text);
-      usedUrl = data.usedUrl ?? usedUrl ?? candidates[0];
-      vault = vault || Boolean(data.vault);
       const next = typeof data.nextOffset === 'number' && data.nextOffset > offset ? data.nextOffset : 0;
-      if (!next) break;
+      if (!next) {
+        complete = true;
+        break;
+      }
       offset = next;
     }
-    if (parts.length > 0) {
-      const fullText = parts.join('');
-      void writeBookTextCache(usedUrl || candidates[0], fullText);
-      return { text: fullText, usedUrl, vault };
+    if (!complete) return { text: '', usedUrl: '', error: 'We couldn’t load the complete book right now.' };
+    const fullText = parts.join('');
+    if (expectedLength > 0 && fullText.length !== expectedLength) {
+      return { text: '', usedUrl: '', error: 'We couldn’t load the complete book right now.' };
     }
+    void writeBookTextCache(usedUrl || candidates[0], fullText);
+    return { text: fullText, usedUrl };
   } catch (e) {
     Logger.w(`proxyBookText failed: ${String(e)}`);
   }

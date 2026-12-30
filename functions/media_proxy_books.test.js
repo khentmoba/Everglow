@@ -160,3 +160,41 @@ test('book proxies block redirects to private IPs and cap candidate urls at 10',
   assert.equal(response.body.text, '');
   assert.equal(response.body.attempted.length, 10);
 });
+
+test('book text proxy chunks large texts and honors the requested offset', async (t) => {
+  t.mock.method(getAdmin().auth(), 'verifyIdToken', async () => ({
+    uid: 'synthetic-books-chunks', username: 'clairjassen', firebase: { sign_in_provider: 'custom' },
+  }));
+  t.mock.method(dns, 'lookup', async () => [{ address: '8.8.8.8', family: 4 }]);
+  const text = 'a'.repeat(2.5 * 1024 * 1024);
+  const url = 'https://www.gutenberg.org/cache/epub/999/pg999.txt';
+  let requests = 0;
+  t.mock.method(https, 'request', (_url, _opts, cb) => {
+    requests++;
+    const req = new EventEmitter();
+    req.end = () => cb(mockHttpsResponse(200, { 'content-type': 'text/plain' }, text));
+    return req;
+  });
+  const makeResponse = () => ({
+    headers: {}, set(k, v) { this.headers[k] = v; return this; },
+    status(code) { this.code = code; return this; },
+    send(body) { this.body = body; }, json(body) { this.body = body; },
+  });
+  const makeRequest = (offset) => ({
+    method: 'POST', body: { urls: [url], ...(offset ? { offset } : {}) }, headers: {},
+    get(name) { return name === 'Authorization' ? 'Bearer synthetic' : ''; },
+  });
+
+  const first = makeResponse();
+  await proxyBookText(makeRequest(0), first);
+  assert.equal(first.body.text.length, 2 * 1024 * 1024);
+  assert.equal(first.body.nextOffset, 2 * 1024 * 1024);
+  assert.equal(first.body.length, text.length);
+
+  const second = makeResponse();
+  await proxyBookText(makeRequest(first.body.nextOffset), second);
+  assert.equal(second.body.text.length, 0.5 * 1024 * 1024);
+  assert.equal(second.body.nextOffset, undefined);
+  assert.equal(first.body.text + second.body.text, text);
+  assert.equal(requests, 2);
+});
