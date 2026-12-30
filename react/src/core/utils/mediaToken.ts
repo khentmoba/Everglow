@@ -47,7 +47,9 @@ export function withMediaToken(url: string): string {
     // Only ever attach the ID token to our own media proxies. A substring
     // check ("url includes proxyMangaImage") would leak it to a hostile
     // provider URL like https://evil.example/proxyMangaImage/x.jpg.
-    if (!MEDIA_TOKEN_HOSTS.has(parsed.hostname.toLowerCase())) return url;
+    const host = parsed.hostname.toLowerCase();
+    const isSameOriginApi = host === 'everglow-1c6db.web.app' && parsed.pathname.startsWith('/api/');
+    if (!MEDIA_TOKEN_HOSTS.has(host) && !isSameOriginApi) return url;
     parsed.searchParams.set('t', cachedToken);
     return parsed.toString();
   } catch {

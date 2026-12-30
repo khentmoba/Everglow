@@ -24,7 +24,7 @@ const SEARCH_INDEX_TTL_MS = 5 * 60 * 1000;
 export function displayGalleryUrl(url: string, _thumb = false): string {
   if (!url) return '';
   if (url.includes('firebasestorage.googleapis.com')) {
-    return withMediaToken(`https://us-central1-everglow-1c6db.cloudfunctions.net/proxyGalleryImage?url=${encodeURIComponent(url)}`);
+    return withMediaToken(`https://everglow-1c6db.web.app/api/v2/proxyGalleryImage?url=${encodeURIComponent(url)}`);
   }
   if (url.startsWith('http') || url.startsWith('/')) return url;
   if (url.startsWith('assets/')) return `/${url.slice('assets/'.length)}`;

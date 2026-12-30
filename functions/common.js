@@ -708,7 +708,10 @@ function createRouteHandler(spec, handler) {
 
 function httpRoute(spec, handler) {
   const { maxInstances = 30, runWith = {} } = spec || {};
-  return cappedHttps(maxInstances, createRouteHandler(spec, handler), runWith);
+  const routeHandler = createRouteHandler(spec, handler);
+  const fn = cappedHttps(maxInstances, routeHandler, runWith);
+  fn._routeHandler = routeHandler;
+  return fn;
 }
 
 function cappedHttps(maxInstances, handler, opts = {}) {
