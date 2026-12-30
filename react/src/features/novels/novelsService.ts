@@ -371,10 +371,10 @@ const textKey = (key: string, chapterId: string) => `${TEXT_PREFIX}${key}::${cha
 
 function readTextCache(key: string, chapterId: string): NovelChapter | null {
   try {
-    const raw = Prefs.getString(textKey(key, chapterId));
+    const raw = Prefs.get(textKey(key, chapterId));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as NovelChapter;
-    return Array.isArray(parsed.paragraphs) && parsed.paragraphs.length > 0 ? parsed : null;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as NovelChapter;
+    return parsed && typeof parsed === 'object' && Array.isArray(parsed.paragraphs) && parsed.paragraphs.length > 0 ? parsed : null;
   } catch {
     return null;
   }
@@ -383,11 +383,11 @@ function readTextCache(key: string, chapterId: string): NovelChapter | null {
 function writeTextCache(key: string, chapter: NovelChapter): void {
   try {
     const cacheKey = textKey(key, chapter.id);
-    Prefs.set(cacheKey, JSON.stringify(chapter));
+    Prefs.set(cacheKey, chapter);
     const order = (() => {
       try {
-        const raw = Prefs.getString(TEXT_INDEX);
-        const parsed = raw ? (JSON.parse(raw) as string[]) : [];
+        const raw = Prefs.get(TEXT_INDEX);
+        const parsed = raw ? ((typeof raw === 'string' ? JSON.parse(raw) : raw) as string[]) : [];
         return Array.isArray(parsed) ? parsed.filter((entry) => entry !== cacheKey) : [];
       } catch {
         return [];
@@ -398,7 +398,7 @@ function writeTextCache(key: string, chapter: NovelChapter): void {
       const oldest = order.shift();
       if (oldest) Prefs.remove(oldest);
     }
-    Prefs.set(TEXT_INDEX, JSON.stringify(order));
+    Prefs.set(TEXT_INDEX, order);
   } catch {
     // Storage full or disabled — reading still works without the cache.
   }

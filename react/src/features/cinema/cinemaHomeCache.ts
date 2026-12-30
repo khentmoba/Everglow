@@ -11,9 +11,10 @@ export type HomeRows = Record<string, MediaItem[]>;
 
 function readEmptyStrikes(): Record<string, number> {
   try {
-    const raw = Prefs.getString(EMPTY_STRIKES_KEY);
+    const raw = Prefs.get(EMPTY_STRIKES_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
     const out: Record<string, number> = {};
     for (const [k, v] of Object.entries(parsed)) if (typeof v === 'number') out[k] = v;
     return out;
@@ -25,7 +26,7 @@ function readEmptyStrikes(): Record<string, number> {
 function writeEmptyStrikes(strikes: Record<string, number>): void {
   try {
     if (Object.keys(strikes).length === 0) Prefs.remove(EMPTY_STRIKES_KEY);
-    else Prefs.set(EMPTY_STRIKES_KEY, JSON.stringify(strikes));
+    else Prefs.set(EMPTY_STRIKES_KEY, strikes);
   } catch {
     // Strike tracking is best-effort; a failed write only delays eviction.
   }

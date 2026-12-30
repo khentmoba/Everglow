@@ -23,8 +23,8 @@ class CinemaPreferences extends ValueNotifier<CinemaPrefs> {
     let next = DEFAULTS;
     if (user) {
       try {
-        const raw = Prefs.getString(key(user));
-        const data = raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+        const raw = Prefs.get(key(user));
+        const data = raw ? ((typeof raw === 'string' ? JSON.parse(raw) : raw) as Record<string, unknown>) : null;
         if (data && typeof data === 'object') {
           next = { hideSpoilers: data.hideSpoilers !== false, autoplayNext: data.autoplayNext === true };
         }
@@ -46,7 +46,7 @@ class CinemaPreferences extends ValueNotifier<CinemaPrefs> {
   private save(next: CinemaPrefs) {
     if (!this.user) return;
     this.value = next;
-    Prefs.set(key(this.user), JSON.stringify(next));
+    Prefs.set(key(this.user), next);
   }
 }
 

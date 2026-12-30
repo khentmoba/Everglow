@@ -393,9 +393,9 @@ function memoryFromJson(j: Record<string, unknown>): PlayerMemory {
 }
 
 function readMemory(key: string): PlayerMemory | null {
-  const raw = Prefs.getString(key);
+  const raw = Prefs.get(key);
   if (!raw) return null;
-  const json = JSON.parse(raw) as unknown;
+  const json = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw;
   return json && typeof json === 'object' && !Array.isArray(json) ? memoryFromJson(json as Record<string, unknown>) : null;
 }
 
@@ -434,7 +434,7 @@ export const PlayerMemoryService = {
         audio: patch.audio ?? current.audio,
         volume: patch.volume ?? current.volume,
       };
-      Prefs.set(key, JSON.stringify(Object.fromEntries(Object.entries(next).filter(([, v]) => v != null))));
+      Prefs.set(key, Object.fromEntries(Object.entries(next).filter(([, v]) => v != null)));
       if (patch.volume != null) Prefs.set(MEMORY_GLOBAL, Math.min(1, Math.max(0, patch.volume)));
     } catch (e) {
       Logger.e(`PlayerMemory: save failed for ${key} (resume point not stored)`, e);

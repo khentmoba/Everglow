@@ -53,9 +53,9 @@ const BROWSE_GENRES = [
 
 function readRecentSearches(): string[] {
   try {
-    const raw = Prefs.getString(RECENT_SEARCH_KEY);
+    const raw = Prefs.get(RECENT_SEARCH_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, 8) : [];
   } catch {
     return [];
@@ -64,7 +64,7 @@ function readRecentSearches(): string[] {
 
 function writeRecentSearches(items: string[]): void {
   try {
-    Prefs.set(RECENT_SEARCH_KEY, JSON.stringify(items.slice(0, 8)));
+    Prefs.set(RECENT_SEARCH_KEY, items.slice(0, 8));
   } catch {
     // Ignore storage errors in private browsing.
   }
