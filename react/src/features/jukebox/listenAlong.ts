@@ -1,8 +1,7 @@
 // Ports of the services the Listen Along popup uses:
 // data/services/spotify_resolve_service.dart, the album part of
 // music_sync_service.dart (fetchTrackAlbum), and spotify_player_service_web.dart.
-import { doc, getDoc } from 'firebase/firestore';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withGetTimeout } from '../../core/utils/liveSource';
@@ -183,7 +182,8 @@ async function storedAccessToken(): Promise<{ token: string; expiresAt: number }
   const uid = auth.currentUser?.uid;
   if (!uid) return null;
   try {
-    const snap = await withGetTimeout(getDoc(doc(db, 'spotify_tokens', uid)), 'spotify token load');
+    const { db, fs } = await loadFirestore();
+    const snap = await withGetTimeout(fs.getDoc(fs.doc(db, 'spotify_tokens', uid)), 'spotify token load');
     const data = snap.data();
     const t = data?.access_token;
     const rawExpires = data?.expires_at;
