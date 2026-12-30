@@ -311,6 +311,66 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   will-change: transform;
   pointer-events: none;
 }
+
+/* Everglow shared loading primitives: 100% GPU-composited (zero JS rAF loops, zero layout). */
+@keyframes eg-cp-rotate {
+  0% { transform: rotate(-90deg); }
+  100% { transform: rotate(270deg); }
+}
+@keyframes eg-cp-breath {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+.eg-cp-spin {
+  animation: eg-cp-rotate 920ms cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  will-change: transform;
+}
+
+.eg-skeleton {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+.eg-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, transparent 15%, rgba(240, 230, 255, 0.09) 50%, transparent 85%);
+  transform: translateX(-100%);
+  animation: eg-shimmer 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+  pointer-events: none;
+}
+
+@keyframes eg-lp-bar1 {
+  0% { transform: translateX(0) scaleX(0); }
+  42% { transform: translateX(18%) scaleX(0.55); }
+  62% { transform: translateX(100%) scaleX(0.2); }
+  100% { transform: translateX(100%) scaleX(0); }
+}
+@keyframes eg-lp-bar2 {
+  0%, 54% { transform: translateX(0) scaleX(0); }
+  74% { transform: translateX(16%) scaleX(0.48); }
+  100% { transform: translateX(100%) scaleX(0.12); }
+}
+.eg-lp-bar {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  will-change: transform;
+}
+.eg-lp-bar1 { animation: eg-lp-bar1 1800ms cubic-bezier(0.2, 0, 0.4, 1) infinite; }
+.eg-lp-bar2 { animation: eg-lp-bar2 1800ms cubic-bezier(0.1, 0, 0.45, 1) infinite; }
+
+@keyframes eg-veil-heart {
+  0%, 100% { transform: scale(1); opacity: 0.88; }
+  45% { transform: scale(1.12); opacity: 1; }
+}
+.eg-veil-heart {
+  animation: eg-veil-heart 1600ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
 .eg-press { transition: transform 110ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, background 160ms ease, border-color 160ms ease, color 160ms ease; }
 .eg-card-press { transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease, border-color 160ms ease; }
 @media (prefers-reduced-motion: no-preference) {
@@ -327,10 +387,16 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px
   .eg-nav-pop,
   .eg-dialog-enter,
   .eg-search-pulse,
-  .eg-shimmer::after {
+  .eg-shimmer::after,
+  .eg-skeleton::after,
+  .eg-veil-heart {
     animation: none;
   }
-  .eg-shimmer::after { background: none; }
+  .eg-shimmer::after,
+  .eg-skeleton::after { background: none; }
+  .eg-cp-spin { animation: eg-cp-breath 1600ms ease-in-out infinite; will-change: opacity; }
+  .eg-lp-bar1 { animation: eg-cp-breath 1600ms ease-in-out infinite; transform: scaleX(0.45); will-change: opacity; }
+  .eg-lp-bar2 { display: none; }
   .eg-press,
   .eg-card-press {
     transition: none;
@@ -755,19 +821,16 @@ html[data-tv-mode="1"] .tv-sidebar-item:focus {
   }
 }
 
-/* Phone/low-end ambient motion gate (mirrors reduceAmbientMotion). */
+/* Phone/low-end ambient motion gate (mirrors reduceAmbientMotion).
+   Decorative ambient motion stays paused on phones/low-end devices, while
+   functional loading feedback (spinners, player loaders, active shimmers,
+   indeterminate progress bars) stays alive so the app never looks frozen. */
 html.eg-reduce-ambient .stats-shimmer::after,
 html.eg-reduce-ambient .stats-sparkle,
 html.eg-reduce-ambient .vinyl-spin,
 html.eg-reduce-ambient .player-pulse-ring,
-html.eg-reduce-ambient .player-loader-ring,
-html.eg-reduce-ambient .player-loader-bar,
-html.eg-reduce-ambient .skeleton-pulse,
-html.eg-reduce-ambient .katana-cover-shimmer::after,
 html.eg-reduce-ambient .katana-search-pulse,
 html.eg-reduce-ambient .eg-search-pulse,
-html.eg-reduce-ambient .eg-shimmer::after,
-html.eg-reduce-ambient .anx-shimmer::after,
 html.eg-reduce-ambient .anx-dot-pulse,
 html.eg-reduce-ambient .anx-ticker-track,
 html.eg-reduce-ambient .door-breathe,
@@ -791,8 +854,6 @@ html.eg-reduce-ambient .wrapped-heart-ring,
 html.eg-reduce-ambient .wrapped-sparkle,
 html.eg-reduce-ambient .wrapped-shimmer-sheen::after,
 html.eg-reduce-ambient .wrapped-text-glow[data-text]::after,
-html.eg-reduce-ambient .eg-gate-spin,
-html.eg-reduce-ambient .eg-gate-indeterminate,
 html.eg-reduce-ambient .eg-gate-eq {
   animation: none !important;
   will-change: auto;
@@ -803,8 +864,4 @@ html.eg-reduce-ambient .wrapped-shimmer-sheen::after {
 }
 html.eg-reduce-ambient .wrapped-heart-ring {
   opacity: 0.45;
-}
-html.eg-reduce-ambient .katana-cover-shimmer::after,
-html.eg-reduce-ambient .anx-shimmer::after {
-  background: none;
 }
