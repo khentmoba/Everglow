@@ -1,10 +1,9 @@
 // Port of lib/features/academy/presentation/screens/academy_hub_screen.dart.
-import { getDocs, limit, query, collection } from 'firebase/firestore';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { useBoxSize } from '../../core/system/useBoxSize';
 import { useViewport } from '../../core/system/viewport';
@@ -66,7 +65,8 @@ export function AcademyHubPage() {
     if (!AgentMode.demo && auth.isCoupleUser) {
       void (async () => {
         try {
-          const snap = await withGetTimeout(getDocs(query(collection(db, 'academy_questions'), limit(1))), 'academy seed check', 10_000, true);
+          const { db, fs } = await loadFirestore();
+          const snap = await withGetTimeout(fs.getDocs(fs.query(fs.collection(db, 'academy_questions'), fs.limit(1))), 'academy seed check', 10_000, true);
           if (snap.empty) await academyService.seedQuestions();
         } catch (e) {
           Logger.e('Error checking and seeding questions', e);

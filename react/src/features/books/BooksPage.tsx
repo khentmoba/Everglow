@@ -57,10 +57,10 @@ const BOOKS_HOME_FRESH_MS = 15 * 60 * 1000;
 
 function readBooksHomeCache(): { savedAt: number; popular: BookSearchResult[]; recent: BookSearchResult[] } | null {
   try {
-    const raw = Prefs.getString(BOOKS_HOME_CACHE_KEY);
+    const raw = Prefs.get(BOOKS_HOME_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { savedAt?: number; popular?: BookSearchResult[]; recent?: BookSearchResult[] };
-    if (typeof parsed.savedAt !== 'number' || !Array.isArray(parsed.popular) || !Array.isArray(parsed.recent)) return null;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as { savedAt?: number; popular?: BookSearchResult[]; recent?: BookSearchResult[] };
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.savedAt !== 'number' || !Array.isArray(parsed.popular) || !Array.isArray(parsed.recent)) return null;
     if (parsed.popular.length === 0 && parsed.recent.length === 0) return null;
     return { savedAt: parsed.savedAt, popular: parsed.popular, recent: parsed.recent };
   } catch {
@@ -71,7 +71,7 @@ function readBooksHomeCache(): { savedAt: number; popular: BookSearchResult[]; r
 function writeBooksHomeCache(popular: BookSearchResult[], recent: BookSearchResult[]): void {
   try {
     if (popular.length === 0 && recent.length === 0) return;
-    Prefs.set(BOOKS_HOME_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), popular, recent }));
+    Prefs.set(BOOKS_HOME_CACHE_KEY, { savedAt: Date.now(), popular, recent });
   } catch {
     // Ignore storage quota failures.
   }

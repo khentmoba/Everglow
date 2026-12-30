@@ -110,9 +110,9 @@ export const CinemaHomeCache = {
   read(): HomeRows | null {
     if (session) return session;
     try {
-      const raw = Prefs.getString(PREFS_KEY);
+      const raw = Prefs.get(PREFS_KEY);
       if (!raw) return null;
-      const decoded = JSON.parse(raw) as unknown;
+      const decoded = (typeof raw === 'string' ? JSON.parse(raw) : raw) as unknown;
       if (!decoded || typeof decoded !== 'object') return null;
       const d = decoded as Record<string, unknown>;
       const rowsJson = (d.rows && typeof d.rows === 'object' ? d.rows : d) as Record<string, unknown>;
@@ -163,13 +163,10 @@ export const CinemaHomeCache = {
       }
       session = merged;
       savedAt = Date.now();
-      Prefs.set(
-        PREFS_KEY,
-        JSON.stringify({
-          savedAt,
-          rows: Object.fromEntries(Object.entries(merged).map(([k, v]) => [k, v.map(toJson)])),
-        }),
-      );
+      Prefs.set(PREFS_KEY, {
+        savedAt,
+        rows: Object.fromEntries(Object.entries(merged).map(([k, v]) => [k, v.map(toJson)])),
+      });
     } catch (e) {
       Logger.e('Cinema: home cache save failed', e);
     }
