@@ -1177,7 +1177,7 @@ export function BooksPage() {
                     </button>
                     ))}
                   </div>
-                  {searchResults.length < searchTotal && (
+                  {searchResults.length >= searchLimit && searchResults.length < searchTotal && (
                     <button type="button" className="bare-button" onClick={() => setSearchLimit((n) => n + 30)} style={{ display: 'block', margin: '18px auto 0', minHeight: 44, padding: '0 24px', borderRadius: 22, border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.3)}`, color: AppColors.petalWhite, fontWeight: 700, fontSize: 13 }}>
                       Show more books
                     </button>

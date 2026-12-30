@@ -152,3 +152,79 @@ test('a vault failure never blocks reading from the upstream source', async (t) 
   assert.equal(response.body.text, text);
   assert.equal(response.body.stored, undefined);
 });
+
+test('proxyBookText chunks a >5 MiB book and serves later chunks from the vault', async (t) => {
+  const bucket = fakeBucket();
+  await withVaultEnv(t, bucket);
+  let upstreamRequests = 0;
+  const text = 'a'.repeat(6 * 1024 * 1024);
+  const url = 'https://www.gutenberg.org/cache/epub/999/pg999.txt';
+  t.mock.method(https, 'request', (_url, _opts, cb) => {
+    upstreamRequests++;
+    const req = new EventEmitter();
+    req.end = () => cb(mockHttpsResponse(200, { 'content-type': 'text/plain' }, text));
+    return req;
+  });
+
+  const parts = [];
+  let offset = 0;
+  for (let i = 0; i < 5; i++) {
+    const response = fakeResponse();
+    await proxyBookText(fakeRequest({ urls: [url], key: 'pg:999', ...(offset ? { offset } : {}) }), response);
+    parts.push(response.body.text);
+    if (i === 0) {
+      assert.equal(response.body.stored, true);
+      assert.equal(response.body.nextOffset, 2 * 1024 * 1024);
+    } else {
+      assert.equal(response.body.vault, true);
+    }
+    if (!response.body.nextOffset) break;
+    offset = response.body.nextOffset;
+  }
+  assert.equal(parts.join(''), text);
+  assert.equal(upstreamRequests, 1, 'chunks after the first must come from the vault');
+  assert.equal(bucket.files.get(vaultPathForKey('pg:999')).length, 6 * 1024 * 1024);
+});
+
+test('a mismatched work key cannot poison another book in the vault', async (t) => {
+  const bucket = fakeBucket();
+  await withVaultEnv(t, bucket);
+  const prideUrl = 'https://www.gutenberg.org/cache/epub/1342/pg1342.txt';
+  const frankUrl = 'https://www.gutenberg.org/cache/epub/84/pg84.txt';
+  t.mock.method(https, 'request', (urlObj, _opts, cb) => {
+    const href = String(urlObj?.href || urlObj);
+    const text = href.includes('1342') ? 'PRIDE AND PREJUDICE' : 'FRANKENSTEIN';
+    const req = new EventEmitter();
+    req.end = () => cb(mockHttpsResponse(200, { 'content-type': 'text/plain' }, text));
+    return req;
+  });
+
+  const mismatched = fakeResponse();
+  await proxyBookText(fakeRequest({ urls: [prideUrl], key: 'pg:84' }), mismatched);
+  assert.equal(mismatched.body.text, 'PRIDE AND PREJUDICE');
+  assert.equal(bucket.files.has(vaultPathForKey('pg:84')), false);
+  assert.equal(bucket.files.get(vaultPathForUrl(prideUrl)).toString('utf8'), 'PRIDE AND PREJUDICE');
+
+  const matched = fakeResponse();
+  await proxyBookText(fakeRequest({ urls: [frankUrl], key: 'pg:84' }), matched);
+  assert.equal(matched.body.text, 'FRANKENSTEIN');
+  assert.equal(bucket.files.get(vaultPathForKey('pg:84')).toString('utf8'), 'FRANKENSTEIN');
+});
+
+test('a matching key is not used when a different candidate URL served the text', async (t) => {
+  const bucket = fakeBucket();
+  await withVaultEnv(t, bucket);
+  const prideUrl = 'https://www.gutenberg.org/cache/epub/1342/pg1342.txt';
+  const frankUrl = 'https://www.gutenberg.org/cache/epub/84/pg84.txt';
+  t.mock.method(https, 'request', (_url, _opts, cb) => {
+    const req = new EventEmitter();
+    req.end = () => cb(mockHttpsResponse(200, { 'content-type': 'text/plain' }, 'PRIDE AND PREJUDICE'));
+    return req;
+  });
+
+  const response = fakeResponse();
+  await proxyBookText(fakeRequest({ urls: [prideUrl, frankUrl], key: 'pg:84' }), response);
+  assert.equal(response.body.text, 'PRIDE AND PREJUDICE');
+  assert.equal(bucket.files.has(vaultPathForKey('pg:84')), false);
+  assert.equal(bucket.files.get(vaultPathForUrl(prideUrl)).toString('utf8'), 'PRIDE AND PREJUDICE');
+});

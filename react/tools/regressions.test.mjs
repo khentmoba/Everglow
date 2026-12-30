@@ -491,7 +491,7 @@ test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back b
             results: [{
               id: 84,
               title: 'Frankenstein',
-              authors: [{ name: 'Mary Shelley' }],
+              authors: [{ name: 'Shelley, Mary' }],
               subjects: ['Gothic'],
               languages: ['en'],
               download_count: 1000,
@@ -541,6 +541,7 @@ test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back b
     await searchInput.press('Enter');
     await page.waitForSelector('text=Frankenstein', { timeout: 5_000 });
     await page.getByText('Frankenstein').first().click();
+    await page.waitForSelector('text=Mary Shelley', { timeout: 5_000 });
     await page.waitForSelector('button:has-text("Listen")', { timeout: 5_000 });
     await page.locator('button:has-text("Read")').first().click();
 

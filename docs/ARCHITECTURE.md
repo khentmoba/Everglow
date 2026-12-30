@@ -329,7 +329,7 @@ token verified when present, allow-listed upstream hosts, bounded timeouts.
 |----------|--------|---------|----------|
 | `/api/health` | GET | none | `{status, service, version, time, uptimeSeconds, checks}` |
 | `/api/proxyAIv2` | POST | `{messages, feature}` | SSE stream of `{reasoning, content}` deltas |
-| `/api/proxyBookText` | POST | `{urls: string[], key?}` | `{text, usedUrl, attempted, vault?, stored?}` |
+| `/api/proxyBookText` | POST | `{urls: string[], key?, offset?}` | `{text, usedUrl, attempted, vault?, stored?, nextOffset?, length?}` |
 | `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: private, max-age=604800, stale-while-revalidate=2592000` |
 | `/api/cleanupGallery` | POST | `{confirm: true}` | `{deleted}` (Khent only; no hosting rewrite — direct function URL only) |
 

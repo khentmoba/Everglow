@@ -4,9 +4,9 @@ const crypto = require('node:crypto');
 const { getAdmin } = require('./common.js');
 
 const VAULT_PREFIX = 'books/';
-const VAULT_MAX_TEXT_BYTES = 5 * 1024 * 1024;
-const VAULT_READ_TIMEOUT_MS = 8000;
-const VAULT_WRITE_TIMEOUT_MS = 12000;
+const MAX_BOOK_TEXT_BYTES = 32 * 1024 * 1024;
+const VAULT_READ_TIMEOUT_MS = 3000;
+const VAULT_WRITE_TIMEOUT_MS = 5000;
 
 function sha256(value) {
   return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex');
@@ -52,13 +52,42 @@ function isMissingObjectError(error) {
   return error?.code === 404 || /no such object|not found/i.test(String(error?.message || ''));
 }
 
+function gutenbergUrlMatchesId(url, id) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'gutenberg.org' && !host.endsWith('.gutenberg.org')) return false;
+    const path = parsed.pathname;
+    return new RegExp(
+      `^/(?:cache/epub/${id}/pg${id}(?:\\.[^/]*)?|files/${id}/${id}(?:-[0-9]+)?\\.[^/]*|ebooks/${id}(?:\\.[^/]*)?)$`,
+      'i',
+    ).test(path);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Only bind a `pg:<id>` key to candidates that actually point at that
+ * Gutenberg book. Anything else falls back to the URL-hash vault path, so a
+ * caller cannot overwrite another book's stored text.
+ */
+function bindVaultKey(key, candidates) {
+  const clean = typeof key === 'string' ? key.trim() : '';
+  const match = /^pg:(\d+)$/.exec(clean);
+  if (!match) return '';
+  const id = match[1];
+  const urls = Array.isArray(candidates) ? candidates : [];
+  return urls.some((url) => typeof url === 'string' && gutenbergUrlMatchesId(url, id)) ? clean : '';
+}
+
 async function downloadVaultText(bucket, path) {
   const [buf] = await withVaultTimeout(
     bucket.file(path).download(),
     VAULT_READ_TIMEOUT_MS,
     'vault download',
   );
-  if (!buf || buf.length === 0 || buf.length > VAULT_MAX_TEXT_BYTES) return null;
+  if (!buf || buf.length === 0 || buf.length > MAX_BOOK_TEXT_BYTES) return null;
   const text = buf.toString('utf8');
   return text.trim() ? text : null;
 }
@@ -104,15 +133,15 @@ async function readBookFromVault(candidates, key) {
 async function saveBookToVault(key, usedUrl, text) {
   const bucket = vaultBucket();
   if (!bucket) return false;
-  const cleanKey = typeof key === 'string' ? key.trim() : '';
-  const path = cleanKey
-    ? vaultPathForKey(cleanKey)
+  const effectiveKey = bindVaultKey(key, typeof usedUrl === 'string' ? [usedUrl] : []);
+  const path = effectiveKey
+    ? vaultPathForKey(effectiveKey)
     : typeof usedUrl === 'string' && usedUrl
       ? vaultPathForUrl(usedUrl)
       : '';
   if (!path || typeof text !== 'string' || text.trim() === '') return false;
   const buf = Buffer.from(text, 'utf8');
-  if (buf.length > VAULT_MAX_TEXT_BYTES) return false;
+  if (buf.length > MAX_BOOK_TEXT_BYTES) return false;
   try {
     await withVaultTimeout(
       bucket.file(path).save(buf, {
@@ -131,7 +160,8 @@ async function saveBookToVault(key, usedUrl, text) {
 }
 
 module.exports = {
-  VAULT_MAX_TEXT_BYTES,
+  MAX_BOOK_TEXT_BYTES,
+  bindVaultKey,
   readBookFromVault,
   saveBookToVault,
   vaultPathForKey,

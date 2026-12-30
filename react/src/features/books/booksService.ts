@@ -168,12 +168,15 @@ function mapGutendexBook(b: Record<string, unknown>): BookSearchResult {
     : [];
   const downloads = Number(b.download_count ?? 0);
   const summaries = Array.isArray(b.summaries) ? b.summaries.map(String).filter((x) => x.trim() !== '') : [];
+  const rawAuthor = authors[0] ?? '';
+  const authorParts = rawAuthor.split(',').map((s) => s.trim()).filter(Boolean);
+  const author = authorParts.length === 2 ? `${authorParts[1]} ${authorParts[0]}` : rawAuthor;
   const workKey = id > 0 ? `pg:${id}` : '';
   const iaId = id > 0 ? `pg${id}` : '';
   return {
     ratingCount: downloads > 0 ? downloads : undefined,
     title,
-    author: authors[0] ?? '',
+    author,
     coverUrl,
     year: '',
     language: Array.isArray(b.languages) ? String(b.languages[0] ?? '') : '',
@@ -260,18 +263,15 @@ function fallbackSearch(
   const format = opts?.filetype?.toLowerCase() ?? '';
   const lang = opts?.language ? GUTENDEX_LANG[opts.language] : undefined;
   if (lang && lang !== 'en') return [];
-  const needle = query.toLowerCase();
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
   const title = opts?.title?.trim().toLowerCase() ?? '';
   const author = opts?.author?.trim().toLowerCase() ?? '';
   return FALLBACK_BOOKS.filter((b) => {
     if (format && !b.downloadUrls[format]) return false;
     if (title && !b.title.toLowerCase().includes(title)) return false;
     if (author && !b.author.toLowerCase().includes(author)) return false;
-    return (
-      b.title.toLowerCase().includes(needle) ||
-      b.author.toLowerCase().includes(needle) ||
-      b.subjects.some((s) => s.toLowerCase().includes(needle))
-    );
+    const haystack = `${b.title} ${b.author} ${b.subjects.join(' ')}`.toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
   });
 }
 
@@ -287,7 +287,7 @@ export async function fetchPopularBooks(limitCount = 12, offset = 0): Promise<Bo
 export async function fetchRecentBooks(limitCount = 12, offset = 0): Promise<BookSearchResult[]> {
   if (AgentMode.demo) return demoBooks(limitCount + offset).slice(offset);
   const { results } = await fetchGutendexBooks({ sort: 'descending' }, offset, limitCount);
-  if (results.length === 0) return FALLBACK_BOOKS.slice(offset, offset + limitCount);
+  if (results.length === 0) return FALLBACK_BOOKS.slice().reverse().slice(offset, offset + limitCount);
   return results;
 }
 
@@ -300,6 +300,7 @@ export async function fetchBooksBySubject(subject: string, limitCount = 24, offs
 }
 
 const SEARCH_FORMATS = new Set(['epub', 'txt', 'html']);
+const MAX_SEARCH_WINDOWS = 8;
 
 export async function searchBooksCatalog(
   queryText: string,
@@ -321,22 +322,37 @@ export async function searchBooksCatalog(
     sort: opts?.sort === 'newest' ? 'descending' : 'popular',
     ...(lang ? { languages: lang } : {}),
   };
-  const { results, total } = await fetchGutendexBooks(params, off, lim);
-  let filtered = results;
-  if (format) filtered = filtered.filter((r) => Boolean(r.downloadUrls[format]));
-  if (opts?.title) {
-    const needle = opts.title.trim().toLowerCase();
-    filtered = filtered.filter((r) => r.title.toLowerCase().includes(needle));
+  const title = opts?.title?.trim().toLowerCase() ?? '';
+  const author = opts?.author?.trim().toLowerCase() ?? '';
+  const matches = (r: BookSearchResult) => {
+    if (format && !r.downloadUrls[format]) return false;
+    if (title && !r.title.toLowerCase().includes(title)) return false;
+    if (author && !r.author.toLowerCase().includes(author)) return false;
+    return true;
+  };
+  const windowSize = Math.max(lim, GUTENDEX_PAGE_SIZE);
+  const collected: BookSearchResult[] = [];
+  let cursor = off;
+  let total = 0;
+  let catalogReturned = false;
+  for (let window = 0; window < MAX_SEARCH_WINDOWS && collected.length < lim; window++) {
+    const page = await fetchGutendexBooks(params, cursor, windowSize);
+    if (cursor === off) total = page.total;
+    if (page.results.length === 0) break;
+    catalogReturned = true;
+    for (const r of page.results) {
+      if (!matches(r)) continue;
+      collected.push(r);
+      if (collected.length >= lim) break;
+    }
+    cursor += page.results.length;
+    if (page.total <= 0 || cursor >= page.total) break;
   }
-  if (opts?.author) {
-    const needle = opts.author.trim().toLowerCase();
-    filtered = filtered.filter((r) => r.author.toLowerCase().includes(needle));
-  }
-  if (results.length === 0) {
+  if (!catalogReturned) {
     const fallback = fallbackSearch(q, opts);
     return { results: fallback.slice(off, off + lim), total: fallback.length };
   }
-  return { results: filtered, total: filtered.length === results.length ? total : filtered.length };
+  return { results: collected, total };
 }
 
 /** Resolve a workKey from a deep link (e.g. /books/detail?workKey=pg:84) without router state. */
@@ -506,28 +522,48 @@ export async function fetchBookText(candidates: string[], key = ''): Promise<{ t
   }
   try {
     const token = (await getIdTokenBounded(auth.currentUser)) ?? '';
-    // Split header/body budgets: 48s to headers, then an idle deadline for
-    // the book body — a slow-but-valid full text must not be discarded.
-    const resp = await fetchBounded(
-      BOOK_TEXT_PROXY,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    const parts: string[] = [];
+    let offset = 0;
+    let usedUrl = '';
+    let vault = false;
+    while (true) {
+      // Split header/body budgets: 48s to headers, then an idle deadline for
+      // the book body — a slow-but-valid full text must not be discarded.
+      const resp = await fetchBounded(
+        BOOK_TEXT_PROXY,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ urls: candidates, ...(key ? { key } : {}), ...(offset > 0 ? { offset } : {}) }),
         },
-        body: JSON.stringify({ urls: candidates, ...(key ? { key } : {}) }),
-      },
-      48000,
-    );
-    if (resp.ok) {
-      const data = (await resp.json()) as { text?: string; usedUrl?: string; error?: string; vault?: boolean };
-      if (data.text) {
-        const used = data.usedUrl ?? candidates[0];
-        void writeBookTextCache(used, data.text);
-        return { text: data.text, usedUrl: data.usedUrl ?? '', vault: Boolean(data.vault) };
+        48000,
+      );
+      if (!resp.ok) break;
+      const data = (await resp.json()) as {
+        text?: string;
+        usedUrl?: string;
+        error?: string;
+        vault?: boolean;
+        nextOffset?: number;
+      };
+      if (!data.text) {
+        if (parts.length === 0) return { text: '', usedUrl: '', error: data.error || 'Proxy returned empty response.' };
+        break;
       }
-      return { text: '', usedUrl: '', error: data.error || 'Proxy returned empty response.' };
+      parts.push(data.text);
+      usedUrl = data.usedUrl ?? usedUrl ?? candidates[0];
+      vault = vault || Boolean(data.vault);
+      const next = typeof data.nextOffset === 'number' && data.nextOffset > offset ? data.nextOffset : 0;
+      if (!next) break;
+      offset = next;
+    }
+    if (parts.length > 0) {
+      const fullText = parts.join('');
+      void writeBookTextCache(usedUrl || candidates[0], fullText);
+      return { text: fullText, usedUrl, vault };
     }
   } catch (e) {
     Logger.w(`proxyBookText failed: ${String(e)}`);
