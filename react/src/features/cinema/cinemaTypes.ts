@@ -89,25 +89,22 @@ export const TmdbImages = {
   poster: 'https://image.tmdb.org/t/p/w500',
   backdrop: 'https://image.tmdb.org/t/p/w780',
   profile: 'https://image.tmdb.org/t/p/w185',
-  cardFor(raw: string): string {
-    const t = raw.trim();
-    if (!t) return '';
-    const size = NetworkQualityService.preferredTmdbCardSize();
-    const base = `https://image.tmdb.org/t/p/${size}`;
-    if (t.startsWith('http') || t.startsWith('/')) {
-      return t.replace(/\/t\/p\/w(?:500|342)\//, `/t/p/${size}/`);
-    }
-    return `${base}${t.startsWith('/') ? '' : '/'}${t}`;
-  },
   /** Flutter TmdbImages._resolve: rebases TMDB URLs and raw paths onto `base`. */
   resolve(path: string | null | undefined, base: string): string {
     const t = (path ?? '').trim();
     if (!t || ['null', 'undefined', 'false', 'none', 'nan'].includes(t.toLowerCase()) || /\s/.test(t)) return '';
     if (t.startsWith('assets/')) return t;
+    // Local app paths include a directory segment (/images/demo/poster-3.jpg);
+    // single-segment paths like /abc123.jpg are raw TMDB image paths.
+    if (t.startsWith('/') && t.indexOf('/', 1) !== -1) return t;
     const m = /^https?:\/\/image\.tmdb\.org\/t\/p\/[^/]+(\/.+)$/.exec(t);
     if (m) return `${base}${m[1]}`;
-    if (t.startsWith('http')) return t;
+    if (t.startsWith('http') || t.startsWith('data:') || t.startsWith('blob:')) return t;
     return `${base}${t.startsWith('/') ? t : `/${t}`}`;
+  },
+  cardFor(raw: string): string {
+    const size = NetworkQualityService.preferredTmdbCardSize();
+    return this.resolve(raw, `https://image.tmdb.org/t/p/${size}`);
   },
   posterFor(path?: string | null): string {
     const size = NetworkQualityService.preferredTmdbPosterSize();
@@ -121,13 +118,7 @@ export const TmdbImages = {
     return this.resolve(path, `https://image.tmdb.org/t/p/${size}`);
   },
   backdropFor(raw: string): string {
-    const t = raw.trim();
-    if (!t) return '';
     const size = NetworkQualityService.preferredTmdbBackdropSize(false);
-    const base = `https://image.tmdb.org/t/p/${size}`;
-    if (t.startsWith('http') || t.startsWith('/')) {
-      return t.replace(/\/t\/p\/w(?:1280|780)\//, `/t/p/${size}/`);
-    }
-    return `${base}${t.startsWith('/') ? '' : '/'}${t}`;
+    return this.resolve(raw, `https://image.tmdb.org/t/p/${size}`);
   },
 };

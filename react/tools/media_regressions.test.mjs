@@ -496,3 +496,69 @@ test('Cinema: Top 10 shows 1-10 at 2:3 aspect, hover preview allows wheel scroll
     await context.close();
   });
 });
+
+test('Cinema: billboard and poster cards fall back when primary TMDB cover fails', async () => {
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 }, serviceWorkers: 'block' });
+    const page = await context.newPage();
+
+    // Fail the first hero backdrop (/xJHokMbljvjADYdit5fK5VQsXEG.jpg or any w780/w300 backdrop)
+    // and Dune's w342/w185 poster so both billboard and poster card must fall back.
+    const tinyPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b8AAAAASUVORK5CYII=',
+      'base64',
+    );
+    await page.route('https://image.tmdb.org/**', async (route) => {
+      const url = route.request().url();
+      if (url.includes('/t/p/w780/') || url.includes('/t/p/w300/')) {
+        // Fail backdrop requests for the billboard, allow Dune's backdrop fallback for the poster card.
+        if (url.includes('eZ239CUp1d6OryZEBPnO2n87gMG')) {
+          await route.fulfill({ status: 200, contentType: 'image/png', body: tinyPng });
+          return;
+        }
+        await route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+        return;
+      }
+      if (url.includes('6izwz7rsy95ARzTR3poZ8H6c5pp')) {
+        await route.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'image/png', body: tinyPng });
+    });
+
+    await page.goto(`${baseUrl}/cinema?agent=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('button[aria-label^="Details for "]', { timeout: 15_000 });
+
+    await page.waitForFunction(
+      () => {
+        const heroImg = document.querySelector('img[fetchpriority="high"]');
+        const duneImg = document.querySelector('button[aria-label="Details for Dune: Part Two"] img');
+        return Boolean(
+          heroImg &&
+            heroImg.complete &&
+            heroImg.naturalWidth > 0 &&
+            duneImg &&
+            duneImg.complete &&
+            duneImg.naturalWidth > 0,
+        );
+      },
+      null,
+      { timeout: 10_000 },
+    );
+
+    const srcs = await page.evaluate(() => ({
+      hero: document.querySelector('img[fetchpriority="high"]')?.getAttribute('src') ?? '',
+      dune: document.querySelector('button[aria-label="Details for Dune: Part Two"] img')?.getAttribute('src') ?? '',
+    }));
+    assert.ok(
+      srcs.hero.includes('/t/p/w500/') || srcs.hero.includes('/t/p/w342/') || srcs.hero.includes('/t/p/w185/'),
+      `expected billboard to fall back to poster image, got ${srcs.hero}`,
+    );
+    assert.ok(
+      srcs.dune.includes('eZ239CUp1d6OryZEBPnO2n87gMG'),
+      `expected Dune poster card to fall back to backdrop image, got ${srcs.dune}`,
+    );
+
+    await context.close();
+  });
+});

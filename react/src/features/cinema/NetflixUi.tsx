@@ -1,5 +1,5 @@
 // Port of lib/features/cinema/presentation/widgets/netflix/*.dart.
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import { Logger } from '../../core/system/logger';
@@ -605,14 +605,20 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
   const desktopCapable = !isTv && (isDesktop || vw >= 1024);
   const [hovered, setHovered] = useState(false);
   const [previewRect, setPreviewRect] = useState<DOMRect | null>(null);
-  const [imgErr, setImgErr] = useState(false);
+  const posterCandidates = useMemo(() => {
+    const urls = [TmdbImages.cardFor(item.posterPath), TmdbImages.backdropFor(item.backdropPath)].filter(Boolean);
+    return [...new Set(urls)];
+  }, [item.posterPath, item.backdropPath]);
+  const posterKey = posterCandidates.join('|');
+  const [posterState, setPosterState] = useState({ key: posterKey, step: 0 });
+  const posterStep = posterState.key === posterKey ? posterState.step : 0;
   const cardRef = useRef<HTMLButtonElement>(null);
   const showTimerRef = useRef<number | undefined>(undefined);
   const hideTimerRef = useRef<number | undefined>(undefined);
   const touchTimerRef = useRef<number | undefined>(undefined);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const longPressedRef = useRef(false);
-  const posterUrl = TmdbImages.cardFor(item.posterPath);
+  const posterUrl = posterCandidates[posterStep] ?? '';
   const cardWidth = compact ? undefined : rowCardWidth(isDesktop, vw);
 
   const closePreview = useCallback(() => {
@@ -740,13 +746,13 @@ export const NetflixPosterCard = memo(function NetflixPosterCard({
         ...(contentVisibility && supportsOverflowAnchor ? { contentVisibility: 'auto', containIntrinsicSize: 'auto 220px' } : {}),
       }}
     >
-      {posterUrl && !imgErr ? (
+      {posterUrl ? (
         <img
           src={posterUrl}
           alt={item.title}
           loading="lazy"
           decoding="async"
-          onError={() => setImgErr(true)}
+          onError={() => setPosterState((prev) => ({ key: posterKey, step: (prev.key === posterKey ? prev.step : 0) + 1 }))}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       ) : (
@@ -1209,9 +1215,6 @@ export function NetflixBillboard({
   const { width: boardViewport } = useViewport();
   const isTv = useValue(TvMode.isTvMode);
   const [index, setIndex] = useState(0);
-  const [details, setDetails] = useState<Record<string, unknown> | null>(null);
-  const [imgErr, setImgErr] = useState(false);
-
   const safeIndex = items.length === 0 ? 0 : index % items.length;
   const item = items[safeIndex];
   // Depend on the identity primitives, not the item object: watchlist
@@ -1219,15 +1222,18 @@ export function NetflixBillboard({
   // (uncached) on every progress write would flicker the billboard.
   const tmdbId = item?.tmdbId;
   const mediaType = item?.mediaType;
+  const slideKey = `${mediaType ?? ''}:${tmdbId ?? ''}`;
+  const [detailsState, setDetailsState] = useState<{ key: string; data: Record<string, unknown> | null }>({ key: '', data: null });
+  const [imgState, setImgState] = useState({ key: slideKey, step: 0 });
+  const details = detailsState.key === slideKey ? detailsState.data : null;
+  const imgStep = imgState.key === slideKey ? imgState.step : 0;
 
   useEffect(() => {
     if (tmdbId == null) return;
-    setImgErr(false);
-    setDetails(null);
     let alive = true;
     void fetchMediaDetails(tmdbId, mediaType)
       .then((d) => {
-        if (alive) setDetails(d);
+        if (alive) setDetailsState({ key: slideKey, data: d });
       })
       .catch((e) => {
         if (alive) Logger.e('Cinema hero details fetch failed', e);
@@ -1235,11 +1241,25 @@ export function NetflixBillboard({
     return () => {
       alive = false;
     };
-  }, [tmdbId, mediaType]);
+  }, [tmdbId, mediaType, slideKey]);
+
+  const itemBackdrop = item?.backdropPath ?? '';
+  const itemPoster = item?.posterPath ?? '';
+  const detailBackdrop = typeof details?.backdrop_path === 'string' ? details.backdrop_path : '';
+  const detailPoster = typeof details?.poster_path === 'string' ? details.poster_path : '';
+  const backdropCandidates = useMemo(() => {
+    const urls = [
+      itemBackdrop ? TmdbImages.backdropFor(itemBackdrop) : '',
+      itemPoster ? TmdbImages.posterFor(itemPoster) : '',
+      detailBackdrop ? TmdbImages.backdropFor(detailBackdrop) : '',
+      detailPoster ? TmdbImages.posterFor(detailPoster) : '',
+    ].filter(Boolean);
+    return [...new Set(urls)];
+  }, [itemBackdrop, itemPoster, detailBackdrop, detailPoster]);
 
   if (!item) return null;
   const h = isTv ? 410 : isDesktop ? 560 : Math.max(380, Math.min(540, Math.round(viewportHeight * 0.58)));
-  const backdropUrl = item.backdropPath ? TmdbImages.backdropFor(item.backdropPath) : TmdbImages.cardFor(item.posterPath);
+  const backdropUrl = backdropCandidates[imgStep] ?? '';
   const voteAverage = typeof details?.vote_average === 'number' ? details.vote_average : (item.score ?? 0);
   const runtimeNum = typeof details?.runtime === 'number' ? details.runtime : null;
   const synopsis = typeof details?.overview === 'string' && details.overview ? details.overview : item.synopsis;
@@ -1249,13 +1269,13 @@ export function NetflixBillboard({
 
   return (
     <div style={{ position: 'relative', height: h, width: '100%', overflow: 'hidden', background: NetflixColors.surface }}>
-      {backdropUrl && !imgErr ? (
+      {backdropUrl ? (
         <img
           src={backdropUrl}
           alt={item.title}
           fetchPriority="high"
           decoding="async"
-          onError={() => setImgErr(true)}
+          onError={() => setImgState((prev) => ({ key: slideKey, step: (prev.key === slideKey ? prev.step : 0) + 1 }))}
           style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
       ) : (

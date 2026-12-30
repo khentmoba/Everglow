@@ -184,10 +184,10 @@ export function CinemaPage() {
   // cache window. A fresh cache still skips the fetch; a stale one
   // refetches (loadHome's request token supersedes any in-flight load).
   useEffect(() => {
-    if (currentTab !== 0) return;
+    if (!authResolved || currentTab !== 0) return;
     if (CinemaHomeCache.isFresh(10 * 60 * 1000)) setIsLoadingHome(false);
     else void loadHome();
-  }, [currentTab, loadHome]);
+  }, [authResolved, currentTab, loadHome]);
 
   useEffect(() => {
     alive.current = true;
