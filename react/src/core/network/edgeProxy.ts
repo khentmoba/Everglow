@@ -28,10 +28,19 @@ export async function fetchEdgeWithFallback(
   }
   try {
     const resp = await fetchBounded(edgeUrl, init, timeoutMs);
-    if (resp.ok || (resp.status >= 400 && resp.status < 500 && resp.status !== 403 && resp.status !== 404)) {
+    if (
+      resp.ok ||
+      (resp.status >= 400 &&
+        resp.status < 500 &&
+        resp.status !== 401 &&
+        resp.status !== 403 &&
+        resp.status !== 404 &&
+        resp.status !== 429)
+    ) {
       return resp;
     }
-    if (resp.status === 404 || resp.status >= 500) {
+    void resp.body?.cancel?.().catch(() => undefined);
+    if (resp.status === 401 || resp.status === 404 || resp.status >= 500) {
       edgeDownUntil.set(endpointKey, Date.now() + EDGE_CIRCUIT_MS);
     }
   } catch {
