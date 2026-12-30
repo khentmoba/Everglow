@@ -53,11 +53,13 @@ import { exportReaderBackupData, importReaderBackupData } from './readerSettings
 
 const BASE_URL = 'https://mangakatana.com';
 const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
-const PROXY_HTML_URL = `${FUNCTIONS_BASE}/proxyFetchHtml`;
-const PROXY_MANGADEX_URL = `${FUNCTIONS_BASE}/proxyMangaDex`;
-const PROXY_MANGA_IMAGE_URL = `${FUNCTIONS_BASE}/proxyMangaImage`;
-const PROXY_COMICK_URL = `${FUNCTIONS_BASE}/proxyComick`;
-const PROXY_SCANLATION_URL = `${FUNCTIONS_BASE}/proxyScanlation`;
+const API_V2_BASE = 'https://everglow-1c6db.web.app/api/v2';
+const EDGE_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev';
+const PROXY_HTML_URL = `${API_V2_BASE}/proxyFetchHtml`;
+const PROXY_MANGADEX_URL = `${API_V2_BASE}/proxyMangaDex`;
+const PROXY_MANGA_IMAGE_URL = `${EDGE_BASE}/proxyMangaImage`;
+const PROXY_COMICK_URL = `${API_V2_BASE}/proxyComick`;
+const PROXY_SCANLATION_URL = `${EDGE_BASE}/proxyScanlation`;
 
 export type KatanaCatalogSource = 'all' | 'mangakatana' | 'mangadex' | 'comick' | 'bato';
 

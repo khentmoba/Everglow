@@ -5,12 +5,13 @@ import { Logger } from '../../core/system/logger';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { withMediaToken } from '../../core/utils/mediaToken';
 
-const FUNCTIONS_BASE = 'https://us-central1-everglow-1c6db.cloudfunctions.net';
-const PROXY_MANGADEX = `${FUNCTIONS_BASE}/proxyMangaDex`;
-const PROXY_COMICK = `${FUNCTIONS_BASE}/proxyComick`;
-const PROXY_MANGA_IMAGE = `${FUNCTIONS_BASE}/proxyMangaImage`;
-const PROXY_SCANLATION = `${FUNCTIONS_BASE}/proxyScanlation`;
-const PROXY_FETCH_HTML = `${FUNCTIONS_BASE}/proxyFetchHtml`;
+const API_V2_BASE = 'https://everglow-1c6db.web.app/api/v2';
+const EDGE_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev';
+const PROXY_MANGADEX = `${API_V2_BASE}/proxyMangaDex`;
+const PROXY_COMICK = `${API_V2_BASE}/proxyComick`;
+const PROXY_MANGA_IMAGE = `${EDGE_BASE}/proxyMangaImage`;
+const PROXY_SCANLATION = `${EDGE_BASE}/proxyScanlation`;
+const PROXY_FETCH_HTML = `${API_V2_BASE}/proxyFetchHtml`;
 
 export interface FallbackChapterResult {
   pages: string[];

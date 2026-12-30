@@ -314,6 +314,34 @@
         "function": "proxyAIv2"
       },
       {
+        "source": "/api/v2/proxyGalleryImage",
+        "function": {
+          "functionId": "proxyGalleryImageV2",
+          "region": "asia-southeast1"
+        }
+      },
+      {
+        "source": "/api/v2/proxyFetchHtml",
+        "function": {
+          "functionId": "proxyFetchHtmlV2",
+          "region": "asia-southeast1"
+        }
+      },
+      {
+        "source": "/api/v2/proxyMangaDex",
+        "function": {
+          "functionId": "proxyMangaDexV2",
+          "region": "asia-southeast1"
+        }
+      },
+      {
+        "source": "/api/v2/proxyComick",
+        "function": {
+          "functionId": "proxyComickV2",
+          "region": "asia-southeast1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

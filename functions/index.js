@@ -5,7 +5,28 @@
 // that function's module instead of eagerly importing both firebase-functions/v1
 // and v2/https plus all 50 sibling handlers. When unset (deploy discovery,
 // emulator, tests), every function is exported identically.
+function asGen2Asia(loadV1, opts = {}) {
+  const { onRequest } = require('firebase-functions/v2/https');
+  const v1Fn = loadV1();
+  return onRequest(
+    {
+      invoker: 'public',
+      region: 'asia-southeast1',
+      concurrency: 80,
+      maxInstances: 10,
+      memory: '256MiB',
+      timeoutSeconds: 60,
+      ...opts,
+    },
+    v1Fn._routeHandler || v1Fn,
+  );
+}
+
 const TARGET_LOADERS = {
+  proxyGalleryImageV2: () => asGen2Asia(() => require('./media_proxy_gallery.js').proxyGalleryImage),
+  proxyFetchHtmlV2: () => asGen2Asia(() => require('./media_proxy_html.js').proxyFetchHtml),
+  proxyMangaDexV2: () => asGen2Asia(() => require('./media_proxy_manga.js').proxyMangaDex),
+  proxyComickV2: () => asGen2Asia(() => require('./media_proxy_manga.js').proxyComick),
   proxyBookText: () => require('./media_proxy_books.js').proxyBookText,
   proxyBookFile: () => require('./media_proxy_books.js').proxyBookFile,
   proxyMangaImage: () => require('./media_proxy_manga.js').proxyMangaImage,
