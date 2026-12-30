@@ -15,7 +15,7 @@ import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeade
 import { EverglowIconButton, EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
 import { EverglowEmptyState, EverglowSkeleton, EverglowStreamView } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
-import { AuthorDot } from './JournalDetailSheet';
+import { AuthorDot } from './JournalAuthorDot';
 import { JournalEntryCard } from './JournalEntryCard';
 import { Logger } from '../../core/system/logger';
 import { JOURNAL_CATEGORIES, journalService, preview, type JournalCategory, type JournalEntry } from './journalService';

@@ -12,11 +12,10 @@ import { EverglowIconButton } from '../../shared/widgets/EverglowScaffold';
 import { Icon } from '../../shared/widgets/Icon';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { MemoryConnections } from './MemoryConnections';
+import { AuthorDot } from './JournalAuthorDot';
 import { categoryInfo, journalService, moodEmoji, type JournalEntry } from './journalService';
 import {
   jm,
-  journalAuthorHue,
-  journalAuthorInitial,
   journalAuthorName,
   journalCategoryColor,
   journalReadingTime,
@@ -400,30 +399,6 @@ function LockedBox({ onReveal }: { onReveal: () => void }) {
       >
         <span style={{ ...AppTypography.labelLarge, lineHeight: lineHeight(14), color: AppColors.petalWhite }}>Reveal</span>
       </ElevatedButton>
-    </div>
-  );
-}
-
-export function AuthorDot({ author, size = 26 }: { author: string; size?: number }) {
-  const hue = journalAuthorHue(author);
-  return (
-    <div
-      style={{
-        width: size,
-        height: size,
-        borderRadius: '50%',
-        background: withAlpha(hue, 0.16),
-        border: `1px solid ${withAlpha(hue, 0.45)}`,
-        boxSizing: 'border-box',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-      }}
-    >
-      <span style={{ ...AppTypography.outfitBold, fontSize: size * 0.42, lineHeight: lineHeight(size * 0.42), color: hue }}>
-        {journalAuthorInitial(author)}
-      </span>
     </div>
   );
 }

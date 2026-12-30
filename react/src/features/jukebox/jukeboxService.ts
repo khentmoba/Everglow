@@ -1,24 +1,15 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  documentId,
-  limit,
-  onSnapshot,
-  query,
-  setDoc,
-  where,
-  type DocumentData,
-  type DocumentSnapshot,
-  type QuerySnapshot,
+import type {
+  DocumentData,
+  DocumentSnapshot,
+  QuerySnapshot,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { auth, db } from '../../core/services/firebase';
+import { auth, loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { fetchBounded, fetchJsonBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
-import { just, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { just, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 import { catalogProxyGet } from '../../shared/utils/catalogProxy';
 import { disconnectListenAlong } from './listenAlong';
 import {
@@ -259,22 +250,30 @@ export function musicStatusSource(): Source<Record<string, MusicStatus>> {
     });
   }
 
-  const q = query(collection(db, 'music_status'), where(documentId(), 'in', [LASTFM_USER_KHENT, LASTFM_USER_CLAIR]), limit(10));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, Record<string, MusicStatus>>(
-      (next, error) => onSnapshot(q, next, error),
-      (snap) => {
-        const out: Record<string, MusicStatus> = {
-          [LASTFM_USER_KHENT]: emptyMusicStatus(LASTFM_USER_KHENT),
-          [LASTFM_USER_CLAIR]: emptyMusicStatus(LASTFM_USER_CLAIR),
-        };
-        for (const d of snap.docs) {
-          out[d.id] = parseMusicStatusFromMap(d.data() as Record<string, unknown>, d.id);
-        }
-        return out;
-      },
-    ),
-    { label: 'music-status', idleMs: 240_000 },
+  return lazySource(() =>
+    loadFirestore().then(({ db, fs }) => {
+      const q = fs.query(
+        fs.collection(db, 'music_status'),
+        fs.where(fs.documentId(), 'in', [LASTFM_USER_KHENT, LASTFM_USER_CLAIR]),
+        fs.limit(10),
+      );
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, Record<string, MusicStatus>>(
+          (next, error) => fs.onSnapshot(q, next, error),
+          (snap) => {
+            const out: Record<string, MusicStatus> = {
+              [LASTFM_USER_KHENT]: emptyMusicStatus(LASTFM_USER_KHENT),
+              [LASTFM_USER_CLAIR]: emptyMusicStatus(LASTFM_USER_CLAIR),
+            };
+            for (const d of snap.docs) {
+              out[d.id] = parseMusicStatusFromMap(d.data() as Record<string, unknown>, d.id);
+            }
+            return out;
+          },
+        ),
+        { label: 'music-status', idleMs: 240_000 },
+      );
+    }),
   );
 }
 
@@ -283,21 +282,25 @@ export function spotifyTokenSource(uid: string | null): Source<SpotifyLinkState>
   if (!uid || (AgentMode.isActive.value && AgentMode.useDemoData.value)) {
     return just(empty);
   }
-  const ref = doc(db, 'spotify_tokens', uid);
-  return withFirestoreTimeout(
-    snapshots<DocumentSnapshot<DocumentData>, SpotifyLinkState>(
-      (next, error) => onSnapshot(ref, next, error),
-      (snap) => {
-        const d = snap.data() as Record<string, unknown> | undefined;
-        if (!snap.exists() || !d) return empty;
-        return {
-          isLinked: d.access_token != null,
-          spotifyUserId: typeof d.spotify_user_id === 'string' ? d.spotify_user_id : null,
-          displayName: typeof d.spotify_display_name === 'string' ? d.spotify_display_name : null,
-        };
-      },
-    ),
-    { label: 'spotify-token', idleMs: 240_000 },
+  return lazySource(() =>
+    loadFirestore().then(({ db, fs }) => {
+      const ref = fs.doc(db, 'spotify_tokens', uid);
+      return withFirestoreTimeout(
+        snapshots<DocumentSnapshot<DocumentData>, SpotifyLinkState>(
+          (next, error) => fs.onSnapshot(ref, next, error),
+          (snap) => {
+            const d = snap.data() as Record<string, unknown> | undefined;
+            if (!snap.exists() || !d) return empty;
+            return {
+              isLinked: d.access_token != null,
+              spotifyUserId: typeof d.spotify_user_id === 'string' ? d.spotify_user_id : null,
+              displayName: typeof d.spotify_display_name === 'string' ? d.spotify_display_name : null,
+            };
+          },
+        ),
+        { label: 'spotify-token', idleMs: 240_000 },
+      );
+    }),
   );
 }
 
@@ -332,7 +335,8 @@ export async function disconnectSpotify(): Promise<void> {
     // unbounded delete can pend offline until reconnect. Logged, not
     // rethrown: the sole caller fire-and-forgets, and a timeout rejection
     // would otherwise reach the global unhandled-rejection reporter.
-    await withGetTimeout(deleteDoc(doc(db, 'spotify_tokens', uid)), 'spotify unlink token delete', 15_000, true);
+    const { db, fs } = await loadFirestore();
+    await withGetTimeout(fs.deleteDoc(fs.doc(db, 'spotify_tokens', uid)), 'spotify unlink token delete', 15_000, true);
   } catch (e) {
     Logger.e('Spotify unlink token delete failed; player torn down anyway', e);
   } finally {
@@ -601,7 +605,8 @@ async function syncStatusDocIfChanged(username: string, status: MusicStatus, lab
   const key = musicStatusTrackKey(status);
   if (lastSyncedTrackKeys[username] === key) return;
   try {
-    await withGetTimeout(setDoc(doc(db, 'music_status', username), musicStatusToMap(status), { merge: true }), label, 15_000, true);
+    const { db, fs } = await loadFirestore();
+    await withGetTimeout(fs.setDoc(fs.doc(db, 'music_status', username), musicStatusToMap(status), { merge: true }), label, 15_000, true);
     lastSyncedTrackKeys[username] = key;
   } catch (e) {
     Logger.w(`Jukebox: failed to sync music_status for ${username}: ${String(e)}`);

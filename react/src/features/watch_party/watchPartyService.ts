@@ -1,28 +1,12 @@
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  deleteField,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  type DocumentData,
-  type QuerySnapshot,
-  type Timestamp,
+import type {
+  DocumentData,
+  QuerySnapshot,
+  Timestamp,
 } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
-import { Changes, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { Changes, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export interface WatchPartyRoom {
   id: string;
@@ -244,51 +228,55 @@ export function roomsStream(uid: string): Source<WatchPartyRoom[]> {
     return demoRoomChanges.source;
   }
 
-  const subscribe: Source<WatchPartyRoom[]> = (l) => {
-    const hostMap = new Map<string, WatchPartyRoom>();
-    const partMap = new Map<string, WatchPartyRoom>();
-    const emit = () => {
-      const merged = new Map<string, WatchPartyRoom>(partMap);
-      for (const [id, r] of hostMap) merged.set(id, r);
-      l.data([...merged.values()].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()));
-    };
-    const hostQ = query(
-      collection(db, 'watch_party_rooms'),
-      where('hostUid', '==', uid),
-      orderBy('updatedAt', 'desc'),
-      limit(20),
-    );
-    const partQ = query(
-      collection(db, 'watch_party_rooms'),
-      where('partnerUid', '==', uid),
-      orderBy('updatedAt', 'desc'),
-      limit(20),
-    );
-    const u1 = onSnapshot(
-      hostQ,
-      (s) => {
-        hostMap.clear();
-        for (const d of s.docs) hostMap.set(d.id, parseFirestoreRoom(d.data(), d.id));
-        emit();
-      },
-      (e) => l.error?.(e),
-    );
-    const u2 = onSnapshot(
-      partQ,
-      (s) => {
-        partMap.clear();
-        for (const d of s.docs) partMap.set(d.id, parseFirestoreRoom(d.data(), d.id));
-        emit();
-      },
-      (e) => l.error?.(e),
-    );
-    return () => {
-      u1();
-      u2();
-    };
-  };
-  // Room lists change rarely; 240s avoids 90s re-attach re-reads (mirrors presence).
-  return withFirestoreTimeout(subscribe, { label: 'watch-party-rooms', idleMs: 240_000, resubscribe: () => subscribe });
+  return lazySource(() =>
+    loadFirestore().then(({ db, fs }) => {
+      const subscribe: Source<WatchPartyRoom[]> = (l) => {
+        const hostMap = new Map<string, WatchPartyRoom>();
+        const partMap = new Map<string, WatchPartyRoom>();
+        const emit = () => {
+          const merged = new Map<string, WatchPartyRoom>(partMap);
+          for (const [id, r] of hostMap) merged.set(id, r);
+          l.data([...merged.values()].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()));
+        };
+        const hostQ = fs.query(
+          fs.collection(db, 'watch_party_rooms'),
+          fs.where('hostUid', '==', uid),
+          fs.orderBy('updatedAt', 'desc'),
+          fs.limit(20),
+        );
+        const partQ = fs.query(
+          fs.collection(db, 'watch_party_rooms'),
+          fs.where('partnerUid', '==', uid),
+          fs.orderBy('updatedAt', 'desc'),
+          fs.limit(20),
+        );
+        const u1 = fs.onSnapshot(
+          hostQ,
+          (s) => {
+            hostMap.clear();
+            for (const d of s.docs) hostMap.set(d.id, parseFirestoreRoom(d.data(), d.id));
+            emit();
+          },
+          (e) => l.error?.(e),
+        );
+        const u2 = fs.onSnapshot(
+          partQ,
+          (s) => {
+            partMap.clear();
+            for (const d of s.docs) partMap.set(d.id, parseFirestoreRoom(d.data(), d.id));
+            emit();
+          },
+          (e) => l.error?.(e),
+        );
+        return () => {
+          u1();
+          u2();
+        };
+      };
+      // Room lists change rarely; 240s avoids 90s re-attach re-reads (mirrors presence).
+      return withFirestoreTimeout(subscribe, { label: 'watch-party-rooms', idleMs: 240_000, resubscribe: () => subscribe });
+    }),
+  );
 }
 
 /** `WatchPartyService.getRooms`: a one-off read of both room queries, newest first. */
@@ -298,11 +286,12 @@ export async function getWatchPartyRooms(uid: string): Promise<WatchPartyRoom[]>
     seedDemoRooms(uid, 'agent_demo_partner_uid');
     return [...demoRooms.values()].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
   }
+  const { db, fs } = await loadFirestore();
   const map = new Map<string, WatchPartyRoom>();
   const snaps = await Promise.all(
     (['hostUid', 'partnerUid'] as const).map((field) =>
       withGetTimeout(
-        getDocs(query(collection(db, 'watch_party_rooms'), where(field, '==', uid), orderBy('updatedAt', 'desc'), limit(20))),
+        fs.getDocs(fs.query(fs.collection(db, 'watch_party_rooms'), fs.where(field, '==', uid), fs.orderBy('updatedAt', 'desc'), fs.limit(20))),
         'watch party rooms',
       ),
     ),
@@ -326,14 +315,18 @@ export function roomStream(roomId: string): Source<WatchPartyRoom | null> {
         data: (list) => l.data(list.find((r) => r.id === roomId) ?? null),
       });
   }
-  const ref = doc(db, 'watch_party_rooms', roomId);
-  return withFirestoreTimeout(
-    snapshots<DocumentData, WatchPartyRoom | null>(
-      (next, error) => onSnapshot(ref, (snap) => next(snap), error),
-      (snap) => (snap.exists() ? parseFirestoreRoom(snap.data(), snap.id) : null),
-    ),
-    // A paused room is quiet for hours; 240s avoids 90s re-attach churn.
-    { label: `watch-party-room-${roomId}`, idleMs: 240_000 },
+  return lazySource(() =>
+    loadFirestore().then(({ db, fs }) => {
+      const ref = fs.doc(db, 'watch_party_rooms', roomId);
+      return withFirestoreTimeout(
+        snapshots<DocumentData, WatchPartyRoom | null>(
+          (next, error) => fs.onSnapshot(ref, (snap) => next(snap), error),
+          (snap) => (snap.exists() ? parseFirestoreRoom(snap.data(), snap.id) : null),
+        ),
+        // A paused room is quiet for hours; 240s avoids 90s re-attach churn.
+        { label: `watch-party-room-${roomId}`, idleMs: 240_000 },
+      );
+    }),
   );
 }
 
@@ -366,9 +359,10 @@ export async function createWatchPartyRoom(opts: {
     demoRoomChanges.emit();
     return room;
   }
-  const ref = doc(collection(db, 'watch_party_rooms'));
+  const { db, fs } = await loadFirestore();
+  const ref = fs.doc(fs.collection(db, 'watch_party_rooms'));
   const saved = { ...room, id: ref.id };
-  await withGetTimeout(setDoc(ref, {
+  await withGetTimeout(fs.setDoc(ref, {
     name: saved.name,
     hostUid: saved.hostUid,
     hostName: saved.hostName,
@@ -392,9 +386,9 @@ export async function createWatchPartyRoom(opts: {
     currentTime: saved.currentTime,
     updatedBy: saved.updatedBy,
     active: true,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    positionAt: serverTimestamp(),
+    createdAt: fs.serverTimestamp(),
+    updatedAt: fs.serverTimestamp(),
+    positionAt: fs.serverTimestamp(),
   }), 'watch-party room create', 15_000, true);
   return saved;
 }
@@ -416,11 +410,12 @@ export async function updateWatchPartyRoom(roomId: string, patch: Record<string,
     }
     return;
   }
+  const { db, fs } = await loadFirestore();
   await withGetTimeout(
-    updateDoc(doc(db, 'watch_party_rooms', roomId), {
+    fs.updateDoc(fs.doc(db, 'watch_party_rooms', roomId), {
       ...clean,
-      updatedAt: serverTimestamp(),
-      ...(updatesPosition ? { positionAt: serverTimestamp() } : {}),
+      updatedAt: fs.serverTimestamp(),
+      ...(updatesPosition ? { positionAt: fs.serverTimestamp() } : {}),
     }),
     'watch-party room update',
     15_000,
@@ -472,17 +467,18 @@ export async function updateRoomMedia(roomId: string, media: MediaRef, updatedBy
     return;
   }
   try {
-    await withGetTimeout(updateDoc(doc(db, 'watch_party_rooms', roomId), {
+    const { db, fs } = await loadFirestore();
+    await withGetTimeout(fs.updateDoc(fs.doc(db, 'watch_party_rooms', roomId), {
       ...roomMediaFields(media),
-      malId: media.malId ?? deleteField(),
-      season: media.season ?? deleteField(),
-      episode: media.episode ?? deleteField(),
-      episodeCount: media.episodeCount ?? deleteField(),
+      malId: media.malId ?? fs.deleteField(),
+      season: media.season ?? fs.deleteField(),
+      episode: media.episode ?? fs.deleteField(),
+      episodeCount: media.episodeCount ?? fs.deleteField(),
       ...EVERGLOW_SERVER,
-      streamUrl: deleteField(),
-      subtitleUrl: deleteField(),
-      positionAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      streamUrl: fs.deleteField(),
+      subtitleUrl: fs.deleteField(),
+      positionAt: fs.serverTimestamp(),
+      updatedAt: fs.serverTimestamp(),
       updatedBy,
       active: true,
     }), 'watch-party update media', 15_000, true);
@@ -498,7 +494,8 @@ export async function deleteWatchPartyRoom(roomId: string): Promise<void> {
     demoRoomChanges.emit();
     return;
   }
-  await withGetTimeout(deleteDoc(doc(db, 'watch_party_rooms', roomId)), 'watch-party room delete', 15_000, true);
+  const { db, fs } = await loadFirestore();
+  await withGetTimeout(fs.deleteDoc(fs.doc(db, 'watch_party_rooms', roomId)), 'watch-party room delete', 15_000, true);
 }
 
 /** `WatchPartyChatService.clearMessages`. */
@@ -509,11 +506,12 @@ export async function clearRoomChat(roomId: string): Promise<void> {
     demoChatChanges.emit();
     return;
   }
-  const messagesCol = collection(db, 'watch_party_chats', roomId, 'messages');
+  const { db, fs } = await loadFirestore();
+  const messagesCol = fs.collection(db, 'watch_party_chats', roomId, 'messages');
   while (true) {
-    const snap = await withGetTimeout(getDocs(query(messagesCol, limit(450))), 'party chat clear scan');
+    const snap = await withGetTimeout(fs.getDocs(fs.query(messagesCol, fs.limit(450))), 'party chat clear scan');
     if (snap.empty) break;
-    const batch = writeBatch(db);
+    const batch = fs.writeBatch(db);
     for (const d of snap.docs) batch.delete(d.ref);
     await withGetTimeout(batch.commit(), 'party chat clear commit', 15_000, true);
     if (snap.docs.length < 450) break;
@@ -539,27 +537,31 @@ export function createRoomChatStream(
         data: (all) => l.data(all[roomId] ?? []),
       });
   }
-  // ci:dynamic-collection watch_party_chats/community_watch_rooms (roomChatStream + communityRoomChatStream call sites)
-  const q = query(collection(db, collectionName, roomId, 'messages'), orderBy('timestamp', 'desc'), limit(200));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, WatchPartyChatMessage[]>(
-      (next, error) => onSnapshot(q, next, error),
-      (s) =>
-        s.docs
-          .map((d) => {
-            const data = d.data();
-            const ts = data.timestamp as Timestamp | undefined;
-            return {
-              id: d.id,
-              senderUid: String(data.senderUid ?? ''),
-              senderName: String(data.senderName ?? defaultSender),
-              text: String(data.text ?? ''),
-              timestamp: ts?.toDate ? ts.toDate() : new Date(),
-            };
-          })
-          .reverse(),
-    ),
-    { label: `${labelPrefix}-${roomId}`, idleMs: 240_000 },
+  return lazySource(() =>
+    loadFirestore().then(({ db, fs }) => {
+      // ci:dynamic-collection watch_party_chats/community_watch_rooms (roomChatStream + communityRoomChatStream call sites)
+      const q = fs.query(fs.collection(db, collectionName, roomId, 'messages'), fs.orderBy('timestamp', 'desc'), fs.limit(200));
+      return withFirestoreTimeout(
+        snapshots<QuerySnapshot<DocumentData>, WatchPartyChatMessage[]>(
+          (next, error) => fs.onSnapshot(q, next, error),
+          (s) =>
+            s.docs
+              .map((d) => {
+                const data = d.data();
+                const ts = data.timestamp as Timestamp | undefined;
+                return {
+                  id: d.id,
+                  senderUid: String(data.senderUid ?? ''),
+                  senderName: String(data.senderName ?? defaultSender),
+                  text: String(data.text ?? ''),
+                  timestamp: ts?.toDate ? ts.toDate() : new Date(),
+                };
+              })
+              .reverse(),
+        ),
+        { label: `${labelPrefix}-${roomId}`, idleMs: 240_000 },
+      );
+    }),
   );
 }
 
@@ -586,20 +588,21 @@ export async function sendFirestoreRoomChat(
     demoChanges.emit();
     return;
   }
+  const { db, fs } = await loadFirestore();
   const payload = {
     senderUid,
     senderName,
     text: trimmed,
-    timestamp: serverTimestamp(),
+    timestamp: fs.serverTimestamp(),
   };
   // ci:dynamic-collection watch_party_chats/community_watch_rooms (roomChatStream + communityRoomChatStream call sites)
   if (clientId) {
-    const ref = doc(db, collectionName, roomId, 'messages', clientId);
-    const existing = await withGetTimeout(getDoc(ref), `${labelPrefix} dup-check`);
-    if (!existing.exists()) await withGetTimeout(setDoc(ref, payload), labelPrefix);
+    const ref = fs.doc(db, collectionName, roomId, 'messages', clientId);
+    const existing = await withGetTimeout(fs.getDoc(ref), `${labelPrefix} dup-check`);
+    if (!existing.exists()) await withGetTimeout(fs.setDoc(ref, payload), labelPrefix);
   } else {
     // ci:dynamic-collection watch_party_chats/community_watch_rooms (roomChatStream + communityRoomChatStream call sites)
-    await withGetTimeout(addDoc(collection(db, collectionName, roomId, 'messages'), payload), labelPrefix);
+    await withGetTimeout(fs.addDoc(fs.collection(db, collectionName, roomId, 'messages'), payload), labelPrefix);
   }
 }
 

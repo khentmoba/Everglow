@@ -65,7 +65,7 @@ const SHELL = "${buildStamp}-SHELL-v1";
 const OFFLINE_PHOTOS = "everglow-offline-photos-v1";
 const OFFLINE_MEDIA = "everglow-offline-media-v1";
 const OFFLINE_MANGA = "everglow-offline-manga-v1";
-const MEDIA_IMG_CACHE = "everglow-media-img-v1";
+const MEDIA_IMG_CACHE = "everglow-media-img-v2";
 const MANGA_IMG_CACHE = "everglow-manga-img-v1";
 const PRIVATE_MEDIA_CACHE = "everglow-private-media-v1";
 const PRESERVED = new Set([SHELL, OFFLINE_PHOTOS, OFFLINE_MEDIA, OFFLINE_MANGA, MEDIA_IMG_CACHE, MANGA_IMG_CACHE, PRIVATE_MEDIA_CACHE]);
@@ -84,11 +84,6 @@ const PUBLIC_IMG_HOSTS = new Set([
   "i.scdn.co",
   "lastfm.freetls.fastly.net",
   "books.google.com",
-  "www.divinedaolibrary.com",
-  "divinedaolibrary.com",
-  "book-pic.webnovel.com",
-  "novelfull.net",
-  "freewebnovel.com",
 ]);
 const PRIVATE_IMG_HOSTS = new Set([
   "firebasestorage.googleapis.com",
