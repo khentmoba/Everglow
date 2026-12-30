@@ -1,116 +1,84 @@
 'use strict';
 
-const { onRequest } = require('firebase-functions/v2/https');
-const { cappedHttps } = require('./common.js');
+// Lazy per-target loader: on Cloud Functions cold starts, FUNCTION_TARGET /
+// FUNCTION_NAME is set to the single function being booted, so we only load
+// that function's module instead of eagerly importing both firebase-functions/v1
+// and v2/https plus all 50 sibling handlers. When unset (deploy discovery,
+// emulator, tests), every function is exported identically.
+const TARGET_LOADERS = {
+  proxyBookText: () => require('./media_proxy_books.js').proxyBookText,
+  proxyBookFile: () => require('./media_proxy_books.js').proxyBookFile,
+  proxyMangaImage: () => require('./media_proxy_manga.js').proxyMangaImage,
+  proxyMangaKakalotImage: () => require('./media_proxy_manga.js').proxyMangaKakalotImage,
+  proxyMangaKatana: () => require('./media_proxy_manga.js').proxyMangaKatana,
+  proxyComick: () => require('./media_proxy_manga.js').proxyComick,
+  proxyMangaDex: () => require('./media_proxy_manga.js').proxyMangaDex,
+  proxyAnimeImage: () => require('./media_proxy_anime.js').proxyAnimeImage,
+  proxyLastfmImage: () => require('./media_proxy_music.js').proxyLastfmImage,
+  proxyGalleryImage: () => require('./media_proxy_gallery.js').proxyGalleryImage,
+  cleanupGallery: () => require('./media_proxy_gallery.js').cleanupGallery,
+  deleteGalleryPhoto: () => require('./media_proxy_gallery.js').deleteGalleryPhoto,
+  proxyScanlation: () => require('./media_proxy_html.js').proxyScanlation,
+  proxyFetchHtml: () => require('./media_proxy_html.js').proxyFetchHtml,
+  proxyWatchStream: () => require('./media_proxy_video.js').proxyWatchStream,
+  proxyCatalog: () => require('./media_proxy_catalog.js').proxyCatalog,
+  onNewChatMessage: () => require('./triggers.js').onNewChatMessage,
+  onNewMood: () => require('./triggers.js').onNewMood,
+  onNewStarDrop: () => require('./triggers.js').onNewStarDrop,
+  onNewWatchlistItem: () => require('./triggers.js').onNewWatchlistItem,
+  onNewGalleryPhoto: () => require('./triggers.js').onNewGalleryPhoto,
+  onNewMilestone: () => require('./triggers.js').onNewMilestone,
+  proxySpotifySearch: () => require('./spotify.js').proxySpotifySearch,
+  spotifyExchange: () => require('./spotify.js').spotifyExchange,
+  spotifyRefresh: () => require('./spotify.js').spotifyRefresh,
+  spotifyCurrentlyPlaying: () => require('./spotify.js').spotifyCurrentlyPlaying,
+  spotifyDisconnect: () => require('./spotify.js').spotifyDisconnect,
+  verifyPasscode: () => require('./passcode.js').verifyPasscode,
+  registerAccount: () => require('./accounts.js').registerAccount,
+  loginAccount: () => require('./accounts.js').loginAccount,
+  manageAccounts: () => require('./accounts.js').manageAccounts,
+  communityWatchPartyAccess: () => require('./accounts.js').communityWatchPartyAccess,
+  health: () => require('./system_functions.js').health,
+  sweepStalePresence: () => require('./system_functions.js').sweepStalePresence,
+  pruneCanvasStrokes: () => require('./system_functions.js').pruneCanvasStrokes,
+  proxyTmdb: () => require('./catalog.js').proxyTmdb,
+  proxyLastfm: () => require('./catalog.js').proxyLastfm,
+  notifyDiscordWatch: () => require('./discord_functions.js').notifyDiscordWatch,
+  discordInteractions: () => require('./discord_functions.js').discordInteractions,
+  sweepStaleDiscordWatch: () => require('./discord_functions.js').sweepStaleDiscordWatch,
+  motchiStats: () => require('./motchi_stats.js').motchiStats,
+  sweepApiUsageAnomalies: () => require('./usage_alerts.js').sweepApiUsageAnomalies,
+  motchiDailyDigest: () => require('./motchi_schedules.js').motchiDailyDigest,
+  motchiNightRecap: () => require('./motchi_schedules.js').motchiNightRecap,
+  motchiMoodCheckIn: () => require('./motchi_schedules.js').motchiMoodCheckIn,
+  motchiSmartNudge: () => require('./motchi_schedules.js').motchiSmartNudge,
+  motchiWeeklyRecap: () => require('./motchi_schedules.js').motchiWeeklyRecap,
+  motchiSpecialDayNudge: () => require('./motchi_schedules.js').motchiSpecialDayNudge,
+  motchiReminderChecker: () => require('./motchi_schedules.js').motchiReminderChecker,
+  motchiMemorySweep: () => require('./motchi_schedules.js').motchiMemorySweep,
+  // Single endpoint: v1 proxyAI was superseded by v2 (client calls
+  // AI_PROXY_URL = proxyaiv2 only). Keeping v1 deployed doubled the surface
+  // for no caller.
+  proxyAIv2: () => {
+    const { onRequest } = require('firebase-functions/v2/https');
+    const { handleProxyAI } = require('./motchi_chat.js');
+    return onRequest(
+      { invoker: 'public', minInstances: 0, maxInstances: 10, timeoutSeconds: 300, memory: '512MiB' },
+      handleProxyAI,
+    );
+  },
+  generateStudySet: () => {
+    const { cappedHttps } = require('./common.js');
+    const { handleGenerateStudySet } = require('./motchi_study.js');
+    return cappedHttps(10, handleGenerateStudySet, { timeoutSeconds: 90, memory: '256MB' });
+  },
+};
 
-const { proxyBookText, proxyBookFile } = require('./media_proxy_books.js');
-const {
-  proxyMangaImage,
-  proxyMangaKakalotImage,
-  proxyMangaKatana,
-  proxyComick,
-  proxyMangaDex,
-} = require('./media_proxy_manga.js');
-const { proxyAnimeImage } = require('./media_proxy_anime.js');
-const { proxyLastfmImage } = require('./media_proxy_music.js');
-const {
-  proxyGalleryImage,
-  cleanupGallery,
-  deleteGalleryPhoto,
-} = require('./media_proxy_gallery.js');
-const {
-  proxyScanlation,
-  proxyFetchHtml,
-} = require('./media_proxy_html.js');
-const { proxyWatchStream } = require('./media_proxy_video.js');
-const { proxyCatalog } = require('./media_proxy_catalog.js');
-
-const {
-  onNewChatMessage,
-  onNewMood,
-  onNewStarDrop,
-  onNewWatchlistItem,
-  onNewGalleryPhoto,
-  onNewMilestone,
-} = require('./triggers.js');
-
-const { proxySpotifySearch, spotifyExchange, spotifyRefresh, spotifyCurrentlyPlaying, spotifyDisconnect } = require('./spotify.js');
-const { verifyPasscode } = require('./passcode.js');
-const { registerAccount, loginAccount, manageAccounts, communityWatchPartyAccess } = require('./accounts.js');
-const { health, sweepStalePresence, pruneCanvasStrokes } = require('./system_functions.js');
-exports.health = health;
-exports.sweepStalePresence = sweepStalePresence;
-exports.pruneCanvasStrokes = pruneCanvasStrokes;
-const { proxyTmdb, proxyLastfm } = require('./catalog.js');
-exports.proxyTmdb = proxyTmdb;
-exports.proxyLastfm = proxyLastfm;
-const { notifyDiscordWatch, discordInteractions, sweepStaleDiscordWatch } = require('./discord_functions.js');
-exports.notifyDiscordWatch = notifyDiscordWatch;
-exports.discordInteractions = discordInteractions;
-exports.sweepStaleDiscordWatch = sweepStaleDiscordWatch;
-const { motchiStats } = require('./motchi_stats.js');
-exports.motchiStats = motchiStats;
-const { sweepApiUsageAnomalies } = require('./usage_alerts.js');
-exports.sweepApiUsageAnomalies = sweepApiUsageAnomalies;
-const {
-  motchiDailyDigest,
-  motchiNightRecap,
-  motchiMoodCheckIn,
-  motchiSmartNudge,
-  motchiWeeklyRecap,
-  motchiSpecialDayNudge,
-  motchiReminderChecker,
-  motchiMemorySweep,
-} = require('./motchi_schedules.js');
-exports.motchiDailyDigest = motchiDailyDigest;
-exports.motchiNightRecap = motchiNightRecap;
-exports.motchiMoodCheckIn = motchiMoodCheckIn;
-exports.motchiSmartNudge = motchiSmartNudge;
-exports.motchiWeeklyRecap = motchiWeeklyRecap;
-exports.motchiSpecialDayNudge = motchiSpecialDayNudge;
-exports.motchiReminderChecker = motchiReminderChecker;
-exports.motchiMemorySweep = motchiMemorySweep;
-const { handleProxyAI } = require('./motchi_chat.js');
-// Single endpoint: v1 proxyAI was superseded by v2 (client calls
-// AI_PROXY_URL = proxyaiv2 only). Keeping v1 deployed doubled the surface
-// for no caller.
-exports.proxyAIv2 = onRequest({ invoker: 'public', minInstances: 0, maxInstances: 10, timeoutSeconds: 300, memory: '512MiB' }, handleProxyAI);
-
-const { handleGenerateStudySet } = require('./motchi_study.js');
-exports.generateStudySet = cappedHttps(10, handleGenerateStudySet, { timeoutSeconds: 90, memory: '256MB' });
-
-module.exports = Object.assign({}, module.exports, {
-  proxyBookText,
-  proxyBookFile,
-  proxyCatalog,
-  proxyMangaImage,
-  proxyMangaKakalotImage,
-  proxyMangaKatana,
-  proxyComick,
-  proxyAnimeImage,
-  proxyLastfmImage,
-  proxyGalleryImage,
-  cleanupGallery,
-  deleteGalleryPhoto,
-  proxyScanlation,
-  proxyFetchHtml,
-  proxyMangaDex,
-  proxyWatchStream,
-  proxySpotifySearch,
-  spotifyExchange,
-  spotifyRefresh,
-  spotifyCurrentlyPlaying,
-  spotifyDisconnect,
-  verifyPasscode,
-  registerAccount,
-  loginAccount,
-  manageAccounts,
-  communityWatchPartyAccess,
-  onNewChatMessage,
-  onNewMood,
-  onNewStarDrop,
-  onNewWatchlistItem,
-  onNewGalleryPhoto,
-  onNewMilestone,
-});
-
+const rawTarget = (process.env.FUNCTION_TARGET || process.env.FUNCTION_NAME || '').trim();
+if (rawTarget && Object.prototype.hasOwnProperty.call(TARGET_LOADERS, rawTarget)) {
+  module.exports = { [rawTarget]: TARGET_LOADERS[rawTarget]() };
+} else {
+  const all = {};
+  for (const [name, load] of Object.entries(TARGET_LOADERS)) all[name] = load();
+  module.exports = all;
+}
