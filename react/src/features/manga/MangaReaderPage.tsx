@@ -1533,32 +1533,36 @@ export function MangaReaderView({
     const active = parseKey(activeKeyRef.current);
     if (!active) return null;
     if (contains(activeKeyRef.current)) return active;
-    // Walk further than the old 4-page budget: a long scrollIntoView jump
-    // (chapter seam, resume) can seat the probe many pages from the last
-    // stamped page. Returning null kept identity parked on the old chapter
-    // indefinitely (the HUD disagreed with the probe after every jump),
-    // while the test probe saw the truth — so walk the whole strip and let
-    // the first containing page win. Bounded by segment count, not scroll
-    // frames: stops at the first hit, and contains() is a rect read.
-    const stepKey = (chId: string, idx: number, dir: 1 | -1): string | null => {
-      const si = segs.findIndex((s) => s.chapter.id === chId);
-      if (si < 0) return null;
-      if (dir > 0) {
-        if (idx + 1 < segs[si].pages.length) return `${chId}:${idx + 1}`;
-        return si + 1 < segs.length ? `${segs[si + 1].chapter.id}:0` : null;
+    // Binary search mounted pages in document order so long jumps
+    // (chapter seam, resume) resolve in O(log n) layout reads.
+    const mounted: Array<{ chId: string; pIdx: number; node: HTMLElement }> = [];
+    for (const seg of segs) {
+      const cid = seg.chapter.id;
+      for (let i = 0; i < seg.pages.length; i++) {
+        const node = pageElMapRef.current.get(`${cid}:${i}`);
+        if (node) mounted.push({ chId: cid, pIdx: i, node });
       }
-      if (idx - 1 >= 0) return `${chId}:${idx - 1}`;
-      return si - 1 >= 0 ? `${segs[si - 1].chapter.id}:${segs[si - 1].pages.length - 1}` : null;
+    }
+    if (mounted.length === 0) return null;
+    const readSpan = (node: HTMLElement) => {
+      const r = node.getBoundingClientRect();
+      return isHorizontalStrip ? [r.left, r.right] as const : [r.top, r.bottom] as const;
     };
-    for (const dir of [1, -1] as const) {
-      let cur = active;
-      for (let i = 0; i < 300; i++) {
-        const nextKey = stepKey(cur.chId, cur.pIdx, dir);
-        if (!nextKey) break;
-        if (contains(nextKey)) return parseKey(nextKey);
-        const parsed = parseKey(nextKey);
-        if (!parsed) break;
-        cur = parsed;
+    const [firstStart] = readSpan(mounted[0].node);
+    const [lastStart] = readSpan(mounted[mounted.length - 1].node);
+    const ascending = lastStart >= firstStart;
+    let lo = 0;
+    let hi = mounted.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const [start, end] = readSpan(mounted[mid].node);
+      if (probePos >= start && probePos <= end) {
+        return { chId: mounted[mid].chId, pIdx: mounted[mid].pIdx };
+      }
+      if (ascending ? probePos < start : probePos > end) {
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
       }
     }
     return null;

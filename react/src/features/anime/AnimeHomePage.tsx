@@ -155,10 +155,10 @@ const ANIME_HOME_FRESH_MS = 10 * 60 * 1000;
 
 function readAnimeHomeCache(japaneseTitle: boolean): { savedAt: number; rows: Record<string, MediaItem[]> } | null {
   try {
-    const raw = Prefs.getString(ANIME_HOME_CACHE_KEY);
+    const raw = Prefs.get(ANIME_HOME_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { savedAt?: number; japaneseTitle?: boolean; rows?: Record<string, MediaItem[]> };
-    if (parsed.japaneseTitle !== japaneseTitle || !parsed.rows || typeof parsed.savedAt !== 'number') return null;
+    const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as { savedAt?: number; japaneseTitle?: boolean; rows?: Record<string, MediaItem[]> };
+    if (!parsed || typeof parsed !== 'object' || parsed.japaneseTitle !== japaneseTitle || !parsed.rows || typeof parsed.savedAt !== 'number') return null;
     const revived: Record<string, MediaItem[]> = {};
     for (const [k, list] of Object.entries(parsed.rows)) {
       if (!Array.isArray(list)) continue;
@@ -172,7 +172,7 @@ function readAnimeHomeCache(japaneseTitle: boolean): { savedAt: number; rows: Re
 
 function writeAnimeHomeCache(japaneseTitle: boolean, rows: Record<string, MediaItem[]>): void {
   try {
-    Prefs.set(ANIME_HOME_CACHE_KEY, JSON.stringify({ savedAt: Date.now(), japaneseTitle, rows }));
+    Prefs.set(ANIME_HOME_CACHE_KEY, { savedAt: Date.now(), japaneseTitle, rows });
   } catch {
     // Ignore storage quota failures.
   }
