@@ -4610,18 +4610,25 @@ export function saveKatanaAlertPrefs(userName: string, prefs: KatanaAlertPrefs):
   saveKatanaUserPrefs(userName, { alertPrefs: prefs });
 }
 
+let manilaHourFormatter: Intl.DateTimeFormat | null | undefined;
+
 export function isQuietHoursNow(prefs?: Pick<KatanaAlertPrefs, 'quietStartHour' | 'quietEndHour'>, now = new Date()): boolean {
   let hour = now.getHours();
   try {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Manila',
-      hour: '2-digit',
-      hour12: false,
-    }).formatToParts(now);
-    const hVal = parts.find((p) => p.type === 'hour')?.value;
-    if (hVal != null && hVal !== '') hour = Number(hVal) % 24;
+    if (manilaHourFormatter === undefined) {
+      manilaHourFormatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Manila',
+        hour: '2-digit',
+        hour12: false,
+      });
+    }
+    if (manilaHourFormatter) {
+      const parts = manilaHourFormatter.formatToParts(now);
+      const hVal = parts.find((p) => p.type === 'hour')?.value;
+      if (hVal != null && hVal !== '') hour = Number(hVal) % 24;
+    }
   } catch {
-    // fallback to local hour if Intl timeZone unavailable
+    manilaHourFormatter = null;
   }
   const startHour = normalizeHour(prefs?.quietStartHour, 22);
   const endHour = normalizeHour(prefs?.quietEndHour, 8);

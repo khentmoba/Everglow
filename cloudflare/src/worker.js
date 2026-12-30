@@ -252,13 +252,14 @@ async function verifyFirebaseIdToken(token) {
       base64UrlBytes(parts[2]),
       new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
     );
+    if (!signatureValid) return false;
     // Revocation: a signature check alone cannot see revokeRefreshTokens.
     // On cache miss, compare iat with validSince via Identity Toolkit.
     // Fail open only when the lookup itself fails (never when it confirms
     // the token predates the revocation), and never cache a fail-open
     // acceptance: the next request re-checks once the lookup recovers.
     const revocation = await isTokenNotRevoked(rawToken, payload);
-    const valid = signatureValid && revocation.ok;
+    const valid = revocation.ok;
     if (valid && revocation.confirmed) {
       pruneMap(_verifiedTokenCache, VERIFIED_TOKEN_MAX, (exp) => nowMs >= exp);
       _verifiedTokenCache.set(rawToken, Math.min(payload.exp * 1000, nowMs + VERIFIED_TOKEN_TTL_MS));
@@ -287,6 +288,7 @@ async function verifyFirebaseIdToken(token) {
 // blip (few failures) still fails open for everyone; only a sustained
 // outage trips the breaker.
 const revocationOutageUntilByToken = new Map();
+const _revocationInFlight = new Map();
 const REVOCATION_OUTAGE_MS = 30_000;
 const REVOCATION_OUTAGE_MAX = 512;
 const REVOCATION_FAILURE_THRESHOLD = 5;
@@ -308,6 +310,7 @@ function revocationBreakerTripped() {
 export function __resetRevocationBreakerForTests() {
   consecutiveRevocationFailures = 0;
   revocationOutageUntilByToken.clear();
+  _revocationInFlight.clear();
 }
 
 async function isTokenNotRevoked(rawToken, payload) {
@@ -321,6 +324,8 @@ async function isTokenNotRevoked(rawToken, payload) {
     // failures it fails closed instead of extending the window.
     return revocationBreakerTripped() ? { ok: false, confirmed: false } : failOpen;
   }
+  const existing = _revocationInFlight.get(rawToken);
+  if (existing) return existing;
   const apiKey = FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY_FALLBACK;
   if (FIREBASE_WEB_API_KEY_IS_FALLBACK && !fallbackKeyWarned) {
     fallbackKeyWarned = true;
@@ -337,37 +342,45 @@ async function isTokenNotRevoked(rawToken, payload) {
     // failure before it fails open (blip tolerance).
     return revocationBreakerTripped() ? { ok: false, confirmed: false } : failOpen;
   };
-  try {
-    // Split budgets like loadFirebaseJwks: the header timer is cleared once
-    // headers arrive, then the body reads under its own deadline. One
-    // AbortSignal.timeout spanning both meant a slow-but-valid Identity
-    // Toolkit body past 5s aborted mid-read and failed open on slowness
-    // alone (not a real outage), skipping revocation for that request.
-    const controller = new AbortController();
-    const headerTimer = setTimeout(() => controller.abort(), 5000);
-    let res;
+  const task = (async () => {
     try {
-      res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken: rawToken }),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(headerTimer);
+      // Split budgets like loadFirebaseJwks: the header timer is cleared once
+      // headers arrive, then the body reads under its own deadline. One
+      // AbortSignal.timeout spanning both meant a slow-but-valid Identity
+      // Toolkit body past 5s aborted mid-read and failed open on slowness
+      // alone (not a real outage), skipping revocation for that request.
+      const controller = new AbortController();
+      const headerTimer = setTimeout(() => controller.abort(), 5000);
+      let res;
+      try {
+        res = await fetch(`${IDENTITY_LOOKUP_URL}?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken: rawToken }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(headerTimer);
+      }
+      if (!res.ok) return noteOutage();
+      const bodyText = await readLimitedText(res, 8000, 8000).catch(() => null);
+      const body = bodyText == null ? null : JSON.parse(bodyText);
+      const user = body?.users?.[0];
+      if (!user) return noteOutage();
+      const validSinceSec = Number(user.validSince) / 1000;
+      if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) return noteOutage();
+      revocationOutageUntilByToken.delete(rawToken);
+      noteRevocationSuccess();
+      return { ok: payload.iat >= Math.floor(validSinceSec), confirmed: true };
+    } catch (e) {
+      return noteOutage(e?.message || e);
     }
-    if (!res.ok) return noteOutage();
-    const bodyText = await readLimitedText(res, 8000, 8000).catch(() => null);
-    const body = bodyText == null ? null : JSON.parse(bodyText);
-    const user = body?.users?.[0];
-    if (!user) return noteOutage();
-    const validSinceSec = Number(user.validSince) / 1000;
-    if (!Number.isFinite(validSinceSec) || validSinceSec <= 0) return noteOutage();
-    revocationOutageUntilByToken.delete(rawToken);
-    noteRevocationSuccess();
-    return { ok: payload.iat >= Math.floor(validSinceSec), confirmed: true };
-  } catch (e) {
-    return noteOutage(e?.message || e);
+  })();
+  _revocationInFlight.set(rawToken, task);
+  try {
+    return await task;
+  } finally {
+    _revocationInFlight.delete(rawToken);
   }
 }
 
