@@ -197,6 +197,8 @@ export function NovelReaderPage() {
   const next = index >= 0 && index < chapters.length - 1 ? chapters[index + 1] : null;
   const position = index >= 0 ? index + 1 : 0;
 
+  const pendingRestoreRef = useRef<{ chapterId: string; percent: number } | null>(null);
+
   useEffect(() => {
     if (!novel || !chapterId) return;
     let alive = true;
@@ -214,8 +216,6 @@ export function NovelReaderPage() {
     loadChapterText(novel, ref)
       .then((loaded) => {
         if (!alive) return;
-        setChapter(loaded);
-        setState('ready');
         const initialPercent =
           savedProgress?.chapterId === chapterId
             ? savedProgress.percent
@@ -224,29 +224,10 @@ export function NovelReaderPage() {
               : 0;
         const clamped = initialPercent > 0.02 && initialPercent < 0.98 ? initialPercent : 0;
         percentRef.current = clamped;
+        pendingRestoreRef.current = { chapterId, percent: clamped };
         setChapterProgress(clamped);
-        window.requestAnimationFrame(() => {
-          const node = scrollRef.current;
-          if (!node) return;
-          if (saveTimer.current) {
-            window.clearTimeout(saveTimer.current);
-            saveTimer.current = null;
-          }
-          userScrolledRef.current = false;
-          if (clamped > 0) {
-            const scrollable = node.scrollHeight - node.clientHeight;
-            if (scrollable > 24) {
-              node.scrollTop = Math.round(clamped * scrollable);
-              lastScrollTopRef.current = node.scrollTop;
-              percentRef.current = clamped;
-              restoredChapterRef.current = chapterId;
-              return;
-            }
-          }
-          node.scrollTo({ top: 0 });
-          lastScrollTopRef.current = 0;
-          percentRef.current = 0;
-        });
+        setChapter(loaded);
+        setState('ready');
       })
       .catch((e) => {
         if (!alive) return;
@@ -259,6 +240,38 @@ export function NovelReaderPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [novel, chapterId, attempt]);
+
+  useEffect(() => {
+    if (state !== 'ready' || !chapter) return;
+    const pending = pendingRestoreRef.current;
+    if (!pending || pending.chapterId !== chapterId) return;
+    const raf = window.requestAnimationFrame(() => {
+      pendingRestoreRef.current = null;
+      const node = scrollRef.current;
+      if (!node) return;
+      if (pending.percent > 0) {
+        const scrollable = node.scrollHeight - node.clientHeight;
+        if (scrollable > 24) {
+          if (saveTimer.current) {
+            window.clearTimeout(saveTimer.current);
+            saveTimer.current = null;
+          }
+          userScrolledRef.current = false;
+          node.scrollTop = Math.round(pending.percent * scrollable);
+          lastScrollTopRef.current = node.scrollTop;
+          percentRef.current = pending.percent;
+          restoredChapterRef.current = chapterId;
+          return;
+        }
+      }
+      if (!userScrolledRef.current) {
+        node.scrollTo({ top: 0 });
+        lastScrollTopRef.current = 0;
+        percentRef.current = 0;
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [state, chapter, chapterId]);
 
   // If a page refresh on a locked WebNovel chapter failed before the chapter
   // index resolved its chapter number, retry once so the mirror fallback can run.
