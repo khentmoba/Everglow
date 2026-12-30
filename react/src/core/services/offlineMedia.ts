@@ -746,9 +746,10 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     const items: Record<string, OfflineMediaItem> = {};
     const autoResumeIds: string[] = [];
     try {
-      const raw = Prefs.getString(PREFS_KEY);
+      const raw = Prefs.get(PREFS_KEY);
       if (raw) {
-        for (const entry of JSON.parse(raw) as unknown[]) {
+        const parsed = (typeof raw === 'string' ? JSON.parse(raw) : raw) as unknown[];
+        for (const entry of Array.isArray(parsed) ? parsed : []) {
           if (entry && typeof entry === 'object') {
             const item = fromJson(entry as Record<string, unknown>);
             if (item.status === 'downloading' || item.status === 'queued') {
@@ -773,9 +774,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     }
     // Restore incremental playback positions saved without the full registry.
     try {
-      const rawPositions = Prefs.getString('everglow_offline_media_positions_v1');
+      const rawPositions = Prefs.get('everglow_offline_media_positions_v1');
       if (rawPositions) {
-        const positions = JSON.parse(rawPositions) as Record<string, number | null>;
+        const positions = (typeof rawPositions === 'string' ? JSON.parse(rawPositions) : rawPositions) as Record<string, number | null>;
         for (const [id, pos] of Object.entries(positions)) {
           if (typeof pos === 'number' && items[id]) {
             items[id] = { ...items[id], lastPositionSeconds: pos };
@@ -787,9 +788,9 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
     }
     // Restore incremental download progress saved without the full registry.
     try {
-      const rawProgress = Prefs.getString(PROGRESS_PREFS_KEY);
+      const rawProgress = Prefs.get(PROGRESS_PREFS_KEY);
       if (rawProgress) {
-        const progress = JSON.parse(rawProgress) as Record<string, { progress?: unknown; downloadedBytes?: unknown; totalBytes?: unknown; resumeBytes?: unknown }>;
+        const progress = (typeof rawProgress === 'string' ? JSON.parse(rawProgress) : rawProgress) as Record<string, { progress?: unknown; downloadedBytes?: unknown; totalBytes?: unknown; resumeBytes?: unknown }>;
         for (const [id, p] of Object.entries(progress)) {
           // Skip terminal items: completion wrote the registry (progress 1)
           // but never refreshed this map, so a stale ≤0.99 entry must not
@@ -954,7 +955,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
   private save() {
     if (AgentMode.demo) return;
     try {
-      Prefs.set(PREFS_KEY, JSON.stringify(Object.values(this.value).map(toJson)));
+      Prefs.set(PREFS_KEY, Object.values(this.value).map(toJson));
     } catch (e) {
       Logger.e('OfflineMediaService: could not persist registry', e);
     }
@@ -981,7 +982,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
           };
         }
       }
-      Prefs.set(PROGRESS_PREFS_KEY, JSON.stringify(progress));
+      Prefs.set(PROGRESS_PREFS_KEY, progress);
     } catch (e) {
       Logger.e('OfflineMediaService: could not persist download progress', e);
     }
@@ -1512,7 +1513,7 @@ class OfflineMediaService extends ValueNotifier<Record<string, OfflineMediaItem>
       for (const item of Object.values(this.value)) {
         positions[item.id] = item.lastPositionSeconds ?? null;
       }
-      Prefs.set('everglow_offline_media_positions_v1', JSON.stringify(positions));
+      Prefs.set('everglow_offline_media_positions_v1', positions);
     } catch (e) {
       Logger.e('OfflineMediaService: could not persist playback positions', e);
     }
