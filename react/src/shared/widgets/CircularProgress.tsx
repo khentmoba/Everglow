@@ -1,11 +1,25 @@
-// Flutter's indeterminate CircularProgressIndicator (Material 3, 2023 look),
-// drawn with the same head/tail/rotation math as the Flutter painter.
-import { useEffect, useRef } from 'react';
-import { cubic } from '../../core/theme/motion';
-import { startVisibleRaf } from '../../core/utils/liveSource';
+// Material 3 indeterminate CircularProgressIndicator rendered with GPU-composited
+// CSS/SVG animations (zero canvas allocation, zero JS rAF loop per frame).
+import { useMemo } from 'react';
 
-const fastOutSlowIn = cubic(0.4, 0.0, 0.2, 1.0);
-const interval = (t: number, a: number, b: number) => fastOutSlowIn(Math.min(1, Math.max(0, (t - a) / (b - a))));
+const STYLE_ID = 'eg-circular-progress-keyframes';
+
+function ensureKeyframes() {
+  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return;
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = `
+@keyframes eg-cp-rotate {
+  0% { transform: rotate(-90deg); }
+  100% { transform: rotate(270deg); }
+}
+@keyframes eg-cp-dash {
+  0% { stroke-dashoffset: 0; stroke-dasharray: 0.08 1; }
+  50% { stroke-dashoffset: -0.25; stroke-dasharray: 0.72 1; }
+  100% { stroke-dashoffset: -1; stroke-dasharray: 0.08 1; }
+}`;
+  document.head.appendChild(style);
+}
 
 /** `value` (0..1) draws Flutter's determinate arc (butt caps) instead of spinning. */
 export function CircularProgress({
@@ -19,49 +33,46 @@ export function CircularProgress({
   color: string;
   value?: number | null;
 }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current!;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pad = strokeWidth;
-    canvas.width = (size + pad * 2) * dpr;
-    canvas.height = (size + pad * 2) * dpr;
-    const ctx = canvas.getContext('2d')!;
-    if (value != null) {
-      ctx.setTransform(dpr, 0, 0, dpr, pad * dpr, pad * dpr);
-      ctx.clearRect(-pad, -pad, size + pad * 2, size + pad * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = strokeWidth;
-      ctx.lineCap = 'butt';
-      ctx.beginPath();
-      ctx.arc(size / 2, size / 2, size / 2, -Math.PI / 2, -Math.PI / 2 + Math.max(0, Math.min(1, value)) * 2 * Math.PI);
-      ctx.stroke();
-      return;
-    }
-    const start = performance.now();
-    return startVisibleRaf((now) => {
-      const ms = now - start;
-      const p = (ms % 1333) / 1333;
-      const head = interval(p, 0, 0.5);
-      const tail = interval(p, 0.5, 1);
-      const rotation = (ms % 2222) / 2222;
-      const arcStart = -Math.PI / 2 + tail * 1.5 * Math.PI + rotation * 2 * Math.PI + p * 0.5 * Math.PI;
-      const sweep = Math.max(head * 1.5 * Math.PI - tail * 1.5 * Math.PI, 0.001);
-      ctx.setTransform(dpr, 0, 0, dpr, pad * dpr, pad * dpr);
-      ctx.clearRect(-pad, -pad, size + pad * 2, size + pad * 2);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = strokeWidth;
-      ctx.lineCap = 'square';
-      ctx.beginPath();
-      ctx.arc(size / 2, size / 2, size / 2, arcStart, arcStart + sweep);
-      ctx.stroke();
-    });
-  }, [size, strokeWidth, color, value]);
+  const outer = size + strokeWidth * 2;
+  const radius = size / 2;
+  const center = outer / 2;
+
+  useMemo(() => {
+    if (value == null) ensureKeyframes();
+  }, [value]);
+
+  const clamped = value != null ? Math.max(0, Math.min(1, value)) : null;
+
   return (
-    <canvas
-      ref={ref}
+    <svg
+      width={outer}
+      height={outer}
+      viewBox={`0 0 ${outer} ${outer}`}
       aria-hidden
-      style={{ width: size + strokeWidth * 2, height: size + strokeWidth * 2, margin: -strokeWidth, display: 'block' }}
-    />
+      style={{
+        margin: -strokeWidth,
+        display: 'block',
+        ...(clamped == null ? { animation: 'eg-cp-rotate 2222ms linear infinite', willChange: 'transform' } : {}),
+      }}
+    >
+      <circle
+        cx={center}
+        cy={center}
+        r={radius}
+        fill="none"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap={clamped == null ? 'square' : 'butt'}
+        pathLength={1}
+        transform={clamped != null ? `rotate(-90 ${center} ${center})` : undefined}
+        strokeDasharray={clamped != null ? `${clamped} 1` : undefined}
+        strokeDashoffset={0}
+        style={
+          clamped == null
+            ? { animation: 'eg-cp-dash 1333ms cubic-bezier(0.4, 0, 0.2, 1) infinite' }
+            : undefined
+        }
+      />
+    </svg>
   );
 }

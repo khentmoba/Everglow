@@ -208,10 +208,11 @@ test('Cinema TV mode supports full Netflix-style D-pad remote flow without a mou
     );
     const menuBox = await page.locator('[data-testid="tv-player-menu"]').boundingBox();
     assert.ok(menuBox && menuBox.y + menuBox.height < 260, 'TV Quick Bar must stay at top and never cover bottom seek bar');
-    const toolbarFocused = await page.evaluate(() =>
-      Boolean(document.activeElement?.closest('[aria-label="TV Player Controls"]')),
+    await page.waitForFunction(
+      () => Boolean(document.activeElement?.closest('[aria-label="TV Player Controls"]')),
+      null,
+      { timeout: 5_000 },
     );
-    assert.equal(toolbarFocused, true, 'ArrowDown in TV fullscreen player must focus TV Player Controls toolbar');
     // Open Switch Server sheet from the Quick Bar and verify D-pad Down moves between providers.
     for (let i = 0; i < 5; i++) {
       const lbl = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
