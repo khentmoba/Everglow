@@ -1,7 +1,7 @@
 // Port of lib/features/ai/data/services/motchi_today_service.dart.
-import { collection, doc, getDocs, limit, orderBy, query, where, type QuerySnapshot } from 'firebase/firestore';
+import type { QuerySnapshot } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Prefs } from '../../core/system/prefs';
 import { Logger } from '../../core/system/logger';
 import { withGetTimeout } from '../../core/utils/liveSource';
@@ -60,45 +60,38 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
   // unstamped fact never disappears behind the stamped fast path.
   const monthDay = monthDayOf(now);
   const day = isoDay(now);
-  const fetchMemories = async (): Promise<QuerySnapshot> => {
-    if (memoriesCache?.day === day) {
-      return { docs: memoriesCache.docs } as unknown as QuerySnapshot;
-    }
-    const factsRef = collection(doc(db, 'ai_memories', 'shared'), 'facts');
-    const stamped = await withGetTimeout(
-      getDocs(query(factsRef, where('monthDay', '==', monthDay), limit(10))),
-      'today recap memories stamped',
-    );
-    // The legacy scan stays as the union's second leg, but only when the
-    // stamped leg did not fill its limit: a full stamped page means every
-    // today-fact was found by stamp, so the 100-doc scan is pure cost.
-    // A partial stamped page still needs the scan — unstamped legacy facts
-    // (nightly sweep backfills embeddings only, never monthDay) whose
-    // occurredAt is today are only reachable through it, and the recap
-    // filters on occurredAt, not the stamp. Each inner read gets its own
-    // timeout so the outer race does not leave reads running after timeout.
-    const legacy =
-      stamped.docs.length >= 10
-        ? { docs: [] }
-        : await withGetTimeout(
-            getDocs(query(factsRef, orderBy('createdAt', 'desc'), limit(100))),
-            'today recap memories legacy scan',
-          );
-    const seen = new Set<string>();
-    const docs: QuerySnapshot['docs'] = [];
-    for (const d of [...stamped.docs, ...legacy.docs]) {
-      if (seen.has(d.id)) continue;
-      seen.add(d.id);
-      docs.push(d);
-    }
-    memoriesCache = { day, docs };
-    return { docs } as unknown as QuerySnapshot;
-  };
   try {
+    const { db, fs } = await loadFirestore();
+    const fetchMemories = async (): Promise<QuerySnapshot> => {
+      if (memoriesCache?.day === day) {
+        return { docs: memoriesCache.docs } as unknown as QuerySnapshot;
+      }
+      const factsRef = fs.collection(fs.doc(db, 'ai_memories', 'shared'), 'facts');
+      const stamped = await withGetTimeout(
+        fs.getDocs(fs.query(factsRef, fs.where('monthDay', '==', monthDay), fs.limit(10))),
+        'today recap memories stamped',
+      );
+      const legacy =
+        stamped.docs.length >= 10
+          ? { docs: [] }
+          : await withGetTimeout(
+              fs.getDocs(fs.query(factsRef, fs.orderBy('createdAt', 'desc'), fs.limit(100))),
+              'today recap memories legacy scan',
+            );
+      const seen = new Set<string>();
+      const docs: QuerySnapshot['docs'] = [];
+      for (const d of [...stamped.docs, ...legacy.docs]) {
+        if (seen.has(d.id)) continue;
+        seen.add(d.id);
+        docs.push(d);
+      }
+      memoriesCache = { day, docs };
+      return { docs } as unknown as QuerySnapshot;
+    };
     const [moods, activity, cinema, stars, memories] = await Promise.all([
       leg(
         withGetTimeout(
-          getDocs(query(collection(db, 'moods'), where('date', '==', isoDay(now)), limit(10))),
+          fs.getDocs(fs.query(fs.collection(db, 'moods'), fs.where('date', '==', isoDay(now)), fs.limit(10))),
           'today recap moods',
         ),
         'moods',
@@ -106,7 +99,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
       ),
       leg(
         withGetTimeout(
-          getDocs(query(collection(db, 'recent_activity'), orderBy('timestamp', 'desc'), limit(5))),
+          fs.getDocs(fs.query(fs.collection(db, 'recent_activity'), fs.orderBy('timestamp', 'desc'), fs.limit(5))),
           'today recap activity',
         ),
         'activity',
@@ -114,7 +107,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
       ),
       leg(
         withGetTimeout(
-          getDocs(query(collection(db, 'watch_list'), where('userName', 'in', ['khentsgdz', 'clairjassen']), limit(5))),
+          fs.getDocs(fs.query(fs.collection(db, 'watch_list'), fs.where('userName', 'in', ['khentsgdz', 'clairjassen']), fs.limit(5))),
           'today recap watchlist',
         ),
         'watchlist',
@@ -122,7 +115,7 @@ export async function fetchToday(now = new Date()): Promise<TodaySnapshot> {
       ),
       leg(
         withGetTimeout(
-          getDocs(query(collection(db, 'starlight_jar'), orderBy('timestamp', 'desc'), limit(3))),
+          fs.getDocs(fs.query(fs.collection(db, 'starlight_jar'), fs.orderBy('timestamp', 'desc'), fs.limit(3))),
           'today recap starlight',
         ),
         'starlight',
