@@ -716,12 +716,17 @@ export function BooksPage() {
           <MediaSectionMenuButton currentRoute="/books" />
           <div style={{ width: 12, flexShrink: 0 }} />
         </>
-      ) : canPop ? (
+      ) : (
         <>
-          <ShelfIconButton icon="arrow_back_ios_new" label="Back" tooltip="Back" onClick={() => navigate(-1)} />
+          <ShelfIconButton
+            icon="arrow_back_ios_new"
+            label={canPop ? 'Back' : 'Back to Dashboard'}
+            tooltip={canPop ? 'Back' : 'Dashboard'}
+            onClick={() => (canPop ? navigate(-1) : navigate('/dashboard'))}
+          />
           <div style={{ width: 12, flexShrink: 0 }} />
         </>
-      ) : null}
+      )}
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ ...AppTypography.cormorantBlack, fontSize: 32, lineHeight: '32px', color: AppColors.petalWhite }}>Books</div>
         <div style={{ height: 4 }} />

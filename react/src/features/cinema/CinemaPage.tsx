@@ -512,9 +512,7 @@ export function CinemaPage() {
               }}
             >
               <Icon
-                // A tab root has nothing behind it inside Cinema, so the glyph is
-                // an exit there, not a back arrow.
-                name={!isCoupleUser || (currentTab === 0 && !selectedBrowseId) ? 'logout' : 'arrow_back'}
+                name={!isCoupleUser ? 'logout' : 'arrow_back'}
                 size={22}
                 color="#FFFFFF"
               />

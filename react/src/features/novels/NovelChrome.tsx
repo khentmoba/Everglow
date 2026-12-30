@@ -14,6 +14,8 @@ export function NovelHeader({
   shelfCount,
   readingCount,
   searchInputRef,
+  backLabel = 'Back to Dashboard',
+  onBack,
   onSelectTab,
   onQueryChange,
   onSearchSubmit,
@@ -24,11 +26,35 @@ export function NovelHeader({
   shelfCount: number;
   readingCount: number;
   searchInputRef?: RefObject<HTMLInputElement | null>;
+  backLabel?: string;
+  onBack?: () => void;
   onSelectTab: (tab: NovelTabKey) => void;
   onQueryChange: (value: string) => void;
   onSearchSubmit: (value?: string) => void;
 }) {
   const [focused, setFocused] = useState(false);
+
+  const backButton = onBack ? (
+    <button
+      type="button"
+      className="bare-button eg-press"
+      aria-label={backLabel}
+      onClick={onBack}
+      style={{
+        width: 38,
+        height: 38,
+        borderRadius: 3,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: NovelColors.surface,
+        border: `1px solid ${NovelColors.hairlineStrong}`,
+        flexShrink: 0,
+      }}
+    >
+      <Icon name="arrow_back_ios_new" size={15} color={NovelColors.ink} />
+    </button>
+  ) : null;
 
   const logo = (
     <button
@@ -85,6 +111,7 @@ export function NovelHeader({
               gap: 12,
             }}
           >
+            {backButton}
             {logo}
             <div style={{ flex: 1, display: 'flex', justifyContent: 'flex-end' }}>
               <div
@@ -247,6 +274,7 @@ export function NovelHeader({
             gap: 8,
           }}
         >
+          {backButton}
           <div style={{ minWidth: 0, flexShrink: 1 }}>{logo}</div>
           <div style={{ flex: 1 }} />
           <button

@@ -1,5 +1,6 @@
 import { AgentMode } from '../../core/agent/agentMode';
 import { Logger } from '../../core/system/logger';
+import { Prefs } from '../../core/system/prefs';
 import { fetchBounded } from '../../core/utils/abortTimeout';
 import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { demoChapterText, demoChapters, demoNovelByKey, demoNovels } from './novelDemo';
@@ -222,12 +223,73 @@ function mapDdlStory(story: DdlStory): NovelSummary {
   };
 }
 
-export async function listDdlNovels(page = 1, perPage = 24): Promise<NovelSummary[]> {
+const HOME_CACHE_TTL_MS = 10 * 60 * 1000;
+const DDL_HOME_CACHE_KEY = 'novels_home_ddl_v1';
+const POPULAR_HOME_CACHE_KEY = 'novels_home_popular_v1';
+const homeListMemory = new Map<string, { at: number; items: NovelSummary[] }>();
+
+clearOnLogout(homeListMemory);
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('everglow:logout', () => {
+    Prefs.remove(DDL_HOME_CACHE_KEY);
+    Prefs.remove(POPULAR_HOME_CACHE_KEY);
+  });
+}
+
+function readHomeCache(cacheKey: string, allowStale = false): NovelSummary[] | null {
+  const mem = homeListMemory.get(cacheKey);
+  if (mem && mem.items.length > 0 && (allowStale || Date.now() - mem.at < HOME_CACHE_TTL_MS)) {
+    return mem.items;
+  }
+  try {
+    const raw = Prefs.getString(cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: number; items?: NovelSummary[] };
+    if (!Array.isArray(parsed.items) || parsed.items.length === 0) return null;
+    const at = typeof parsed.at === 'number' ? parsed.at : 0;
+    homeListMemory.set(cacheKey, { at, items: parsed.items });
+    if (allowStale || Date.now() - at < HOME_CACHE_TTL_MS) return parsed.items;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeHomeCache(cacheKey: string, items: NovelSummary[]): void {
+  if (items.length === 0) return;
+  const entry = { at: Date.now(), items };
+  homeListMemory.set(cacheKey, entry);
+  try {
+    Prefs.set(cacheKey, JSON.stringify(entry));
+  } catch {
+    return;
+  }
+}
+
+export function readCachedDdlNovels(): NovelSummary[] {
+  if (AgentMode.demo) return demoNovels;
+  return readHomeCache(DDL_HOME_CACHE_KEY, true) ?? [];
+}
+
+export function readCachedWebNovelPopular(): NovelSummary[] {
+  if (AgentMode.demo) return demoNovels;
+  return readHomeCache(POPULAR_HOME_CACHE_KEY, true) ?? [];
+}
+
+export async function listDdlNovels(page = 1, perPage = 24, forceRefresh = false): Promise<NovelSummary[]> {
   if (AgentMode.demo) return page === 1 ? demoNovels : [];
+  const isHomeQuery = page === 1 && perPage === 24;
+  if (isHomeQuery && !forceRefresh) {
+    const fresh = readHomeCache(DDL_HOME_CACHE_KEY, false);
+    if (fresh) return fresh;
+  }
   const rows = await getJson<DdlStory[]>(
     `${DDL}/fcn_story?per_page=${perPage}&page=${page}&orderby=modified&order=desc&_embed=wp:featuredmedia&_fields=${DDL_STORY_FIELDS}`,
   );
-  return (rows ?? []).map(mapDdlStory);
+  const mapped = (rows ?? []).map(mapDdlStory);
+  if (isHomeQuery && mapped.length > 0) writeHomeCache(DDL_HOME_CACHE_KEY, mapped);
+  return mapped;
 }
 
 export async function searchDdlNovels(query: string): Promise<NovelSummary[]> {
@@ -399,7 +461,7 @@ function parseFwnList(markdown: string): NovelSummary[] {
 
 export async function listFreeWebNovelPopular(): Promise<NovelSummary[]> {
   if (AgentMode.demo) return demoNovels;
-  const markdown = await getReaderMarkdown(`${FWN}/sort/most-popular`);
+  const markdown = await getReaderMarkdown(`${FWN}/sort/most-popular`, undefined, 15000);
   return markdown ? parseFwnList(markdown).slice(0, 20) : [];
 }
 
@@ -550,7 +612,7 @@ function parseNfList(markdown: string): NovelSummary[] {
 
 export async function listNovelFullPopular(): Promise<NovelSummary[]> {
   if (AgentMode.demo) return demoNovels;
-  const markdown = await getReaderMarkdown(`${NF}/most-popular`);
+  const markdown = await getReaderMarkdown(`${NF}/most-popular`, undefined, 15000);
   return markdown ? parseNfList(markdown).slice(0, 20) : [];
 }
 
@@ -680,11 +742,20 @@ async function fetchNovelFullChapter(slug: string, chapterPath: string): Promise
   };
 }
 
-export async function listWebNovelPopular(): Promise<NovelSummary[]> {
+export async function listWebNovelPopular(forceRefresh = false): Promise<NovelSummary[]> {
   if (AgentMode.demo) return demoNovels;
+  if (!forceRefresh) {
+    const fresh = readHomeCache(POPULAR_HOME_CACHE_KEY, false);
+    if (fresh) return fresh;
+  }
   const nfItems = await listNovelFullPopular();
-  if (nfItems.length > 0) return nfItems;
-  return listFreeWebNovelPopular();
+  if (nfItems.length > 0) {
+    writeHomeCache(POPULAR_HOME_CACHE_KEY, nfItems);
+    return nfItems;
+  }
+  const fwnItems = await listFreeWebNovelPopular();
+  if (fwnItems.length > 0) writeHomeCache(POPULAR_HOME_CACHE_KEY, fwnItems);
+  return fwnItems;
 }
 
 export function parseWebNovelBook(markdown: string, bookId: string): NovelSummary {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { prefetchRoute } from '../../../core/router/routeChunks';
 import { useAuth } from '../../../core/services/auth';
@@ -13,13 +13,31 @@ export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string 
   const navigate = useNavigate();
   const auth = useAuth();
   const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div ref={wrapRef} style={{ position: 'relative' }}>
       <button
         type="button"
         className="bare-button eg-press"
         aria-label="Switch section"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         style={{
           width: 44,
@@ -52,6 +70,7 @@ export function MediaSectionMenuButton({ currentRoute }: { currentRoute: string 
           }}
         >
           {[
+            ...(!auth.isCinemaOnlyUser ? ([['/dashboard', 'Dashboard', 'home']] as const) : []),
             ['/cinema', 'Cinema', 'movie'],
             ['/anime', 'Anime', 'animation'],
             ['/manga', 'Mangacelestia', 'auto_stories'],
