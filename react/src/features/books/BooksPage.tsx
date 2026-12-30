@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { Logger } from '../../core/system/logger';
 import { Prefs } from '../../core/system/prefs';
 import { useViewport } from '../../core/system/viewport';
@@ -406,12 +407,14 @@ export function BooksPage() {
     return { toReadList: toRead, readHistoryList: readHistory, readThisYear: thisYear };
   }, [readlist]);
 
+  const authPending = useOptimisticAuthPending();
   useEffect(() => {
     const cached = readBooksHomeCache();
     if (homeRetryKey === 0 && cached && Date.now() - cached.savedAt < BOOKS_HOME_FRESH_MS) {
       setLoadingHome(false);
       return;
     }
+    if (authPending) return;
     let alive = true;
     if (!cached) setLoadingHome(true);
     setPopError(false);
@@ -443,7 +446,7 @@ export function BooksPage() {
     return () => {
       alive = false;
     };
-  }, [homeRetryKey]);
+  }, [homeRetryKey, authPending]);
 
   useEffect(() => {
     const counts = new Map<string, number>();
@@ -480,6 +483,7 @@ export function BooksPage() {
     let alive = true;
     setSearching(true);
     setSearchError(false);
+    if (authPending) return;
     const failureAt = catalogFailureAt();
     const t = window.setTimeout(() => {
       setRecentSearches((prev) => {
@@ -532,7 +536,7 @@ export function BooksPage() {
       alive = false;
       window.clearTimeout(t);
     };
-  }, [searchQuery, searchFormat, searchLang, searchOrder, appliedAdv, searchRetryKey, searchLimit]);
+  }, [searchQuery, searchFormat, searchLang, searchOrder, appliedAdv, searchRetryKey, searchLimit, authPending]);
 
   const openDetails = (r: BookSearchResult) => {
     void navigate(`/books/detail?workKey=${encodeURIComponent(r.workKey)}`, { state: { result: r } });

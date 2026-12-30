@@ -53,7 +53,13 @@ function TouchPreviewDialog({
 }) {
   const [inList, setInList] = useState(initialInList);
   const togglePendingRef = useRef(false);
-  const backdrop = TmdbImages.backdropFor(item.backdropPath) || TmdbImages.posterFor(item.posterPath);
+  const candidates = [TmdbImages.backdropFor(item.backdropPath), TmdbImages.posterFor(item.posterPath)].filter(
+    (u, i, arr) => Boolean(u) && arr.indexOf(u) === i,
+  );
+  const candidateKey = candidates.join('|');
+  const [imgState, setImgState] = useState({ key: candidateKey, step: 0 });
+  const imgStep = imgState.key === candidateKey ? imgState.step : 0;
+  const backdrop = candidates[imgStep] ?? '';
   const hasResume = (resumeSecondsOf(item) ?? 0) > 0;
 
   return (
@@ -76,6 +82,9 @@ function TouchPreviewDialog({
             src={backdrop}
             alt={item.title}
             decoding="async"
+            onError={() =>
+              setImgState((prev) => ({ key: candidateKey, step: (prev.key === candidateKey ? prev.step : 0) + 1 }))
+            }
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />
         )}

@@ -4,6 +4,7 @@ import { useRememberedScroll } from '../../core/router/scrollMemory';
 import { loadNamedModule } from '../../core/router/routeChunks';
 import { LazyTabBoundary } from '../../core/router/LazyTabBoundary';
 import { displayNameFor, useAuth } from '../../core/services/auth';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { getPushDeliveryGuidance, IOS_PWA_PUSH_HINT_KEY } from '../../core/services/notifications';
 import { OfflineIds, offlineMedia, useOfflineMedia, type OfflineMediaItem } from '../../core/services/offlineMedia';
 import { Logger } from '../../core/system/logger';
@@ -886,6 +887,7 @@ export function MangaPage() {
     [],
   );
   const partnerBookmarks = partnerBookmarksState.value;
+  const authPending = useOptimisticAuthPending();
   const [partnerDetailBookmark, setPartnerDetailBookmark] = useState<KatanaBookmark | null>(null);
   // Detail view needs the partner's exact bookmark for this slug, which may
   // sit outside the 60-doc preview: point-read it instead of widening the
@@ -900,6 +902,7 @@ export function MangaPage() {
       setPartnerDetailBookmark(inPreview);
       return;
     }
+    if (authPending) return;
     let alive = true;
     setPartnerDetailBookmark(null);
     void getKatanaBookmark(detail.slug, partnerUsername)
@@ -912,7 +915,7 @@ export function MangaPage() {
     return () => {
       alive = false;
     };
-  }, [isCoupleUser, partnerUsername, detail?.slug, partnerBookmarks]);
+  }, [isCoupleUser, partnerUsername, detail?.slug, partnerBookmarks, authPending]);
 
   // Per-series downloaded chapter counts for Mihon-style cover badges
   const downloadedCounts = useMemo(() => {
@@ -926,15 +929,19 @@ export function MangaPage() {
   useEffect(() => {
     let alive = true;
     const force = homeRefreshTick !== lastHomeRefreshTickRef.current;
-    lastHomeRefreshTickRef.current = homeRefreshTick;
     const cached = !force ? getCachedKatanaHome() : null;
     if (cached) {
       setHomeData(cached);
       setHomeLoading(false);
-      if (isKatanaHomeCacheFresh()) return;
+      if (isKatanaHomeCacheFresh()) {
+        lastHomeRefreshTickRef.current = homeRefreshTick;
+        return;
+      }
     } else {
       setHomeLoading(true);
     }
+    if (authPending) return;
+    lastHomeRefreshTickRef.current = homeRefreshTick;
     void fetchKatanaHome({ force }).then((d) => {
       if (!alive) return;
       setHomeData(d);
@@ -943,7 +950,7 @@ export function MangaPage() {
     return () => {
       alive = false;
     };
-  }, [homeRefreshTick]);
+  }, [homeRefreshTick, authPending]);
 
   useEffect(() => {
     if (typeFilter === 'all') {
@@ -967,6 +974,7 @@ export function MangaPage() {
     setTypeTotalPages(undefined);
     setTypeTotalResults(undefined);
     setTypeLoading(true);
+    if (authPending) return;
     void fetchKatanaByType(typeFilter, typePage).then((res) => {
       if (!alive) return;
       setTypeItems(res.items.length > 0 ? res.items : seeded);
@@ -978,13 +986,13 @@ export function MangaPage() {
     return () => {
       alive = false;
     };
-  }, [typeFilter, typePage, homeData]);
+  }, [typeFilter, typePage, homeData, authPending]);
 
   useEffect(() => {
     if (detailSlug) return;
     const isCatalogTab =
       ['latest', 'directory', 'newManga'].includes(tab) || (tab === 'genres' && genreSlug !== '') || catalogMode === 'search';
-    if (!isCatalogTab) return;
+    if (!isCatalogTab || authPending) return;
     let alive = true;
     const force = catRefreshTick !== lastCatRefreshTickRef.current;
     lastCatRefreshTickRef.current = catRefreshTick;
@@ -1191,13 +1199,13 @@ export function MangaPage() {
     languageFilter,
     authorFilter,
     catRefreshTick,
+    authPending,
   ]);
 
   useEffect(() => {
     if (!detailSlug) return;
     let alive = true;
     const force = detailRetryTick !== lastDetailRetryTickRef.current;
-    lastDetailRetryTickRef.current = detailRetryTick;
     setChapterSearch('');
     const savedFilter = loadSeriesChapterFilter(detailSlug);
     setChapterLangFilter(savedFilter?.lang ?? 'all');
@@ -1212,6 +1220,7 @@ export function MangaPage() {
     if (!force) {
       const cached = getCachedKatanaDetail(detailSlug);
       if (cached) {
+        lastDetailRetryTickRef.current = detailRetryTick;
         setDetail(cached);
         setDetailLoading(false);
         const latestId = cached.latestChapter?.id || cached.chapters?.[0]?.id;
@@ -1222,6 +1231,8 @@ export function MangaPage() {
       }
     }
     setDetailLoading(true);
+    if (authPending) return;
+    lastDetailRetryTickRef.current = detailRetryTick;
     void fetchKatanaDetail(detailSlug, { force })
       .catch(() => null)
       .then((d) => {
@@ -1236,14 +1247,14 @@ export function MangaPage() {
     return () => {
       alive = false;
     };
-  }, [detailSlug, detailRetryTick, userName]);
+  }, [detailSlug, detailRetryTick, userName, authPending]);
 
   useEffect(() => {
-    if (!detail?.slug || detail.chapters.length === 0) return;
+    if (authPending || !detail?.slug || detail.chapters.length === 0) return;
     const bm = bookmarks.find((b) => b.slug === detail.slug);
     const targetCh = bm?.lastReadChapterId || detail.chapters[detail.chapters.length - 1]?.id || detail.chapters[0]?.id;
     if (targetCh) prefetchKatanaChapterPages(detail.slug, targetCh);
-  }, [detail, bookmarks]);
+  }, [detail, bookmarks, authPending]);
 
   const desktop = width >= KATANA_BREAKPOINTS.desktop;
   const tablet = width >= KATANA_BREAKPOINTS.tablet;
@@ -2093,13 +2104,13 @@ export function MangaPage() {
   // Resume any unfinished queued downloads saved before a tab close or reload.
   const resumedQueueRef = useRef(false);
   useEffect(() => {
-    if (resumedQueueRef.current || batchProgress != null) return;
+    if (authPending || resumedQueueRef.current || batchProgress != null) return;
     resumedQueueRef.current = true;
     const saved = loadPendingDownloadQueue();
     if (saved.length === 0) return;
     if (downloadWifiOnly && isOnMeteredCellular()) return;
     void runDownloadQueue(saved);
-  }, [batchProgress, downloadWifiOnly, runDownloadQueue]);
+  }, [authPending, batchProgress, downloadWifiOnly, runDownloadQueue]);
 
   const autoDownloadedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -2169,6 +2180,7 @@ export function MangaPage() {
       setSimilarCatalog([]);
       return;
     }
+    if (authPending) return;
     let alive = true;
     fetchKatanaCatalog({ mode: 'genre', key: primaryGenre, page: 1 })
       .then((res) => {
@@ -2180,7 +2192,7 @@ export function MangaPage() {
     return () => {
       alive = false;
     };
-  }, [detail]);
+  }, [detail, authPending]);
 
   const similarToDetail = useMemo(() => {
     if (!detail) return [];

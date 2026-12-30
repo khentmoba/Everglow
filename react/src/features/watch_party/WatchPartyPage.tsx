@@ -14,7 +14,6 @@ import { withMediaToken } from '../../core/utils/mediaToken';
 import { Icon } from '../../shared/widgets/Icon';
 import { AlertDialog, TextButton, showDialog } from '../../shared/widgets/Dialogs';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
-import { TmdbImages } from '../cinema/cinemaTypes';
 import { MediaSectionMenuButton } from '../../shared/widgets/shelf/MediaSectionMenuButton';
 import {
   checkCommunityRoomMembership,
@@ -31,7 +30,7 @@ import {
   type CommunityWatchPartyRoom,
 } from './communityWatchPartyService';
 import { HlsServerPlayer } from './HlsServerPlayer';
-import { showEpisodePicker, showWatchPartyMediaPicker } from './WatchPartyPickerSheets';
+import { resolveWatchPartyPoster, showEpisodePicker, showWatchPartyMediaPicker } from './WatchPartyPickerSheets';
 import {
   createWatchPartyRoom,
   deleteWatchPartyRoom,
@@ -54,12 +53,7 @@ import {
   WatchPartyClock,
 } from './watchPartySync';
 
-function resolvePoster(path: string): string {
-  if (!path) return '';
-  if (path.startsWith('http') || path.startsWith('/')) return path;
-  if (path.startsWith('assets/')) return `/${path.slice('assets/'.length)}`;
-  return `${TmdbImages.poster}${path.startsWith('/') ? '' : '/'}${path}`;
-}
+const resolvePoster = resolveWatchPartyPoster;
 
 const MODAL_INPUT_STYLE: React.CSSProperties = {
   padding: '10px 14px',

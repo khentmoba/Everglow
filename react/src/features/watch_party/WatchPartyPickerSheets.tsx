@@ -398,6 +398,17 @@ function CategoryTab({ active, icon, label, onTap }: { active: boolean; icon: st
   );
 }
 
+export function resolveWatchPartyPoster(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+  if (trimmed.startsWith('assets/')) return `/${trimmed.slice('assets/'.length)}`;
+  // Multi-segment leading-slash paths (/images/demo/poster-1.jpg) are local;
+  // single-segment paths (/abc123.jpg) are raw TMDB image paths.
+  if (trimmed.startsWith('/') && trimmed.indexOf('/', 1) !== -1) return trimmed;
+  return `${TmdbImages.poster}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+}
+
 function MediaTile({
   item,
   category,
@@ -411,8 +422,7 @@ function MediaTile({
 }) {
   const isAnime = category === 'anime' || item.isAnime;
   const isMovie = item.mediaType === 'movie' || (isAnime && item.format.toLowerCase() === 'movie');
-  const p = item.posterPath;
-  const posterUrl = p ? (p.startsWith('http') || p.startsWith('/assets') ? p : `${TmdbImages.poster}${p}`) : '';
+  const posterUrl = resolveWatchPartyPoster(item.posterPath);
   const badge = isAnime ? (isMovie ? 'Anime Movie' : 'Anime Series') : isMovie ? 'Movie' : 'TV Show';
   const extra = isAnime
     ? item.episodeCount && item.episodeCount > 0

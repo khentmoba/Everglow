@@ -15,6 +15,7 @@ import {
   formatCompactNumber,
   formatKatanaTime,
   getRecentMangaSearches,
+  KATANA_CDN_MAX_FALLBACK_STEP,
   katanaCdnFallback,
   prefetchKatanaDetail,
   proxyKatanaImageUrl,
@@ -1501,8 +1502,8 @@ export const KatanaCoverImage = memo(function KatanaCoverImage({
         onError={() => {
           if (!mediaToken && useCors) return;
           const currentUrl = katanaCdnFallback(url, step);
-          const nextUrl = step < 5 ? katanaCdnFallback(url, step + 1) : currentUrl;
-          if (step < 5 && nextUrl !== currentUrl) {
+          const nextUrl = step < KATANA_CDN_MAX_FALLBACK_STEP ? katanaCdnFallback(url, step + 1) : currentUrl;
+          if (step < KATANA_CDN_MAX_FALLBACK_STEP && nextUrl !== currentUrl) {
             setStep((s) => s + 1);
           } else {
             setFailed(true);

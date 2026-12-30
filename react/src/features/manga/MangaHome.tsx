@@ -1,5 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { reduceAmbientMotion } from '../../core/system/device';
+import { useMediaToken } from '../../core/utils/mediaToken';
 import { withAlpha } from '../../core/theme/colors';
 import { lineHeight } from '../../core/theme/paint';
 import { KatanaFonts as Fonts } from './katanaTokens';
@@ -26,6 +28,8 @@ import {
   fetchKatanaCatalog,
   formatKatanaTime,
   getPreferredMangaGenres,
+  KATANA_CDN_MAX_FALLBACK_STEP,
+  katanaCdnFallback,
   proxyKatanaImageUrl,
   setPreferredMangaGenres,
   type KatanaBookmark,
@@ -112,9 +116,19 @@ function FeaturedHero({
   onOpenChapter: (manga: KatanaManga, chapterId: string) => void;
   onSelectGenre: (g: KatanaGenre) => void;
 }) {
+  const mediaToken = useMediaToken();
   const [index, setIndex] = useState(0);
   const featured = candidates.length > 0 ? candidates[index % candidates.length] : null;
-  const backdropUrl = featured?.coverUrl ? proxyKatanaImageUrl(featured.coverUrl) : '';
+  const heroKey = `${featured?.slug ?? ''}|${featured?.coverUrl ?? ''}|${mediaToken ?? ''}`;
+  const [heroImgState, setHeroImgState] = useState<{ key: string; step: number; failed: boolean }>({
+    key: heroKey,
+    step: 0,
+    failed: false,
+  });
+  const activeHeroImg = heroImgState.key === heroKey ? heroImgState : { key: heroKey, step: 0, failed: false };
+  const rawCover = featured?.coverUrl ?? '';
+  const backdropUrl =
+    rawCover && !activeHeroImg.failed ? proxyKatanaImageUrl(katanaCdnFallback(rawCover, activeHeroImg.step)) : '';
   const heroAccent = useCoverDominantAccent(
     backdropUrl,
     featured?.title ?? '',
@@ -175,7 +189,7 @@ function FeaturedHero({
       {/* Full-bleed cover artwork stage */}
       {backdropUrl ? (
         <img
-          key={featured.slug}
+          key={`${featured.slug}:${activeHeroImg.step}`}
           src={backdropUrl}
           alt=""
           aria-hidden="true"
@@ -189,6 +203,24 @@ function FeaturedHero({
           }
           fetchPriority="high"
           decoding="async"
+          onError={() => {
+            if (
+              !mediaToken &&
+              (backdropUrl.includes('proxyMangaKatana') ||
+                backdropUrl.includes('proxyMangaImage') ||
+                backdropUrl.includes('proxyScanlation'))
+            ) {
+              return;
+            }
+            const nextStep = activeHeroImg.step + 1;
+            const currentUrl = katanaCdnFallback(rawCover, activeHeroImg.step);
+            const nextUrl = nextStep <= KATANA_CDN_MAX_FALLBACK_STEP ? katanaCdnFallback(rawCover, nextStep) : currentUrl;
+            if (nextStep <= KATANA_CDN_MAX_FALLBACK_STEP && nextUrl !== currentUrl) {
+              setHeroImgState({ key: heroKey, step: nextStep, failed: false });
+            } else {
+              setHeroImgState({ key: heroKey, step: activeHeroImg.step, failed: true });
+            }
+          }}
           style={{
             position: 'absolute',
             inset: 0,
@@ -1173,8 +1205,9 @@ export const MangaHome = memo(function MangaHome({
       .join(',');
   }, [tasteGenres, libraryBookmarks]);
 
+  const authPending = useOptimisticAuthPending();
   useEffect(() => {
-    if (!topActiveGenresKey) return;
+    if (!topActiveGenresKey || authPending) return;
     let alive = true;
     const slugs = topActiveGenresKey.split(',').filter(Boolean);
     void Promise.all(
@@ -1196,7 +1229,7 @@ export const MangaHome = memo(function MangaHome({
     return () => {
       alive = false;
     };
-  }, [topActiveGenresKey]);
+  }, [topActiveGenresKey, authPending]);
 
   const allCatalog = useMemo(() => {
     const seen = new Map<string, KatanaManga>();

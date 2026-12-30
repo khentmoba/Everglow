@@ -4,6 +4,7 @@
 // the Flutter app.
 import { useEffect, useRef, useState } from 'react';
 import { AgentMode } from '../agent/agentMode';
+import { useOptimisticAuthPending } from '../services/optimisticAuth';
 import { Logger } from '../system/logger';
 import { isoDay } from '../../shared/utils/text';
 import { setBoundedCache } from './boundedCache';
@@ -603,10 +604,12 @@ export function withFirestoreTimeout<T>(
  * state should prefer `useSourceState`/`useDashboardSection`.
  */
 export function useSource<T>(make: () => Source<T> | null, key: unknown[], initial: T, onError?: (e: unknown) => void): T {
+  const authPending = useOptimisticAuthPending();
   const [value, setValue] = useState<T>(initial);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
   useEffect(() => {
+    if (authPending) return;
     const source = make();
     if (!source) {
       setValue(initial);
@@ -621,7 +624,7 @@ export function useSource<T>(make: () => Source<T> | null, key: unknown[], initi
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, key);
+  }, [authPending, ...key]);
   return value;
 }
 
@@ -637,6 +640,7 @@ export function useInstantSource<T>(
   fallback: T,
   onError?: (e: unknown) => void,
 ): T {
+  const authPending = useOptimisticAuthPending();
   const [value, setValue] = useState<T>(() =>
     cacheKey ? readInstantSnapshot<T>(cacheKey, fallback) : fallback,
   );
@@ -644,6 +648,10 @@ export function useInstantSource<T>(
   onErrorRef.current = onError;
   useEffect(() => {
     const initial = cacheKey ? readInstantSnapshot<T>(cacheKey, fallback) : fallback;
+    if (authPending) {
+      setValue((prev) => (Object.is(prev, initial) ? prev : initial));
+      return;
+    }
     const source = make();
     if (!source) {
       // Identity comparison keeps the mount render from firing a second time
@@ -663,14 +671,16 @@ export function useInstantSource<T>(
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey, ...key]);
+  }, [authPending, cacheKey, ...key]);
   return value;
 }
 
 /** `useSource` plus loading/error, for screens that need a real waiting state. */
 export function useSourceState<T>(make: () => Source<T> | null, key: unknown[], initial: T): { value: T; loading: boolean; error: unknown | null } {
+  const authPending = useOptimisticAuthPending();
   const [state, setState] = useState<{ value: T; loading: boolean; error: unknown | null }>({ value: initial, loading: true, error: null });
   useEffect(() => {
+    if (authPending) return;
     const source = make();
     if (!source) {
       setState({ value: initial, loading: false, error: null });
@@ -683,7 +693,7 @@ export function useSourceState<T>(make: () => Source<T> | null, key: unknown[], 
       done: () => setState((s) => (s.loading ? { ...s, loading: false } : s)),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, key);
+  }, [authPending, ...key]);
   return state;
 }
 

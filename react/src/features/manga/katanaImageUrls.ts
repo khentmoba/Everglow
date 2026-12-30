@@ -10,6 +10,8 @@ const PROXY_MANGA_IMAGE_URL = `${EDGE_BASE}/proxyMangaImage`;
 const PROXY_SCANLATION_URL = `${EDGE_BASE}/proxyScanlation`;
 
 const CDN_HOSTS = ['i1', 'i6', 'i7', 'i5', 'i2'];
+/** Step 1 = Edge→Functions hop, steps 2..5 = 4 alternate CDN shards, step 6 = .webp/.avif→.jpg. */
+export const KATANA_CDN_MAX_FALLBACK_STEP = 6;
 
 export function isCorsMangaProxyUrl(url: string): boolean {
   return (
@@ -98,38 +100,71 @@ function unwrapProxiedImageUrl(url: string): string {
   return url;
 }
 
-export function katanaCdnFallback(url: string, step: number): string {
-  if (step <= 0) return url;
-  const raw = unwrapProxiedImageUrl(url);
+function toFunctionsProxyUrl(proxiedOrRaw: string, originalEdgeUrl?: string): string {
+  if (originalEdgeUrl && originalEdgeUrl.startsWith(EDGE_BASE)) {
+    try {
+      const parsed = new URL(originalEdgeUrl);
+      if (parsed.searchParams.has('url')) {
+        return withMediaToken(`${FUNCTIONS_BASE}${parsed.pathname}?url=${encodeURIComponent(proxiedOrRaw)}`);
+      }
+    } catch {
+      // fall through
+    }
+    return withMediaToken(originalEdgeUrl.replace(EDGE_BASE, FUNCTIONS_BASE));
+  }
+  const proxied = proxyKatanaImageUrl(proxiedOrRaw);
+  if (proxied.startsWith(EDGE_BASE)) {
+    return withMediaToken(proxied.replace(EDGE_BASE, FUNCTIONS_BASE));
+  }
+  return proxied;
+}
+
+function mirrorOrFormatStep(raw: string, mirrorStep: number): string | null {
   try {
     const parsed = new URL(raw);
-    if (parsed.hostname.toLowerCase() === 'uploads.mangadex.org' && step === 1) {
+    if (parsed.hostname.toLowerCase() === 'uploads.mangadex.org' && mirrorStep === 1) {
       const stripped = raw.replace(/\.(?:256|512)\.jpg(?=$|[?&#])/i, '');
       if (stripped !== raw) return stripped;
     }
     const m = /^(i\d+)\./.exec(parsed.host);
     if (m) {
       const others = CDN_HOSTS.filter((h) => h !== m[1]);
-      if (step <= others.length) {
-        return raw.replace(`${m[1]}.`, `${others[step - 1]}.`);
+      if (mirrorStep <= others.length) {
+        return raw.replace(`${m[1]}.`, `${others[mirrorStep - 1]}.`);
       }
-      // Final fallback step: if .webp was rewritten from .avif or missing, try .jpg on primary mirror.
-      if (step === others.length + 1 && /\.webp($|[?&#])/i.test(raw)) {
-        return raw.replace(/\.webp(?=$|[?&#])/i, '.jpg');
+      // Final fallback step: if .webp/.avif was rewritten or missing, try .jpg on primary mirror.
+      if (mirrorStep === others.length + 1 && /\.(?:webp|avif)($|[?&#])/i.test(raw)) {
+        return raw.replace(/\.(?:webp|avif)(?=$|[?&#])/i, '.jpg');
       }
-      if (url.startsWith(EDGE_BASE)) {
-        return withMediaToken(url.replace(EDGE_BASE, FUNCTIONS_BASE));
-      }
-      return url;
+      return null;
     }
-    if (url.startsWith(EDGE_BASE)) {
-      return withMediaToken(url.replace(EDGE_BASE, FUNCTIONS_BASE));
+    if (mirrorStep === 1 && /\.(?:webp|avif)($|[?&#])/i.test(raw)) {
+      return raw.replace(/\.(?:webp|avif)(?=$|[?&#])/i, '.jpg');
     }
-    if (step === 1 && /\.webp($|[?&#])/i.test(raw)) {
-      return raw.replace(/\.webp(?=$|[?&#])/i, '.jpg');
-    }
-    return url;
+    return null;
   } catch {
-    return url;
+    return null;
   }
+}
+
+export function katanaCdnFallback(url: string, step: number): string {
+  if (step <= 0) return url;
+  const raw = unwrapProxiedImageUrl(url);
+  const alreadyFunctions = url.startsWith(FUNCTIONS_BASE);
+  const isEdgeWrapped = url.startsWith(EDGE_BASE);
+  const primaryProxied = alreadyFunctions ? url : isEdgeWrapped ? url : proxyKatanaImageUrl(raw);
+  const usesEdgeProxy = !alreadyFunctions && primaryProxied.startsWith(EDGE_BASE);
+
+  if (usesEdgeProxy) {
+    // Step 1 immediately switches from the Cloudflare Edge worker to the
+    // us-central1 Cloud Function fallback (works whether `url` was passed raw
+    // or already edge-wrapped, including scanlation hosts like asurascans).
+    const edgeOrigin = isEdgeWrapped ? url : undefined;
+    if (step === 1) return toFunctionsProxyUrl(raw, edgeOrigin);
+    const alt = mirrorOrFormatStep(raw, step - 1);
+    if (alt) return toFunctionsProxyUrl(alt, edgeOrigin);
+    return katanaCdnFallback(url, step - 1);
+  }
+
+  return mirrorOrFormatStep(raw, step) ?? url;
 }

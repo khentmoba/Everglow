@@ -1,5 +1,6 @@
 // Port of lib/features/ai/presentation/screens/motchi_today_screen.dart.
 import { useEffect, useState, type ReactNode } from 'react';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { WebTts } from '../../core/system/webTts';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
@@ -16,6 +17,7 @@ import { fetchToday, isoDay, type TodaySnapshot } from './motchiTodayService';
 const medium = { ...AppTypography.outfitMedium, fontSize: 14, lineHeight: lineHeight(14) };
 
 export function MotchiTodayPage() {
+  const authPending = useOptimisticAuthPending();
   const [snapshot, setSnapshot] = useState<TodaySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -25,8 +27,9 @@ export function MotchiTodayPage() {
     setLoading(false);
   };
   useEffect(() => {
+    if (authPending) return;
     void load();
-  }, []);
+  }, [authPending]);
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: AppColors.twilight }}>

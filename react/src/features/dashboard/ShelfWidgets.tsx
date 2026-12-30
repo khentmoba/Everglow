@@ -253,7 +253,7 @@ export const ShelfCard = memo(function ShelfCard({
             if (deferFallback) return;
             failedRef.current = true;
             const nextStep = active.step + 1;
-            const nextUrl = fallbackSrc && active.step < 5 ? resolveTmdbCardUrl(fallbackSrc(nextStep)) : '';
+            const nextUrl = fallbackSrc && active.step < 6 ? resolveTmdbCardUrl(fallbackSrc(nextStep)) : '';
             if (nextUrl && nextUrl !== src) {
               setImgState({ base: baseSrc, step: nextStep, failed: false });
             } else {

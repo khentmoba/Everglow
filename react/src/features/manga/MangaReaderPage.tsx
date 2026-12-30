@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useLocation, useNavigate } from 'react-router';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { OfflineIds, offlineMedia } from '../../core/services/offlineMedia';
 import { Logger } from '../../core/system/logger';
 import { useViewport } from '../../core/system/viewport';
@@ -118,6 +119,7 @@ export function MangaReaderView({
   onClose: () => void;
 }) {
   const { currentUser } = useAuth();
+  const authPending = useOptimisticAuthPending();
   const { width: viewportWidth, height: viewportHeight } = useViewport();
   // Backdrop blur over scrolling comic pages repaints every scroll frame on
   // tablets; phones already get solid translucent backgrounds. Keep blur off
@@ -1173,6 +1175,7 @@ export function MangaReaderView({
     setLoading(true);
     setLoadFailed(false);
     setSegments([]);
+    if (authPending) return;
 
     void loadChapterPages(chapterId, server).then((urls) => {
       if (!alive) return;
@@ -1192,7 +1195,7 @@ export function MangaReaderView({
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.slug, chapterId, server, reloadNonce]);
+  }, [params.slug, chapterId, server, reloadNonce, authPending]);
 
   // Programmatic scroll alignment that never trips userScrolledRef
   const scrollToWebtoonPage = useCallback(

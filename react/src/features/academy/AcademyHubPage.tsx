@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useNavigate } from 'react-router';
 import { AgentMode } from '../../core/agent/agentMode';
 import { useAuth } from '../../core/services/auth';
+import { useOptimisticAuthPending } from '../../core/services/optimisticAuth';
 import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { useBoxSize } from '../../core/system/useBoxSize';
@@ -58,21 +59,9 @@ export function AcademyHubPage() {
     setIsSearching(v);
   };
 
+  const authPending = useOptimisticAuthPending();
   useEffect(() => {
     mounted.current = true;
-    // Seed only as a couple user: rules allow create for isCouple() only, so
-    // a member opening an empty pool must not attempt (and fail) seeding.
-    if (!AgentMode.demo && auth.isCoupleUser) {
-      void (async () => {
-        try {
-          const { db, fs } = await loadFirestore();
-          const snap = await withGetTimeout(fs.getDocs(fs.query(fs.collection(db, 'academy_questions'), fs.limit(1))), 'academy seed check', 10_000, true);
-          if (snap.empty) await academyService.seedQuestions();
-        } catch (e) {
-          Logger.e('Error checking and seeding questions', e);
-        }
-      })();
-    }
     if (takeSoloResult() === 'challenge') {
       showCategoryPicker(false, (picked) => startMatchmaking(picked));
     }
@@ -82,6 +71,24 @@ export function AcademyHubPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (authPending || AgentMode.demo || !auth.isCoupleUser) return;
+    void (async () => {
+      try {
+        const { db, fs } = await loadFirestore();
+        const snap = await withGetTimeout(
+          fs.getDocs(fs.query(fs.collection(db, 'academy_questions'), fs.limit(1))),
+          'academy seed check',
+          10_000,
+          true,
+        );
+        if (snap.empty) await academyService.seedQuestions();
+      } catch (e) {
+        Logger.e('Error checking and seeding questions', e);
+      }
+    })();
+  }, [authPending, auth.isCoupleUser]);
 
   const clearPendingMatch = (cancelOnServer: boolean): Promise<void> => {
     if (timeout.current != null) clearTimeout(timeout.current);
