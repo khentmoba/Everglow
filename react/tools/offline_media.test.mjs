@@ -29,7 +29,7 @@ export async function load(url, context, nextLoad) {
     return {
       format: 'module',
       shortCircuit: true,
-      source: 'globalThis.__mockPrefsMap ??= new Map(); const map = globalThis.__mockPrefsMap; export const Prefs = { getString: (k) => map.get(k) ?? null, set: (k, v) => map.set(k, v) };',
+      source: 'globalThis.__mockPrefsMap ??= new Map(); const map = globalThis.__mockPrefsMap; export const Prefs = { get: (k) => map.get(k) ?? null, getString: (k) => map.get(k) ?? null, set: (k, v) => map.set(k, v) };',
     };
   }
   if (url === 'mock:store') {

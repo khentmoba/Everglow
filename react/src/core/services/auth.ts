@@ -270,10 +270,10 @@ class AuthService {
   private loadSession() {
     if (this.isAgentSession) return;
     this.currentUser = Prefs.getString('current_user_name');
-    const saved = Prefs.getString('offline_passcode_verifier');
+    const saved = Prefs.get('offline_passcode_verifier');
     if (saved) {
       try {
-        this.offlineVerifier = JSON.parse(saved) as OfflineVerifier;
+        this.offlineVerifier = (typeof saved === 'string' ? JSON.parse(saved) : saved) as OfflineVerifier;
       } catch (e) {
         Logger.e('Failed to read offline verifier', e);
       }
@@ -719,7 +719,7 @@ class AuthService {
       digest: await pbkdf2Hex(name, salt, passcode),
       savedAt: Date.now(),
     };
-    Prefs.set('offline_passcode_verifier', JSON.stringify(this.offlineVerifier));
+    Prefs.set('offline_passcode_verifier', this.offlineVerifier);
   }
 
   private async syncUserDoc() {

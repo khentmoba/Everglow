@@ -340,11 +340,17 @@ function pickFitByMode(value: unknown): Partial<Record<FitModeBucket, FitMode>> 
   return out;
 }
 
+function readPrefsJson<T>(key: string): T | null {
+  const raw = Prefs.get(key);
+  if (!raw) return null;
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  return parsed && typeof parsed === 'object' ? (parsed as T) : null;
+}
+
 export function loadGlobalReaderSettings(): ReaderSettings {
-  const raw = Prefs.getString(GLOBAL_KEY);
-  if (!raw) return { ...DEFAULT_READER_SETTINGS };
   try {
-    const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
+    const parsed = readPrefsJson<Partial<ReaderSettings>>(GLOBAL_KEY);
+    if (!parsed) return { ...DEFAULT_READER_SETTINGS };
     const d = DEFAULT_READER_SETTINGS;
     return {
       readingMode: pickEnum<ReadingMode>(VALID_MODES, parsed.readingMode, d.readingMode),
@@ -418,16 +424,14 @@ export function loadGlobalReaderSettings(): ReaderSettings {
 }
 
 export function saveGlobalReaderSettings(settings: ReaderSettings): void {
-  Prefs.set(GLOBAL_KEY, JSON.stringify(settings));
+  Prefs.set(GLOBAL_KEY, settings);
 }
 
 export function loadSeriesReaderOverride(slug: string): SeriesReaderOverride | null {
   if (!slug) return null;
-  const raw = Prefs.getString(SERIES_PREFIX + slug);
-  if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
-    if (!parsed || typeof parsed !== 'object') return null;
+    const parsed = readPrefsJson<Partial<ReaderSettings>>(SERIES_PREFIX + slug);
+    if (!parsed) return null;
     const out: SeriesReaderOverride = {};
     for (const key of Object.keys(DEFAULT_READER_SETTINGS) as Array<keyof ReaderSettings>) {
       if (parsed[key] !== undefined && typeof parsed[key] === typeof DEFAULT_READER_SETTINGS[key]) {
@@ -446,7 +450,7 @@ export function saveSeriesReaderOverride(slug: string, override: SeriesReaderOve
     Prefs.remove(SERIES_PREFIX + slug);
     return;
   }
-  Prefs.set(SERIES_PREFIX + slug, JSON.stringify(override));
+  Prefs.set(SERIES_PREFIX + slug, override);
 }
 
 export interface StoredChapterResumeEntry {
@@ -462,16 +466,15 @@ export interface StoredChapterResumeEntry {
  */
 export function loadAllResumeAnchors(slug: string): Record<string, StoredChapterResumeEntry> {
   if (!slug) return {};
-  const raw = Prefs.getString(RESUME_PREFIX + slug);
-  if (!raw) return {};
   try {
-    const parsed = JSON.parse(raw) as {
+    const parsed = readPrefsJson<{
       chapters?: Record<string, { pageIdx: number; offsetRatio: number; updatedAt?: number }>;
       chapterId?: string;
       pageIdx?: number;
       offsetRatio?: number;
       updatedAt?: number;
-    };
+    }>(RESUME_PREFIX + slug);
+    if (!parsed) return {};
     const out: Record<string, StoredChapterResumeEntry> = {};
     if (parsed.chapters && typeof parsed.chapters === 'object') {
       for (const [chId, entry] of Object.entries(parsed.chapters)) {
@@ -524,7 +527,7 @@ export function saveResumeAnchor(slug: string, anchor: ResumeAnchor): void {
     const oldest = keys.shift();
     if (oldest) delete existing[oldest];
   }
-  Prefs.set(RESUME_PREFIX + slug, JSON.stringify({ chapters: existing }));
+  Prefs.set(RESUME_PREFIX + slug, { chapters: existing });
 }
 
 /**
@@ -566,7 +569,7 @@ export function mergeRemoteResumeAnchors(
     applyCandidate(remoteResume.chapterId, remoteResume);
   }
   if (updatedChapterIds.size > 0) {
-    Prefs.set(RESUME_PREFIX + slug, JSON.stringify({ chapters: local }));
+    Prefs.set(RESUME_PREFIX + slug, { chapters: local });
   }
   return { mergedChapters: local, updatedChapterIds };
 }
@@ -579,11 +582,9 @@ export function clearResumeAnchor(slug: string): void {
 /** Returns the median aspect ratio observed across cached chapters of this series, or 0.68 fallback. */
 export function loadSeriesDefaultAspect(slug: string): number {
   if (!slug) return 0.68;
-  const raw = Prefs.getString(ASPECTS_PREFIX + slug);
-  if (!raw) return 0.68;
   try {
-    const parsed = JSON.parse(raw) as { chapters?: Record<string, Record<string, number>> };
-    if (!parsed.chapters) return 0.68;
+    const parsed = readPrefsJson<{ chapters?: Record<string, Record<string, number>> }>(ASPECTS_PREFIX + slug);
+    if (!parsed?.chapters) return 0.68;
     const values: number[] = [];
     for (const chMap of Object.values(parsed.chapters)) {
       for (const v of Object.values(chMap)) {
@@ -601,10 +602,9 @@ export function loadSeriesDefaultAspect(slug: string): number {
 /** Persists per-page aspect ratios for up to 12 recent chapters per series (LRU) so cold-open resume & spreads never jump. */
 export function loadChapterAspects(slug: string, chapterId: string): Record<number, number> {
   if (!slug || !chapterId) return {};
-  const raw = Prefs.getString(ASPECTS_PREFIX + slug);
-  if (!raw) return {};
   try {
-    const parsed = JSON.parse(raw) as { chapters?: Record<string, Record<string, number>>; chapterId?: string; ratios?: Record<string, number> };
+    const parsed = readPrefsJson<{ chapters?: Record<string, Record<string, number>>; chapterId?: string; ratios?: Record<string, number> }>(ASPECTS_PREFIX + slug);
+    if (!parsed) return {};
     const map = parsed.chapters?.[chapterId] ?? (parsed.chapterId === chapterId ? parsed.ratios : undefined);
     if (!map) return {};
     const out: Record<number, number> = {};
@@ -634,11 +634,8 @@ export function saveChapterAspects(slug: string, chapterId: string, ratios: Reco
   }
   let existing: Record<string, Record<string, number>> = {};
   try {
-    const raw = Prefs.getString(ASPECTS_PREFIX + slug);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { chapters?: Record<string, Record<string, number>> };
-      if (parsed.chapters && typeof parsed.chapters === 'object') existing = { ...parsed.chapters };
-    }
+    const parsed = readPrefsJson<{ chapters?: Record<string, Record<string, number>> }>(ASPECTS_PREFIX + slug);
+    if (parsed?.chapters && typeof parsed.chapters === 'object') existing = { ...parsed.chapters };
   } catch {
     // Reset malformed cache
   }
@@ -649,15 +646,13 @@ export function saveChapterAspects(slug: string, chapterId: string, ratios: Reco
     const oldest = keys.shift();
     if (oldest) delete existing[oldest];
   }
-  Prefs.set(ASPECTS_PREFIX + slug, JSON.stringify({ chapters: existing }));
+  Prefs.set(ASPECTS_PREFIX + slug, { chapters: existing });
 }
 
 export function loadPageBookmarks(slug: string): PageBookmark[] {
   if (!slug) return [];
-  const raw = Prefs.getString(BOOKMARKS_PREFIX + slug);
-  if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw) as PageBookmark[];
+    const parsed = readPrefsJson<PageBookmark[]>(BOOKMARKS_PREFIX + slug);
     if (!Array.isArray(parsed)) return [];
     return parsed
       .filter((b) => b && typeof b.chapterId === 'string' && typeof b.pageIdx === 'number')
@@ -669,16 +664,14 @@ export function loadPageBookmarks(slug: string): PageBookmark[] {
 
 export function savePageBookmarks(slug: string, bookmarks: PageBookmark[]): void {
   if (!slug) return;
-  Prefs.set(BOOKMARKS_PREFIX + slug, JSON.stringify(bookmarks.slice(0, 50)));
+  Prefs.set(BOOKMARKS_PREFIX + slug, bookmarks.slice(0, 50));
 }
 
 export function loadSeriesChapterFilter(slug: string): SeriesChapterFilter | null {
   if (!slug) return null;
-  const raw = Prefs.getString(CHAPTER_FILTER_PREFIX + slug);
-  if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as SeriesChapterFilter;
-    if (!parsed || typeof parsed !== 'object') return null;
+    const parsed = readPrefsJson<SeriesChapterFilter>(CHAPTER_FILTER_PREFIX + slug);
+    if (!parsed) return null;
     const lang = typeof parsed.lang === 'string' && parsed.lang.trim() ? parsed.lang.trim() : undefined;
     const group = typeof parsed.group === 'string' && parsed.group.trim() ? parsed.group.trim() : undefined;
     const preferredGroup =
@@ -719,16 +712,13 @@ export function saveSeriesChapterFilter(slug: string, filter: SeriesChapterFilte
     Prefs.remove(CHAPTER_FILTER_PREFIX + slug);
     return;
   }
-  Prefs.set(
-    CHAPTER_FILTER_PREFIX + slug,
-    JSON.stringify({
-      ...(filter.lang ? { lang: filter.lang } : {}),
-      ...(filter.group ? { group: filter.group } : {}),
-      ...(filter.preferredGroup ? { preferredGroup: filter.preferredGroup } : {}),
-      ...(blocked.length > 0 ? { blockedGroups: blocked } : {}),
-      ...(waitHrs ? { waitForPreferredHours: waitHrs } : {}),
-    }),
-  );
+  Prefs.set(CHAPTER_FILTER_PREFIX + slug, {
+    ...(filter.lang ? { lang: filter.lang } : {}),
+    ...(filter.group ? { group: filter.group } : {}),
+    ...(filter.preferredGroup ? { preferredGroup: filter.preferredGroup } : {}),
+    ...(blocked.length > 0 ? { blockedGroups: blocked } : {}),
+    ...(waitHrs ? { waitForPreferredHours: waitHrs } : {}),
+  });
 }
 
 export interface ReaderBackupBundle {
@@ -749,16 +739,13 @@ export function exportReaderBackupData(slugs: string[]): ReaderBackupBundle {
     if (ov && Object.keys(ov).length > 0) seriesOverrides[slug] = ov;
     const bms = loadPageBookmarks(slug);
     if (bms.length > 0) pageBookmarks[slug] = bms;
-    const rawResume = Prefs.getString(RESUME_PREFIX + slug);
-    if (rawResume) {
-      try {
-        const parsed = JSON.parse(rawResume) as { chapters?: Record<string, { pageIdx: number; offsetRatio: number }> };
-        if (parsed.chapters && Object.keys(parsed.chapters).length > 0) {
-          resumeAnchors[slug] = parsed.chapters;
-        }
-      } catch {
-        // ignore malformed anchor cache
+    try {
+      const parsed = readPrefsJson<{ chapters?: Record<string, { pageIdx: number; offsetRatio: number }> }>(RESUME_PREFIX + slug);
+      if (parsed?.chapters && Object.keys(parsed.chapters).length > 0) {
+        resumeAnchors[slug] = parsed.chapters;
       }
+    } catch {
+      // ignore malformed anchor cache
     }
   }
   return {

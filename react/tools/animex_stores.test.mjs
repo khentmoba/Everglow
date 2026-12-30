@@ -24,6 +24,7 @@ export async function load(url, context, nextLoad) {
       source: \`
         export const __store = new Map();
         export const Prefs = {
+          get: (k) => __store.get(k) ?? null,
           getString: (k) => __store.get(k) ?? null,
           set: (k, v) => __store.set(k, v),
           remove: (k) => __store.delete(k),

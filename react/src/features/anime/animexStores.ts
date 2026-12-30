@@ -148,15 +148,15 @@ class AnimexStoresImpl {
     }
     try {
       this.readInto(
-        Prefs.getString(keyFor(HISTORY_KEY, user)),
-        Prefs.getString(keyFor(PLAYLISTS_KEY, user)),
-        Prefs.getString(keyFor(PREFS_KEY, user)),
+        Prefs.get(keyFor(HISTORY_KEY, user)),
+        Prefs.get(keyFor(PLAYLISTS_KEY, user)),
+        Prefs.get(keyFor(PREFS_KEY, user)),
       );
       if (!this.history.length && !this.playlists.length && isCoupleUser(user)) {
-        const legacyHistory = Prefs.getString(HISTORY_KEY);
-        const legacyPlaylists = Prefs.getString(PLAYLISTS_KEY);
+        const legacyHistory = Prefs.get(HISTORY_KEY);
+        const legacyPlaylists = Prefs.get(PLAYLISTS_KEY);
         if (legacyHistory || legacyPlaylists) {
-          this.readInto(legacyHistory, legacyPlaylists, Prefs.getString(PREFS_KEY));
+          this.readInto(legacyHistory, legacyPlaylists, Prefs.get(PREFS_KEY));
           this.persist();
           for (const key of [HISTORY_KEY, PLAYLISTS_KEY, PREFS_KEY]) {
             if (generation !== this.generation) return;
@@ -172,10 +172,10 @@ class AnimexStoresImpl {
     }
   }
 
-  private readInto(historyRaw: string | null, playlistsRaw: string | null, prefsRaw: string | null) {
+  private readInto(historyRaw: unknown, playlistsRaw: unknown, prefsRaw: unknown) {
     if (historyRaw) {
       try {
-        const raw: unknown = JSON.parse(historyRaw);
+        const raw: unknown = typeof historyRaw === 'string' ? JSON.parse(historyRaw) : historyRaw;
         if (Array.isArray(raw)) {
           this.history = raw
             .filter(isMap)
@@ -188,7 +188,7 @@ class AnimexStoresImpl {
     }
     if (playlistsRaw) {
       try {
-        const raw: unknown = JSON.parse(playlistsRaw);
+        const raw: unknown = typeof playlistsRaw === 'string' ? JSON.parse(playlistsRaw) : playlistsRaw;
         if (Array.isArray(raw)) {
           this.playlists = raw.filter(isMap).map((j) => ({
             id: s(j.id),
@@ -204,7 +204,7 @@ class AnimexStoresImpl {
     }
     if (prefsRaw) {
       try {
-        const data: unknown = JSON.parse(prefsRaw);
+        const data: unknown = typeof prefsRaw === 'string' ? JSON.parse(prefsRaw) : prefsRaw;
         if (isMap(data)) {
           this.titleJapanese = data.titleJapanese === true;
           this.hideSpoilers = data.hideSpoilers !== false;
@@ -223,29 +223,24 @@ class AnimexStoresImpl {
   private persist() {
     const user = this.currentUser;
     if (!user) return;
-    Prefs.set(keyFor(HISTORY_KEY, user), JSON.stringify(this.history.map(historyToJson)));
+    Prefs.set(keyFor(HISTORY_KEY, user), this.history.map(historyToJson));
     Prefs.set(
       keyFor(PLAYLISTS_KEY, user),
-      JSON.stringify(
-        this.playlists.map((p) => ({
-          id: p.id,
-          name: p.name,
-          emoji: p.emoji,
-          createdAt: p.createdAt.getTime(),
-          items: p.items.map(playlistItemToJson),
-        })),
-      ),
+      this.playlists.map((p) => ({
+        id: p.id,
+        name: p.name,
+        emoji: p.emoji,
+        createdAt: p.createdAt.getTime(),
+        items: p.items.map(playlistItemToJson),
+      })),
     );
-    Prefs.set(
-      keyFor(PREFS_KEY, user),
-      JSON.stringify({
-        titleJapanese: this.titleJapanese,
-        hideSpoilers: this.hideSpoilers,
-        autoNext: this.autoNext,
-        skipIntro: this.skipIntro,
-        scheduleAlerts: Object.fromEntries(this.scheduleAlerts),
-      }),
-    );
+    Prefs.set(keyFor(PREFS_KEY, user), {
+      titleJapanese: this.titleJapanese,
+      hideSpoilers: this.hideSpoilers,
+      autoNext: this.autoNext,
+      skipIntro: this.skipIntro,
+      scheduleAlerts: Object.fromEntries(this.scheduleAlerts),
+    });
   }
 
   private changed() {
