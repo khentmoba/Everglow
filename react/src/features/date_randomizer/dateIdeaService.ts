@@ -1,9 +1,8 @@
 // Port of lib/features/date_randomizer/data/services/date_idea_service.dart
 // and ai_date_idea_generator.dart.
-import { collection, doc, getDocs, limit, query, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { AgentFixtures, type DateIdeaFixture } from '../../core/agent/fixtures';
-import { db } from '../../core/services/firebase';
+import { loadFirestore } from '../../core/services/firebaseApp';
 import { Logger } from '../../core/system/logger';
 import { fetchBounded } from '../../core/utils/abortTimeout';
 import { withGetTimeout } from '../../core/utils/liveSource';
@@ -44,11 +43,12 @@ class DateIdeaService {
 
   private async loadIdeas(max: number): Promise<void> {
     try {
-      const q = query(collection(db, 'date_ideas'), limit(max));
-      let snap = await withGetTimeout(getDocs(q), 'date ideas load');
+      const { db, fs } = await loadFirestore();
+      const q = fs.query(fs.collection(db, 'date_ideas'), fs.limit(max));
+      let snap = await withGetTimeout(fs.getDocs(q), 'date ideas load');
       if (snap.empty) {
         await this.seedIdeas();
-        snap = await withGetTimeout(getDocs(q), 'date ideas reload after seed');
+        snap = await withGetTimeout(fs.getDocs(q), 'date ideas reload after seed');
       }
       this.cachedIdeas = snap.docs
         .map((d) => ({ id: d.id, title: String(d.data().title ?? '').trim() }))
@@ -60,24 +60,23 @@ class DateIdeaService {
 
   private async seedIdeas(): Promise<void> {
     try {
-      // Re-check right before seeding: another client may have seeded (or be
-      // seeding) since the load that found the collection empty.
-      const existing = await withGetTimeout(getDocs(query(collection(db, 'date_ideas'), limit(1))), 'date ideas seed check');
+      const { db, fs } = await loadFirestore();
+      const existing = await withGetTimeout(fs.getDocs(fs.query(fs.collection(db, 'date_ideas'), fs.limit(1))), 'date ideas seed check');
       if (!existing.empty) return;
       const resp = await fetchBounded('/data/date_ideas_seed.json', undefined, 15_000);
       if (!resp.ok) return;
       const data = (await resp.json()) as Array<{ title?: unknown }>;
       if (!Array.isArray(data) || data.length === 0) return;
-      const col = collection(db, 'date_ideas');
+      const col = fs.collection(db, 'date_ideas');
       for (let i = 0; i < data.length; i += 400) {
-        const batch = writeBatch(db);
+        const batch = fs.writeBatch(db);
         const end = Math.min(i + 400, data.length);
         for (let j = i; j < end; j++) {
           const rawTitle = data[j]?.title;
           const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
           if (!title) continue;
           // Deterministic ids: two racing seeders write the same docs.
-          batch.set(doc(col, seedIdeaId(title)), { title, createdAt: serverTimestamp() });
+          batch.set(fs.doc(col, seedIdeaId(title)), { title, createdAt: fs.serverTimestamp() });
         }
         await batch.commit();
       }

@@ -344,17 +344,30 @@ export async function fetchDdlChapters(
   const pages = Math.min(150, Math.max(1, Math.ceil(total / 100)));
   let loaded = 0;
   const failedPages: number[] = [];
-  // Cap concurrency at 3 so long stories (60+ pages) don't trip rate limits.
-  const batches = await mapConcurrent(Array.from({ length: pages }, (_, i) => i + 1), 3, async (page) => {
-    const rows = await getJson<DdlChapterRow[]>(chapterPageUrl(category.id, page));
-    if (!rows) {
-      failedPages.push(page);
-      return [];
+  // Start at 6 concurrent pages on healthy networks; drop to 2 immediately if
+  // any page fails so long stories don't hammer rate limits.
+  let throttled = false;
+  const pageNumbers = Array.from({ length: pages }, (_, i) => i + 1);
+  const batches: DdlChapterRow[][] = new Array(pageNumbers.length);
+  let cursor = 0;
+  const runWorker = async (workerId: number) => {
+    while (cursor < pageNumbers.length) {
+      if (throttled && workerId >= 2) return;
+      const index = cursor++;
+      const page = pageNumbers[index];
+      const rows = await getJson<DdlChapterRow[]>(chapterPageUrl(category.id, page));
+      if (!rows) {
+        throttled = true;
+        failedPages.push(page);
+        batches[index] = [];
+        continue;
+      }
+      loaded += rows.length;
+      onProgress?.(loaded, total);
+      batches[index] = rows;
     }
-    loaded += rows.length;
-    onProgress?.(loaded, total);
-    return rows;
-  });
+  };
+  await Promise.all(Array.from({ length: Math.min(6, pageNumbers.length) }, (_, id) => runWorker(id)));
 
   if (failedPages.length > 0 && failedPages.length <= 12) {
     await pause(700);
