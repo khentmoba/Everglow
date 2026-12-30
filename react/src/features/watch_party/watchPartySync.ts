@@ -1,7 +1,7 @@
 import { ConnectivityService } from '../../core/network/connectivity';
 import { NetworkQualityService } from '../../core/network/networkQuality';
 import { fetchBounded, getIdTokenBounded } from '../../core/utils/abortTimeout';
-import { auth } from '../../core/services/firebase';
+import { auth } from '../../core/services/firebaseApp';
 import { withMediaToken } from '../../core/utils/mediaToken';
 import { fetchMediaDetails } from '../cinema/tmdbService';
 import type { WatchPartyRoom } from './watchPartyService';
