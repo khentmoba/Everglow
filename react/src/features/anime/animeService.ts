@@ -5,6 +5,7 @@ import { clearOnLogout, setBoundedCache } from '../../core/utils/boundedCache';
 import { type Source } from '../../core/utils/liveSource';
 import type { MediaItem } from '../cinema/cinemaTypes';
 import { clearWatchProgress, setListMembership, watchCinemaWatchlist } from '../cinema/tmdbService';
+import { hydrateAnimePageCache, schedulePersistAnimePageCache } from './animePageCache';
 
 const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
 const JIKAN_PROXY = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyCatalog';
@@ -447,6 +448,7 @@ export async function fetchAnimexPage(opts: {
   japaneseTitle?: boolean;
 }): Promise<AnimexMediaPage> {
   const key = JSON.stringify(opts);
+  hydrateAnimePageCache(pageCache, CACHE_TTL, PAGE_CACHE_MAX);
   const cached = pageCache.get(key);
   if (cached && Date.now() - cached.at < CACHE_TTL) {
     return cached.data;
@@ -499,6 +501,7 @@ export async function fetchAnimexPage(opts: {
     hasNextPage: pageInfo.hasNextPage === true,
   };
   setBoundedCache(pageCache, key, { at: Date.now(), data: result }, PAGE_CACHE_MAX);
+  schedulePersistAnimePageCache(pageCache, CACHE_TTL);
   return result;
 }
 
