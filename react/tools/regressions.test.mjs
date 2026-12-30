@@ -482,14 +482,31 @@ test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back b
           contentType: 'application/json',
           body: JSON.stringify({ description: 'Classic novel.', subjects: ['Gothic'] }),
         });
-      } else {
+      } else if (url.searchParams.get('base') === 'gutendex') {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            docs: [{ key: '/works/OL1W', title: 'Frankenstein', author_name: ['Mary Shelley'], ia: ['pg84'] }],
-            numFound: 1,
+            count: 1,
+            results: [{
+              id: 84,
+              title: 'Frankenstein',
+              authors: [{ name: 'Mary Shelley' }],
+              subjects: ['Gothic'],
+              languages: ['en'],
+              download_count: 1000,
+              formats: {
+                'text/plain; charset=utf-8': 'https://www.gutenberg.org/cache/epub/84/pg84.txt',
+                'application/epub+zip': 'https://www.gutenberg.org/ebooks/84.epub.noimages',
+              },
+            }],
           }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ docs: [], numFound: 0 }),
         });
       }
     });

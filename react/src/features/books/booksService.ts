@@ -15,11 +15,12 @@ import {
   type BookSearchResult,
   type OurBooksItem,
 } from './bookTypes';
+import { FALLBACK_BOOKS } from './fallbackCatalog';
 import type { ReaderBookmark, ReaderHighlight, ReaderProgress } from './readerPrefs';
 
 const CATALOG_PROXY = 'https://us-central1-everglow-1c6db.cloudfunctions.net/proxyCatalog';
 const BOOK_TEXT_PROXY = 'https://everglow-1c6db.web.app/api/proxyBookText';
-const OL_FIELDS = 'key,title,author_name,cover_i,cover_edition_key,first_publish_year,ia,subject,publisher,isbn,language,ratings_average,ratings_count';
+const GUTENDEX_PAGE_SIZE = 32;
 
 let lastCatalogFailure = 0;
 /** True when a catalogue call failed recently, so an empty result can show a retry instead of "no results". */
@@ -160,10 +161,15 @@ function mapGutendexBook(b: Record<string, unknown>): BookSearchResult {
   if (epub) downloadUrls.epub = epub;
   const txt = safeHttpUrl(formats['text/plain; charset=utf-8'] ?? formats['text/plain; charset=us-ascii'] ?? formats['text/plain']);
   if (txt) downloadUrls.txt = txt;
+  const html = safeHttpUrl(formats['text/html; charset=utf-8'] ?? formats['text/html']);
+  if (html) downloadUrls.html = html;
   const subjects = Array.isArray(b.subjects)
     ? b.subjects.map((x) => String(x).replace(/\s*--\s*/g, ' · ')).filter((x) => x.trim() !== '').slice(0, 8)
     : [];
   const downloads = Number(b.download_count ?? 0);
+  const summaries = Array.isArray(b.summaries) ? b.summaries.map(String).filter((x) => x.trim() !== '') : [];
+  const workKey = id > 0 ? `pg:${id}` : '';
+  const iaId = id > 0 ? `pg${id}` : '';
   return {
     ratingCount: downloads > 0 ? downloads : undefined,
     title,
@@ -173,18 +179,18 @@ function mapGutendexBook(b: Record<string, unknown>): BookSearchResult {
     language: Array.isArray(b.languages) ? String(b.languages[0] ?? '') : '',
     publisher: 'Project Gutenberg',
     pageCount: 0,
-    filetype: downloadUrls.epub ? 'epub' : downloadUrls.txt ? 'txt' : '',
-    description: '',
+    filetype: downloadUrls.epub ? 'epub' : downloadUrls.txt ? 'txt' : downloadUrls.html ? 'html' : '',
+    description: summaries[0] ?? '',
     subjects,
     isbn: '',
     isbn13: '',
     categories: subjects.slice(0, 3),
     sourceLabel: 'Project Gutenberg',
-    workKey: `pg:${id}`,
-    iaId: `pg${id}`,
+    workKey,
+    iaId,
     gutenbergId: id,
     downloadUrls,
-    readCandidates: buildReadCandidates({ readSourceUrl: txt ?? '', iaId: `pg${id}`, workKey: `pg:${id}` }),
+    readCandidates: buildReadCandidates({ readSourceUrl: txt ?? '', iaId, workKey }),
   };
 }
 
@@ -208,113 +214,96 @@ function demoBooks(limitCount: number): BookSearchResult[] {
   return docs.slice(0, limitCount).map((d) => ({ ...mapOlDoc(d), description: blurbs[d.key] ?? '' }));
 }
 
-// book_catalog_service.dart `_dedupeKey`.
-function dedupeKey(r: BookSearchResult): string {
-  const t = r.title.toLowerCase().trim().replace(/\s+/g, ' ');
-  const a = r.author.toLowerCase().trim().replace(/\s+/g, ' ');
-  return t ? `${t}|${a}` : '';
-}
-
-// `_merge`: first one wins its slot, later twins fill in what it lacks.
-function mergeResults(results: BookSearchResult[]): BookSearchResult[] {
-  const byKey = new Map<string, BookSearchResult>();
-  for (const r of results) {
-    const key = dedupeKey(r);
-    if (!key) continue;
-    const a = byKey.get(key);
-    if (!a) {
-      byKey.set(key, r);
-      continue;
-    }
-    byKey.set(key, {
-      ...a,
-      isbn: a.isbn || r.isbn,
-      isbn13: a.isbn13 || r.isbn13,
-      categories: [...new Set([...a.categories, ...r.categories])],
-      description: a.description || r.description,
-      publisher: a.publisher || r.publisher,
-      filetype: a.filetype || r.filetype,
-      sizeMb: a.sizeMb ?? r.sizeMb,
-      ratingCount: a.ratingCount ?? r.ratingCount,
-      rating: a.rating ?? r.rating,
-      ratingsCount: a.ratingsCount ?? r.ratingsCount,
-      language: a.language || r.language,
-      year: a.year || r.year,
-      sourceLabel: a.sourceLabel || r.sourceLabel,
-      gutenbergId: a.gutenbergId > 0 ? a.gutenbergId : r.gutenbergId,
-      iaId: a.iaId || r.iaId,
-      workKey: a.workKey || r.workKey,
-      downloadUrls: { ...a.downloadUrls, ...r.downloadUrls },
-      readCandidates: [...new Set([...a.readCandidates, ...r.readCandidates])],
-    });
+/**
+ * Fetch a window from Gutendex (Project Gutenberg's catalog). Gutendex pages
+ * are 32 books, so windows that cross a page boundary fetch the needed pages
+ * and slice locally. `mime_type=text/plain` keeps every returned book
+ * readable in the in-app reader.
+ */
+async function fetchGutendexBooks(
+  params: Record<string, string>,
+  offset = 0,
+  limitCount = 12,
+): Promise<{ results: BookSearchResult[]; total: number }> {
+  const start = Math.max(0, offset);
+  const count = Math.max(1, limitCount);
+  const end = start + count;
+  const firstPage = Math.floor(start / GUTENDEX_PAGE_SIZE) + 1;
+  const lastPage = Math.floor((end - 1) / GUTENDEX_PAGE_SIZE) + 1;
+  const collected: BookSearchResult[] = [];
+  let total = 0;
+  for (let page = firstPage; page <= lastPage; page++) {
+    const data = await catalogGet('gutendex', 'books', { mime_type: 'text/plain', ...params, page: String(page) });
+    if (!data) break;
+    total = Number(data.count ?? total);
+    if (!Array.isArray(data.results)) break;
+    collected.push(
+      ...(data.results as Record<string, unknown>[])
+        .map(mapGutendexBook)
+        .filter((x) => x.title !== '' && x.workKey !== ''),
+    );
+    if (page * GUTENDEX_PAGE_SIZE >= total) break;
   }
-  return [...byKey.values()];
+  const skip = start - (firstPage - 1) * GUTENDEX_PAGE_SIZE;
+  return { results: collected.slice(skip, skip + count), total };
 }
 
-function olDocs(data: Record<string, unknown> | null): BookSearchResult[] {
-  return Array.isArray(data?.docs) ? (data.docs as Record<string, unknown>[]).filter((d) => typeof d.title === 'string' && d.title !== '').map(mapOlDoc) : [];
+function fallbackForSubject(subject: string): BookSearchResult[] {
+  const needle = subject.toLowerCase();
+  return FALLBACK_BOOKS.filter((b) => b.subjects.some((s) => s.toLowerCase().includes(needle) || needle.includes(s.toLowerCase())));
 }
 
-// BookCatalogService.mostPopular: Open Library "best" + Gutenberg's most
-// downloaded, merged, then most downloaded first.
+function fallbackSearch(
+  query: string,
+  opts: { filetype?: string; language?: string; title?: string; author?: string } | undefined,
+): BookSearchResult[] {
+  const format = opts?.filetype?.toLowerCase() ?? '';
+  const lang = opts?.language ? GUTENDEX_LANG[opts.language] : undefined;
+  if (lang && lang !== 'en') return [];
+  const needle = query.toLowerCase();
+  const title = opts?.title?.trim().toLowerCase() ?? '';
+  const author = opts?.author?.trim().toLowerCase() ?? '';
+  return FALLBACK_BOOKS.filter((b) => {
+    if (format && !b.downloadUrls[format]) return false;
+    if (title && !b.title.toLowerCase().includes(title)) return false;
+    if (author && !b.author.toLowerCase().includes(author)) return false;
+    return (
+      b.title.toLowerCase().includes(needle) ||
+      b.author.toLowerCase().includes(needle) ||
+      b.subjects.some((s) => s.toLowerCase().includes(needle))
+    );
+  });
+}
+
+// Most downloaded public-domain books from Project Gutenberg.
 export async function fetchPopularBooks(limitCount = 12, offset = 0): Promise<BookSearchResult[]> {
   if (AgentMode.demo) return demoBooks(limitCount + offset).slice(offset);
-  const [ol, gut] = await Promise.all([
-    catalogGet('openlibrary', 'search.json', { subject: 'best', fields: OL_FIELDS, limit: String(Math.min(limitCount + offset, 100)), sort: 'trending' }),
-    catalogGet('gutendex', 'books', { sort: 'popular' }),
-  ]);
-  const gutDocs = Array.isArray(gut?.results)
-    ? (gut.results as Record<string, unknown>[]).slice(0, offset + limitCount).map(mapGutendexBook).filter((x) => x.title)
-    : [];
-  const merged = mergeResults([...olDocs(ol), ...gutDocs]);
-  merged.sort((a, b) => (b.ratingCount ?? 0) - (a.ratingCount ?? 0));
-  return merged.slice(offset, offset + limitCount);
+  const { results } = await fetchGutendexBooks({ sort: 'popular' }, offset, limitCount);
+  if (results.length === 0) return FALLBACK_BOOKS.slice(offset, offset + limitCount);
+  return results;
 }
 
-// OpenLibraryService.fetchRecent: trending works first published in the last
-// six years, with covers; falls back to trending fiction.
+// Newest additions to Project Gutenberg's public-domain catalog.
 export async function fetchRecentBooks(limitCount = 12, offset = 0): Promise<BookSearchResult[]> {
   if (AgentMode.demo) return demoBooks(limitCount + offset).slice(offset);
-  const nowYear = new Date().getFullYear();
-  const usable = (r: BookSearchResult) => r.coverUrl !== '' && r.workKey.endsWith('W');
-  const data = await catalogGet('openlibrary', 'search.json', {
-    q: `first_publish_year:[${nowYear - 6} TO ${nowYear}]`,
-    sort: 'trending',
-    fields: OL_FIELDS,
-    limit: String(Math.min(Math.max(limitCount * 4 + offset, 1), 100)),
-    ...(offset > 0 ? { offset: String(offset) } : {}),
-  });
-  const docs = Array.isArray(data?.docs)
-    ? (data.docs as Record<string, unknown>[])
-        .filter((d) => typeof d.title === 'string' && d.title !== '' && ((typeof d.key === 'string' && d.key !== '') || (Array.isArray(d.ia) && d.ia.length > 0)))
-        .map(mapOlDoc)
-    : [];
-  const recent = docs.filter((r) => {
-    const y = Number(r.year) || 0;
-    return usable(r) && y >= 1500 && y <= nowYear + 1;
-  });
-  if (recent.length) return recent.slice(0, limitCount);
-  const fiction = olDocs(await catalogGet('openlibrary', 'search.json', { subject: 'fiction', fields: OL_FIELDS, limit: String(limitCount * 2), sort: 'trending' }));
-  const withCovers = fiction.filter(usable);
-  if (withCovers.length) return withCovers.slice(0, limitCount);
-  return fiction.slice(0, limitCount);
+  const { results } = await fetchGutendexBooks({ sort: 'descending' }, offset, limitCount);
+  if (results.length === 0) return FALLBACK_BOOKS.slice(offset, offset + limitCount);
+  return results;
 }
 
 export async function fetchBooksBySubject(subject: string, limitCount = 24, offset = 0): Promise<BookSearchResult[]> {
-  const data = await catalogGet('openlibrary', 'search.json', {
-    subject,
-    fields: OL_FIELDS,
-    limit: String(limitCount),
-    sort: 'trending',
-    ...(offset > 0 ? { offset: String(offset) } : {}),
-  });
-  const docs = Array.isArray(data?.docs) ? (data.docs as Record<string, unknown>[]).map(mapOlDoc).filter((x) => x.title) : [];
-  return docs;
+  const topic = subject.split(' · ')[0].trim();
+  if (!topic) return [];
+  const { results } = await fetchGutendexBooks({ topic, sort: 'popular' }, offset, limitCount);
+  if (results.length > 0) return results;
+  return fallbackForSubject(topic).slice(offset, offset + limitCount);
 }
+
+const SEARCH_FORMATS = new Set(['epub', 'txt', 'html']);
 
 export async function searchBooksCatalog(
   queryText: string,
-  opts?: { filetype?: string; language?: string; title?: string; author?: string; isbn?: string; publisher?: string; offset?: number; limit?: number; sort?: 'relevant' | 'popular' | 'newest' },
+  opts?: { filetype?: string; language?: string; title?: string; author?: string; offset?: number; limit?: number; sort?: 'relevant' | 'popular' | 'newest' },
 ): Promise<{ results: BookSearchResult[]; total: number }> {
   const q = queryText.trim();
   if (!q) return { results: [], total: 0 };
@@ -322,56 +311,32 @@ export async function searchBooksCatalog(
     const list = demoBooks(30).filter((r) => r.title.toLowerCase().includes(q.toLowerCase()) || r.author.toLowerCase().includes(q.toLowerCase()));
     return { results: list, total: list.length };
   }
+  const format = opts?.filetype?.toLowerCase() ?? '';
+  if (format && !SEARCH_FORMATS.has(format)) return { results: [], total: 0 };
   const lim = opts?.limit ?? 30;
   const off = opts?.offset ?? 0;
-  const lang = opts?.language;
-  const gutLang = lang ? GUTENDEX_LANG[lang] : undefined;
-  const olSort = opts?.sort === 'newest' ? 'new' : opts?.sort === 'popular' ? 'rating' : undefined;
-
-  const olParams: Record<string, string> = {
-    q,
-    fields: OL_FIELDS,
-    limit: String(lim),
-    ...(olSort ? { sort: olSort } : {}),
-    ...(off > 0 ? { offset: String(off) } : {}),
-    ...(lang ? { language: lang } : {}),
-    ...(opts?.title ? { title: opts.title } : {}),
-    ...(opts?.author ? { author: opts.author } : {}),
-    ...(opts?.isbn ? { isbn: opts.isbn } : {}),
-    ...(opts?.publisher ? { publisher: opts.publisher } : {}),
+  const lang = opts?.language ? GUTENDEX_LANG[opts.language] : undefined;
+  const params: Record<string, string> = {
+    search: [q, opts?.title, opts?.author].map((part) => part?.trim() ?? '').filter(Boolean).join(' '),
+    sort: opts?.sort === 'newest' ? 'descending' : 'popular',
+    ...(lang ? { languages: lang } : {}),
   };
-
-  const [ol, gut] = await Promise.all([
-    catalogGet('openlibrary', 'search.json', olParams),
-    off === 0 ? catalogGet('gutendex', 'books', { search: q }) : Promise.resolve(null),
-  ]);
-
-  const olDocs = Array.isArray(ol?.docs) ? (ol.docs as Record<string, unknown>[]).map(mapOlDoc).filter((x) => x.title) : [];
-  const gutRaw = Array.isArray(gut?.results) ? (gut.results as Record<string, unknown>[]) : [];
-  const gutDocs = gutRaw
-    .filter((b) => {
-      if (!gutLang) return true;
-      const langs = Array.isArray(b.languages) ? b.languages.map(String) : [];
-      return langs.includes(gutLang);
-    })
-    .map(mapGutendexBook)
-    .filter((x) => x.title);
-  const total = Number(ol?.numFound ?? olDocs.length) + gutDocs.length;
-
-  let merged = mergeResults([...olDocs, ...gutDocs]);
-  if (opts?.filetype) {
-    const format = opts.filetype.toLowerCase();
-    merged = merged.filter((r) => Boolean(r.filetype) && r.filetype.toLowerCase() === format);
+  const { results, total } = await fetchGutendexBooks(params, off, lim);
+  let filtered = results;
+  if (format) filtered = filtered.filter((r) => Boolean(r.downloadUrls[format]));
+  if (opts?.title) {
+    const needle = opts.title.trim().toLowerCase();
+    filtered = filtered.filter((r) => r.title.toLowerCase().includes(needle));
   }
-  if (opts?.publisher) {
-    const pub = opts.publisher.toLowerCase();
-    merged = merged.filter((r) => r.publisher.toLowerCase().includes(pub));
+  if (opts?.author) {
+    const needle = opts.author.trim().toLowerCase();
+    filtered = filtered.filter((r) => r.author.toLowerCase().includes(needle));
   }
-  if (opts?.isbn) {
-    const isbn = opts.isbn.replace(/[^0-9Xx]/g, '');
-    merged = merged.filter((r) => r.isbn.replace(/[^0-9Xx]/g, '').includes(isbn) || r.isbn13.replace(/[^0-9Xx]/g, '').includes(isbn));
+  if (results.length === 0) {
+    const fallback = fallbackSearch(q, opts);
+    return { results: fallback.slice(off, off + lim), total: fallback.length };
   }
-  return { results: merged, total };
+  return { results: filtered, total: filtered.length === results.length ? total : filtered.length };
 }
 
 /** Resolve a workKey from a deep link (e.g. /books/detail?workKey=pg:84) without router state. */
@@ -380,7 +345,8 @@ export async function resolveBookByWorkKey(workKey: string): Promise<BookSearchR
   if (workKey.startsWith('pg:')) {
     const id = workKey.slice(3);
     const data = await catalogGet('gutendex', `books/${id}`);
-    return data ? mapGutendexBook(data) : null;
+    if (data) return mapGutendexBook(data);
+    return FALLBACK_BOOKS.find((b) => b.gutenbergId === Number(id)) ?? null;
   }
   if (workKey.startsWith('/works/')) {
     const data = await catalogGet('openlibrary', `${workKey.slice(1)}.json`);
@@ -512,7 +478,7 @@ async function readBookTextCache(url: string): Promise<string | null> {
   return null;
 }
 
-export async function fetchBookText(candidates: string[]): Promise<{ text: string; usedUrl: string; error?: string }> {
+export async function fetchBookText(candidates: string[], key = ''): Promise<{ text: string; usedUrl: string; error?: string; vault?: boolean }> {
   if (!candidates.length) return { text: '', usedUrl: '', error: 'No read source URLs available.' };
   if (AgentMode.demo) {
     const demoText = [
@@ -550,16 +516,16 @@ export async function fetchBookText(candidates: string[]): Promise<{ text: strin
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
-        body: JSON.stringify({ urls: candidates }),
+        body: JSON.stringify({ urls: candidates, ...(key ? { key } : {}) }),
       },
       48000,
     );
     if (resp.ok) {
-      const data = (await resp.json()) as { text?: string; usedUrl?: string; error?: string };
+      const data = (await resp.json()) as { text?: string; usedUrl?: string; error?: string; vault?: boolean };
       if (data.text) {
         const used = data.usedUrl ?? candidates[0];
         void writeBookTextCache(used, data.text);
-        return { text: data.text, usedUrl: data.usedUrl ?? '' };
+        return { text: data.text, usedUrl: data.usedUrl ?? '', vault: Boolean(data.vault) };
       }
       return { text: '', usedUrl: '', error: data.error || 'Proxy returned empty response.' };
     }

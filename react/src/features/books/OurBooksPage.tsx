@@ -9,7 +9,7 @@ import { useSourceState } from '../../core/utils/liveSource';
 import { useDialogFocus } from '../../shared/utils/focusTrap';
 import { Icon } from '../../shared/widgets/Icon';
 import { canPop } from '../../shared/widgets/MaterialFields';
-import { BookColors, coupleLabel, isKhent, ourBookToBookItem, searchResultToBookItem, type BookSearchResult, type OurBooksItem } from './bookTypes';
+import { BookColors, bookItemToSearchResult, buildReadCandidates, coupleLabel, isKhent, ourBookToBookItem, searchResultToBookItem, type BookSearchResult, type OurBooksItem } from './bookTypes';
 import { addToOurBooks, catalogFailedRecently, removeFromOurBooks, searchBooksCatalog, setOurBookReadFlag, watchCoupleGoal, watchOurBooks } from './booksService';
 import { BookCover } from './BookCover';
 
@@ -319,7 +319,11 @@ export function OurBooksPage() {
                     type="button"
                     className="bare-button"
                     aria-label={`Read ${b.title}`}
-                    onClick={() => navigate('/books/reader', { state: { book: ourBookToBookItem(b) } })}
+                    onClick={() => {
+                      const item = ourBookToBookItem(b);
+                      if (buildReadCandidates(item).length > 0) void navigate('/books/reader', { state: { book: item } });
+                      else void navigate(`/books/detail?workKey=${encodeURIComponent(b.workKey)}`, { state: { result: bookItemToSearchResult(item), saved: item } });
+                    }}
                     style={{ flexShrink: 0, borderRadius: 10 }}
                   >
                     <BookCover imageUrl={b.coverUrl} title={b.title} author={b.author} width={72} radius={10} />
@@ -447,7 +451,7 @@ export function OurBooksPage() {
                 value={queryText}
                 onChange={(e) => setQueryText(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && setSearchNowKey((k) => k + 1)}
-                placeholder="Search Open Library…"
+                placeholder="Search Project Gutenberg…"
                 style={{ flex: 1, padding: '10px 12px', borderRadius: 12, background: BookColors.black, border: `1px solid ${withAlpha(AppColors.roseQuartz, 0.2)}`, color: AppColors.petalWhite, fontSize: 16, outlineOffset: 2 }}
               />
               <button type="button" className="bare-button" onClick={() => setSearchNowKey((k) => k + 1)} style={{ padding: '10px 16px', borderRadius: 12, background: AppColors.deepRose, color: AppColors.petalWhite, fontWeight: 700 }}>

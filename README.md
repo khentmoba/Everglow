@@ -66,7 +66,7 @@ _Previous releases: [v6.3.0](https://github.com/khentmoba/Everglow/releases/tag/
 | **Cinema** | Shared movie/anime watchlist powered by TMDB with Netflix modal drawer, Top 10 rankings, resume progress, and offline downloads | 1.0.0 / **6.3.0** |
 | **Anime** | Dedicated anime hub with in-house HLS player, episode selector, AniSkip reveals, hero trailers, and buffer-free streams | 5.0.0 / **6.3.0** |
 | **Manga** | Full manga library with MangaCelestia reader overhaul, continue reading shelf, and hot updates | 3.4.0 / 6.2.0 |
-| **Books** | Book discovery (Open Library), in-app reader, and shared couple book list | 3.2.0 / **6.3.0** |
+| **Books** | Public-domain book discovery (Project Gutenberg via Gutendex), in-app reader with private Storage vault, and shared couple book list | 3.2.0 / **6.3.0** |
 | **Jukebox** | Live music status from Last.fm for both partners | 1.1.0 |
 | **Academy** | Trivia game with 8 categories, solo study, and 1v1 challenges | 1.1.0 |
 | **Canvas** | Collaborative drawing with real-time Firestore sync | 1.1.0 |
@@ -107,7 +107,7 @@ _Previous releases: [v6.3.0](https://github.com/khentmoba/Everglow/releases/tag/
 | **State** | Small services with `subscribe()`, read through React hooks (no state library) |
 | **Backend** | Firebase (Auth, Firestore, Storage, Hosting, Cloud Functions, FCM) |
 | **Real-Time** | Firestore listeners (chat, canvas, presence, watchlist, multiplayer) |
-| **External APIs** | TMDB, Open Library, OpenTDB, Last.fm, Jikan, AniList, MangaDex, Comick, MangaKakalot, Mangasee123, Bato, Spotify, always through Cloud Functions |
+| **External APIs** | TMDB, Project Gutenberg/Gutendex, Open Library, OpenTDB, Last.fm, Jikan, AniList, MangaDex, Comick, MangaKakalot, Mangasee123, Bato, Spotify, always through Cloud Functions |
 | **AI** | Agnes 3.0 Flash via SSE streaming with 50+ function-calling tools |
 | **Notifications** | Firebase Cloud Messaging (FCM) with topic subscriptions |
 
@@ -180,8 +180,8 @@ Every push to `main` deploys to **[everglow-1c6db.web.app](https://everglow-1c6d
 
 | Function | Purpose |
 |----------|---------|
-| `proxyCatalog` | Keyless catalog proxy (Open Library, Jikan) with login-token guard |
-| `proxyBookText` | CORS proxy for Open Library plain text fetching |
+| `proxyCatalog` | Keyless catalog proxy (Project Gutenberg/Gutendex, Open Library, Jikan) with login-token guard |
+| `proxyBookText` | Book text proxy + private Firebase Storage vault (downloads public-domain text on first read) |
 | `cleanupGallery` / `deleteGalleryPhoto` | Gallery storage cleanup + photo deletes |
 | `proxyMangaImage` | CORS proxy for MangaDex at-home image servers |
 | `proxyMangaKakalotImage` | CORS proxy for MangaKakalot chapter pages |

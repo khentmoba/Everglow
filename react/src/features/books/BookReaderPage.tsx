@@ -473,7 +473,7 @@ export function BookReaderPage({ startListening = false }: { startListening?: bo
     setWebEdition(false);
     setSlowReader(false);
     const slowTimer = window.setTimeout(() => alive && setSlowReader(true), 4000);
-    fetchBookText(candidates).then((res) => {
+    fetchBookText(candidates, book.workKey).then((res) => {
       window.clearTimeout(slowTimer);
       if (!alive) return;
       const rawText = res.text;

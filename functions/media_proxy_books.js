@@ -4,6 +4,7 @@ const common = require('./common.js');
 const { httpRoute, isAllowedBookTextUrl } = common;
 const { safeUrlPath } = require('./media_proxy_core.js');
 const { readWithIdle } = require('./stream_media_body.js');
+const { readBookFromVault, saveBookToVault } = require('./book_vault.js');
 
 const MAX_URLS = 10;
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
@@ -33,7 +34,9 @@ async function readStreamCapped(body, maxBytes, idleTimeoutMs = 15000) {
   }
 }
 
-function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse, failField, failLabel }) {
+function createBookProxy({
+  endpoint, headers, accept, timeoutMs, handleResponse, failField, failLabel, useVault = false,
+}) {
   return httpRoute(
     {
       maxInstances: 10,
@@ -52,6 +55,15 @@ function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse,
       }
 
       const candidates = urls.slice(0, MAX_URLS);
+      const vaultKey = typeof req.body?.key === 'string' ? req.body.key.trim().slice(0, 300) : '';
+      if (useVault) {
+        const allowedCandidates = candidates.filter((url) => typeof url === 'string' && isAllowedBookTextUrl(url));
+        const stored = await readBookFromVault(allowedCandidates, vaultKey);
+        if (stored) {
+          res.json({ text: stored.text, usedUrl: stored.usedUrl, attempted: [], vault: true });
+          return;
+        }
+      }
       const deadline = Date.now() + OVERALL_BUDGET_MS;
       for (let i = 0; i < candidates.length; i++) {
         const remaining = deadline - Date.now();
@@ -76,7 +88,7 @@ function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse,
             isAllowedUrl: (u) => isAllowedBookTextUrl(u.toString()),
           });
           clearTimeout(timer);
-          if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1))) return;
+          if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1), { vaultKey })) return;
         } catch (e) {
           console.warn(`${endpoint} attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
         } finally {
@@ -100,7 +112,8 @@ const proxyBookText = createBookProxy({
   timeoutMs: 12000,
   failField: 'text',
   failLabel: 'readable text',
-  async handleResponse(_req, res, response, url, attempted) {
+  useVault: true,
+  async handleResponse(_req, res, response, url, attempted, { vaultKey } = {}) {
     const contentType = response.headers.get('content-type') || '';
     if (!response.ok || !contentType.toLowerCase().includes('text/plain')) {
       await response.body?.cancel().catch(() => {});
@@ -115,7 +128,8 @@ const proxyBookText = createBookProxy({
       trimmedStart.startsWith('<html') ||
       (trimmedStart.startsWith('<') && text.trim().length < 4096);
     if (text.trim().length > 0 && !looksLikeHtml) {
-      res.json({ text, usedUrl: url, attempted });
+      const stored = await saveBookToVault(vaultKey, url, text);
+      res.json({ text, usedUrl: url, attempted, ...(stored ? { stored: true } : {}) });
       return true;
     }
     return false;

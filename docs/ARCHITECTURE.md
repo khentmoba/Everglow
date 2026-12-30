@@ -329,7 +329,7 @@ token verified when present, allow-listed upstream hosts, bounded timeouts.
 |----------|--------|---------|----------|
 | `/api/health` | GET | none | `{status, service, version, time, uptimeSeconds, checks}` |
 | `/api/proxyAIv2` | POST | `{messages, feature}` | SSE stream of `{reasoning, content}` deltas |
-| `/api/proxyBookText` | POST | `{urls: string[]}` | `{text, usedUrl, attempted}` |
+| `/api/proxyBookText` | POST | `{urls: string[], key?}` | `{text, usedUrl, attempted, vault?, stored?}` |
 | `/api/proxyMangaImage` | GET | `?url=` | proxied image bytes, `Cache-Control: private, max-age=604800, stale-while-revalidate=2592000` |
 | `/api/cleanupGallery` | POST | `{confirm: true}` | `{deleted}` (Khent only; no hosting rewrite — direct function URL only) |
 
@@ -348,7 +348,7 @@ Errors follow `{error: string}` with conventional status codes: `400` shape,
 |----------|-----|--------------|
 | Agnes 3.0 Flash (apihub.agnes-ai.com) | AI chat — 512K context, 120K input budget, 50+ tool calls, thinking | server-side AGNES_API_KEY only |
 | TMDB | cinema/anime metadata | server-side via `proxyTmdb` (authenticated, ID-token required) |
-| Open Library | book text | `proxyBookText` server fetch |
+| Project Gutenberg / Gutendex | public-domain book catalog + text | `proxyCatalog` + `proxyBookText` with private Firebase Storage vault |
 | MangaDex / Bato / Comick / Mangakakalot / Mangasee123 | manga catalog + images | allow-listed host proxies |
 | Last.fm | music status | server-side via `proxyLastfm` (authenticated) |
 

@@ -27,6 +27,7 @@ import {
   BookColors,
   bookItemToSearchResult,
   bookReadDisplay,
+  buildReadCandidates,
   isBookRead,
   searchResultToBookItem,
   type BookItem,
@@ -80,7 +81,7 @@ function writeBooksHomeCache(popular: BookSearchResult[], recent: BookSearchResu
 /** What Clair was looking at before she opened a book — remembered across routes. */
 const booksView = { tab: 0 as 0 | 1 | 2, segment: 0 as 0 | 1 | 2 | 3, scroll: 0 };
 
-const EMPTY_ADV = { title: '', author: '', publisher: '', isbn: '', yearFrom: '', yearTo: '', exact: false };
+const EMPTY_ADV = { title: '', author: '', exact: false };
 const EMPTY_SHELF_COPY = [
   ['bookmark_outline', 'Nothing queued yet', 'Tap the bookmark on any book to add it to your reading queue.'],
   ['done_all', 'Nothing read yet', 'Books you finish or mark read appear on this shelf.'],
@@ -490,27 +491,11 @@ export function BooksPage() {
         language: searchLang !== 'All' ? LANG_CODES[searchLang] : undefined,
         title: appliedAdv.title || undefined,
         author: appliedAdv.author || undefined,
-        isbn: appliedAdv.isbn || undefined,
-        publisher: appliedAdv.publisher || undefined,
         limit: searchLimit,
         sort: searchOrder,
       }).then((res) => {
         if (!alive) return;
         let list = res.results;
-        const yFrom = Number.parseInt(appliedAdv.yearFrom, 10);
-        if (Number.isFinite(yFrom)) {
-          list = list.filter((b) => {
-            const by = Number.parseInt(b.year, 10);
-            return Number.isFinite(by) && by >= yFrom;
-          });
-        }
-        const yTo = Number.parseInt(appliedAdv.yearTo, 10);
-        if (Number.isFinite(yTo)) {
-          list = list.filter((b) => {
-            const by = Number.parseInt(b.year, 10);
-            return Number.isFinite(by) && by <= yTo;
-          });
-        }
         if (appliedAdv.exact) {
           const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
           const targetTitle = norm(appliedAdv.title);
@@ -531,7 +516,7 @@ export function BooksPage() {
           list = [...list].sort((a, b) => (b.ratingCount ?? 0) - (a.ratingCount ?? 0));
         }
         setSearchResults(list);
-        const advancedFilter = Boolean(appliedAdv.title || appliedAdv.author || appliedAdv.yearFrom || appliedAdv.yearTo || appliedAdv.exact);
+        const advancedFilter = Boolean(appliedAdv.title || appliedAdv.author || appliedAdv.exact);
         setSearchTotal(advancedFilter ? list.length : res.total);
         setSearchError(list.length === 0 && catalogFailureAt() > failureAt);
         setSearching(false);
@@ -557,6 +542,10 @@ export function BooksPage() {
   };
 
   const openReader = (item: BookItem) => {
+    if (buildReadCandidates(item).length === 0) {
+      openItemDetails(item);
+      return;
+    }
     void navigate(`/books/reader?workKey=${encodeURIComponent(item.workKey)}`, { state: { book: item } });
   };
 
@@ -731,7 +720,7 @@ export function BooksPage() {
         <div style={{ ...AppTypography.cormorantBlack, fontSize: 32, lineHeight: '32px', color: AppColors.petalWhite }}>Books</div>
         <div style={{ height: 4 }} />
         <div style={{ ...AppTypography.outfitWhite, fontSize: 12, lineHeight: lineHeight(12), color: withAlpha(AppColors.roseQuartz, 0.82) }}>
-          Free classics and new finds
+          Public-domain books, ready to read
         </div>
       </div>
       {isCoupleUser && (
@@ -956,7 +945,7 @@ export function BooksPage() {
                   aria-label="Search books"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Title, author, ISBN..."
+                  placeholder="Title or author…"
                   style={{ flex: 1, background: 'transparent', border: 'none', color: BookColors.white, fontSize: 16, outlineOffset: 2 }}
                 />
                 {searchQuery && (
@@ -1017,7 +1006,7 @@ export function BooksPage() {
               </div>
               {([
                 ['EPUB', 'menu_book'],
-                ['PDF', 'picture_as_pdf'],
+                ['TXT', 'description'],
               ] as const).map(([fmt, icon]) => {
                 const active = searchFormat === fmt;
                 return (
@@ -1045,7 +1034,7 @@ export function BooksPage() {
               })}
               <button type="button" className="bare-button eg-press" onClick={() => setAdvOpen(true)} style={{ height: 44, padding: '0 14px', borderRadius: 18, background: withAlpha(BookColors.card, 0.8), border: `1px solid ${withAlpha(BookColors.rose, 0.12)}`, color: BookColors.white, fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <Icon name="tune" size={14} color={BookColors.deepRose} /> Filters
-                {(searchLang !== 'All' || appliedAdv.title || appliedAdv.author || appliedAdv.publisher || appliedAdv.isbn || appliedAdv.yearFrom || appliedAdv.yearTo || appliedAdv.exact || Boolean(searchFormat)) && (
+                {(searchLang !== 'All' || appliedAdv.title || appliedAdv.author || appliedAdv.exact || Boolean(searchFormat)) && (
                   <span style={{ minWidth: 18, height: 18, padding: '0 5px', borderRadius: 9, background: BookColors.deepRose, color: '#FFF', fontSize: 10, display: 'grid', placeItems: 'center' }}>on</span>
                 )}
               </button>
@@ -1055,9 +1044,6 @@ export function BooksPage() {
               const chips: { label: string; clear: () => void }[] = [];
               if (appliedAdv.title) chips.push({ label: `Title: ${appliedAdv.title}`, clear: () => setAppliedAdv({ ...appliedAdv, title: '' }) });
               if (appliedAdv.author) chips.push({ label: `Author: ${appliedAdv.author}`, clear: () => setAppliedAdv({ ...appliedAdv, author: '' }) });
-              if (appliedAdv.publisher) chips.push({ label: `Publisher: ${appliedAdv.publisher}`, clear: () => setAppliedAdv({ ...appliedAdv, publisher: '' }) });
-              if (appliedAdv.isbn) chips.push({ label: `ISBN: ${appliedAdv.isbn}`, clear: () => setAppliedAdv({ ...appliedAdv, isbn: '' }) });
-              if (appliedAdv.yearFrom || appliedAdv.yearTo) chips.push({ label: `Years: ${appliedAdv.yearFrom || '…'}–${appliedAdv.yearTo || '…'}`, clear: () => setAppliedAdv({ ...appliedAdv, yearFrom: '', yearTo: '' }) });
               if (appliedAdv.exact) chips.push({ label: 'Exact match', clear: () => setAppliedAdv({ ...appliedAdv, exact: false }) });
               if (searchFormat) chips.push({ label: `Format: ${searchFormat}`, clear: () => setSearchFormat('') });
               if (searchLang !== 'All') chips.push({ label: `Language: ${searchLang}`, clear: () => setSearchLang('All') });
@@ -1128,7 +1114,7 @@ export function BooksPage() {
                       Type to discover magic
                     </div>
                     <div style={{ fontSize: 13, color: BookColors.muted, marginTop: 6 }}>
-                      Search any book, author, or subject across the full database.
+                      Search Project Gutenberg’s public-domain library.
                     </div>
                     {recentSearches.length > 0 && (
                       <div style={{ marginTop: 20, display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
@@ -1242,8 +1228,6 @@ export function BooksPage() {
                   {([
                     ['Title', 'title', 'e.g. Pride and Prejudice'],
                     ['Author', 'author', 'e.g. Jane Austen'],
-                    ['Publisher', 'publisher', 'e.g. Penguin Classics'],
-                    ['ISBN', 'isbn', 'e.g. 9780141439518'],
                   ] as const).map(([lbl, key, ph]) => (
                     <div key={lbl} style={{ marginBottom: 10 }}>
                       <div style={ADV_LABEL_STYLE}>{lbl}</div>
@@ -1256,27 +1240,10 @@ export function BooksPage() {
                       />
                     </div>
                   ))}
-                  <div style={{ display: 'flex', gap: 10, marginBottom: 12 }}>
-                    {([
-                      ['YEAR FROM', 'Year from', 'yearFrom', 'e.g. 1900'],
-                      ['YEAR TO', 'Year to', 'yearTo', 'e.g. 1950'],
-                    ] as const).map(([lbl, aria, key, ph]) => (
-                      <div key={key} style={{ flex: 1 }}>
-                        <div style={ADV_LABEL_STYLE}>{lbl}</div>
-                        <input
-                          aria-label={aria}
-                          value={adv[key]}
-                          onChange={(e) => setAdv((prev) => ({ ...prev, [key]: e.target.value }))}
-                          placeholder={ph}
-                          style={ADV_INPUT_STYLE}
-                        />
-                      </div>
-                    ))}
-                  </div>
                   <div style={{ marginBottom: 14 }}>
                     <div style={{ ...ADV_LABEL_STYLE, marginBottom: 6 }}>Format</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                      {['EPUB', 'PDF', 'TXT', 'MOBI', 'FB2', 'HTML'].map((fmt) => (
+                      {['EPUB', 'TXT', 'HTML'].map((fmt) => (
                         <button key={fmt} type="button" className="bare-button" onClick={() => setSearchFormat(searchFormat === fmt ? '' : fmt)} style={{ minHeight: 40, padding: '0 14px', borderRadius: 14, background: searchFormat === fmt ? withAlpha(BookColors.deepRose, 0.22) : withAlpha(BookColors.card, 0.8), border: `1px solid ${searchFormat === fmt ? withAlpha(BookColors.deepRose, 0.6) : withAlpha(BookColors.rose, 0.12)}`, color: searchFormat === fmt ? BookColors.white : BookColors.muted, fontSize: 12, fontWeight: 700 }}>{fmt}</button>
                       ))}
                     </div>
@@ -1307,15 +1274,11 @@ export function BooksPage() {
                     type="button"
                     className="bare-button"
                     onClick={() => {
-                      const primary = [adv.title, adv.author, adv.publisher, adv.isbn].map((x) => x.trim()).filter(Boolean)[0];
+                      const primary = [adv.title, adv.author].map((x) => x.trim()).filter(Boolean)[0];
                       if (primary) setSearchQuery(primary);
                       setAppliedAdv({
                         title: adv.title.trim(),
                         author: adv.author.trim(),
-                        publisher: adv.publisher.trim(),
-                        isbn: adv.isbn.trim(),
-                        yearFrom: adv.yearFrom.trim(),
-                        yearTo: adv.yearTo.trim(),
                         exact: adv.exact,
                       });
                       setAdvOpen(false);
