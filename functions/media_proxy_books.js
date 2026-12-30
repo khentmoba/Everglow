@@ -6,9 +6,22 @@ const { safeUrlPath } = require('./media_proxy_core.js');
 const { readWithIdle } = require('./stream_media_body.js');
 
 const MAX_URLS = 10;
-const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+const MAX_TEXT_BYTES = 32 * 1024 * 1024;
+const MAX_TEXT_CHUNK_CHARS = 2 * 1024 * 1024;
 const MAX_EPUB_BYTES = 7 * 1024 * 1024;
-const OVERALL_BUDGET_MS = 45_000;
+const OVERALL_BUDGET_MS = 40_000;
+
+function sendBookText(res, text, usedUrl, offset, attempted) {
+  const start = Number.isInteger(offset) && offset > 0 ? offset : 0;
+  const chunk = text.slice(start, start + MAX_TEXT_CHUNK_CHARS);
+  const nextOffset = start + chunk.length;
+  res.json({
+    text: chunk,
+    usedUrl,
+    attempted,
+    ...(nextOffset < text.length ? { nextOffset, length: text.length } : {}),
+  });
+}
 
 async function readStreamCapped(body, maxBytes, idleTimeoutMs = 15000) {
   if (!body || typeof body.getReader !== 'function') return null;
@@ -52,6 +65,7 @@ function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse,
       }
 
       const candidates = urls.slice(0, MAX_URLS);
+      const offset = Number.isInteger(req.body?.offset) && req.body.offset > 0 ? req.body.offset : 0;
       const deadline = Date.now() + OVERALL_BUDGET_MS;
       for (let i = 0; i < candidates.length; i++) {
         const remaining = deadline - Date.now();
@@ -65,7 +79,7 @@ function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse,
         // Bounds time-to-headers only: clear as soon as fetch resolves so a
         // slow-but-valid body is governed by the per-chunk idle deadline in
         // readStreamCapped instead of being aborted mid-body by this timer.
-        // (The 45s budget is only checked between candidates below; a single
+        // (The 40s budget is only checked between candidates below; a single
         // slow body is bounded by the idle deadline + platform timeout.)
         const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, remaining));
         try {
@@ -76,7 +90,7 @@ function createBookProxy({ endpoint, headers, accept, timeoutMs, handleResponse,
             isAllowedUrl: (u) => isAllowedBookTextUrl(u.toString()),
           });
           clearTimeout(timer);
-          if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1))) return;
+          if (await handleResponse(req, res, response, url, candidates.slice(0, i + 1), { offset })) return;
         } catch (e) {
           console.warn(`${endpoint} attempt ${i} failed (${safeUrlPath(url)}):`, e.message);
         } finally {
@@ -100,7 +114,7 @@ const proxyBookText = createBookProxy({
   timeoutMs: 12000,
   failField: 'text',
   failLabel: 'readable text',
-  async handleResponse(_req, res, response, url, attempted) {
+  async handleResponse(_req, res, response, url, attempted, { offset } = {}) {
     const contentType = response.headers.get('content-type') || '';
     if (!response.ok || !contentType.toLowerCase().includes('text/plain')) {
       await response.body?.cancel().catch(() => {});
@@ -115,7 +129,7 @@ const proxyBookText = createBookProxy({
       trimmedStart.startsWith('<html') ||
       (trimmedStart.startsWith('<') && text.trim().length < 4096);
     if (text.trim().length > 0 && !looksLikeHtml) {
-      res.json({ text, usedUrl: url, attempted });
+      sendBookText(res, text, url, offset, attempted);
       return true;
     }
     return false;

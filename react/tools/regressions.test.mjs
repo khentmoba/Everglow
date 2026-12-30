@@ -482,35 +482,62 @@ test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back b
           contentType: 'application/json',
           body: JSON.stringify({ description: 'Classic novel.', subjects: ['Gothic'] }),
         });
-      } else {
+      } else if (url.searchParams.get('base') === 'gutendex') {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({
-            docs: [{ key: '/works/OL1W', title: 'Frankenstein', author_name: ['Mary Shelley'], ia: ['pg84'] }],
-            numFound: 1,
+            count: 1,
+            results: [{
+              id: 84,
+              title: 'Frankenstein',
+              authors: [{ name: 'Shelley, Mary' }],
+              subjects: ['Gothic'],
+              languages: ['en'],
+              download_count: 1000,
+              formats: {
+                'text/plain; charset=utf-8': 'https://www.gutenberg.org/cache/epub/84/pg84.txt',
+                'application/epub+zip': 'https://www.gutenberg.org/ebooks/84.epub.noimages',
+              },
+            }],
           }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ docs: [], numFound: 0 }),
         });
       }
     });
     await page.route('https://everglow-1c6db.web.app/api/proxyBookText**', async (route) => {
+      const fullText = [
+        '*** START OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
+        '',
+        'CHAPTER I',
+        'You will rejoice to hear that no disaster has accompanied the commencement of an enterprise.',
+        '',
+        'CHAPTER II',
+        'I am already far north of London, and as I walk in the streets of Petersburgh, I feel a cold northern breeze.',
+        '',
+        '*** END OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
+      ].join('\n');
+      const splitAt = fullText.indexOf('CHAPTER II');
+      const firstPart = fullText.slice(0, splitAt);
+      const secondPart = fullText.slice(splitAt);
+      const usedUrl = 'https://www.gutenberg.org/files/84/84-0.txt';
+      const body = JSON.parse(route.request().postData() || '{}');
+      const offset = Number(body.offset || 0);
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          usedUrl: 'https://www.gutenberg.org/files/84/84-0.txt',
-          text: [
-            '*** START OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
-            '',
-            'CHAPTER I',
-            'You will rejoice to hear that no disaster has accompanied the commencement of an enterprise.',
-            '',
-            'CHAPTER II',
-            'I am already far north of London, and as I walk in the streets of Petersburgh, I feel a cold northern breeze.',
-            '',
-            '*** END OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***',
-          ].join('\n'),
-        }),
+        body: JSON.stringify(
+          offset === 0
+            ? { usedUrl, text: firstPart, nextOffset: firstPart.length, length: fullText.length }
+            : offset === firstPart.length
+              ? { usedUrl, text: secondPart }
+              : { usedUrl: '', text: '', error: 'bad offset' },
+        ),
       });
     });
 
@@ -524,6 +551,7 @@ test('BookReaderPage splits chapters with TOC/TTS and direct-entry canPop back b
     await searchInput.press('Enter');
     await page.waitForSelector('text=Frankenstein', { timeout: 5_000 });
     await page.getByText('Frankenstein').first().click();
+    await page.waitForSelector('text=Mary Shelley', { timeout: 5_000 });
     await page.waitForSelector('button:has-text("Listen")', { timeout: 5_000 });
     await page.locator('button:has-text("Read")').first().click();
 
