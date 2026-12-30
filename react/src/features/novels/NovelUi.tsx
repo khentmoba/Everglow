@@ -5,6 +5,7 @@ import { lineHeight } from '../../core/theme/paint';
 import { Fonts } from '../../core/theme/typography';
 import { dartStringHash } from '../../shared/utils/dart';
 import { Icon } from '../../shared/widgets/Icon';
+import { canPop } from '../../shared/widgets/MaterialFields';
 import { NOVEL_SOURCES, NovelColors, type NovelSourceId, type NovelSummary } from './novelTypes';
 
 const PAPERBACK_STOCKS: Array<{ bg: string; rule: string; obi: string; obiInk: string }> = [
@@ -501,7 +502,7 @@ export function NovelBackButton({
       type="button"
       className="bare-button"
       aria-label="Back"
-      onClick={() => (window.history.length > 1 ? navigate(-1) : navigate(to))}
+      onClick={() => (canPop() ? navigate(-1) : navigate(to))}
       style={{
         width: 38,
         height: 38,

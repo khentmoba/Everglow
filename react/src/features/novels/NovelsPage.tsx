@@ -22,6 +22,8 @@ import {
 import {
   listDdlNovels,
   listWebNovelPopular,
+  readCachedDdlNovels,
+  readCachedWebNovelPopular,
   searchNovels,
 } from './novelSources';
 import {
@@ -80,9 +82,9 @@ export function NovelsPage() {
   const urlQuery = searchParams.get('q') ?? '';
   const tab: NovelTabKey = rawTab && VALID_TABS.has(rawTab) ? rawTab : urlQuery ? 'search' : 'home';
 
-  const [fresh, setFresh] = useState<NovelSummary[]>([]);
-  const [popular, setPopular] = useState<NovelSummary[]>([]);
-  const [homeLoading, setHomeLoading] = useState(true);
+  const [fresh, setFresh] = useState<NovelSummary[]>(() => readCachedDdlNovels());
+  const [popular, setPopular] = useState<NovelSummary[]>(() => readCachedWebNovelPopular());
+  const [homeLoading, setHomeLoading] = useState(() => readCachedDdlNovels().length === 0);
   const [homeError, setHomeError] = useState(false);
   const [homeAttempt, setHomeAttempt] = useState(0);
 
@@ -148,16 +150,20 @@ export function NovelsPage() {
 
   useEffect(() => {
     let alive = true;
-    setHomeLoading(true);
+    const force = homeAttempt > 0;
+    const hasDdlSeed = readCachedDdlNovels().length > 0;
+    if (force || !hasDdlSeed) setHomeLoading(true);
     setHomeError(false);
-    void Promise.allSettled([listDdlNovels(1, 24), listWebNovelPopular()])
+    void Promise.allSettled([listDdlNovels(1, 24, force), listWebNovelPopular(force)])
       .then(([ddlResult, wnResult]) => {
         if (!alive) return;
         const ddlRows = ddlResult.status === 'fulfilled' ? ddlResult.value : [];
         const wnRows = wnResult.status === 'fulfilled' ? wnResult.value : [];
-        setFresh(ddlRows);
-        setPopular(wnRows);
-        setHomeError(ddlRows.length === 0 && wnRows.length === 0);
+        if (ddlRows.length > 0) setFresh(ddlRows);
+        if (wnRows.length > 0) setPopular(wnRows);
+        if (ddlRows.length === 0 && !hasDdlSeed) {
+          setHomeError(true);
+        }
       })
       .finally(() => {
         if (alive) setHomeLoading(false);
@@ -882,6 +888,8 @@ export function NovelsPage() {
         shelfCount={shelfCards.length}
         readingCount={progress.length}
         searchInputRef={searchRef}
+        backLabel={auth.isCinemaOnlyUser ? 'Back to Cinema' : 'Back to Dashboard'}
+        onBack={() => void navigate(auth.isCinemaOnlyUser ? '/cinema' : '/dashboard')}
         onSelectTab={(next) => setTab(next)}
         onQueryChange={(value) => {
           setQuery(value);

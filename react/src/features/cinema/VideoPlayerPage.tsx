@@ -34,6 +34,7 @@ import {
 import { isDialogOpen, showModalBottomSheet, useDialogOpen } from '../../shared/widgets/Dialogs';
 import { isEditableTarget, resolveEverglowPlayerKey } from '../../shared/widgets/everglowPlayerKeys';
 import { Icon } from '../../shared/widgets/Icon';
+import { canPop } from '../../shared/widgets/MaterialFields';
 import { OfflineVideoHud } from '../../shared/widgets/OfflineVideoHud';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
 import { Tooltip } from '../../shared/widgets/Tooltip';
@@ -1800,7 +1801,7 @@ function VideoPlayerScreen(props: PlayerProps) {
   c.playerAreaHeight = Math.min(maxPlayerHeight, (width * 9) / 16);
 
   const goBack = () => {
-    if (window.history.length > 1) void navigate(-1);
+    if (canPop()) void navigate(-1);
     else void navigate('/cinema');
   };
   c.onNavigateBack = goBack;
