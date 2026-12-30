@@ -15,8 +15,7 @@ import { EverglowFeatureHeader } from '../../shared/widgets/EverglowFeatureHeade
 import { EverglowIconButton, EverglowScaffold } from '../../shared/widgets/EverglowScaffold';
 import { EverglowEmptyState, EverglowSkeleton, EverglowStreamView } from '../../shared/widgets/EverglowStates';
 import { Icon } from '../../shared/widgets/Icon';
-import { showAddJournalEntryDialog } from './AddJournalEntryDialog';
-import { AuthorDot, showJournalDetailSheet } from './JournalDetailSheet';
+import { AuthorDot } from './JournalDetailSheet';
 import { JournalEntryCard } from './JournalEntryCard';
 import { Logger } from '../../core/system/logger';
 import { JOURNAL_CATEGORIES, journalService, preview, type JournalCategory, type JournalEntry } from './journalService';
@@ -34,17 +33,23 @@ const supportsOverflowAnchor =
   CSS.supports('overflow-anchor', 'auto');
 
 function showAddDialog() {
-  void showAddJournalEntryDialog(authService.currentUser ?? 'unknown');
+  void import('./AddJournalEntryDialog').then((m) =>
+    m.showAddJournalEntryDialog(authService.currentUser ?? 'unknown'),
+  );
 }
 
 function showEntryDetail(entry: JournalEntry) {
-  void showJournalDetailSheet({
-    entry,
-    onEdit: (close) => {
-      close();
-      void showAddJournalEntryDialog(authService.currentUser ?? entry.author, entry);
-    },
-  });
+  void import('./JournalDetailSheet').then((m) =>
+    m.showJournalDetailSheet({
+      entry,
+      onEdit: (close) => {
+        close();
+        void import('./AddJournalEntryDialog').then((add) =>
+          add.showAddJournalEntryDialog(authService.currentUser ?? entry.author, entry),
+        );
+      },
+    }),
+  );
 }
 
 // Stable tap handler for the (memoized) journal cards: the card passes its

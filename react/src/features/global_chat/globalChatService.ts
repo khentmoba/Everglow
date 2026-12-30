@@ -1,21 +1,7 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  type DocumentData,
-  type QuerySnapshot,
-  type Timestamp,
-} from 'firebase/firestore';
+import type { DocumentData, QuerySnapshot, Timestamp } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
-import { db } from '../../core/services/firebase';
-import { Changes, isPermissionDeniedError, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
+import { loadFirestore } from '../../core/services/firebaseApp';
+import { Changes, isPermissionDeniedError, lazySource, snapshots, withFirestoreTimeout, withGetTimeout, type Source } from '../../core/utils/liveSource';
 
 export interface GlobalChatMessage {
   id: string;
@@ -56,27 +42,30 @@ export function watchGlobalChat(max = 100): Source<GlobalChatMessage[]> {
   if (AgentMode.demo) {
     return demoChanges.source;
   }
-  const q = query(collection(db, 'global_chat_messages'), orderBy('createdAt', 'desc'), limit(max));
-  return withFirestoreTimeout(
-    snapshots<QuerySnapshot<DocumentData>, GlobalChatMessage[]>(
-      (next, error) => onSnapshot(q, next, error),
-      (snap) =>
-        snap.docs
-          .map((d) => {
-            const data = d.data();
-            const ts = data.createdAt as Timestamp | undefined;
-            return {
-              id: d.id,
-              senderUid: String(data.senderUid ?? ''),
-              senderName: String(data.senderName ?? 'member'),
-              text: String(data.text ?? ''),
-              createdAt: ts && typeof ts.toDate === 'function' ? ts.toDate() : new Date(),
-            };
-          })
-          .reverse(),
-    ),
-    { label: 'global-chat', idleMs: 240_000 },
-  );
+  return lazySource(async () => {
+    const { db, fs } = await loadFirestore();
+    const q = fs.query(fs.collection(db, 'global_chat_messages'), fs.orderBy('createdAt', 'desc'), fs.limit(max));
+    return withFirestoreTimeout(
+      snapshots<QuerySnapshot<DocumentData>, GlobalChatMessage[]>(
+        (next, error) => fs.onSnapshot(q, next, error),
+        (snap) =>
+          snap.docs
+            .map((d) => {
+              const data = d.data();
+              const ts = data.createdAt as Timestamp | undefined;
+              return {
+                id: d.id,
+                senderUid: String(data.senderUid ?? ''),
+                senderName: String(data.senderName ?? 'member'),
+                text: String(data.text ?? ''),
+                createdAt: ts && typeof ts.toDate === 'function' ? ts.toDate() : new Date(),
+              };
+            })
+            .reverse(),
+      ),
+      { label: 'global-chat', idleMs: 240_000 },
+    );
+  });
 }
 
 export async function sendGlobalChatMessage(opts: {
@@ -106,37 +95,31 @@ export async function sendGlobalChatMessage(opts: {
     demoChanges.emit();
     return;
   }
+  const { db, fs } = await loadFirestore();
   const payload = {
     senderUid: opts.senderUid,
     senderName: opts.senderName,
     text: clean,
-    createdAt: serverTimestamp(),
+    createdAt: fs.serverTimestamp(),
   };
-  // 25s deadline (sanctuary pattern): offline, a bare write hangs until the
-  // SDK reconnects and the spinner never ends. With a clientId the doc id
-  // is deterministic, so a retry after an ambiguous failure pre-checks and
-  // skips instead of duplicating (global_chat allows create only, no
-  // update, so setDoc-on-existing would be permission-denied). Two truly
-  // simultaneous attempts can both pass the check; the loser's setDoc then
-  // throws permission-denied — re-check and treat as landed.
   if (opts.clientId) {
-    const ref = doc(db, 'global_chat_messages', opts.clientId);
-    const existing = await withGetTimeout(getDoc(ref), 'global chat send dup-check');
+    const ref = fs.doc(db, 'global_chat_messages', opts.clientId);
+    const existing = await withGetTimeout(fs.getDoc(ref), 'global chat send dup-check');
     if (existing.exists()) return;
     try {
-      await withGetTimeout(setDoc(ref, payload), 'global chat send');
+      await withGetTimeout(fs.setDoc(ref, payload), 'global chat send');
     } catch (e) {
       if (!isPermissionDeniedError(e)) throw e;
       let landedExists = false;
       try {
-        landedExists = (await withGetTimeout(getDoc(ref), 'global chat send race-check')).exists();
+        landedExists = (await withGetTimeout(fs.getDoc(ref), 'global chat send race-check')).exists();
       } catch {
-        throw e; // keep the original error; a retry self-heals via the dup-check
+        throw e;
       }
       if (!landedExists) throw e;
     }
   } else {
-    await withGetTimeout(setDoc(doc(db, 'global_chat_messages', `${opts.senderUid}_${Date.now()}`), payload), 'global chat send');
+    await withGetTimeout(fs.setDoc(fs.doc(db, 'global_chat_messages', `${opts.senderUid}_${Date.now()}`), payload), 'global chat send');
   }
 }
 
@@ -147,5 +130,6 @@ export async function deleteGlobalChatMessage(messageId: string): Promise<void> 
     demoChanges.emit();
     return;
   }
-  await withGetTimeout(deleteDoc(doc(db, 'global_chat_messages', messageId)), 'global chat delete');
+  const { db, fs } = await loadFirestore();
+  await withGetTimeout(fs.deleteDoc(fs.doc(db, 'global_chat_messages', messageId)), 'global chat delete');
 }
