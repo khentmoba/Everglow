@@ -245,6 +245,10 @@ class AuthService {
     return this.currentUser != null && ((this.user != null && !this.user.isAnonymous) || this.isOfflineMode);
   }
 
+  get hasOptimisticSession(): boolean {
+    return !this.hasResolvedAuthState && this.currentUser != null && !this.isAgentSession;
+  }
+
   get partnerName(): string {
     return this.partnerNameResolved ?? 'Partner';
   }

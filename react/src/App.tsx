@@ -251,6 +251,20 @@ function computeGuardSync(
   const isPublic = pathname === '/' || AgentMode.isActive.value;
   if (!authService.isSessionLoaded) return { redirectTo: null, needsAuthWait: false, activateProfile };
   if (!AgentMode.isActive.value && !(pathname === '/' && authService.currentUser == null) && !authService.hasResolvedAuthState) {
+    if (authService.hasOptimisticSession) {
+      if (pathname === '/' && target == null) {
+        const landing = startupLandingRedirect(pathname, true, true, authService.isCinemaOnlyUser);
+        if (landing != null) {
+          RouteMemory.clear();
+          return { redirectTo: landing, needsAuthWait: false, activateProfile };
+        }
+      }
+      if (authService.isCinemaOnlyUser) {
+        const bounce = cinemaOnlyRedirect(pathname);
+        if (bounce != null && bounce !== pathname) return { redirectTo: bounce, needsAuthWait: false, activateProfile };
+      }
+      return { redirectTo: null, needsAuthWait: false, activateProfile };
+    }
     return { redirectTo: null, needsAuthWait: true, activateProfile };
   }
   const authed = authService.hasActiveSession;
