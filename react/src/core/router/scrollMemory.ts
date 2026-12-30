@@ -74,43 +74,36 @@ export function useRememberedScroll(
     let restoring = target > 0;
     restoringRef.current = restoring;
     let userTouched = false;
-    lastKnownScrollRef.current = el.scrollTop;
+    lastKnownScrollRef.current = restoring ? el.scrollTop : 0;
 
-    const tryRestore = () => {
-      if (!restoring || userTouched) return;
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      if (maxScroll <= 0) return;
-      const next = Math.min(target, maxScroll);
-      if (Math.abs(el.scrollTop - next) > 1) {
-        el.scrollTop = next;
-        lastKnownScrollRef.current = el.scrollTop;
-      }
-      if (el.scrollTop >= target - 2) {
-        restoring = false;
-        restoringRef.current = false;
-      }
-    };
+    let raf = 0;
+    let stopRestoreTimer: number | undefined;
+    let observer: ResizeObserver | null = null;
 
-    tryRestore();
-    const raf = window.requestAnimationFrame(tryRestore);
-    const stopRestoreTimer = window.setTimeout(() => {
+    const finishRestore = () => {
       restoring = false;
       restoringRef.current = false;
-    }, 2500);
-
-    const observer =
-      typeof ResizeObserver !== 'undefined'
-        ? new ResizeObserver(() => tryRestore())
-        : null;
-    if (observer) {
-      observer.observe(el);
-      if (el.firstElementChild) observer.observe(el.firstElementChild);
-    }
+      if (raf) {
+        window.cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      if (stopRestoreTimer != null) {
+        window.clearTimeout(stopRestoreTimer);
+        stopRestoreTimer = undefined;
+      }
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      el.removeEventListener('wheel', cancelRestore);
+      el.removeEventListener('touchstart', cancelRestore);
+      el.removeEventListener('pointerdown', cancelRestore);
+      window.removeEventListener('keydown', onKeyDown);
+    };
 
     const cancelRestore = () => {
       userTouched = true;
-      restoring = false;
-      restoringRef.current = false;
+      finishRestore();
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -127,6 +120,35 @@ export function useRememberedScroll(
       }
     };
 
+    if (restoring) {
+      const tryRestore = () => {
+        if (!restoring || userTouched) return;
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        if (maxScroll <= 0) return;
+        const next = Math.min(target, maxScroll);
+        if (Math.abs(el.scrollTop - next) > 1) {
+          el.scrollTop = next;
+          lastKnownScrollRef.current = el.scrollTop;
+        }
+        if (el.scrollTop >= target - 2) finishRestore();
+      };
+
+      tryRestore();
+      if (restoring) {
+        raf = window.requestAnimationFrame(tryRestore);
+        stopRestoreTimer = window.setTimeout(finishRestore, 2500);
+        if (typeof ResizeObserver !== 'undefined') {
+          observer = new ResizeObserver(() => tryRestore());
+          observer.observe(el);
+          if (el.firstElementChild) observer.observe(el.firstElementChild);
+        }
+        el.addEventListener('wheel', cancelRestore, { passive: true });
+        el.addEventListener('touchstart', cancelRestore, { passive: true });
+        el.addEventListener('pointerdown', cancelRestore, { passive: true });
+        window.addEventListener('keydown', onKeyDown, { passive: true });
+      }
+    }
+
     let saveTimer: number | undefined;
     const onScroll = () => {
       if (restoring || isAfterLogout()) return;
@@ -141,21 +163,11 @@ export function useRememberedScroll(
     };
 
     el.addEventListener('scroll', onScroll, { passive: true });
-    el.addEventListener('wheel', cancelRestore, { passive: true });
-    el.addEventListener('touchstart', cancelRestore, { passive: true });
-    el.addEventListener('pointerdown', cancelRestore, { passive: true });
-    window.addEventListener('keydown', onKeyDown, { passive: true });
 
     return () => {
-      window.cancelAnimationFrame(raf);
-      window.clearTimeout(stopRestoreTimer);
+      finishRestore();
       window.clearTimeout(saveTimer);
-      observer?.disconnect();
       el.removeEventListener('scroll', onScroll);
-      el.removeEventListener('wheel', cancelRestore);
-      el.removeEventListener('touchstart', cancelRestore);
-      el.removeEventListener('pointerdown', cancelRestore);
-      window.removeEventListener('keydown', onKeyDown);
     };
   }, [key, ref, ready, persist]);
 }
