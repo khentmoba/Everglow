@@ -265,15 +265,23 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(SHELL).then(async (cache) => {
         const cachedShell = await cache.match("/index.html");
-        const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-        if (cachedShell && offline) {
-          // Offline boots stay instant: serve the cached shell directly.
+        if (cachedShell) {
+          // Stale-while-revalidate: SHELL atomically precaches /index.html alongside its exact
+          // entry chunks before activation, so serving cachedShell is instant (~2 ms) and cannot
+          // reference missing hashed chunks. Trigger SW update check in the background so deploys
+          // install a fresh versioned SHELL without overwriting this build's matched /index.html.
+          const bg = [];
+          if (event.preloadResponse) {
+            bg.push(Promise.resolve(event.preloadResponse).catch(() => undefined));
+          }
+          if (typeof navigator === "undefined" || navigator.onLine !== false) {
+            if (self.registration && typeof self.registration.update === "function") {
+              bg.push(self.registration.update().catch(() => undefined));
+            }
+          }
+          if (bg.length > 0) event.waitUntil?.(Promise.all(bg));
           return cachedShell;
         }
-        // Network-first when online (3s race): after a deploy the cached
-        // old shell references hashed JS that no longer exists in the new
-        // hosting dist, so serving it would strand the boot screen.
-        // Fall back to the cached shell only on failure/offline.
         try {
           const preloaded = await event.preloadResponse;
           if (preloaded) {
@@ -294,7 +302,6 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         } catch {
-          if (cachedShell) return cachedShell;
           return Response.error();
         }
       })

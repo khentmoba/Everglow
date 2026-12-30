@@ -215,8 +215,9 @@ export function DashboardPage() {
   const { width } = useViewport();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [showLoadVeil, setShowLoadVeil] = useState(() => DashboardLoadVeilControl.consumePasscodeLoaderRequest());
-  useRememberedScroll('dashboard', scrollRef, auth.isReady, { persist: false });
-  const { activeZone, registerZone, jumpTo } = useDashboardZones(scrollRef, auth.isReady);
+  const canRenderShell = auth.isReady || auth.hasOptimisticSession;
+  useRememberedScroll('dashboard', scrollRef, canRenderShell, { persist: false });
+  const { activeZone, registerZone, jumpTo } = useDashboardZones(scrollRef, canRenderShell);
   const [lowerZonesRequested, setLowerZonesRequested] = useState(false);
   const jump = useCallback(
     (id: DashboardZoneId) => {
@@ -239,7 +240,7 @@ export function DashboardPage() {
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [auth.isReady]);
+  }, [canRenderShell]);
 
   useEffect(() => {
     if (!showLoadVeil) return;
@@ -258,7 +259,7 @@ export function DashboardPage() {
     return () => clearTimeout(t);
   }, [auth.isReady, auth.currentUser]);
 
-  if (!auth.isReady) {
+  if (!canRenderShell) {
     return (
       <div style={{ position: 'fixed', inset: 0 }}>
         <EverglowBackground baseColor={AppColors.inkDeep} />
