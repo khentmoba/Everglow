@@ -107,7 +107,8 @@ test('buildCanaryDiscordPayload renders an alarm panel and an all-clear panel', 
   assert.match(embed.description, /ZONES   : 3\/4   \[###-\]/);
   assert.match(embed.description, /03 TV 1399 S1E1\s+FAIL/);
   assert.match(embed.description, /-> cinema: no playable stream/);
-  assert.match(embed.footer.text, /<t:1766600000:R>/);
+  assert.equal(embed.footer.text, 'Last sweep · 30-min auto-check');
+  assert.equal(embed.timestamp, new Date(failing.at).toISOString());
   assert.deepEqual(alarm.allowed_mentions, { parse: [] });
 
   const clear = buildCanaryDiscordPayload({ ...failing, ok: true, passed: 4, cases: [] }, {
