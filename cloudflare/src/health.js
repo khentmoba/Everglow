@@ -124,7 +124,9 @@ export function buildCanaryDiscordPayload(result, { recovered = false, event = f
         description: `\`\`\`\n${lines.join('\n')}\n\`\`\``.slice(0, 4096),
         color: alarm ? DISCORD_ALARM_RED : DISCORD_CLEAR_GREEN,
         footer: {
-          text: `Last sweep <t:${Math.floor(at / 1000)}:R> · 30-min auto-check`,
+          // Discord does not render <t:…> timestamps in embed footers; the
+          // embed timestamp below already shows the sweep time.
+          text: 'Last sweep · 30-min auto-check',
         },
         timestamp: new Date(at).toISOString(),
       },

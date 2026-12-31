@@ -140,7 +140,8 @@ function vidnestCandidates(streams, limit = VIDNEST_SOURCE_LIMIT) {
   return out;
 }
 
-async function fetchText(url, headers, timeoutMs, signal) {
+async function fetchText(url, headers, timeoutMs, signal, gate) {
+  if (gate) await gate(signal);
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
   if (signal) {
@@ -163,7 +164,7 @@ async function fetchText(url, headers, timeoutMs, signal) {
   }
 }
 
-async function fetchVidnestProvider(config, mediaType, tmdbId, season, ep, signal) {
+async function fetchVidnestProvider(config, mediaType, tmdbId, season, ep, signal, gate) {
   const isTv = mediaType === 'tv';
   const path = isTv
     ? `/${config.slug}/tv/${encodeURIComponent(tmdbId)}/${season}/${ep}`
@@ -178,11 +179,13 @@ async function fetchVidnestProvider(config, mediaType, tmdbId, season, ep, signa
       { Accept: 'application/json, text/plain, */*', 'User-Agent': VIDNEST_UA },
       VIDNEST_DIRECT_TIMEOUT_MS,
       signal,
+      gate,
     );
     status = direct.status;
     if (direct.ok) text = direct.text;
-  } catch {
+  } catch (e) {
     if (signal?.aborted) throw new Error('vidnest: aborted');
+    if (e?.message?.startsWith('cinema: subrequest')) throw e;
   }
   if (!text) {
     // Cloudflare Workers egress IPs are rate-limited by promox directly; the
@@ -205,6 +208,7 @@ async function fetchVidnestProvider(config, mediaType, tmdbId, season, ep, signa
       },
       VIDNEST_TIMEOUT_MS,
       signal,
+      gate,
     );
     if (!viaProxyRes.ok) throw new Error(`vidnest ${config.slug} ${viaProxyRes.status || status}`);
     text = viaProxyRes.text;
@@ -216,6 +220,7 @@ async function fetchVidnestProvider(config, mediaType, tmdbId, season, ep, signa
 
 async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) {
   const limit = opts.candidateLimit || VIDNEST_SOURCE_LIMIT;
+  const gate = opts.gate;
   const local = new AbortController();
   const onAbort = () => local.abort();
   if (signal) {
@@ -223,7 +228,7 @@ async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) 
     else signal.addEventListener('abort', onAbort, { once: true });
   }
   try {
-    const result = await Promise.any(
+    return await Promise.any(
       VIDNEST_PROVIDERS.map(async (config) => {
         const { streams, viaProxy } = await fetchVidnestProvider(
           config,
@@ -232,6 +237,7 @@ async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) 
           season,
           ep,
           local.signal,
+          gate,
         );
         const rawCandidates = vidnestCandidates(streams, limit);
         if (!rawCandidates.length) throw new Error(`vidnest ${config.key}: no hls source`);
@@ -252,9 +258,13 @@ async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) 
         };
       }),
     );
-    return result;
-  } catch {
-    throw new Error('vidnest: no playable source');
+  } catch (e) {
+    if (signal?.aborted) throw new Error('vidnest: aborted');
+    const budgetErr = Array.isArray(e?.errors)
+      ? e.errors.find((err) => err?.message?.startsWith('cinema: subrequest'))
+      : null;
+    if (budgetErr) throw budgetErr;
+    throw new Error('vidnest: no playable source', { cause: e });
   } finally {
     local.abort();
     if (signal) signal.removeEventListener('abort', onAbort);

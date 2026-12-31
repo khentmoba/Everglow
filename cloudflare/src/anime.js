@@ -101,6 +101,11 @@ const CINEMA_MIN_MOVIE_SECONDS = 35 * 60;
 const FRAMEXTV_SOURCE_LIMIT = 4;
 const FRAMEXTV_FALLBACK_SOURCE_LIMIT = 1;
 const FRAMEXTV_FALLBACK_BATCH = 4;
+// Cloudflare caps a Worker/DO invocation at 50 subrequests. Keep a Cinema
+// resolve (including subtitle lookups) under that, leaving headroom for auth.
+const CINEMA_SUBREQUEST_BUDGET = 46;
+const CINEMA_HEDGE_SUBREQUEST_LIMIT = 14;
+const CINEMA_HEDGE_SOURCE_LIMIT = 2;
 const YUME_BUDGET_MS = 12000;
 const YUME_AUTO_SERVER_MS = 4500;
 const YUME_HEDGE_MS = 1800;
@@ -110,7 +115,8 @@ const EVERGLOW_HEDGE_MS = 1200;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-async function fetchT(url, init, ms, outer, consume) {
+async function fetchT(url, init, ms, outer, consume, gate) {
+  if (gate) await gate(outer);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   const onAbort = () => {
@@ -1278,7 +1284,7 @@ function resolveProviderProfile(provider, hostname = '', sealedHeaders = null) {
   };
 }
 
-async function fetchPlaylist(url, timeoutMs, label, headers = megavidHeaders(), signal) {
+async function fetchPlaylist(url, timeoutMs, label, headers = megavidHeaders(), signal, gate) {
   const prefix = streamHostPrefix(url);
   return fetchT(url, { headers }, timeoutMs, signal, async (res) => {
     if (!res.ok) throw new Error(`${prefix} ${label} ${res.status}`);
@@ -1287,10 +1293,10 @@ async function fetchPlaylist(url, timeoutMs, label, headers = megavidHeaders(), 
       throw new Error(`${prefix} ${label} is not a playlist`);
     }
     return text;
-  });
+  }, gate);
 }
 
-async function fetchSegmentHead(url, timeoutMs, label, headers = megavidHeaders(), signal) {
+async function fetchSegmentHead(url, timeoutMs, label, headers = megavidHeaders(), signal, gate) {
   const prefix = streamHostPrefix(url);
   return fetchT(
     url,
@@ -1338,6 +1344,7 @@ async function fetchSegmentHead(url, timeoutMs, label, headers = megavidHeaders(
         } catch {}
       }
     },
+    gate,
   );
 }
 
@@ -1420,14 +1427,15 @@ async function verifyStream(masterUrl, headers = megavidHeaders(), signal, opts 
   const prefix = streamHostPrefix(masterUrl);
   const playlistMs = opts.playlistMs || 8000;
   const segmentMs = opts.segmentMs || 10000;
-  const masterText = await fetchPlaylist(masterUrl, playlistMs, 'playlist', headers, signal);
+  const gate = opts.gate;
+  const masterText = await fetchPlaylist(masterUrl, playlistMs, 'playlist', headers, signal, gate);
   const variants = playlistUris(masterText, masterUrl, { variantsOnly: true });
   const medias =
     variants.length > 0
       ? await Promise.all(
           variants.slice(0, 1).map(async (v) => ({
             url: v,
-            text: await fetchPlaylist(v, playlistMs, 'variant', headers, signal),
+            text: await fetchPlaylist(v, playlistMs, 'variant', headers, signal, gate),
           })),
         )
       : [{ url: masterUrl, text: masterText }];
@@ -1443,12 +1451,12 @@ async function verifyStream(masterUrl, headers = megavidHeaders(), signal, opts 
   const keyMatch = first.text.match(/#EXT-X-KEY[^\r\n]*URI="([^"]+)"/);
   if (keyMatch) {
     const keyUrl = resolvePlaylistUrl(keyMatch[1], first.url);
-    if (keyUrl) checks.push(fetchSegmentHead(keyUrl, segmentMs, 'key', headers, signal));
+    if (keyUrl) checks.push(fetchSegmentHead(keyUrl, segmentMs, 'key', headers, signal, gate));
   }
   const mapMatch = first.text.match(/#EXT-X-MAP[^\r\n]*URI="([^"]+)"/);
   if (mapMatch) {
     const mapUrl = resolvePlaylistUrl(mapMatch[1], first.url);
-    if (mapUrl) checks.push(fetchSegmentHead(mapUrl, segmentMs, 'init map', headers, signal));
+    if (mapUrl) checks.push(fetchSegmentHead(mapUrl, segmentMs, 'init map', headers, signal, gate));
   }
   let audioTracks = [];
   for (const { url: mediaUrl, text: mediaText } of medias) {
@@ -1465,7 +1473,7 @@ async function verifyStream(masterUrl, headers = megavidHeaders(), signal, opts 
     const segment = resolvePlaylistUrl(parsed.uris[0], mediaUrl);
     if (!segment) throw new Error(`${prefix}: playlist has no segments`);
     checks.push(
-      fetchSegmentHead(segment, segmentMs, 'segment', headers, signal).then((head) => {
+      fetchSegmentHead(segment, segmentMs, 'segment', headers, signal, gate).then((head) => {
         assertPlayableHead(head, segment, 'segment', { encrypted: Boolean(keyMatch) });
         if (!audioTracks.length) audioTracks = parseTsAudioTracks(head);
         return true;
@@ -2158,6 +2166,7 @@ async function resolveFramextv(mediaType, tmdbId, season, ep, providerKey, signa
       }
       return readLimitedJsonCf(res, 2 * 1024 * 1024);
     },
+    opts.gate,
   );
   if (!data || data.success !== true) throw new Error(`framextv ${label} miss`);
   const provider = String(data.provider || providerKey || '');
@@ -2190,6 +2199,63 @@ function cinemaServerId(hit) {
   return row ? row.id : '';
 }
 
+function createCinemaSubrequestGate() {
+  let total = 0;
+  let hedge = 0;
+  let framextvPending = 0;
+  let waiters = [];
+  const spend = () => {
+    if (total >= CINEMA_SUBREQUEST_BUDGET) {
+      throw new Error('cinema: subrequest budget exhausted');
+    }
+    total += 1;
+  };
+  const release = () => {
+    if (framextvPending > 0) return;
+    const pending = waiters;
+    waiters = [];
+    for (const waiter of pending) {
+      waiter.cleanup?.();
+      waiter.resolve();
+    }
+  };
+  return {
+    framextv: () => spend(),
+    hedge: async (signal) => {
+      while (framextvPending > 0 && hedge >= CINEMA_HEDGE_SUBREQUEST_LIMIT) {
+        if (signal?.aborted) throw new Error('cinema: subrequest aborted');
+        await new Promise((resolve, reject) => {
+          const waiter = { resolve, reject };
+          waiters.push(waiter);
+          if (!signal) return;
+          const onAbort = () => {
+            waiters = waiters.filter((w) => w !== waiter);
+            reject(new Error('cinema: subrequest aborted'));
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          waiter.cleanup = () => signal.removeEventListener('abort', onAbort);
+        });
+      }
+      if (signal?.aborted) throw new Error('cinema: subrequest aborted');
+      spend();
+      hedge += 1;
+    },
+    trackFramextv() {
+      framextvPending += 1;
+      let settled = false;
+      return () => {
+        if (settled) return;
+        settled = true;
+        framextvPending -= 1;
+        if (framextvPending <= 0) {
+          framextvPending = 0;
+          release();
+        }
+      };
+    },
+  };
+}
+
 function selectPreferredTsAudioLang(verified, preferredLang) {
   if (!preferredLang) return '';
   const audioTracks = verified?.audioTracks;
@@ -2207,6 +2273,9 @@ function selectPreferredTsAudioLang(verified, preferredLang) {
 async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts = {}) {
   const isTv = mediaType === 'tv';
   if (!key) throw new Error('cinema: stamp key unavailable');
+  const subrequests = createCinemaSubrequestGate();
+  const framextvGate = subrequests.framextv;
+  const hedgeGate = subrequests.hedge;
   const picked = opts.server ? cinemaServer(opts.server) : null;
   if (opts.server && !picked) throw new Error('cinema: unknown server');
   const preferredLang =
@@ -2217,6 +2286,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   let healthSnap = opts.healthSnapshot || null;
   if (!healthSnap) {
     try {
+      if (opts.health) framextvGate();
       healthSnap = await healthClient.snapshot();
     } catch {
       healthSnap = null;
@@ -2232,6 +2302,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
   const recordHealth = (provider, ok, ms) => {
     if (!provider) return;
     try {
+      if (opts.health) framextvGate();
       const pending = healthClient.record(provider, ok, ms);
       if (pending && typeof pending.catch === 'function') pending.catch(() => {});
     } catch {}
@@ -2261,6 +2332,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       ? fetchEverglowSubtitles(mediaType, tmdbId, season, ep, {
           tmdbApiKey: opts.tmdbApiKey,
           imdbId: opts.imdbId,
+          gate: framextvGate,
         })
           .then((tracks) => {
             everglowSubsDone = true;
@@ -2285,7 +2357,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
           ep,
           row ? row.key : '',
           signal,
-          { candidateLimit },
+          { candidateLimit, gate: framextvGate },
         );
         if (!row && !cinemaServerId(candidate)) {
           throw new Error(`framextv auto picked an unlisted provider: ${candidate.key}`);
@@ -2303,7 +2375,11 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
           candidate.candidates,
           candidate.provider,
           signal,
-          isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
+          {
+            ...(verifyOpts || {}),
+            ...(isTv ? {} : { minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS }),
+            gate: framextvGate,
+          },
         );
         const ms = Date.now() - startedAt;
         const providerKey = rowKey || candidate.key;
@@ -2334,13 +2410,18 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
       const startedAt = Date.now();
       try {
         const candidate = await resolveVidnest(mediaType, tmdbId, season, ep, signal, {
-          candidateLimit: FRAMEXTV_SOURCE_LIMIT,
+          candidateLimit: CINEMA_HEDGE_SOURCE_LIMIT,
+          gate: hedgeGate,
         });
         const playable = await firstPlayable(
           candidate.candidates,
           candidate.provider,
           signal,
-          isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
+          {
+            ...(verifyOpts || {}),
+            ...(isTv ? {} : { minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS }),
+            gate: hedgeGate,
+          },
         );
         const ms = Date.now() - startedAt;
         recordHealth('vidnest', true, ms);
@@ -2384,13 +2465,17 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
               season,
               ep,
               local.signal,
-              { candidateLimit: FRAMEXTV_SOURCE_LIMIT, preferredLang },
+              { candidateLimit: CINEMA_HEDGE_SOURCE_LIMIT, preferredLang, gate: hedgeGate },
             );
             const playable = await firstPlayable(
               candidate.candidates,
               candidate.provider,
               local.signal,
-              isTv ? verifyOpts : { ...(verifyOpts || {}), minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS },
+              {
+                ...(verifyOpts || {}),
+                ...(isTv ? {} : { minDurationSeconds: CINEMA_MIN_MOVIE_SECONDS }),
+                gate: hedgeGate,
+              },
             );
             return {
               candidate,
@@ -2465,6 +2550,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
     };
     let winner;
     if (picked) {
+      const donePicked = subrequests.trackFramextv();
       const pickedAttempt = attemptRow(
         picked,
         { playlistMs: CINEMA_PICK_PLAYLIST_MS },
@@ -2477,16 +2563,19 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         const startFallback = (err) => {
           if (fallbackStarted) return;
           fallbackStarted = true;
-          const fallbacks = isOriginDownError(err)
-            ? [pickedAttempt, attemptIndependent(undefined, budgetCtrl.signal)]
-            : [
-                pickedAttempt,
-                raceFallback(fallbackOrder, undefined),
-                attemptIndependent(undefined, budgetCtrl.signal),
-              ];
+          const fallbacks = [pickedAttempt];
+          if (!isOriginDownError(err)) {
+            const fallbackRace = raceFallback(fallbackOrder, undefined);
+            fallbackRace.catch(() => {});
+            const doneFallback = subrequests.trackFramextv();
+            fallbackRace.then(doneFallback, doneFallback);
+            fallbacks.push(fallbackRace);
+          }
+          fallbacks.push(attemptIndependent(undefined, budgetCtrl.signal));
           Promise.any(fallbacks).then(resolve, reject);
         };
         pickedAttempt.then(resolve, startFallback);
+        pickedAttempt.then(donePicked, donePicked);
         if (fallbackOrder.length > 0) {
           hedgeTimer = setTimeout(() => startFallback(), pickHedgeMs);
         }
@@ -2500,10 +2589,12 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
         budgetCtrl.signal,
       );
       autoAttempt.catch(() => {});
+      const doneFramextv = subrequests.trackFramextv();
       const framextvPath = autoAttempt.catch((err) => {
         if (isOriginDownError(err)) throw err;
         return raceFallback(fallbackOrder, undefined);
       });
+      framextvPath.then(doneFramextv, doneFramextv);
       let vidnestStarted = false;
       let resolveVidnest;
       let rejectVidnest;
