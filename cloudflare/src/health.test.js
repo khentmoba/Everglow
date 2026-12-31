@@ -295,6 +295,7 @@ test('StreamHealth validates /canary/case index and computes alert/recovery in /
     { name: 'movie 603', ok: true },
     { name: 'tv 1399 s1e1', ok: false, error: 'cinema: no playable stream' },
     { name: 'anime 21 ep1', ok: true },
+    { name: 'novel mount hua', ok: true },
   ];
   const finFail = await (
     await health.fetch(
@@ -306,7 +307,8 @@ test('StreamHealth validates /canary/case index and computes alert/recovery in /
     )
   ).json();
   assert.equal(finFail.result.ok, false);
-  assert.equal(finFail.result.passed, 3);
+  assert.equal(finFail.result.passed, 4);
+  assert.equal(finFail.result.total, 5);
   assert.equal(finFail.shouldAlert, true);
   assert.equal(finFail.recovered, false);
 
@@ -321,7 +323,7 @@ test('StreamHealth validates /canary/case index and computes alert/recovery in /
     )
   ).json();
   assert.equal(finOk.result.ok, true);
-  assert.equal(finOk.result.passed, 4);
+  assert.equal(finOk.result.passed, 5);
   assert.equal(finOk.shouldAlert, false);
   assert.equal(finOk.recovered, true);
 });
@@ -379,4 +381,52 @@ test('createHealthClient snapshots and records through the Durable Object bindin
     calls.map((c) => `${c.method} ${c.url.split('/').pop()}`),
     ['GET status', 'POST health'],
   );
+});
+
+test('StreamHealth runs the novel mount hua canary case and reports 401 blocks', async () => {
+  const realFetch = globalThis.fetch;
+  const state = fakeState();
+  const health = new StreamHealth(state, { CDN_STAMP_KEY: 'k' });
+  const runCase = () =>
+    health.fetch(
+      new Request('https://health.everglow.internal/canary/case', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ index: 4 }),
+      }),
+    );
+  try {
+    globalThis.fetch = async () =>
+      new Response('Title: Return of the Mount Hua Sect\n' + 'Mount Hua Sect story content. '.repeat(12), {
+        status: 200,
+      });
+    const okData = await (await runCase()).json();
+    assert.equal(okData.result.name, 'novel mount hua');
+    assert.equal(okData.result.ok, true);
+    assert.equal(okData.result.server, 'novelfull');
+
+    globalThis.fetch = async () => new Response('AuthenticationRequiredError', { status: 401 });
+    const failData = await (await runCase()).json();
+    assert.equal(failData.result.name, 'novel mount hua');
+    assert.equal(failData.result.ok, false);
+    assert.equal(failData.result.error, 'novel proxy 401 (blocked)');
+
+    const alarm = buildCanaryDiscordPayload({
+      at: 1766600000000,
+      ok: false,
+      passed: 4,
+      total: 5,
+      cases: [
+        { name: 'movie 1003596', ok: true },
+        { name: 'movie 603', ok: true },
+        { name: 'tv 1399 s1e1', ok: true },
+        { name: 'anime 21 ep1', ok: true },
+        failData.result,
+      ],
+    }, { event: true });
+    assert.match(alarm.embeds[0].description, /05 NOVEL MOUNT HUA\s+FAIL/);
+    assert.match(alarm.embeds[0].description, /-> novel proxy 401 \(blocked\)/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
