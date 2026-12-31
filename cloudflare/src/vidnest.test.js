@@ -175,3 +175,26 @@ test('resolveVidnest falls back to the Framextv proxy when direct vidnest reques
     globalThis.fetch = realFetch;
   }
 });
+
+test('resolveVidnest batches providers to avoid burning the subrequest budget in one wave', async () => {
+  const realFetch = globalThis.fetch;
+  const directUrls = [];
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.startsWith(`${VIDNEST_ORIGIN}/`)) directUrls.push(u);
+      if (u.includes('/flixhq/movie/603')) {
+        return new Response(
+          await encryptEnvelope({ streams: [{ url: 'https://cdn.vidnest.test/batch1.m3u8', type: 'hls' }] }),
+          { status: 200 },
+        );
+      }
+      return new Response('no', { status: 502 });
+    };
+    const out = await resolveVidnest('movie', 603, 1, 1, undefined, { candidateLimit: 4 });
+    assert.equal(out.provider, 'vidnest');
+    assert.ok(directUrls.length <= 3, `expected at most 3 direct provider calls in batch 1, got ${directUrls.length}`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

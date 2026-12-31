@@ -2544,6 +2544,7 @@ async function resolveCinema(mediaType, tmdbId, season, ep, proxyBase, key, opts
           lastError = e;
           const errs = Array.isArray(e?.errors) ? e.errors : [e];
           if (errs.length > 0 && errs.every(isOriginDownError)) break;
+          if (errs.some((err) => err?.message?.startsWith('cinema: subrequest'))) break;
         }
       }
       throw lastError || new Error('cinema: no playable stream');

@@ -67,10 +67,56 @@ async function getJson<T>(url: string, ms = 15000): Promise<T | null> {
 
 const READER_CACHE_TTL_MS = 30_000;
 const READER_CACHE_LIMIT = 32;
+const READER_MIN_GAP_MS = 1200;
+const READER_BLOCK_COOLDOWN_MS = 60_000;
+const READER_RATE_LIMIT_COOLDOWN_MS = 15_000;
 const readerCache = new Map<string, { value: string; expiresAt: number }>();
 const readerInFlight = new Map<string, Promise<string | null>>();
+let readerLastAt = 0;
+let readerBlockedUntil = 0;
+let readerGate: Promise<void> = Promise.resolve();
 
 clearOnLogout(readerCache);
+clearOnLogout({
+  clear: () => {
+    readerLastAt = 0;
+    readerBlockedUntil = 0;
+  },
+});
+
+export function isReaderProxyPaused(): boolean {
+  return Date.now() < readerBlockedUntil;
+}
+
+function readerBlockedMessage(fallback: string): string {
+  if (isReaderProxyPaused()) {
+    return 'The reader proxy paused requests from this network. Wait a moment or open the chapter directly.';
+  }
+  return fallback;
+}
+
+async function waitReaderTurn(): Promise<void> {
+  const prev = readerGate;
+  let release!: () => void;
+  readerGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    const gap = READER_MIN_GAP_MS - (Date.now() - readerLastAt);
+    if (gap > 0) await pause(gap);
+    readerLastAt = Date.now();
+  } finally {
+    release();
+  }
+}
+
+function parseRetryAfterMs(header: string | null): number {
+  if (!header) return 0;
+  const seconds = Number(header.trim());
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(10_000, Math.round(seconds * 1000));
+  return 0;
+}
 
 function readCachedMarkdown(cacheKey: string): string | null {
   const hit = readerCache.get(cacheKey);
@@ -97,11 +143,16 @@ async function getReaderMarkdown(
   const cached = readCachedMarkdown(cacheKey);
   if (cached) return cached;
 
+  if (isReaderProxyPaused()) return null;
+
   const existing = readerInFlight.get(cacheKey);
   if (existing) return existing;
 
   const task = (async (): Promise<string | null> => {
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (isReaderProxyPaused()) return null;
+      await waitReaderTurn();
+      if (isReaderProxyPaused()) return null;
       try {
         const resp = await fetchBounded(
           `${READER}${path}`,
@@ -119,7 +170,22 @@ async function getReaderMarkdown(
           if (text) writeCachedMarkdown(cacheKey, text);
           return text;
         }
-        if (resp.status < 500 && resp.status !== 429) {
+        if (resp.status === 401) {
+          readerBlockedUntil = Date.now() + READER_BLOCK_COOLDOWN_MS;
+          Logger.w(`[novels] reader proxy ${resp.status} ${path}`);
+          return null;
+        }
+        if (resp.status === 429) {
+          if (attempt === 0) {
+            const waitMs = parseRetryAfterMs(resp.headers?.get('Retry-After') ?? null) || 2000;
+            await pause(waitMs);
+            continue;
+          }
+          readerBlockedUntil = Date.now() + READER_RATE_LIMIT_COOLDOWN_MS;
+          Logger.w(`[novels] reader proxy ${resp.status} ${path}`);
+          return null;
+        }
+        if (resp.status < 500) {
           Logger.w(`[novels] reader proxy ${resp.status} ${path}`);
           return null;
         }
@@ -536,20 +602,20 @@ function parseFwnDetail(markdown: string, slug: string): { novel: NovelSummary; 
 
 async function getFwnBook(slug: string): Promise<NovelSummary> {
   const markdown = await getReaderMarkdown(`${FWN}/novel/${slug}`);
-  if (!markdown) throw new NovelError('blocked', 'Mirror site did not answer just now.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('Mirror site did not answer just now.'));
   return parseFwnDetail(markdown, slug).novel;
 }
 
 async function fetchFwnChapters(slug: string): Promise<NovelChapterRef[]> {
   const markdown = await getReaderMarkdown(`${FWN}/novel/${slug}`);
-  if (!markdown) throw new NovelError('blocked', 'Mirror site did not answer just now.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('Mirror site did not answer just now.'));
   return parseFwnDetail(markdown, slug).chapters;
 }
 
 async function fetchFwnChapter(slug: string, chapterPath: string): Promise<NovelChapter> {
   const cleanPath = chapterPath.replace(/^\/+/, '');
   const markdown = await getReaderMarkdown(`${FWN}/novel/${slug}/${cleanPath}`);
-  if (!markdown) throw new NovelError('blocked', 'Mirror site did not answer just now.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('Mirror site did not answer just now.'));
   if (/404: Not Found|Page not found/i.test(markdown.slice(0, 500))) {
     throw new NovelError('missing', 'That chapter is not on the mirror yet.');
   }
@@ -689,7 +755,7 @@ function parseNfDetail(markdown: string, slug: string): { novel: NovelSummary; p
 
 async function getNovelFullBook(slug: string): Promise<NovelSummary> {
   const markdown = await getReaderMarkdown(`${NF}/${slug}.html`);
-  if (!markdown) throw new NovelError('blocked', 'NovelFull did not answer just now.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('NovelFull did not answer just now.'));
   return parseNfDetail(markdown, slug).novel;
 }
 
@@ -712,7 +778,7 @@ async function fetchNovelFullChapters(slug: string): Promise<NovelChapterRef[]> 
     }
   }
   const markdown = await getReaderMarkdown(`${NF}/${slug}.html`);
-  if (!markdown) throw new NovelError('blocked', 'NovelFull did not answer just now.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('NovelFull did not answer just now.'));
   const { pageChapters } = parseNfDetail(markdown, slug);
   if (pageChapters.length === 0) throw new NovelError('empty', 'No chapters found on NovelFull.');
   return pageChapters;
@@ -722,7 +788,7 @@ async function fetchNovelFullChapter(slug: string, chapterPath: string): Promise
   const cleanPath = chapterPath.replace(/^\/+/, '');
   const fullPath = cleanPath.startsWith(`${slug}/`) ? cleanPath : `${slug}/${cleanPath}`;
   const markdown = await getReaderMarkdown(`${NF}/${fullPath}`);
-  if (!markdown) throw new NovelError('blocked', 'NovelFull did not answer just now.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('NovelFull did not answer just now.'));
   if (/404 Not Found|Page not found/i.test(markdown.slice(0, 500))) {
     throw new NovelError('missing', 'That chapter could not be found.');
   }
@@ -815,7 +881,7 @@ export async function getWebNovelBook(bookId: string, fallbackSlug = ''): Promis
       return getFwnBook(fallbackSlug);
     }
   }
-  throw new NovelError('blocked', 'WebNovel did not answer just now.');
+  throw new NovelError('blocked', readerBlockedMessage('WebNovel did not answer just now.'));
 }
 
 export function parseWebNovelCatalog(markdown: string): NovelChapterRef[] {
@@ -846,7 +912,7 @@ export function parseWebNovelCatalog(markdown: string): NovelChapterRef[] {
 
 export async function fetchWebNovelChapters(bookId: string): Promise<NovelChapterRef[]> {
   const markdown = await getReaderMarkdown(`${WN}/book/${bookId}/catalog`, '.j_catalog_list', 9000);
-  if (!markdown) throw new NovelError('blocked', 'WebNovel’s chapter list did not load.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('WebNovel’s chapter list did not load.'));
   return parseWebNovelCatalog(markdown);
 }
 
@@ -907,7 +973,7 @@ export function parseWebNovelChapter(markdown: string, bookId: string, id: strin
 
 export async function fetchWebNovelChapter(bookId: string, id: string): Promise<NovelChapter> {
   const markdown = await getReaderMarkdown(`${WN}/book/${bookId}/${id}`);
-  if (!markdown) throw new NovelError('blocked', 'WebNovel did not answer just now.');
+  if (!markdown) throw new NovelError('blocked', readerBlockedMessage('WebNovel did not answer just now.'));
   return parseWebNovelChapter(markdown, bookId, id);
 }
 
@@ -1001,8 +1067,21 @@ export async function getNovelChapter(
     const at = rest.indexOf(':');
     const slug = at > 0 ? rest.slice(0, at) : novel.slug || slugifyTitle(novel.title);
     const path = at > 0 ? rest.slice(at + 1) : rest;
-    const chapter = await fetchNovelFullChapter(slug, path);
-    return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
+    try {
+      const chapter = await fetchNovelFullChapter(slug, path);
+      return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
+    } catch (e) {
+      if (!isReaderProxyPaused() && e instanceof NovelError && ref.n > 0) {
+        try {
+          const fallback = await fetchFwnChapter(slug, `chapter-${ref.n}`);
+          return { ...fallback, id: ref.id, n: ref.n, title: fallback.title || ref.title };
+        } catch (fallbackErr) {
+          if (isReaderProxyPaused()) throw fallbackErr;
+          // Rethrow original error below.
+        }
+      }
+      throw e;
+    }
   }
   if (ref.id.startsWith('fwn:')) {
     const rest = ref.id.slice(4);
@@ -1017,8 +1096,22 @@ export async function getNovelChapter(
     return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
   }
   if (novel.source === 'nf') {
-    const chapter = await fetchNovelFullChapter(novel.slug || novel.sourceId, ref.id);
-    return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
+    const slug = novel.slug || novel.sourceId;
+    try {
+      const chapter = await fetchNovelFullChapter(slug, ref.id);
+      return { ...chapter, n: ref.n || chapter.n, title: chapter.title || ref.title };
+    } catch (e) {
+      if (!isReaderProxyPaused() && e instanceof NovelError && ref.n > 0) {
+        try {
+          const fallback = await fetchFwnChapter(slug, `chapter-${ref.n}`);
+          return { ...fallback, id: ref.id, n: ref.n, title: fallback.title || ref.title };
+        } catch (fallbackErr) {
+          if (isReaderProxyPaused()) throw fallbackErr;
+          // Rethrow original error below.
+        }
+      }
+      throw e;
+    }
   }
   if (novel.source === 'wn') {
     try {
