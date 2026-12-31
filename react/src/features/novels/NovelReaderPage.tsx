@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '../../core/services/auth';
 import { Logger } from '../../core/system/logger';
@@ -198,15 +198,19 @@ export function NovelReaderPage() {
   const position = index >= 0 ? index + 1 : 0;
 
   const pendingRestoreRef = useRef<{ chapterId: string; percent: number } | null>(null);
+  const loadingRef = useRef(false);
 
   useEffect(() => {
     if (!novel || !chapterId) return;
     let alive = true;
+    loadingRef.current = true;
     setState('loading');
     setError(null);
     userScrolledRef.current = false;
     restoredChapterRef.current = '';
     lastScrollTopRef.current = 0;
+    pendingRestoreRef.current = null;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     const ref: NovelChapterRef = currentRef ?? {
       id: chapterId,
       n: routeState?.chapterN || chapterNumberFromId(chapterId),
@@ -225,12 +229,15 @@ export function NovelReaderPage() {
         const clamped = initialPercent > 0.02 && initialPercent < 0.98 ? initialPercent : 0;
         percentRef.current = clamped;
         pendingRestoreRef.current = { chapterId, percent: clamped };
+        loadingRef.current = false;
         setChapterProgress(clamped);
         setChapter(loaded);
         setState('ready');
       })
       .catch((e) => {
         if (!alive) return;
+        loadingRef.current = false;
+        pendingRestoreRef.current = null;
         setChapter(null);
         setError(novelErrorMessage(e));
         setState('error');
@@ -241,36 +248,32 @@ export function NovelReaderPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [novel, chapterId, attempt]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (state !== 'ready' || !chapter) return;
     const pending = pendingRestoreRef.current;
     if (!pending || pending.chapterId !== chapterId) return;
-    const raf = window.requestAnimationFrame(() => {
-      pendingRestoreRef.current = null;
-      const node = scrollRef.current;
-      if (!node) return;
-      if (pending.percent > 0) {
-        const scrollable = node.scrollHeight - node.clientHeight;
-        if (scrollable > 24) {
-          if (saveTimer.current) {
-            window.clearTimeout(saveTimer.current);
-            saveTimer.current = null;
-          }
-          userScrolledRef.current = false;
-          node.scrollTop = Math.round(pending.percent * scrollable);
-          lastScrollTopRef.current = node.scrollTop;
-          percentRef.current = pending.percent;
-          restoredChapterRef.current = chapterId;
-          return;
+    pendingRestoreRef.current = null;
+    const node = scrollRef.current;
+    if (!node) return;
+    if (pending.percent > 0) {
+      const scrollable = node.scrollHeight - node.clientHeight;
+      if (scrollable > 24) {
+        if (saveTimer.current) {
+          window.clearTimeout(saveTimer.current);
+          saveTimer.current = null;
         }
+        userScrolledRef.current = false;
+        node.scrollTop = Math.round(pending.percent * scrollable);
+        lastScrollTopRef.current = node.scrollTop;
+        percentRef.current = pending.percent;
+        restoredChapterRef.current = chapterId;
+        return;
       }
-      if (!userScrolledRef.current) {
-        node.scrollTo({ top: 0 });
-        lastScrollTopRef.current = 0;
-        percentRef.current = 0;
-      }
-    });
-    return () => window.cancelAnimationFrame(raf);
+    }
+    userScrolledRef.current = false;
+    node.scrollTop = 0;
+    lastScrollTopRef.current = 0;
+    percentRef.current = 0;
   }, [state, chapter, chapterId]);
 
   // If a page refresh on a locked WebNovel chapter failed before the chapter
@@ -367,7 +370,7 @@ export function NovelReaderPage() {
 
   const onScroll = () => {
     const node = scrollRef.current;
-    if (!node || !chapter) return;
+    if (!node || !chapter || state !== 'ready' || loadingRef.current || pendingRestoreRef.current !== null) return;
     const top = node.scrollTop;
     const delta = top - lastScrollTopRef.current;
     lastScrollTopRef.current = top;

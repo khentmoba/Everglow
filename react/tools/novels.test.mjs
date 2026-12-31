@@ -227,6 +227,84 @@ test('Novels: browse, open detail, read chapters, search, keep progress, and gua
   });
 });
 
+test('Novels: advancing from the bottom of a chapter lands at the top of the next chapter', async () => {
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 430, height: 667 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
+
+    const getScrollInfo = () =>
+      page.evaluate(() => {
+        const article = document.querySelector('article');
+        let node = article?.parentElement;
+        while (node && node.scrollHeight <= node.clientHeight + 24) node = node.parentElement;
+        if (!node) return { found: false, scrollTop: -1, maxScroll: 0 };
+        return {
+          found: true,
+          scrollTop: node.scrollTop,
+          maxScroll: node.scrollHeight - node.clientHeight,
+        };
+      });
+
+    const scrollToBottom = () =>
+      page.evaluate(() => {
+        const article = document.querySelector('article');
+        let node = article?.parentElement;
+        while (node && node.scrollHeight <= node.clientHeight + 24) node = node.parentElement;
+        if (!node) return 0;
+        const max = node.scrollHeight - node.clientHeight;
+        node.scrollTop = max;
+        node.dispatchEvent(new Event('scroll'));
+        return node.scrollTop;
+      });
+
+    await page.goto(`${baseUrl}/novels?agent=khentsgdz&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Latest updates').waitFor({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'The Lantern Keeper' }).first().click();
+    await page.getByText('Start reading').waitFor({ timeout: 10_000 });
+    await page.getByText('Start reading').click();
+    await page.getByText(/Chapter 1 of 24/).waitFor({ timeout: 10_000 });
+
+    // Wait for Chapter 2 prefetch to populate the local cache, then scroll to the bottom of Chapter 1.
+    await page.waitForTimeout(200);
+    const ch1Bottom = await scrollToBottom();
+    assert.ok(ch1Bottom > 100, `expected Chapter 1 to be scrollable, got scrollTop=${ch1Bottom}`);
+
+    await page.getByRole('button', { name: 'Next chapter', exact: true }).click();
+    await page.getByText(/Chapter 2 of 24/).waitFor({ timeout: 10_000 });
+    await page.waitForTimeout(250);
+    const ch2AfterNext = await getScrollInfo();
+    assert.equal(ch2AfterNext.scrollTop, 0, `expected Chapter 2 to open at top, got scrollTop=${ch2AfterNext.scrollTop}`);
+
+    // Real-world case: prefetched Chapter 3 is shorter than Chapter 2, so swapping DOM clamps scrollTop
+    // and fires a scroll event before requestAnimationFrame.
+    await page.evaluate(() => {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.includes('novel_text_v1:ddl:demo-1::ddl:demo-1#3')) {
+          const parsed = JSON.parse(localStorage.getItem(k) || '{}');
+          if (Array.isArray(parsed.paragraphs)) {
+            parsed.paragraphs = parsed.paragraphs.slice(0, 5);
+            localStorage.setItem(k, JSON.stringify(parsed));
+          }
+        }
+      }
+    });
+    const ch2Bottom = await scrollToBottom();
+    assert.ok(ch2Bottom > 100, `expected Chapter 2 to be scrollable, got scrollTop=${ch2Bottom}`);
+
+    await page.getByRole('button', { name: 'Next chapter', exact: true }).click();
+    await page.getByText(/Chapter 3 of 24/).waitFor({ timeout: 10_000 });
+    await page.waitForTimeout(250);
+    const ch3AfterNext = await getScrollInfo();
+    assert.equal(ch3AfterNext.scrollTop, 0, `expected shorter prefetched Chapter 3 to open at top, got scrollTop=${ch3AfterNext.scrollTop}`);
+
+    assert.deepEqual(pageErrors, []);
+    await context.close();
+  });
+});
+
 test('Novels: production CSP allows live Divine Dao Library and NovelFull (Return of the Mount Hua Sect)', async (t) => {
   assert.ok(PROD_CSP.includes('connect-src'), 'firebase.json must define a connect-src CSP directive');
   await withDistServer(async (baseUrl, browser) => {
