@@ -5,7 +5,7 @@ import { Icon } from '../../shared/widgets/Icon';
 import { NetflixColors } from './cinemaTypes';
 import { resumeSecondsOf, type MediaItem } from './cinemaTypes';
 
-export type CinemaPlaybackAction = 'resume' | 'restart' | 'episodes' | 'finished' | 'remove';
+export type CinemaPlaybackAction = 'resume' | 'restart' | 'episodes' | 'finished' | 'finished_together' | 'remove';
 
 function formatHms(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -15,7 +15,7 @@ function formatHms(totalSeconds: number): string {
   return `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
-export function showCinemaPlaybackSheet(item: MediaItem): Promise<CinemaPlaybackAction | null> {
+export function showCinemaPlaybackSheet(item: MediaItem, isCouple = false): Promise<CinemaPlaybackAction | null> {
   const seconds = resumeSecondsOf(item) ?? item.currentTimestamp ?? 0;
   const position = formatHms(seconds);
   const isTv = item.mediaType === 'tv';
@@ -86,6 +86,20 @@ export function showCinemaPlaybackSheet(item: MediaItem): Promise<CinemaPlayback
           {isTv ? 'Mark series finished' : 'Mark movie finished'}
         </div>
       </button>
+
+      {isCouple && (
+        <button type="button" className="bare-button" onClick={() => close('finished_together')} style={rowStyle}>
+          <Icon name="favorite" size={20} color={AppColors.auroraRose} />
+          <div style={{ flex: 1 }}>
+            <div style={{ ...AppTypography.outfitBold, fontSize: 14, color: AppColors.petalWhite }}>
+              {isTv ? 'Mark finished together' : 'Watched together'}
+            </div>
+            <div style={{ fontSize: 11.5, color: Derived.textMuted }}>
+              Logs to both Khent &amp; Clair&apos;s lists for Wrapped.
+            </div>
+          </div>
+        </button>
+      )}
 
       <button type="button" className="bare-button" onClick={() => close('remove')} style={rowStyle}>
         <Icon name="remove_circle_outline" size={20} color={NetflixColors.accent} />

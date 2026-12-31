@@ -765,7 +765,8 @@ test('Mobile polish: Dashboard Quick Access 8+More, Cinema tab URL/Back sync, an
 
     await page.waitForSelector('button[aria-label="Cinema"]', { timeout: 5_000 });
     assert.equal(await page.locator('button[aria-label="Desktop App"]').count(), 0);
-    await page.getByRole('button', { name: /More spaces \(8\)/ }).click();
+    await page.getByRole('button', { name: /More spaces \(9\)/ }).click();
+    await page.waitForSelector('button[aria-label="Capsule"]', { timeout: 5_000 });
     await page.waitForSelector('button[aria-label="Desktop App"]', { timeout: 5_000 });
     await page.getByRole('button', { name: 'Show less' }).click();
     assert.equal(await page.locator('button[aria-label="Desktop App"]').count(), 0);

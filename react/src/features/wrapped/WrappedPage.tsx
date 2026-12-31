@@ -35,7 +35,9 @@ export function WrappedPage() {
     return Number.isFinite(n) && n >= 0 ? n : 0;
   }, [searchParams]);
 
-  const [data, setData] = useState<Wrapped2026Data | null>(() => getCachedWrapped2026(auth.uid));
+  const [data, setData] = useState<Wrapped2026Data | null>(() =>
+    getCachedWrapped2026(auth.uid, auth.partnerUid, auth.currentUser),
+  );
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   const [index, setIndex] = useState(initialSlideParam);
@@ -68,7 +70,7 @@ export function WrappedPage() {
     let alive = true;
     setError(null);
     void loadWrapped2026(
-      { uid: auth.uid, partnerUid: auth.partnerUid, isCoupleUser: auth.isCoupleUser },
+      { uid: auth.uid, partnerUid: auth.partnerUid, currentUser: auth.currentUser, isCoupleUser: auth.isCoupleUser },
       { force: retryTick > 0 },
     )
       .then((res) => {
@@ -83,7 +85,7 @@ export function WrappedPage() {
     return () => {
       alive = false;
     };
-  }, [auth.isReady, auth.isCoupleUser, auth.uid, auth.partnerUid, retryTick]);
+  }, [auth.isReady, auth.isCoupleUser, auth.uid, auth.partnerUid, auth.currentUser, retryTick]);
 
   const goPrev = useCallback(() => {
     setDirection('prev');
@@ -110,6 +112,10 @@ export function WrappedPage() {
 
   const goHome = useCallback(() => {
     void navigate('/dashboard');
+  }, [navigate]);
+
+  const goCapsule = useCallback(() => {
+    void navigate('/capsule?year=2027');
   }, [navigate]);
 
   useEffect(() => {
@@ -563,7 +569,14 @@ export function WrappedPage() {
             padding: '6px 2px 10px',
           }}
         >
-          <WrappedSlideContent slideId={currentSlideId} data={data} onStart={goNext} onReplay={goReplay} onDone={goHome} />
+          <WrappedSlideContent
+            slideId={currentSlideId}
+            data={data}
+            onStart={goNext}
+            onReplay={goReplay}
+            onDone={goHome}
+            onOpenCapsule={goCapsule}
+          />
         </div>
 
         {/* Subtle bottom navigation controls */}

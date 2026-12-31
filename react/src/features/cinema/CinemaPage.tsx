@@ -266,13 +266,26 @@ export function CinemaPage() {
 
   const handleContinueOptions = async (item: MediaItem) => {
     const { showCinemaPlaybackSheet } = await import('./CinemaPlaybackSheet');
-    const action = await showCinemaPlaybackSheet(item);
+    const action = await showCinemaPlaybackSheet(item, auth.isCoupleUser);
     if (!action) return;
     if (action === 'resume') launchPlayer(item);
     else if (action === 'restart') launchPlayer(item, undefined, undefined, { restart: true });
     else if (action === 'episodes') setDrawerItem(item);
     else if (action === 'finished') void saveToWatchList(item, 'watched-self', userName);
-    else if (action === 'remove') {
+    else if (action === 'finished_together' && auth.isCoupleUser) {
+      void (async () => {
+        try {
+          await saveToWatchList(item, 'watched-both', userName);
+          if (auth.partnerUsername) {
+            await saveToWatchList(item, 'watched-both', auth.partnerUsername);
+          }
+          showSnackBar(`Logged "${item.title}" as watched together!`);
+        } catch (e) {
+          Logger.e('Cinema: watched-together sync failed', e);
+          showSnackBar('Could not log for both lists — try again.');
+        }
+      })();
+    } else if (action === 'remove') {
       const snapshot = watchlistByKey.get(catalogKeyOf(item));
       void clearWatchProgress(item, userName);
       // Removing progress is one tap, so it carries an Undo.

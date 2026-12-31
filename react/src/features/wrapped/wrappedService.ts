@@ -11,6 +11,7 @@ import { TmdbImages } from '../cinema/cinemaTypes';
 import { displayGalleryUrl } from '../gallery/galleryService';
 import { fetchLastfmJson, pickLastfmImageUrl } from '../jukebox/jukeboxService';
 import { buildDemoWrapped2026 } from './wrappedDemo';
+import { loadWrappedExtraSources } from './wrappedExtraSources';
 import {
   computeWrapped2026,
   type RawWrappedArtist,
@@ -130,10 +131,18 @@ function settledOr<T>(r: PromiseSettledResult<T>, fallback: T, label: string): T
   return fallback;
 }
 
-export function getCachedWrapped2026(uid: string | null): Wrapped2026Data | null {
+function wrappedCacheKey(uid: string, partnerUid?: string | null, currentUser?: string | null): string {
+  return `${uid}:${partnerUid ?? ''}:${currentUser ?? ''}`;
+}
+
+export function getCachedWrapped2026(
+  uid: string | null,
+  partnerUid?: string | null,
+  currentUser?: string | null,
+): Wrapped2026Data | null {
   if (AgentMode.demo) return buildDemoWrapped2026();
   if (!uid) return null;
-  const hit = wrappedCache.get(uid);
+  const hit = wrappedCache.get(wrappedCacheKey(uid, partnerUid, currentUser));
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.data;
   return null;
 }
@@ -141,6 +150,7 @@ export function getCachedWrapped2026(uid: string | null): Wrapped2026Data | null
 export type WrappedSessionContext = {
   uid: string | null;
   partnerUid?: string | null;
+  currentUser?: string | null;
   isCoupleUser: boolean;
 };
 
@@ -154,19 +164,25 @@ export async function loadWrapped2026(
   }
 
   const uid = session.uid;
+  const cacheKey = wrappedCacheKey(uid, session.partnerUid, session.currentUser);
   const gen = sessionGen;
   const isCurrent = () => gen === sessionGen && auth.currentUser?.uid === uid;
 
   if (!options?.force) {
-    const cached = wrappedCache.get(uid);
+    const cached = wrappedCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.data;
-    const pending = wrappedInFlight.get(uid);
+    const pending = wrappedInFlight.get(cacheKey);
     if (pending) return pending;
   }
 
   const task = (async (): Promise<Wrapped2026Data> => {
     const { db, fs } = await loadFirestoreLite();
     if (!isCurrent()) throw new Error('Session changed while loading Wrapped 2026.');
+
+    const uidToPartner = new Map<string, 'khent' | 'clair'>();
+    const selfIsClair = (session.currentUser ?? '').toLowerCase().includes('clair');
+    if (session.uid) uidToPartner.set(session.uid, selfIsClair ? 'clair' : 'khent');
+    if (session.partnerUid) uidToPartner.set(session.partnerUid, selfIsClair ? 'khent' : 'clair');
 
     const MSG_LIMIT = 1000;
     const [
@@ -189,6 +205,7 @@ export async function loadWrapped2026(
       motchiRes,
       gardenRes,
       musicRes,
+      extraRes,
     ] = await Promise.allSettled([
       withGetTimeout(
         fs.getDocs(fs.query(fs.collection(db, 'sanctuary_messages'), fs.orderBy('timestamp', 'desc'), fs.limit(MSG_LIMIT))),
@@ -381,6 +398,7 @@ export async function loadWrapped2026(
           musicPeriodLabel: periodLabel,
         };
       })(),
+      loadWrappedExtraSources(uidToPartner),
     ]);
 
     if (!isCurrent()) throw new Error('Session changed while loading Wrapped 2026.');
@@ -607,6 +625,25 @@ export async function loadWrapped2026(
       'music stats',
     );
 
+    const extra = settledOr(
+      extraRes,
+      {
+        calendarEvents: [],
+        polls: [],
+        watchParties: [],
+        canvasStrokes: [],
+        gameMatches: [],
+        motchiMinis: [],
+        novels: [],
+        budgetTransactions: [],
+        chatImports: [],
+        monthlyPicks: [],
+        qaHighlights: [],
+        sundayRecaps: [],
+      },
+      'extra sources',
+    );
+
     const inputs: RawWrappedInputs = {
       messages,
       messagesHitCap: Boolean(msgSnap && msgSnap.docs.length >= MSG_LIMIT),
@@ -624,19 +661,20 @@ export async function loadWrapped2026(
       bucketItems,
       gardens,
       motchiFacts,
+      ...extra,
     };
 
     const result = computeWrapped2026(inputs);
     if (isCurrent()) {
-      setBoundedCache(wrappedCache, uid, { at: Date.now(), data: result }, 4);
+      setBoundedCache(wrappedCache, cacheKey, { at: Date.now(), data: result }, 4);
     }
     return result;
   })();
 
-  setBoundedCache(wrappedInFlight, uid, task, 4);
+  setBoundedCache(wrappedInFlight, cacheKey, task, 4);
   try {
     return await task;
   } finally {
-    if (wrappedInFlight.get(uid) === task) wrappedInFlight.delete(uid);
+    if (wrappedInFlight.get(cacheKey) === task) wrappedInFlight.delete(cacheKey);
   }
 }

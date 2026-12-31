@@ -24,6 +24,7 @@ export const AgentMode = {
     cinema: '/cinema', anime: '/anime', manga: '/manga', mangacelestia: '/manga',
     books: '/books', bibliotheca: '/books', novels: '/novels', novel: '/novels',
     dashboard: '/dashboard', home: '/dashboard', wrapped: '/wrapped', 'wrapped-2026': '/wrapped',
+    capsule: '/capsule', 'memory-capsule': '/capsule',
     sanctuary: '/sanctuary', chat: '/sanctuary', gallery: '/gallery', journal: '/journal',
     tonight: '/tonight', calendar: '/calendar', garden: '/garden', bloom: '/garden',
     starlight: '/starlight', play: '/play-zone', playzone: '/play-zone', 'play-zone': '/play-zone',

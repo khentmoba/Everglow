@@ -360,7 +360,7 @@ export function ChatSlide({ data }: { data: Wrapped2026Data }) {
       <Beat delay={40}>
         <Eyebrow accent={AppColors.roseQuartz}>
           <Icon name="chat_bubble" size={13} color={AppColors.roseQuartz} />
-          Sanctuary Chat
+          {data.chat.sourcesLabel === 'Sanctuary' ? 'Sanctuary Chat' : `Chats · ${data.chat.sourcesLabel}`}
         </Eyebrow>
       </Beat>
 
@@ -379,7 +379,9 @@ export function ChatSlide({ data }: { data: Wrapped2026Data }) {
             <CountUp value={data.chat.totalMessages} suffix={data.chat.capped ? '+' : ''} duration={1000} />
           </div>
           <div style={{ fontFamily: Fonts.display, fontSize: 25, fontWeight: 600, color: AppColors.roseQuartz, marginTop: 3 }}>
-            messages in our sanctuary
+            {data.chat.sourcesLabel === 'Sanctuary'
+              ? 'messages in our sanctuary'
+              : `messages across ${data.chat.sourcesLabel}`}
           </div>
         </div>
       </Beat>

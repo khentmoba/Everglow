@@ -139,6 +139,88 @@ export type RawWrappedMotchiFact = {
   createdAt: Date;
 };
 
+export type RawWrappedCalendarEvent = {
+  title: string;
+  date: Date;
+  eventType: string;
+};
+
+export type RawWrappedPoll = {
+  question: string;
+  createdAt: Date;
+};
+
+export type RawWrappedWatchParty = {
+  title: string;
+  updatedAt: Date;
+};
+
+export type RawWrappedCanvasStroke = {
+  createdAt: Date;
+};
+
+export type RawWrappedGameMatch = {
+  kind: 'table_tennis';
+  winner: 'khent' | 'clair' | 'draw' | 'other';
+  createdAt: Date;
+};
+
+export type RawWrappedMotchiMini = {
+  title: string;
+  createdAt: Date;
+};
+
+export type RawWrappedNovel = {
+  id: string;
+  title: string;
+  coverUrl: string;
+  chaptersRead: number;
+  addedAt: Date;
+  updatedAt?: Date;
+};
+
+export type RawWrappedBudgetTx = {
+  type: 'expense' | 'income';
+  amount: number;
+  category: string;
+  createdAt: Date;
+};
+
+export type RawWrappedChatImport = {
+  platform: string;
+  totalMessages: number;
+  khentCount: number;
+  clairCount: number;
+  monthlyCounts: number[];
+  hourCounts: number[];
+  activeDays: number;
+  activeDayKeys?: string[];
+};
+
+export type RawWrappedSundayRecap = {
+  weekKey: string;
+  author: string;
+  highlight: string;
+  moodEmoji: string;
+  moodScore: number;
+  locationName?: string;
+};
+
+export type RawWrappedMonthlyPick = {
+  month: number;
+  songTitle: string;
+  songArtist: string;
+  bestDate: string;
+  moment: string;
+  insideJoke: string;
+};
+
+export type RawWrappedQaHighlight = {
+  quarter: number;
+  author: string;
+  answer: string;
+};
+
 export type RawWrappedInputs = {
   messages: RawWrappedMessage[];
   messagesHitCap: boolean;
@@ -162,6 +244,18 @@ export type RawWrappedInputs = {
   bucketItems: RawWrappedBucket[];
   gardens: RawWrappedGarden[];
   motchiFacts: RawWrappedMotchiFact[];
+  calendarEvents?: RawWrappedCalendarEvent[];
+  polls?: RawWrappedPoll[];
+  watchParties?: RawWrappedWatchParty[];
+  canvasStrokes?: RawWrappedCanvasStroke[];
+  gameMatches?: RawWrappedGameMatch[];
+  motchiMinis?: RawWrappedMotchiMini[];
+  novels?: RawWrappedNovel[];
+  budgetTransactions?: RawWrappedBudgetTx[];
+  chatImports?: RawWrappedChatImport[];
+  monthlyPicks?: RawWrappedMonthlyPick[];
+  qaHighlights?: RawWrappedQaHighlight[];
+  sundayRecaps?: RawWrappedSundayRecap[];
 };
 
 export type WrappedPhotoTile = {
@@ -206,6 +300,7 @@ export type Wrapped2026Data = {
     peakHourLabel: string;
     vibeTitle: string;
     activeDays: number;
+    sourcesLabel: string;
   };
   cinema: {
     totalTitles: number;
@@ -248,8 +343,9 @@ export type Wrapped2026Data = {
   reading: {
     booksCount: number;
     mangaCount: number;
+    novelsCount: number;
     chaptersRead: number;
-    featured: Array<{ title: string; coverUrl: string; kind: 'book' | 'manga' }>;
+    featured: Array<{ title: string; coverUrl: string; kind: 'book' | 'manga' | 'novel' }>;
   };
   heartbeats: {
     moodCount: number;
@@ -267,6 +363,25 @@ export type Wrapped2026Data = {
     bucketCompletedCount: number;
     bucketTotalCount: number;
     completedHighlights: string[];
+  };
+  together: {
+    calendarEventsCount: number;
+    pollsCount: number;
+    watchPartiesCount: number;
+    canvasStrokesCount: number;
+    gamesPlayedCount: number;
+    motchiMinisCount: number;
+    khentWins: number;
+    clairWins: number;
+    budgetEntriesCount: number;
+    topSpendingCategory: string | null;
+  };
+  capsule: {
+    recapsCount: number;
+    recapHighlights: Array<{ weekKey: string; text: string; moodEmoji: string }>;
+    monthlySongs: Array<{ monthLabel: string; song: string }>;
+    highlights: string[];
+    qaQuotes: Array<{ text: string; authorLabel: string }>;
   };
   motchi: {
     factsCount: number;
@@ -292,6 +407,8 @@ export type WrappedSlideId =
   | 'reading'
   | 'heartbeats'
   | 'adventures'
+  | 'together'
+  | 'capsule'
   | 'motchi'
   | 'persona'
   | 'finale';

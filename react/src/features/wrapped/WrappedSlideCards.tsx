@@ -10,6 +10,7 @@ import { showSnackBar } from '../../shared/widgets/SnackBar';
 import type { Wrapped2026Data, WrappedSlideId } from './wrappedMetrics';
 import { saveWrappedKeepsake } from './wrappedPoster';
 import { ChatSlide, CoverSlide, TimeSlide } from './WrappedCoreSlides';
+import { CapsuleSlide, TogetherSlide } from './WrappedExtraSlides';
 import { CinemaSlide, GallerySlide, MusicSlide, ReadingSlide } from './WrappedMediaSlides';
 import { Beat, CountUp, Eyebrow, fmtNum, GlassPanel, MotchiCameo, SLIDE_THEMES, StatPill, TagChips } from './wrappedUi';
 
@@ -411,10 +412,12 @@ function FinaleSlide({
   data,
   onReplay,
   onDone,
+  onOpenCapsule,
 }: {
   data: Wrapped2026Data;
   onReplay: () => void;
   onDone: () => void;
+  onOpenCapsule: () => void;
 }) {
   const [saving, setSaving] = useState(false);
   const totalPlays = data.music.khentTotalPlays + data.music.clairTotalPlays;
@@ -471,7 +474,7 @@ function FinaleSlide({
             <StatPill label="Days since Feb 14" numericValue={data.time.daysTogether} accent={AppColors.blushGold} delay={220} />
             <StatPill label="Days official" numericValue={data.time.daysOfficial} accent={AppColors.auroraRose} delay={280} />
             <StatPill
-              label="Sanctuary chats"
+              label={data.chat.sourcesLabel === 'Sanctuary' ? 'Sanctuary chats' : 'Total messages'}
               numericValue={data.chat.totalMessages}
               suffix={data.chat.capped ? '+' : ''}
               accent={AppColors.roseQuartz}
@@ -534,6 +537,34 @@ function FinaleSlide({
             <span className="wrapped-shimmer-sheen" aria-hidden />
             <Icon name="download" size={17} color={AppColors.auroraGold} />
             {saving ? 'Creating Keepsake…' : 'Save Keepsake Poster'}
+          </button>
+
+          <button
+            type="button"
+            className="bare-button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenCapsule();
+            }}
+            style={{
+              width: '100%',
+              padding: '9px 12px',
+              borderRadius: AppRadius.lg,
+              background: withAlpha(AppColors.auroraGold, 0.14),
+              ...insetBorder(withAlpha(AppColors.blushGold, 0.42), 1),
+              fontFamily: Fonts.body,
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: AppColors.blushGold,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              cursor: 'pointer',
+            }}
+          >
+            <Icon name="inventory_2" size={15} color={AppColors.auroraGold} />
+            Collect Memories for 2027 Wrapped
           </button>
 
           <div style={{ display: 'flex', gap: 9 }}>
@@ -604,12 +635,14 @@ export function WrappedSlideContent({
   onStart,
   onReplay,
   onDone,
+  onOpenCapsule,
 }: {
   slideId: WrappedSlideId;
   data: Wrapped2026Data;
   onStart: () => void;
   onReplay: () => void;
   onDone: () => void;
+  onOpenCapsule: () => void;
 }) {
   switch (slideId) {
     case 'cover':
@@ -632,11 +665,15 @@ export function WrappedSlideContent({
       return <HeartbeatsSlide data={data} />;
     case 'adventures':
       return <AdventuresSlide data={data} />;
+    case 'together':
+      return <TogetherSlide data={data} />;
+    case 'capsule':
+      return <CapsuleSlide data={data} />;
     case 'motchi':
       return <MotchiSlide data={data} />;
     case 'persona':
       return <PersonaSlide data={data} />;
     case 'finale':
-      return <FinaleSlide data={data} onReplay={onReplay} onDone={onDone} />;
+      return <FinaleSlide data={data} onReplay={onReplay} onDone={onDone} onOpenCapsule={onOpenCapsule} />;
   }
 }

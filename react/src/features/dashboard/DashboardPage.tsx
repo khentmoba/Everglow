@@ -207,6 +207,7 @@ const MORE_QUICK_ACTIONS: QuickAction[] = [
   { label: 'Money', icon: 'savings', route: '/money', hue: AppColors.auroraGold },
   { label: 'Subs', icon: 'subscriptions', route: '/subs', hue: AppColors.warmAmber },
   { label: 'Novels', icon: 'local_library', route: '/novels', hue: AppColors.auroraLilac },
+  { label: 'Capsule', icon: 'inventory_2', route: '/capsule', hue: AppColors.auroraRose },
   { label: 'Desktop App', icon: 'desktop_windows', route: '/desktop-app', hue: AppColors.blushGold },
 ];
 
