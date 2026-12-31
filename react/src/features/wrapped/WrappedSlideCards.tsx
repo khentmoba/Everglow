@@ -636,6 +636,7 @@ export function WrappedSlideContent({
   onReplay,
   onDone,
   onOpenCapsule,
+  onOpenMemories,
 }: {
   slideId: WrappedSlideId;
   data: Wrapped2026Data;
@@ -643,6 +644,7 @@ export function WrappedSlideContent({
   onReplay: () => void;
   onDone: () => void;
   onOpenCapsule: () => void;
+  onOpenMemories?: () => void;
 }) {
   switch (slideId) {
     case 'cover':
@@ -668,7 +670,7 @@ export function WrappedSlideContent({
     case 'together':
       return <TogetherSlide data={data} />;
     case 'capsule':
-      return <CapsuleSlide data={data} />;
+      return <CapsuleSlide data={data} onOpenMemories={onOpenMemories} />;
     case 'motchi':
       return <MotchiSlide data={data} />;
     case 'persona':

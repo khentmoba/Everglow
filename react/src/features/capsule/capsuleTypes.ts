@@ -1,6 +1,29 @@
 // Shared types and constants for the couple-only Memory Capsule (2026 & 2027 Wrapped capture).
 
-export type CapsuleYear = 2026 | 2027;
+export const CAPSULE_YEARS = [2026, 2027] as const;
+
+export type CapsuleYear = (typeof CAPSULE_YEARS)[number];
+
+export function resolveCapsuleYear(raw: string | null | undefined, now: Date = new Date()): CapsuleYear {
+  const trimmed = String(raw ?? '').trim();
+  if (/^\d{4}$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    if ((CAPSULE_YEARS as ReadonlyArray<number>).includes(parsed)) return parsed as CapsuleYear;
+  }
+  const current = now.getFullYear();
+  if ((CAPSULE_YEARS as ReadonlyArray<number>).includes(current)) return current as CapsuleYear;
+  return current < CAPSULE_YEARS[0] ? CAPSULE_YEARS[0] : CAPSULE_YEARS[CAPSULE_YEARS.length - 1];
+}
+
+export type CapsuleAuthorKey = 'khentsgdz' | 'clairjassen';
+
+export function capsuleAuthorKey(raw: string): CapsuleAuthorKey {
+  return raw.trim().toLowerCase().includes('clair') ? 'clairjassen' : 'khentsgdz';
+}
+
+export function capsuleAuthorLabel(raw: string): 'Khent' | 'Clair' {
+  return capsuleAuthorKey(raw) === 'clairjassen' ? 'Clair' : 'Khent';
+}
 
 export type ChatPlatform = 'messenger' | 'instagram' | 'discord' | 'whatsapp';
 
@@ -15,6 +38,7 @@ export type SundayRecapDoc = {
   moodScore: number;
   locationName?: string;
   createdAt: Date;
+  updatedAt?: Date;
 };
 
 export type MonthlyPickDoc = {
@@ -128,4 +152,60 @@ export function isoWeeksInYear(year: number): number {
   const key = isoWeekKey(dec28);
   const match = /-W(\d+)$/.exec(key);
   return match ? Number.parseInt(match[1], 10) : 52;
+}
+
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+function parseIsoWeekKey(weekKey: string): { year: number; week: number } | null {
+  const match = /^(\d{4})-W(\d{2})$/.exec(weekKey.trim());
+  if (!match) return null;
+  const week = Number.parseInt(match[2], 10);
+  if (week < 1 || week > 53) return null;
+  return { year: Number.parseInt(match[1], 10), week };
+}
+
+export function dateOfIsoWeek(weekKey: string): Date | null {
+  const parsed = parseIsoWeekKey(weekKey);
+  if (!parsed) return null;
+  const jan4 = new Date(parsed.year, 0, 4, 12);
+  const day = jan4.getDay() || 7;
+  const mondayWeek1 = new Date(parsed.year, 0, 4 - (day - 1), 12);
+  const date = new Date(
+    mondayWeek1.getFullYear(),
+    mondayWeek1.getMonth(),
+    mondayWeek1.getDate() + (parsed.week - 1) * 7,
+    12,
+  );
+  const canonical = `${parsed.year}-W${String(parsed.week).padStart(2, '0')}`;
+  return isoWeekKey(date) === canonical ? date : null;
+}
+
+export function shiftIsoWeekKey(weekKey: string, deltaWeeks: number): string | null {
+  const date = dateOfIsoWeek(weekKey);
+  if (!date) return null;
+  return isoWeekKey(new Date(date.getFullYear(), date.getMonth(), date.getDate() + deltaWeeks * 7, 12));
+}
+
+export function formatIsoDateInput(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+export function parseIsoDateInput(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  const date = new Date(year, month - 1, day, 12);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return date;
+}
+
+export function formatIsoWeekRange(weekKey: string): string {
+  const start = dateOfIsoWeek(weekKey);
+  if (!start) return weekKey;
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 12);
+  return `${MONTH_SHORT[start.getMonth()]} ${start.getDate()} – ${MONTH_SHORT[end.getMonth()]} ${end.getDate()}`;
 }

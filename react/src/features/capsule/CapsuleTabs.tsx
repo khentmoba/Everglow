@@ -1,242 +1,20 @@
-// Tab panels for the couple-only Memory Capsule: Sunday Recap, Monthly Picks, and Motchi Q&A.
-import { useEffect, useMemo, useState } from 'react';
+// Tab panels for the couple-only Memory Capsule: Monthly Picks and Motchi Q&A.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Logger } from '../../core/system/logger';
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
 import { AppRadius } from '../../core/theme/layout';
-import { Align, insetBorder, linear } from '../../core/theme/paint';
+import { insetBorder } from '../../core/theme/paint';
 import { Fonts } from '../../core/theme/typography';
 import { showSnackBar } from '../../shared/widgets/SnackBar';
-import { saveMonthlyPick, saveQuarterlyQa, saveSundayRecap } from './capsuleService';
+import { getMonthlyPickOwner, saveMonthlyPick, saveQuarterlyQa } from './capsuleService';
 import {
   CAPSULE_MONTHS,
-  isoWeekKey,
+  capsuleAuthorKey,
+  capsuleAuthorLabel,
   QUARTER_PROMPTS,
-  SUNDAY_MOODS,
   type CapsuleYearBundle,
 } from './capsuleTypes';
-
-const inputStyle = {
-  width: '100%',
-  boxSizing: 'border-box' as const,
-  padding: '10px 12px',
-  borderRadius: AppRadius.md,
-  background: withAlpha(AppColors.inkDeep, 0.72),
-  border: `1px solid ${withAlpha(AppColors.moonlight, 0.18)}`,
-  color: AppColors.petalWhite,
-  fontFamily: Fonts.body,
-  fontSize: 13.5,
-  outline: 'none',
-};
-
-const cardStyle = (accent: string) => ({
-  padding: '16px',
-  borderRadius: AppRadius.xl,
-  background: linear([withAlpha(AppColors.plum, 0.56), withAlpha(AppColors.inkDeep, 0.84)], {
-    begin: Align.topLeft,
-    end: Align.bottomRight,
-  }),
-  ...insetBorder(withAlpha(accent, 0.34), 1),
-});
-
-const primaryBtnStyle = (disabled: boolean) => ({
-  width: '100%',
-  padding: '11px 16px',
-  borderRadius: AppRadius.lg,
-  background: linear([AppColors.deepRose, AppColors.auroraRose], {
-    begin: Align.centerLeft,
-    end: Align.centerRight,
-  }),
-  ...insetBorder(withAlpha(AppColors.blushGold, 0.48), 1),
-  color: AppColors.petalWhite,
-  fontFamily: Fonts.body,
-  fontSize: 13.5,
-  fontWeight: 700,
-  cursor: disabled ? 'default' : 'pointer',
-  opacity: disabled ? 0.6 : 1,
-});
-
-function FieldLabel({ children }: { children: string }) {
-  return (
-    <div
-      style={{
-        fontFamily: Fonts.body,
-        fontSize: 11,
-        fontWeight: 700,
-        letterSpacing: 0.7,
-        textTransform: 'uppercase',
-        color: AppColors.blushGold,
-        marginBottom: 6,
-      }}
-    >
-      {children}
-    </div>
-  );
-}
-
-export function SundayRecapTab({
-  bundle,
-  currentUser,
-  onSaved,
-}: {
-  bundle: CapsuleYearBundle;
-  currentUser: string;
-  onSaved: () => void;
-}) {
-  const defaultWeek = useMemo(() => {
-    const candidate = isoWeekKey(new Date());
-    if (candidate.startsWith(`${bundle.year}-W`)) return candidate;
-    return `${bundle.year}-W01`;
-  }, [bundle.year]);
-
-  const [weekKey, setWeekKey] = useState(defaultWeek);
-  const [highlight, setHighlight] = useState('');
-  const [moodIdx, setMoodIdx] = useState(0);
-  const [locationName, setLocationName] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setWeekKey(defaultWeek);
-  }, [defaultWeek]);
-
-  const handleSave = async () => {
-    if (!highlight.trim() || saving) return;
-    setSaving(true);
-    try {
-      const mood = SUNDAY_MOODS[moodIdx] ?? SUNDAY_MOODS[0];
-      await saveSundayRecap({
-        year: bundle.year,
-        weekKey: weekKey.trim() || defaultWeek,
-        author: currentUser,
-        highlight: highlight.trim(),
-        moodEmoji: mood.emoji,
-        moodScore: mood.score,
-        locationName: locationName.trim() || undefined,
-      });
-      setHighlight('');
-      setLocationName('');
-      showSnackBar(`Saved Sunday Recap for ${bundle.year} Wrapped!`);
-      onSaved();
-    } catch (e) {
-      Logger.e('[Capsule] Sunday recap save failed', e);
-      showSnackBar('Could not save recap right now.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={cardStyle(AppColors.auroraRose)}>
-        <div style={{ fontFamily: Fonts.display, fontSize: 22, fontWeight: 700, color: AppColors.petalWhite }}>
-          Sunday 2-Minute Recap
-        </div>
-        <div style={{ fontFamily: Fonts.body, fontSize: 12.5, color: Derived.textMedium, marginTop: 2, marginBottom: 14 }}>
-          One sentence + one mood a week guarantees 52 memories for Wrapped.
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div>
-            <FieldLabel>Week</FieldLabel>
-            <input
-              type="text"
-              value={weekKey}
-              onChange={(e) => setWeekKey(e.target.value)}
-              placeholder={`${bundle.year}-W01`}
-              style={inputStyle}
-            />
-          </div>
-
-          <div>
-            <FieldLabel>How did this week feel?</FieldLabel>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-              {SUNDAY_MOODS.map((m, idx) => {
-                const active = idx === moodIdx;
-                return (
-                  <button
-                    key={m.label}
-                    type="button"
-                    className="bare-button"
-                    onClick={() => setMoodIdx(idx)}
-                    style={{
-                      padding: '8px 6px',
-                      borderRadius: AppRadius.md,
-                      background: active ? withAlpha(AppColors.auroraRose, 0.24) : withAlpha(AppColors.inkDeep, 0.6),
-                      ...insetBorder(active ? AppColors.auroraRose : withAlpha(AppColors.moonlight, 0.14), 1),
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 6,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <span style={{ fontSize: 17 }}>{m.emoji}</span>
-                    <span style={{ fontFamily: Fonts.body, fontSize: 12, fontWeight: 600, color: AppColors.petalWhite }}>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <FieldLabel>Best moment of the week</FieldLabel>
-            <textarea
-              rows={3}
-              value={highlight}
-              onChange={(e) => setHighlight(e.target.value)}
-              placeholder="One little thing you never want to forget from this week…"
-              style={{ ...inputStyle, resize: 'vertical' }}
-            />
-          </div>
-
-          <div>
-            <FieldLabel>Place / Spot (optional)</FieldLabel>
-            <input
-              type="text"
-              value={locationName}
-              onChange={(e) => setLocationName(e.target.value)}
-              placeholder="e.g. Harbor Walk, Corner Cafe, Home"
-              style={inputStyle}
-            />
-          </div>
-
-          <button
-            type="button"
-            className="bare-button"
-            disabled={!highlight.trim() || saving}
-            onClick={() => void handleSave()}
-            style={primaryBtnStyle(!highlight.trim() || saving)}
-          >
-            {saving ? 'Saving recap…' : 'Save Weekly Recap'}
-          </button>
-        </div>
-      </div>
-
-      {bundle.recaps.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          <FieldLabel>{`Saved in ${bundle.year} (${bundle.recaps.length})`}</FieldLabel>
-          {bundle.recaps.slice(0, 12).map((r) => (
-            <div key={r.id} style={cardStyle(AppColors.roseQuartz)}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 5 }}>
-                <span style={{ fontFamily: Fonts.body, fontSize: 11.5, fontWeight: 700, color: AppColors.blushGold }}>
-                  {r.weekKey} · {r.author.includes('clair') ? 'Clair' : 'Khent'}
-                </span>
-                <span style={{ fontSize: 18 }}>{r.moodEmoji}</span>
-              </div>
-              <div style={{ fontFamily: Fonts.body, fontSize: 13.5, lineHeight: 1.45, color: AppColors.petalWhite }}>
-                {r.highlight}
-              </div>
-              {r.locationName && (
-                <div style={{ fontFamily: Fonts.body, fontSize: 11.5, color: Derived.textMuted, marginTop: 5 }}>
-                  📍 {r.locationName}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
+import { cardStyle, chipBtnStyle, FieldLabel, inputStyle, primaryBtnStyle } from './capsuleUi';
 
 export function MonthlyPicksTab({
   bundle,
@@ -247,6 +25,7 @@ export function MonthlyPicksTab({
   currentUser: string;
   onSaved: () => void;
 }) {
+  const myKey = capsuleAuthorKey(currentUser);
   const defaultMonth = new Date().getFullYear() === bundle.year ? new Date().getMonth() + 1 : 1;
   const [month, setMonth] = useState(defaultMonth);
   const existing = useMemo(() => bundle.monthlyPicks.find((p) => p.month === month), [bundle.monthlyPicks, month]);
@@ -256,7 +35,11 @@ export function MonthlyPicksTab({
   const [bestDate, setBestDate] = useState('');
   const [moment, setMoment] = useState('');
   const [insideJoke, setInsideJoke] = useState('');
+  const [pendingOwner, setPendingOwner] = useState<{ year: number; month: number; label: string } | null>(null);
+  const [checkingOwner, setCheckingOwner] = useState(false);
   const [saving, setSaving] = useState(false);
+  const selectionRef = useRef({ year: bundle.year, month });
+  selectionRef.current = { year: bundle.year, month };
 
   useEffect(() => {
     setSongTitle(existing?.songTitle ?? '');
@@ -264,18 +47,45 @@ export function MonthlyPicksTab({
     setBestDate(existing?.bestDate ?? '');
     setMoment(existing?.moment ?? '');
     setInsideJoke(existing?.insideJoke ?? '');
+    setPendingOwner(null);
   }, [existing, month, bundle.year]);
 
+  useEffect(() => {
+    setMonth(defaultMonth);
+  }, [defaultMonth]);
+
   const savedMonths = useMemo(() => new Set(bundle.monthlyPicks.map((p) => p.month)), [bundle.monthlyPicks]);
+  const hasInput = Boolean(songTitle.trim() || bestDate.trim() || moment.trim() || insideJoke.trim());
+  const busy = saving || checkingOwner;
+  const pendingOwnerLabel =
+    pendingOwner && pendingOwner.year === bundle.year && pendingOwner.month === month ? pendingOwner.label : null;
 
   const handleSave = async () => {
-    if (saving) return;
-    if (!songTitle.trim() && !bestDate.trim() && !moment.trim() && !insideJoke.trim()) return;
+    if (busy || !hasInput) return;
+    const reqYear = bundle.year;
+    const reqMonth = month;
+    if (pendingOwnerLabel == null) {
+      setCheckingOwner(true);
+      try {
+        const owner = await getMonthlyPickOwner(reqYear, reqMonth);
+        if (selectionRef.current.year !== reqYear || selectionRef.current.month !== reqMonth) return;
+        if (owner && capsuleAuthorKey(owner) !== myKey) {
+          setPendingOwner({ year: reqYear, month: reqMonth, label: capsuleAuthorLabel(owner) });
+          return;
+        }
+      } catch (e) {
+        Logger.e('[Capsule] Monthly pick owner check failed', e);
+        showSnackBar('Could not check the latest picks right now.');
+        return;
+      } finally {
+        setCheckingOwner(false);
+      }
+    }
     setSaving(true);
     try {
       await saveMonthlyPick({
-        year: bundle.year,
-        month,
+        year: reqYear,
+        month: reqMonth,
         songTitle,
         songArtist,
         bestDate,
@@ -283,7 +93,8 @@ export function MonthlyPicksTab({
         insideJoke,
         updatedBy: currentUser,
       });
-      showSnackBar(`Saved ${CAPSULE_MONTHS[month - 1]} ${bundle.year} picks!`);
+      showSnackBar(`Saved ${CAPSULE_MONTHS[reqMonth - 1]} ${reqYear} picks!`);
+      setPendingOwner(null);
       onSaved();
     } catch (e) {
       Logger.e('[Capsule] Monthly pick save failed', e);
@@ -305,6 +116,7 @@ export function MonthlyPicksTab({
               key={name}
               type="button"
               className="bare-button"
+              disabled={busy}
               onClick={() => setMonth(m)}
               style={{
                 padding: '8px 6px',
@@ -326,7 +138,8 @@ export function MonthlyPicksTab({
                 fontSize: 12,
                 fontWeight: 700,
                 color: active ? AppColors.auroraGold : AppColors.petalWhite,
-                cursor: 'pointer',
+                cursor: busy ? 'default' : 'pointer',
+                opacity: busy ? 0.6 : 1,
               }}
             >
               {name.slice(0, 3)} {done ? '✦' : ''}
@@ -339,11 +152,16 @@ export function MonthlyPicksTab({
         <div style={{ fontFamily: Fonts.display, fontSize: 22, fontWeight: 700, color: AppColors.petalWhite }}>
           {CAPSULE_MONTHS[month - 1]} {bundle.year} Picks
         </div>
-        <div style={{ fontFamily: Fonts.body, fontSize: 12.5, color: Derived.textMedium, marginTop: 2, marginBottom: 14 }}>
-          Curate 12 monthly highlights so Wrapped has your real favorites, not random guesses.
+        <div style={{ fontFamily: Fonts.body, fontSize: 12.5, color: Derived.textMedium, marginTop: 2, marginBottom: 6 }}>
+          Pick the little favorites from each month — they show up in your Year in Memories and Wrapped.
         </div>
+        {existing && (
+          <div style={{ fontFamily: Fonts.body, fontSize: 11.5, color: Derived.textMuted, marginBottom: 12 }}>
+            Last edited by <span style={{ color: AppColors.blushGold, fontWeight: 700 }}>{capsuleAuthorLabel(existing.updatedBy)}</span>
+          </div>
+        )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 11, marginTop: existing ? 0 : 8 }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <div>
               <FieldLabel>Song of the month</FieldLabel>
@@ -376,14 +194,50 @@ export function MonthlyPicksTab({
             <input value={insideJoke} onChange={(e) => setInsideJoke(e.target.value)} placeholder="Something only you two get" style={inputStyle} />
           </div>
 
+          {pendingOwnerLabel != null && (
+            <div
+              role="alert"
+              style={{
+                padding: '10px 12px',
+                borderRadius: AppRadius.md,
+                background: withAlpha(AppColors.roseQuartz, 0.12),
+                ...insetBorder(withAlpha(AppColors.roseQuartz, 0.34), 1),
+                fontFamily: Fonts.body,
+                fontSize: 12.5,
+                color: AppColors.petalWhite,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span>Saving will replace {pendingOwnerLabel}&apos;s picks for {CAPSULE_MONTHS[month - 1]}.</span>
+              <button
+                type="button"
+                className="bare-button"
+                onClick={() => setPendingOwner(null)}
+                style={chipBtnStyle(AppColors.moonlight)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             className="bare-button"
-            disabled={saving || (!songTitle.trim() && !bestDate.trim() && !moment.trim() && !insideJoke.trim())}
+            disabled={busy || !hasInput}
             onClick={() => void handleSave()}
-            style={primaryBtnStyle(saving || (!songTitle.trim() && !bestDate.trim() && !moment.trim() && !insideJoke.trim()))}
+            style={primaryBtnStyle(busy || !hasInput)}
           >
-            {saving ? 'Saving…' : `Save ${CAPSULE_MONTHS[month - 1]} Picks`}
+            {checkingOwner
+              ? 'Checking…'
+              : saving
+                ? 'Saving…'
+                : pendingOwnerLabel != null
+                  ? `Replace ${pendingOwnerLabel}'s ${CAPSULE_MONTHS[month - 1]} Picks`
+                  : `Save ${CAPSULE_MONTHS[month - 1]} Picks`}
           </button>
         </div>
       </div>
@@ -401,9 +255,9 @@ export function QuarterlyQaTab({
   onSaved: () => void;
 }) {
   const [quarter, setQuarter] = useState<1 | 2 | 3 | 4>(1);
-  const myKey = currentUser.toLowerCase().includes('clair') ? 'clairjassen' : 'khentsgdz';
+  const myKey = capsuleAuthorKey(currentUser);
   const partnerKey = myKey === 'clairjassen' ? 'khentsgdz' : 'clairjassen';
-  const partnerLabel = partnerKey === 'clairjassen' ? 'Clair' : 'Khent';
+  const partnerLabel = capsuleAuthorLabel(partnerKey);
 
   const myDoc = useMemo(
     () => bundle.quarterlyQa.find((q) => q.quarter === quarter && q.author === myKey),

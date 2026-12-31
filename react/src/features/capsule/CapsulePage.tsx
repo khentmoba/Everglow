@@ -12,10 +12,18 @@ import { EverglowBackground, type RadialGlow } from '../../shared/widgets/Evergl
 import { Icon } from '../../shared/widgets/Icon';
 import { loadCapsuleYear } from './capsuleService';
 import { ChatImportTab } from './CapsuleChatImportTab';
-import { MonthlyPicksTab, QuarterlyQaTab, SundayRecapTab } from './CapsuleTabs';
-import { isoWeeksInYear, type CapsuleYear, type CapsuleYearBundle } from './capsuleTypes';
+import { YearInMemoriesTab } from './CapsuleMemoriesTab';
+import { SundayRecapTab } from './CapsuleRecapTab';
+import { MonthlyPicksTab, QuarterlyQaTab } from './CapsuleTabs';
+import {
+  CAPSULE_YEARS,
+  isoWeeksInYear,
+  resolveCapsuleYear,
+  type CapsuleYear,
+  type CapsuleYearBundle,
+} from './capsuleTypes';
 
-type CapsuleTab = 'recap' | 'monthly' | 'qa' | 'chat';
+type CapsuleTab = 'recap' | 'monthly' | 'qa' | 'chat' | 'memories';
 
 const CAPSULE_GLOWS: RadialGlow[] = [
   { color: AppColors.deepRose, alignment: [-0.7, -0.8], size: 0.9, opacity: 0.2 },
@@ -28,6 +36,7 @@ const TABS: ReadonlyArray<{ id: CapsuleTab; label: string; icon: string }> = [
   { id: 'monthly', label: 'Monthly Picks', icon: 'calendar_month' },
   { id: 'qa', label: 'Motchi Q&A', icon: 'pets' },
   { id: 'chat', label: 'Chat Import', icon: 'chat_bubble' },
+  { id: 'memories', label: 'Year in Memories', icon: 'auto_stories' },
 ];
 
 export function CapsulePage() {
@@ -35,7 +44,7 @@ export function CapsulePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const initialYear: CapsuleYear = searchParams.get('year') === '2026' ? 2026 : 2027;
+  const initialYear: CapsuleYear = resolveCapsuleYear(searchParams.get('year'));
   const initialTab = (searchParams.get('tab') as CapsuleTab | null) ?? 'recap';
 
   const [year, setYear] = useState<CapsuleYear>(initialYear);
@@ -92,10 +101,11 @@ export function CapsulePage() {
 
   if (auth.isReady && !auth.isCoupleUser) return null;
 
-  const uniqueWeeks = bundle ? new Set(bundle.recaps.map((r) => r.weekKey)).size : 0;
-  const uniqueMonths = bundle ? new Set(bundle.monthlyPicks.map((m) => m.month)).size : 0;
-  const uniqueQuarters = bundle ? new Set(bundle.quarterlyQa.map((q) => q.quarter)).size : 0;
-  const chatImportsCount = bundle ? bundle.chatImports.length : 0;
+  const displayedBundle = bundle && bundle.year === year ? bundle : null;
+  const uniqueWeeks = displayedBundle ? new Set(displayedBundle.recaps.map((r) => r.weekKey)).size : 0;
+  const uniqueMonths = displayedBundle ? new Set(displayedBundle.monthlyPicks.map((m) => m.month)).size : 0;
+  const uniqueQuarters = displayedBundle ? new Set(displayedBundle.quarterlyQa.map((q) => q.quarter)).size : 0;
+  const chatImportsCount = displayedBundle ? displayedBundle.chatImports.length : 0;
 
   return (
     <div style={{ position: 'relative', minHeight: '100dvh', background: AppColors.inkDeep }}>
@@ -142,7 +152,7 @@ export function CapsulePage() {
               Memory Capsule
             </div>
             <div style={{ fontFamily: Fonts.body, fontSize: 12, color: Derived.textMedium }}>
-              Stack moments for Khent &amp; Clair&apos;s Wrapped
+              Little moments worth keeping, just for you two
             </div>
           </div>
 
@@ -155,13 +165,14 @@ export function CapsulePage() {
               ...insetBorder(withAlpha(AppColors.blushGold, 0.32), 1),
             }}
           >
-            {([2026, 2027] as const).map((y) => {
+            {CAPSULE_YEARS.map((y) => {
               const active = year === y;
               return (
                 <button
                   key={y}
                   type="button"
                   className="bare-button"
+                  aria-pressed={active}
                   onClick={() => selectYear(y)}
                   style={{
                     padding: '6px 11px',
@@ -222,6 +233,7 @@ export function CapsulePage() {
                 className="bare-button"
                 onClick={() => selectTab(t.id)}
                 style={{
+                  gridColumn: t.id === 'memories' ? '1 / -1' : undefined,
                   padding: '10px 12px',
                   borderRadius: AppRadius.lg,
                   background: active ? withAlpha(AppColors.auroraRose, 0.22) : withAlpha(AppColors.inkDeep, 0.65),
@@ -244,28 +256,45 @@ export function CapsulePage() {
           })}
         </div>
 
-        {loading && !bundle ? (
-          <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
-            <CircularProgress size={26} strokeWidth={2.2} color={AppColors.auroraRose} />
-          </div>
-        ) : error ? (
+        {error ? (
           <div style={{ textAlign: 'center', padding: 28, color: Derived.textMedium, fontFamily: Fonts.body, fontSize: 13.5 }}>
             {error}
           </div>
-        ) : bundle ? (
+        ) : loading && !displayedBundle ? (
+          <div style={{ padding: 40, display: 'flex', justifyContent: 'center' }}>
+            <CircularProgress size={26} strokeWidth={2.2} color={AppColors.auroraRose} />
+          </div>
+        ) : displayedBundle ? (
           <>
             {tab === 'recap' && (
-              <SundayRecapTab bundle={bundle} currentUser={auth.currentUser ?? 'khentsgdz'} onSaved={refresh} />
+              <SundayRecapTab
+                bundle={displayedBundle}
+                currentUser={auth.currentUser ?? 'khentsgdz'}
+                onSaved={refresh}
+              />
             )}
             {tab === 'monthly' && (
-              <MonthlyPicksTab bundle={bundle} currentUser={auth.currentUser ?? 'khentsgdz'} onSaved={refresh} />
+              <MonthlyPicksTab
+                bundle={displayedBundle}
+                currentUser={auth.currentUser ?? 'khentsgdz'}
+                onSaved={refresh}
+              />
             )}
             {tab === 'qa' && (
-              <QuarterlyQaTab bundle={bundle} currentUser={auth.currentUser ?? 'khentsgdz'} onSaved={refresh} />
+              <QuarterlyQaTab
+                bundle={displayedBundle}
+                currentUser={auth.currentUser ?? 'khentsgdz'}
+                onSaved={refresh}
+              />
             )}
             {tab === 'chat' && (
-              <ChatImportTab bundle={bundle} currentUser={auth.currentUser ?? 'khentsgdz'} onSaved={refresh} />
+              <ChatImportTab
+                bundle={displayedBundle}
+                currentUser={auth.currentUser ?? 'khentsgdz'}
+                onSaved={refresh}
+              />
             )}
+            {tab === 'memories' && <YearInMemoriesTab bundle={displayedBundle} onOpenTab={selectTab} />}
           </>
         ) : null}
       </div>
