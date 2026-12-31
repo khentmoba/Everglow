@@ -1,5 +1,7 @@
 // Additional slides for Everglow Wrapped: Dates/Games/Doodles and Memory Capsule Highlights.
 import { AppColors, Derived, withAlpha } from '../../core/theme/colors';
+import { AppRadius } from '../../core/theme/layout';
+import { insetBorder } from '../../core/theme/paint';
 import { Fonts } from '../../core/theme/typography';
 import { Icon } from '../../shared/widgets/Icon';
 import type { Wrapped2026Data } from './wrappedMetrics';
@@ -94,7 +96,13 @@ export function TogetherSlide({ data }: { data: Wrapped2026Data }) {
   );
 }
 
-export function CapsuleSlide({ data }: { data: Wrapped2026Data }) {
+export function CapsuleSlide({
+  data,
+  onOpenMemories,
+}: {
+  data: Wrapped2026Data;
+  onOpenMemories?: () => void;
+}) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14, justifyContent: 'center', flex: 1 }}>
       <Beat delay={40}>
@@ -139,8 +147,8 @@ export function CapsuleSlide({ data }: { data: Wrapped2026Data }) {
               Sunday Recaps ({data.capsule.recapsCount})
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {data.capsule.recapHighlights.slice(0, 1).map((r) => (
-                <div key={r.weekKey} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+              {data.capsule.recapHighlights.slice(0, 2).map((r, idx) => (
+                <div key={`${r.weekKey}-${idx}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                   <span style={{ fontSize: 16, lineHeight: 1.2 }}>{r.moodEmoji}</span>
                   <span style={{ fontFamily: Fonts.body, fontSize: 13, lineHeight: 1.4, color: AppColors.petalWhite }}>
                     “{r.text}”
@@ -181,6 +189,38 @@ export function CapsuleSlide({ data }: { data: Wrapped2026Data }) {
             ))}
           </div>
         )
+      )}
+
+      {onOpenMemories && (
+        <Beat delay={480}>
+          <button
+            type="button"
+            className="bare-button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenMemories();
+            }}
+            style={{
+              width: '100%',
+              padding: '10px 12px',
+              borderRadius: AppRadius.lg,
+              background: withAlpha(AppColors.auroraGold, 0.14),
+              ...insetBorder(withAlpha(AppColors.blushGold, 0.42), 1),
+              fontFamily: Fonts.body,
+              fontSize: 12.5,
+              fontWeight: 700,
+              color: AppColors.blushGold,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              cursor: 'pointer',
+            }}
+          >
+            <Icon name="auto_stories" size={15} color={AppColors.auroraGold} />
+            Open {data.year} in Memories
+          </button>
+        </Beat>
       )}
     </div>
   );

@@ -118,6 +118,10 @@ export function WrappedPage() {
     void navigate('/capsule?year=2027');
   }, [navigate]);
 
+  const goMemories = useCallback(() => {
+    void navigate(`/capsule?year=${data?.year ?? 2026}&tab=memories`);
+  }, [navigate, data?.year]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight') {
@@ -576,6 +580,7 @@ export function WrappedPage() {
             onReplay={goReplay}
             onDone={goHome}
             onOpenCapsule={goCapsule}
+            onOpenMemories={goMemories}
           />
         </div>
 

@@ -277,6 +277,7 @@ export function buildDemoWrapped2026(now: Date = new Date(2026, 11, 24, 20, 0)):
     ],
     sundayRecaps: [
       { weekKey: '2026-W39', author: 'clairjassen', highlight: 'Best week ever after making it official on Sep 26.', moodEmoji: '🥰', moodScore: 5 },
+      { weekKey: '2026-W47', author: 'khentsgdz', highlight: 'Cozy rainy Sunday coffee and a three-movie marathon under one blanket.', moodEmoji: '✨', moodScore: 5 },
     ],
   };
 

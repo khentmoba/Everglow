@@ -3,21 +3,18 @@ import type { DocumentData } from 'firebase/firestore';
 import { AgentMode } from '../../core/agent/agentMode';
 import { loadFirestoreLite } from '../../core/services/firebaseApp';
 import { parseTimestampOrNull, withGetTimeout } from '../../core/utils/liveSource';
-import type {
-  CapsuleYearBundle,
-  ChatImportDoc,
-  ChatPlatform,
-  MonthlyPickDoc,
-  QuarterlyQaDoc,
-  SundayRecapDoc,
+import {
+  capsuleAuthorKey,
+  type CapsuleYearBundle,
+  type ChatImportDoc,
+  type ChatPlatform,
+  type MonthlyPickDoc,
+  type QuarterlyQaDoc,
+  type SundayRecapDoc,
 } from './capsuleTypes';
 
 function toDate(v: unknown): Date {
   return parseTimestampOrNull(v) ?? new Date(0);
-}
-
-function normalizePartnerKey(raw: string): 'khentsgdz' | 'clairjassen' {
-  return raw.trim().toLowerCase().includes('clair') ? 'clairjassen' : 'khentsgdz';
 }
 
 function buildDemoBundle(year: number): CapsuleYearBundle {
@@ -148,6 +145,7 @@ export function mapCapsuleDocs(docs: Array<{ id: string; data: DocumentData }>, 
         moodScore: Number(data.moodScore ?? 4) || 4,
         locationName: typeof data.locationName === 'string' && data.locationName.trim() ? data.locationName.trim() : undefined,
         createdAt: toDate(data.createdAt),
+        updatedAt: parseTimestampOrNull(data.updatedAt) ?? undefined,
       });
     } else if (kind === 'monthly_pick') {
       const month = Number(data.month ?? 0);
@@ -249,14 +247,17 @@ export async function saveSundayRecap(input: {
   moodEmoji: string;
   moodScore: number;
   locationName?: string;
+  editing?: boolean;
 }): Promise<void> {
-  const who = normalizePartnerKey(input.author);
+  const who = capsuleAuthorKey(input.author);
   const id = `capsule_recap_${input.year}_${input.weekKey}_${who}`;
   const cleanHighlight = input.highlight.trim();
   const cleanLocation = input.locationName?.trim() || '';
+  const editing = Boolean(input.editing);
 
   if (AgentMode.demo) {
     const bundle = getDemoBundle(input.year);
+    const existing = bundle.recaps.find((r) => r.id === id);
     const next: SundayRecapDoc = {
       id,
       capsuleKind: 'sunday_recap',
@@ -267,7 +268,8 @@ export async function saveSundayRecap(input: {
       moodEmoji: input.moodEmoji,
       moodScore: input.moodScore,
       locationName: cleanLocation || undefined,
-      createdAt: new Date(),
+      createdAt: existing?.createdAt ?? new Date(),
+      updatedAt: editing ? new Date() : existing?.updatedAt,
     };
     bundle.recaps = [next, ...bundle.recaps.filter((r) => r.id !== id)];
     return;
@@ -275,21 +277,53 @@ export async function saveSundayRecap(input: {
 
   const { db, fs } = await loadFirestoreLite();
   await withGetTimeout(
-    fs.setDoc(fs.doc(db, 'memories', id), {
-      capsuleKind: 'sunday_recap',
-      year: input.year,
-      weekKey: input.weekKey,
-      author: who,
-      highlight: cleanHighlight,
-      moodEmoji: input.moodEmoji,
-      moodScore: input.moodScore,
-      ...(cleanLocation ? { locationName: cleanLocation } : {}),
-      createdAt: fs.serverTimestamp(),
-    }),
+    fs.setDoc(
+      fs.doc(db, 'memories', id),
+      {
+        capsuleKind: 'sunday_recap',
+        year: input.year,
+        weekKey: input.weekKey,
+        author: who,
+        highlight: cleanHighlight,
+        moodEmoji: input.moodEmoji,
+        moodScore: input.moodScore,
+        locationName: cleanLocation,
+        ...(editing ? { updatedAt: fs.serverTimestamp() } : { createdAt: fs.serverTimestamp() }),
+      },
+      { merge: editing },
+    ),
     'capsule save sunday recap',
     12_000,
     true,
   );
+}
+
+export async function deleteSundayRecap(input: { year: number; weekKey: string; author: string }): Promise<void> {
+  const who = capsuleAuthorKey(input.author);
+  const id = `capsule_recap_${input.year}_${input.weekKey}_${who}`;
+
+  if (AgentMode.demo) {
+    const bundle = getDemoBundle(input.year);
+    bundle.recaps = bundle.recaps.filter((r) => r.id !== id);
+    return;
+  }
+
+  const { db, fs } = await loadFirestoreLite();
+  await withGetTimeout(fs.deleteDoc(fs.doc(db, 'memories', id)), 'capsule delete sunday recap', 12_000, true);
+}
+
+export async function getMonthlyPickOwner(year: number, month: number): Promise<string | null> {
+  if (AgentMode.demo) {
+    const bundle = getDemoBundle(year);
+    return bundle.monthlyPicks.find((m) => m.month === month)?.updatedBy ?? null;
+  }
+  const mm = String(month).padStart(2, '0');
+  const id = `capsule_month_${year}_${mm}`;
+  const { db, fs } = await loadFirestoreLite();
+  const snap = await withGetTimeout(fs.getDoc(fs.doc(db, 'memories', id)), 'capsule monthly pick owner', 8_000, true);
+  if (!snap.exists()) return null;
+  const owner = String(snap.data().updatedBy ?? '');
+  return owner || null;
 }
 
 export async function saveMonthlyPick(input: {
@@ -304,7 +338,7 @@ export async function saveMonthlyPick(input: {
 }): Promise<void> {
   const mm = String(input.month).padStart(2, '0');
   const id = `capsule_month_${input.year}_${mm}`;
-  const who = normalizePartnerKey(input.updatedBy);
+  const who = capsuleAuthorKey(input.updatedBy);
 
   if (AgentMode.demo) {
     const bundle = getDemoBundle(input.year);
@@ -351,7 +385,7 @@ export async function saveQuarterlyQa(input: {
   author: string;
   answers: Record<string, string>;
 }): Promise<void> {
-  const who = normalizePartnerKey(input.author);
+  const who = capsuleAuthorKey(input.author);
   const id = `capsule_qa_${input.year}_q${input.quarter}_${who}`;
   const cleaned: Record<string, string> = {};
   for (const [k, v] of Object.entries(input.answers)) {
@@ -402,7 +436,7 @@ export async function saveChatImportSummary(input: {
   importedBy: string;
 }): Promise<void> {
   const id = `capsule_chat_${input.year}_${input.platform}`;
-  const who = normalizePartnerKey(input.importedBy);
+  const who = capsuleAuthorKey(input.importedBy);
   const dayKeys = input.activeDayKeys?.slice(0, 366);
 
   if (AgentMode.demo) {
