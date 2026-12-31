@@ -17,6 +17,7 @@ const VIDNEST_PROXY_ORIGIN = 'https://framextv.app';
 const VIDNEST_DIRECT_TIMEOUT_MS = 1800;
 const VIDNEST_TIMEOUT_MS = 4500;
 const VIDNEST_SOURCE_LIMIT = 4;
+const VIDNEST_BATCH_SIZE = 3;
 const VIDNEST_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -228,38 +229,54 @@ async function resolveVidnest(mediaType, tmdbId, season, ep, signal, opts = {}) 
     else signal.addEventListener('abort', onAbort, { once: true });
   }
   try {
-    return await Promise.any(
-      VIDNEST_PROVIDERS.map(async (config) => {
-        const { streams, viaProxy } = await fetchVidnestProvider(
-          config,
-          mediaType,
-          tmdbId,
-          season,
-          ep,
-          local.signal,
-          gate,
+    let lastError = null;
+    for (let i = 0; i < VIDNEST_PROVIDERS.length; i += VIDNEST_BATCH_SIZE) {
+      if (local.signal.aborted) throw new Error('vidnest: aborted');
+      const batch = VIDNEST_PROVIDERS.slice(i, i + VIDNEST_BATCH_SIZE);
+      try {
+        return await Promise.any(
+          batch.map(async (config) => {
+            const { streams, viaProxy } = await fetchVidnestProvider(
+              config,
+              mediaType,
+              tmdbId,
+              season,
+              ep,
+              local.signal,
+              gate,
+            );
+            const rawCandidates = vidnestCandidates(streams, limit);
+            if (!rawCandidates.length) throw new Error(`vidnest ${config.key}: no hls source`);
+            const candidates = viaProxy
+              ? rawCandidates.map((candidate) => {
+                  const params = new URLSearchParams({ url: candidate.url });
+                  if (candidate.headers?.Referer) params.set('ref', candidate.headers.Referer);
+                  if (candidate.headers?.Origin) params.set('origin', candidate.headers.Origin);
+                  return { url: `${VIDNEST_PROXY}?${params.toString()}`, direct: false, headers: null };
+                })
+              : rawCandidates;
+            return {
+              key: 'vidnest',
+              provider: viaProxy ? 'framextv' : 'vidnest',
+              candidates,
+              subtitles: [],
+              baseOrigin: VIDNEST_ORIGIN,
+            };
+          }),
         );
-        const rawCandidates = vidnestCandidates(streams, limit);
-        if (!rawCandidates.length) throw new Error(`vidnest ${config.key}: no hls source`);
-        const candidates = viaProxy
-          ? rawCandidates.map((candidate) => {
-              const params = new URLSearchParams({ url: candidate.url });
-              if (candidate.headers?.Referer) params.set('ref', candidate.headers.Referer);
-              if (candidate.headers?.Origin) params.set('origin', candidate.headers.Origin);
-              return { url: `${VIDNEST_PROXY}?${params.toString()}`, direct: false, headers: null };
-            })
-          : rawCandidates;
-        return {
-          key: 'vidnest',
-          provider: viaProxy ? 'framextv' : 'vidnest',
-          candidates,
-          subtitles: [],
-          baseOrigin: VIDNEST_ORIGIN,
-        };
-      }),
-    );
+      } catch (e) {
+        lastError = e;
+        if (signal?.aborted) throw new Error('vidnest: aborted');
+        const budgetErr = Array.isArray(e?.errors)
+          ? e.errors.find((err) => err?.message?.startsWith('cinema: subrequest'))
+          : null;
+        if (budgetErr) throw budgetErr;
+      }
+    }
+    throw lastError || new Error('vidnest: no playable source');
   } catch (e) {
     if (signal?.aborted) throw new Error('vidnest: aborted');
+    if (e?.message?.startsWith('cinema: subrequest')) throw e;
     const budgetErr = Array.isArray(e?.errors)
       ? e.errors.find((err) => err?.message?.startsWith('cinema: subrequest'))
       : null;
