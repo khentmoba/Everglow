@@ -378,7 +378,7 @@ test('Novels: production CSP allows live Divine Dao Library and NovelFull (Retur
     const violations = await page.evaluate(() => window.__cspViolations);
     assert.deepEqual(violations, [], `Production CSP blocked novel sources: ${JSON.stringify(violations)}`);
     assert.equal(results.ddlOk, true, `DDL fetch failed: ${JSON.stringify(results)}`);
-    if (!results.searchOk && [403, 429, 451, 502, 503, 504].includes(results.searchStatus)) {
+    if (!results.searchOk && [401, 403, 429, 451, 502, 503, 504].includes(results.searchStatus)) {
       await context.close();
       t.skip(`NovelFull via r.jina.ai returned HTTP ${results.searchStatus} on this IP (CSP still allowed it)`);
       return;

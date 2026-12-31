@@ -19,6 +19,7 @@ import {
   NovelError,
   getNovelChapter,
   getNovelChapters,
+  isReaderProxyPaused,
 } from './novelSources';
 import {
   type NovelChapter,
@@ -425,6 +426,7 @@ export async function loadChapterText(novel: NovelSummary, ref: NovelChapterRef)
 
 /** Silently warms the next chapter into local storage so turning the page is instant. */
 export function prefetchChapterText(novel: NovelSummary, ref: NovelChapterRef): void {
+  if (novel.source !== 'ddl' && isReaderProxyPaused()) return;
   if (readTextCache(novel.key, ref.id)) return;
   const cacheKey = textKey(novel.key, ref.id);
   if (textInFlight.has(cacheKey)) return;
@@ -439,7 +441,7 @@ export function novelErrorMessage(error: unknown): string {
       case 'paywall':
         return 'This chapter is locked on WebNovel. Open it there to keep reading.';
       case 'blocked':
-        return 'The story site is not answering right now. Try again in a moment.';
+        return error.message || 'The story site is not answering right now. Try again in a moment.';
       case 'empty':
         return 'There is nothing to read here yet.';
       case 'missing':
