@@ -144,7 +144,8 @@ function meowtvCandidates(streams, limit = MEOWTV_SOURCE_LIMIT, preferredLang = 
   return out;
 }
 
-async function fetchJson(url, init, signal) {
+async function fetchJson(url, init, signal, gate) {
+  if (gate) await gate(signal);
   const res = await fetch(url, { ...init, signal });
   if (!res.ok) {
     try {
@@ -161,7 +162,7 @@ async function fetchJson(url, init, signal) {
   }
 }
 
-async function fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal) {
+async function fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal, gate) {
   const isTv = mediaType === 'tv';
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
@@ -179,6 +180,7 @@ async function fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal) 
         body: '{}',
       },
       ctrl.signal,
+      gate,
     );
     const ticket = typeof ticketBody?.ticket === 'string' ? ticketBody.ticket.trim() : '';
     if (!ticket) throw new Error(`meowtv ${server.key}: missing ticket`);
@@ -193,6 +195,7 @@ async function fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal) 
         headers: meowtvHeaders({ 'X-Stream-Ticket': ticket }),
       },
       ctrl.signal,
+      gate,
     );
     if (enc && (typeof enc.url === 'string' || Array.isArray(enc.streams))) {
       return extractMeowtvStreams(enc);
@@ -212,6 +215,7 @@ async function fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal) 
         body: JSON.stringify({ data: enc }),
       },
       ctrl.signal,
+      gate,
     );
     if (!dec || dec.status !== 200 || !dec.result || typeof dec.result !== 'object') {
       throw new Error(`meowtv ${server.key}: decrypt failed`);
@@ -226,7 +230,7 @@ async function fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal) 
 async function resolveMeowtvServer(server, mediaType, tmdbId, season, ep, signal, opts = {}) {
   const limit = opts.candidateLimit || MEOWTV_SOURCE_LIMIT;
   const preferredLang = opts.preferredLang || '';
-  const streams = await fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal);
+  const streams = await fetchMeowtvServer(server, mediaType, tmdbId, season, ep, signal, opts.gate);
   const candidates = meowtvCandidates(streams, limit, preferredLang);
   if (!candidates.length) throw new Error(`meowtv ${server.key}: no playable source`);
   return {

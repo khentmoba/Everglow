@@ -43,7 +43,12 @@ function normalizeImdbId(raw) {
   return m ? `tt${m[1]}` : '';
 }
 
-async function fetchJsonWithTimeout(url, init, timeoutMs, outerSignal) {
+async function fetchJsonWithTimeout(url, init, timeoutMs, outerSignal, gate) {
+  try {
+    if (gate) await gate();
+  } catch {
+    return null;
+  }
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const onAbort = () => ctrl.abort();
@@ -71,7 +76,7 @@ async function fetchJsonWithTimeout(url, init, timeoutMs, outerSignal) {
   }
 }
 
-export async function resolveTmdbToImdb(mediaType, tmdbId, tmdbApiKey, signal) {
+export async function resolveTmdbToImdb(mediaType, tmdbId, tmdbApiKey, signal, gate) {
   const key = String(tmdbApiKey || '').trim();
   const id = Number(tmdbId);
   if (!key || !Number.isInteger(id) || id <= 0) return '';
@@ -86,6 +91,7 @@ export async function resolveTmdbToImdb(mediaType, tmdbId, tmdbApiKey, signal) {
     { headers: { Accept: 'application/json' } },
     2500,
     signal,
+    gate,
   );
   const imdb = normalizeImdbId(data?.imdb_id);
   if (imdb) cacheSet(imdbCache, cacheKey, imdb, IMDB_CACHE_TTL_MS);
@@ -169,7 +175,7 @@ export async function fetchEverglowSubtitles(mediaType, tmdbId, season, ep, opts
 
   const imdb =
     normalizeImdbId(opts.imdbId) ||
-    (await resolveTmdbToImdb(type, id, opts.tmdbApiKey, opts.signal));
+    (await resolveTmdbToImdb(type, id, opts.tmdbApiKey, opts.signal, opts.gate));
   if (!imdb) return [];
 
   const imdbNum = imdb.slice(2);
@@ -189,6 +195,7 @@ export async function fetchEverglowSubtitles(mediaType, tmdbId, season, ep, opts
     },
     3500,
     opts.signal,
+    opts.gate,
   );
   if (!Array.isArray(rows)) return [];
 

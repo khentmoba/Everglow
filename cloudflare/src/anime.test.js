@@ -1280,6 +1280,107 @@ test('resolveCinema falls back to the vidnest resolver when Framextv has no play
   }
 });
 
+test('resolveCinema keeps fallback rows under the subrequest cap when hedges fire during a slow batch', async () => {
+  const realFetch = globalThis.fetch;
+  const json = (body) =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  const waitAbortable = (ms, init) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, ms);
+      const signal = init?.signal;
+      const abort = () => {
+        clearTimeout(timer);
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      };
+      if (signal?.aborted) return abort();
+      signal?.addEventListener('abort', abort, { once: true });
+    });
+  let calls = 0;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      calls += 1;
+      if (calls > 50) throw new Error('Too many subrequests');
+      if (u.startsWith(FX_API)) {
+        const provider = new URL(u).searchParams.get('provider') || '';
+        if (!provider) {
+          return json({
+            success: true,
+            provider: 'cobalt',
+            sources: [{ url: 'https://api.framextv.tech/api/proxy?url=https%3A%2F%2Fcdn.cobalt.test%2Findex.mpd', type: 'dash' }],
+          });
+        }
+        if (provider === 'vega' || provider === 'chorus') {
+          return json({
+            success: true,
+            provider,
+            sources: [{ url: fxLola(`https://cdn.dead.test/${provider}.m3u8`), type: 'hls' }],
+          });
+        }
+        if (['echo', 'zenith', 'sirius', 'vexa'].includes(provider)) {
+          return json({
+            success: true,
+            provider,
+            sources: [{ url: fxLola(`https://cdn.hang.test/${provider}.m3u8`), type: 'hls' }],
+          });
+        }
+        if (provider === 'polaris') {
+          return json({
+            success: true,
+            provider,
+            sources: [{ url: fxLola('https://cdn.live.test/polaris.m3u8'), type: 'hls' }],
+          });
+        }
+        return new Response('no', { status: 404 });
+      }
+      if (u === 'https://cdn.dead.test/vega.m3u8' || u === 'https://cdn.dead.test/chorus.m3u8') {
+        return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvariant.m3u8\n', { status: 200 });
+      }
+      if (u === 'https://cdn.dead.test/variant.m3u8') return new Response('no', { status: 502 });
+      if (u.startsWith('https://cdn.hang.test/')) {
+        await waitAbortable(1500, init);
+        return new Response('no', { status: 502 });
+      }
+      if (u === 'https://cdn.live.test/polaris.m3u8') {
+        return new Response('#EXTM3U\n#EXTINF:3000,\nseg1.ts\n', { status: 200 });
+      }
+      if (u === 'https://cdn.live.test/seg1.ts') return new Response(new Uint8Array([0x47, 0, 0, 0]));
+      if (u.startsWith('https://promox.vidnest.fun/')) return new Response('blocked', { status: 403 });
+      if (u.startsWith('https://api.framextv.tech/api/proxy?')) {
+        const target = new URL(u).searchParams.get('url') || '';
+        if (target.includes('promox.vidnest.fun')) {
+          return json({ streams: [1, 2, 3, 4].map((i) => ({ url: `https://cdn.vid.test/${i}.m3u8`, type: 'hls' })) });
+        }
+        if (target.startsWith('https://cdn.vid.test/')) {
+          await waitAbortable(2000, init);
+          return new Response('no', { status: 502 });
+        }
+        return new Response('no', { status: 404 });
+      }
+      if (u === 'https://api.meowtv.ru/streams/ticket') return json({ ticket: 'tok' });
+      if (u.startsWith('https://api.meowtv.ru/streams/')) {
+        return json({ streams: [1, 2, 3, 4].map((i) => ({ language: 'English', url: `https://cdn.meow.test/${i}.m3u8` })) });
+      }
+      if (u.startsWith('https://cdn.meow.test/')) {
+        await waitAbortable(2000, init);
+        return new Response('no', { status: 502 });
+      }
+      return new Response('no', { status: 404 });
+    };
+    const out = await resolveCinema('tv', 1399, 1, 1, `${HOST}/proxyMegavidHls`, KEY, {
+      budgetMs: 14500,
+      providerStatuses: { helios: 'down' },
+    });
+    assert.equal(out.server, 'cine-10', 'the working later-batch row resolves');
+    assert.ok(calls <= 46, `stayed inside the Cinema subrequest budget (${calls} calls)`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('resolveCinema uses provider status and health to order fallback rows and records attempts', async () => {
   const realFetch = globalThis.fetch;
   const inner = 'https://cdn.framextv.test/film/live.m3u8';
