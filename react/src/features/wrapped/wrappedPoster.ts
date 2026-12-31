@@ -114,7 +114,7 @@ export async function renderWrappedPosterBlob(data: Wrapped2026Data): Promise<Bl
   const stats = [
     { label: 'DAYS SINCE FEB 14', value: fmt(data.time.daysTogether), color: AppColors.blushGold },
     { label: 'DAYS OFFICIAL (SEP 26)', value: fmt(data.time.daysOfficial), color: AppColors.auroraRose },
-    { label: 'SANCTUARY MESSAGES', value: `${fmt(data.chat.totalMessages)}${data.chat.capped ? '+' : ''}`, color: AppColors.roseQuartz },
+    { label: data.chat.sourcesLabel === 'Sanctuary' ? 'SANCTUARY MESSAGES' : 'TOTAL MESSAGES', value: `${fmt(data.chat.totalMessages)}${data.chat.capped ? '+' : ''}`, color: AppColors.roseQuartz },
     { label: 'MOVIES, SHOWS & ANIME', value: fmt(data.cinema.totalTitles), color: AppColors.auroraGold },
     { label: totalPlays > 0 ? 'SONGS PLAYED' : 'MILESTONES', value: fmt(totalPlays > 0 ? totalPlays : data.time.milestoneCount), color: AppColors.auroraTeal },
     { label: 'PHOTOS & NOTES KEPT', value: fmt(data.gallery.totalPhotos + data.words.journalCount + data.words.letterCount + data.words.starCount), color: AppColors.auroraLilac },

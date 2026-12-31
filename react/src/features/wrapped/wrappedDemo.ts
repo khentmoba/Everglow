@@ -223,6 +223,61 @@ export function buildDemoWrapped2026(now: Date = new Date(2026, 11, 24, 20, 0)):
       { text: 'Clair always saves the coziest rainy-day songs for late-night listening sessions.', createdAt: new Date(2026, 6, 18) },
       { text: 'Your favorite check-in hour is right around 10 PM when the day finally slows down.', createdAt: new Date(2026, 10, 5) },
     ],
+    calendarEvents: [
+      { title: 'Valentine Dinner', date: new Date(2026, 1, 14), eventType: 'dateNight' },
+      { title: 'Official Anniversary', date: new Date(2026, 8, 26), eventType: 'anniversary' },
+      { title: 'Holiday Movie Night', date: new Date(2026, 11, 20), eventType: 'dateNight' },
+    ],
+    polls: [
+      { question: 'Friday dinner spot?', createdAt: new Date(2026, 4, 10) },
+      { question: 'Weekend getaway date?', createdAt: new Date(2026, 9, 4) },
+    ],
+    watchParties: [
+      { title: 'Starlight Harbor', updatedAt: new Date(2026, 2, 10) },
+      { title: 'Velvet Sky Express', updatedAt: new Date(2026, 8, 19) },
+    ],
+    canvasStrokes: Array.from({ length: 14 }, (_, i) => ({ createdAt: new Date(2026, 5, 1 + i) })),
+    gameMatches: [
+      { kind: 'table_tennis', winner: 'clair', createdAt: new Date(2026, 4, 12) },
+      { kind: 'table_tennis', winner: 'khent', createdAt: new Date(2026, 6, 8) },
+      { kind: 'table_tennis', winner: 'clair', createdAt: new Date(2026, 9, 14) },
+    ],
+    motchiMinis: [
+      { title: 'Couple Memory Match', createdAt: new Date(2026, 10, 2) },
+    ],
+    novels: [
+      { id: 'demo-n1', title: 'Moonlit Archivist', coverUrl: '/images/demo/poster-2.jpg', chaptersRead: 18, addedAt: new Date(2026, 7, 1) },
+    ],
+    budgetTransactions: [
+      { type: 'expense', amount: 450, category: 'Dates', createdAt: new Date(2026, 2, 14) },
+      { type: 'expense', amount: 320, category: 'Coffee', createdAt: new Date(2026, 5, 9) },
+      { type: 'expense', amount: 680, category: 'Dates', createdAt: new Date(2026, 8, 26) },
+    ],
+    monthlyPicks: [
+      {
+        month: 2,
+        songTitle: 'Velvet Twilight',
+        songArtist: 'Luna & The Tides',
+        bestDate: 'Harbor lights evening walk',
+        moment: 'Trading playlists until 1 AM after our first Valentine dinner.',
+        insideJoke: 'Ten-minute movie picker debate every single night.',
+      },
+      {
+        month: 9,
+        songTitle: 'Paper Lanterns',
+        songArtist: 'Northbound Echo',
+        bestDate: 'Official Sep 26 celebration',
+        moment: 'Laughing in the rain outside the ramen shop.',
+        insideJoke: 'One more episode turning into four.',
+      },
+    ],
+    qaHighlights: [
+      { quarter: 1, author: 'clairjassen', answer: 'Slow rainy Sunday coffee and picking three movies for the weekend.' },
+      { quarter: 3, author: 'khentsgdz', answer: 'Making it official on September 26 and celebrating with late-night ramen.' },
+    ],
+    sundayRecaps: [
+      { weekKey: '2026-W39', author: 'clairjassen', highlight: 'Best week ever after making it official on Sep 26.', moodEmoji: '🥰', moodScore: 5 },
+    ],
   };
 
   return {

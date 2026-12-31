@@ -39,7 +39,7 @@ export const SLIDE_THEMES: Record<WrappedSlideId, SlideTheme> = {
     ],
   },
   chat: {
-    label: 'Sanctuary Chat',
+    label: 'Our Chats',
     accent: AppColors.roseQuartz,
     orbPrimary: AppColors.auroraRose,
     orbSecondary: AppColors.auroraLilac,
@@ -116,6 +116,26 @@ export const SLIDE_THEMES: Record<WrappedSlideId, SlideTheme> = {
     glows: [
       { color: AppColors.auroraTeal, alignment: [0.65, -0.7], size: 0.8, opacity: 0.18 },
       { color: AppColors.auroraGold, alignment: [-0.7, 0.75], size: 0.75, opacity: 0.16 },
+    ],
+  },
+  together: {
+    label: 'Dates, Games & Doodles',
+    accent: AppColors.warmAmber,
+    orbPrimary: AppColors.warmAmber,
+    orbSecondary: AppColors.auroraRose,
+    glows: [
+      { color: AppColors.warmAmber, alignment: [-0.65, -0.7], size: 0.82, opacity: 0.2 },
+      { color: AppColors.auroraRose, alignment: [0.7, 0.75], size: 0.76, opacity: 0.17 },
+    ],
+  },
+  capsule: {
+    label: 'Capsule Highlights',
+    accent: AppColors.blushGold,
+    orbPrimary: AppColors.auroraGold,
+    orbSecondary: AppColors.auroraLilac,
+    glows: [
+      { color: AppColors.auroraGold, alignment: [-0.6, -0.72], size: 0.82, opacity: 0.2 },
+      { color: AppColors.auroraLilac, alignment: [0.7, 0.74], size: 0.78, opacity: 0.18 },
     ],
   },
   motchi: {

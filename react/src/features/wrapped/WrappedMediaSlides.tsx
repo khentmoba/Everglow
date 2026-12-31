@@ -459,12 +459,13 @@ export function GallerySlide({ data }: { data: Wrapped2026Data }) {
 }
 
 export function ReadingSlide({ data }: { data: Wrapped2026Data }) {
+  const totalStories = data.reading.booksCount + data.reading.mangaCount + data.reading.novelsCount;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 15, justifyContent: 'center', flex: 1 }}>
       <Beat delay={40}>
         <Eyebrow accent={AppColors.auroraLilac}>
           <Icon name="menu_book" size={13} color={AppColors.auroraLilac} />
-          Books &amp; Manga
+          {data.reading.novelsCount > 0 ? 'Books, Manga & Novels' : 'Books & Manga'}
         </Eyebrow>
       </Beat>
 
@@ -480,12 +481,12 @@ export function ReadingSlide({ data }: { data: Wrapped2026Data }) {
               textShadow: `0 0 24px ${withAlpha(AppColors.auroraLilac, 0.28)}`,
             }}
           >
-            <CountUp value={data.reading.booksCount + data.reading.mangaCount} duration={850} />
+            <CountUp value={totalStories} duration={850} />
             <span style={{ fontSize: 24, fontWeight: 600, color: AppColors.auroraLilac, marginLeft: 9 }}>stories opened</span>
           </div>
           {data.reading.chaptersRead > 0 && (
             <div style={{ fontFamily: Fonts.body, fontSize: 13.5, color: Derived.textMedium, marginTop: 4 }}>
-              {fmtNum(data.reading.chaptersRead)} manga chapters flipped through in 2026.
+              {fmtNum(data.reading.chaptersRead)} chapters flipped through in 2026.
             </div>
           )}
         </div>
@@ -493,9 +494,13 @@ export function ReadingSlide({ data }: { data: Wrapped2026Data }) {
 
       <Beat delay={220}>
         <div style={{ display: 'flex', gap: 10 }}>
-          <StatPill label="Books shelved" numericValue={data.reading.booksCount} accent={AppColors.blushGold} delay={280} />
-          <StatPill label="Manga series" numericValue={data.reading.mangaCount} accent={AppColors.auroraLilac} delay={340} />
-          <StatPill label="Chapters read" numericValue={data.reading.chaptersRead} accent={AppColors.roseQuartz} delay={400} />
+          <StatPill label="Books" numericValue={data.reading.booksCount} accent={AppColors.blushGold} delay={280} />
+          <StatPill label="Manga" numericValue={data.reading.mangaCount} accent={AppColors.auroraLilac} delay={340} />
+          {data.reading.novelsCount > 0 ? (
+            <StatPill label="Novels" numericValue={data.reading.novelsCount} accent={AppColors.auroraTeal} delay={400} />
+          ) : (
+            <StatPill label="Chapters read" numericValue={data.reading.chaptersRead} accent={AppColors.roseQuartz} delay={400} />
+          )}
         </div>
       </Beat>
 

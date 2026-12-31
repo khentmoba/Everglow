@@ -237,6 +237,30 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
     hourBuckets[m.timestamp.getHours()] += 1;
     chatDays.add(`${m.timestamp.getMonth()}-${m.timestamp.getDate()}`);
   }
+  const chatImports = raw.chatImports ?? [];
+  let totalImportedMessages = 0;
+  let fallbackImportedActiveDays = 0;
+  const sourceNames: string[] = [];
+  if (messages2026.length > 0) sourceNames.push('Sanctuary');
+  for (const imp of chatImports) {
+    if (imp.totalMessages <= 0) continue;
+    totalImportedMessages += imp.totalMessages;
+    khentCount += Math.max(0, imp.khentCount);
+    clairCount += Math.max(0, imp.clairCount);
+    if (imp.activeDayKeys && imp.activeDayKeys.length > 0) {
+      for (const dk of imp.activeDayKeys) chatDays.add(dk);
+    } else {
+      fallbackImportedActiveDays = Math.max(fallbackImportedActiveDays, Math.max(0, imp.activeDays));
+    }
+    for (let i = 0; i < 12; i++) monthBuckets[i] += Math.max(0, imp.monthlyCounts[i] ?? 0);
+    for (let h = 0; h < 24; h++) hourBuckets[h] += Math.max(0, imp.hourCounts[h] ?? 0);
+    const label = imp.platform ? imp.platform.charAt(0).toUpperCase() + imp.platform.slice(1) : 'Imported';
+    if (!sourceNames.includes(label)) sourceNames.push(label);
+  }
+  const combinedMessages = messages2026.length + totalImportedMessages;
+  const combinedActiveDays = Math.min(366, Math.max(chatDays.size, fallbackImportedActiveDays));
+  const sourcesLabel = sourceNames.length > 0 ? sourceNames.join(' + ') : 'Sanctuary';
+
   let busiestMonthIdx = 1;
   let busiestMonthCount = 0;
   for (let i = 0; i < 12; i++) {
@@ -271,12 +295,20 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
     const key = watchDedupKey(w);
     const who = normalizePartner(w.userName);
     const kind = watchKind(w);
-    const completed = w.status === 'completed' || w.status === 'watched';
+    const st = w.status.trim().toLowerCase();
+    const completed =
+      st === 'completed' ||
+      st === 'watched' ||
+      st === 'watched-self' ||
+      st === 'watched-both' ||
+      st === 'watched-khent' ||
+      st === 'watched-clair';
+    const isSharedStatus = st === 'watched-both' || st === 'watching-both';
     let mins = 0;
     if (w.durationSeconds && w.durationSeconds > 0) {
       mins = Math.round(w.durationSeconds / 60);
     } else if (kind === 'movie') {
-      mins = completed ? 115 : w.status === 'watching' ? 50 : 0;
+      mins = completed ? 115 : st.startsWith('watching') ? 50 : 0;
     } else {
       const eps = completed ? Math.max(1, w.episodeCount ?? 10) : Math.max(0, w.currentEpisode ?? 0);
       mins = eps * (kind === 'anime' ? 24 : 45);
@@ -284,10 +316,20 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
     const prev = byKey.get(key);
     if (!prev) {
       const watchers = new Set<'khent' | 'clair'>();
-      if (who === 'khent' || who === 'clair') watchers.add(who);
+      if (isSharedStatus) {
+        watchers.add('khent');
+        watchers.add('clair');
+      } else if (who === 'khent' || who === 'clair') {
+        watchers.add(who);
+      }
       byKey.set(key, { item: w, watchers, bestRating: w.userRating, completed, estMinutes: mins });
     } else {
-      if (who === 'khent' || who === 'clair') prev.watchers.add(who);
+      if (isSharedStatus) {
+        prev.watchers.add('khent');
+        prev.watchers.add('clair');
+      } else if (who === 'khent' || who === 'clair') {
+        prev.watchers.add(who);
+      }
       if (w.userRating != null && (prev.bestRating == null || w.userRating > prev.bestRating)) {
         prev.bestRating = w.userRating;
       }
@@ -427,13 +469,20 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
 
   const books2026 = raw.books.filter((b) => isIn2026(b.addedAt));
   const manga2026 = raw.manga.filter((m) => isIn2026(m.lastReadAt ?? m.addedAt));
-  const chaptersRead = manga2026.reduce((sum, m) => sum + Math.max(0, m.chaptersRead), 0);
-  const featuredReading: Array<{ title: string; coverUrl: string; kind: 'book' | 'manga' }> = [
-    ...books2026.slice(0, 3).map((b) => ({ title: b.title, coverUrl: b.coverUrl, kind: 'book' as const })),
+  const novels2026 = (raw.novels ?? []).filter((n) => isIn2026(n.updatedAt ?? n.addedAt));
+  const chaptersRead =
+    manga2026.reduce((sum, m) => sum + Math.max(0, m.chaptersRead), 0) +
+    novels2026.reduce((sum, n) => sum + Math.max(0, n.chaptersRead), 0);
+  const featuredReading: Array<{ title: string; coverUrl: string; kind: 'book' | 'manga' | 'novel' }> = [
+    ...books2026.slice(0, 2).map((b) => ({ title: b.title, coverUrl: b.coverUrl, kind: 'book' as const })),
     ...manga2026
       .sort((a, b) => b.chaptersRead - a.chaptersRead)
-      .slice(0, 3)
+      .slice(0, 2)
       .map((m) => ({ title: m.title, coverUrl: m.coverUrl, kind: 'manga' as const })),
+    ...novels2026
+      .sort((a, b) => b.chaptersRead - a.chaptersRead)
+      .slice(0, 2)
+      .map((n) => ({ title: n.title, coverUrl: n.coverUrl, kind: 'novel' as const })),
   ].slice(0, 4);
 
   const moods2026 = raw.moods.filter((m) => isIn2026(m.timestamp));
@@ -453,6 +502,55 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
   );
   const bucket2026 = raw.bucketItems.filter((b) => isIn2026(b.createdAt));
   const completedBucket = bucket2026.filter((b) => b.status === 'completed');
+
+  const calendar2026 = (raw.calendarEvents ?? []).filter((e) => isIn2026(e.date));
+  const polls2026 = (raw.polls ?? []).filter((p) => isIn2026(p.createdAt));
+  const watchParties2026 = (raw.watchParties ?? []).filter((wp) => isIn2026(wp.updatedAt));
+  const canvas2026 = (raw.canvasStrokes ?? []).filter((s) => isIn2026(s.createdAt));
+  const games2026 = (raw.gameMatches ?? []).filter((g) => isIn2026(g.createdAt));
+  const motchiMinis2026 = (raw.motchiMinis ?? []).filter((m) => isIn2026(m.createdAt));
+  const khentWins = games2026.filter((g) => g.winner === 'khent').length;
+  const clairWins = games2026.filter((g) => g.winner === 'clair').length;
+  const budget2026 = (raw.budgetTransactions ?? []).filter((b) => isIn2026(b.createdAt));
+  const spendByCat = new Map<string, number>();
+  for (const b of budget2026) {
+    if (b.type !== 'expense' || b.amount <= 0) continue;
+    const cat = b.category.trim();
+    if (!cat) continue;
+    spendByCat.set(cat, (spendByCat.get(cat) ?? 0) + b.amount);
+  }
+  const topSpendingCategory =
+    [...spendByCat.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? null;
+
+  const monthlyPicks = (raw.monthlyPicks ?? []).slice().sort((a, b) => a.month - b.month);
+  const sundayRecaps = raw.sundayRecaps ?? [];
+  const recapHighlights = sundayRecaps
+    .filter((r) => r.highlight.trim().length > 0)
+    .slice(0, 2)
+    .map((r) => ({
+      weekKey: r.weekKey,
+      text: trimSnippet(r.highlight, 105),
+      moodEmoji: r.moodEmoji || '✨',
+    }));
+  const monthlySongs = monthlyPicks
+    .filter((p) => p.songTitle.trim().length > 0)
+    .slice(0, 4)
+    .map((p) => ({
+      monthLabel: (MONTH_NAMES[p.month - 1] ?? '').slice(0, 3),
+      song: p.songArtist.trim() ? `${p.songTitle.trim()} — ${p.songArtist.trim()}` : p.songTitle.trim(),
+    }));
+  const capsuleHighlights = monthlyPicks
+    .map((p) => p.moment.trim() || p.bestDate.trim() || p.insideJoke.trim())
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((t) => trimSnippet(t, 110));
+  const qaQuotes = (raw.qaHighlights ?? [])
+    .filter((q) => q.answer.trim().length > 0)
+    .slice(0, 3)
+    .map((q) => ({
+      text: trimSnippet(q.answer, 115),
+      authorLabel: `${normalizePartner(q.author) === 'clair' ? 'Clair' : 'Khent'} · Q${q.quarter}`,
+    }));
 
   const facts2026 = raw.motchiFacts.filter((f) => isIn2026(f.createdAt));
   const motchiPool = facts2026.length > 0 ? facts2026 : raw.motchiFacts;
@@ -493,7 +591,7 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
       featuredMilestones,
     },
     chat: {
-      totalMessages: messages2026.length,
+      totalMessages: combinedMessages,
       capped: raw.messagesHitCap && messages2026.length >= 1000,
       khentCount,
       clairCount,
@@ -503,7 +601,8 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
       peakHour,
       peakHourLabel: formatHourRange(peakHour),
       vibeTitle: vibeForHour(peakHour),
-      activeDays: chatDays.size,
+      activeDays: combinedActiveDays,
+      sourcesLabel,
     },
     cinema: {
       totalTitles: uniqueWatch.length,
@@ -546,6 +645,7 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
     reading: {
       booksCount: books2026.length,
       mangaCount: manga2026.length,
+      novelsCount: novels2026.length,
       chaptersRead,
       featured: featuredReading,
     },
@@ -566,6 +666,25 @@ export function computeWrapped2026(raw: RawWrappedInputs, now: Date = new Date()
       bucketTotalCount: bucket2026.length,
       completedHighlights: completedBucket.map((b) => b.title).slice(0, 3),
     },
+    together: {
+      calendarEventsCount: calendar2026.length,
+      pollsCount: polls2026.length,
+      watchPartiesCount: watchParties2026.length,
+      canvasStrokesCount: canvas2026.length,
+      gamesPlayedCount: games2026.length,
+      motchiMinisCount: motchiMinis2026.length,
+      khentWins,
+      clairWins,
+      budgetEntriesCount: budget2026.length,
+      topSpendingCategory,
+    },
+    capsule: {
+      recapsCount: sundayRecaps.length,
+      recapHighlights,
+      monthlySongs,
+      highlights: capsuleHighlights,
+      qaQuotes,
+    },
     motchi: {
       factsCount: motchiPool.length,
       highlights: motchiHighlights,
@@ -583,9 +702,30 @@ export function selectWrappedSlides(data: Wrapped2026Data): WrappedSlideId[] {
   if (data.words.journalCount > 0 || data.words.letterCount > 0 || data.words.starCount > 0) {
     slides.push('words');
   }
-  if (data.reading.booksCount > 0 || data.reading.mangaCount > 0) slides.push('reading');
+  if (data.reading.booksCount > 0 || data.reading.mangaCount > 0 || data.reading.novelsCount > 0) {
+    slides.push('reading');
+  }
   if (data.heartbeats.moodCount > 0 || data.heartbeats.gardenInteractions > 0) slides.push('heartbeats');
   if (data.adventures.tripCount > 0 || data.adventures.bucketTotalCount > 0) slides.push('adventures');
+  if (
+    data.together.calendarEventsCount > 0 ||
+    data.together.pollsCount > 0 ||
+    data.together.watchPartiesCount > 0 ||
+    data.together.canvasStrokesCount > 0 ||
+    data.together.gamesPlayedCount > 0 ||
+    data.together.motchiMinisCount > 0 ||
+    data.together.budgetEntriesCount > 0
+  ) {
+    slides.push('together');
+  }
+  if (
+    data.capsule.recapsCount > 0 ||
+    data.capsule.monthlySongs.length > 0 ||
+    data.capsule.highlights.length > 0 ||
+    data.capsule.qaQuotes.length > 0
+  ) {
+    slides.push('capsule');
+  }
   if (data.motchi.factsCount > 0) slides.push('motchi');
   slides.push('persona', 'finale');
   return slides;
