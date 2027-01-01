@@ -3,7 +3,7 @@ import { emptyProviderHealth, recordProviderHealth } from './reliability.js';
 
 const CANARY_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const CANARY_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev/proxyMegavidHls';
-const NOVEL_CANARY_URL = 'https://r.jina.ai/https://novelfull.net/return-of-the-mount-hua-sect.html';
+const NOVEL_CANARY_URL = 'https://novelfull.net/return-of-the-mount-hua-sect.html';
 const HEALTH_ORIGIN = 'https://health.everglow.internal';
 const DISCORD_ALARM_RED = 0xed4245;
 const DISCORD_CLEAR_GREEN = 0x23a55a;
@@ -11,22 +11,27 @@ const DISCORD_CLEAR_GREEN = 0x23a55a;
 async function checkNovelCanary() {
   const res = await fetchWithTimeout(
     NOVEL_CANARY_URL,
-    { headers: { Accept: 'text/plain' } },
+    {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      },
+    },
     10000,
   );
   if (!res.ok) {
     try {
       await res.body?.cancel?.();
     } catch {}
-    if (res.status === 401) throw new Error('novel proxy 401 (blocked)');
-    if (res.status === 429) throw new Error('novel proxy 429 (rate limit)');
-    throw new Error(`novel proxy ${res.status}`);
+    if (res.status === 403 || res.status === 401) throw new Error('novel site blocked');
+    if (res.status === 429) throw new Error('novel site rate limited');
+    throw new Error(`novel site ${res.status}`);
   }
   const text = await res.text();
-  if (/AuthenticationRequiredError|Just a moment/i.test(text.slice(0, 400))) {
-    throw new Error('novel proxy blocked');
+  if (/Just a moment|Attention Required|403: Forbidden/i.test(text.slice(0, 800))) {
+    throw new Error('novel site blocked');
   }
-  if (text.trim().length < 200 || !/mount hua/i.test(text)) {
+  if (text.length < 200 || !/mount hua/i.test(text) || !/data-novel-id="\d+"/i.test(text)) {
     throw new Error('novel page empty');
   }
   return { src: NOVEL_CANARY_URL, server: 'novelfull' };

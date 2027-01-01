@@ -76,6 +76,9 @@ export const AgentMode = {
     const agentParam = params.get('agent') ?? params.get('demo');
     if (agentParam != null) {
       AgentMode.giftPreview = params.get('gift') === '1';
+      // `&live=1` keeps the local agent session but exercises real novel sources
+      // (proxy-backed sources still need a real signed-in Firebase session).
+      AgentMode.useDemoData.value = params.get('live') !== '1';
       // `&hud=0` hides the agent toolbar for clean proof screenshots.
       if (params.get('hud') === '0') AgentMode.showHud.value = false;
       AgentMode.enable(AgentMode.parseProfile(agentParam));

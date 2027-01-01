@@ -191,7 +191,14 @@ export function NovelReaderPage() {
     };
   }, [novel]);
 
-  const index = useMemo(() => chapters.findIndex((item) => item.id === chapterId), [chapters, chapterId]);
+  const index = useMemo(() => {
+    const direct = chapters.findIndex((item) => item.id === chapterId);
+    if (direct >= 0) return direct;
+    if (savedProgress && savedProgress.chapterId === chapterId && savedProgress.chapterN > 0) {
+      return chapters.findIndex((item) => item.n === savedProgress.chapterN);
+    }
+    return -1;
+  }, [chapters, chapterId, savedProgress]);
   const currentRef = index >= 0 ? chapters[index] : null;
   const prev = index > 0 ? chapters[index - 1] : null;
   const next = index >= 0 && index < chapters.length - 1 ? chapters[index + 1] : null;
@@ -213,15 +220,22 @@ export function NovelReaderPage() {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
     const ref: NovelChapterRef = currentRef ?? {
       id: chapterId,
-      n: routeState?.chapterN || chapterNumberFromId(chapterId),
-      title: routeState?.chapterTitle || '',
+      n:
+        routeState?.chapterN ||
+        (savedProgress?.chapterId === chapterId ? savedProgress.chapterN : 0) ||
+        chapterNumberFromId(chapterId),
+      title:
+        routeState?.chapterTitle ||
+        (savedProgress?.chapterId === chapterId ? savedProgress.chapterTitle : ''),
     };
     loadedWithNRef.current = ref.n;
     loadChapterText(novel, ref)
       .then((loaded) => {
         if (!alive) return;
         const initialPercent =
-          savedProgress?.chapterId === chapterId
+          savedProgress &&
+          (savedProgress.chapterId === chapterId ||
+            (savedProgress.chapterN > 0 && savedProgress.chapterN === ref.n))
             ? savedProgress.percent
             : typeof routeState?.percent === 'number'
               ? routeState.percent
@@ -289,7 +303,12 @@ export function NovelReaderPage() {
   useEffect(() => {
     if (state !== 'ready' || !chapter || userScrolledRef.current) return;
     if (restoredChapterRef.current === chapterId) return;
-    if (!savedProgress || savedProgress.chapterId !== chapterId) return;
+    if (!savedProgress) return;
+    const chapterN = chapter.n || chapterNumberFromId(chapterId);
+    const matchesSaved =
+      savedProgress.chapterId === chapterId ||
+      (savedProgress.chapterN > 0 && savedProgress.chapterN === chapterN);
+    if (!matchesSaved) return;
     if (savedProgress.percent <= 0.02 || savedProgress.percent >= 0.98) return;
     const node = scrollRef.current;
     if (!node) return;

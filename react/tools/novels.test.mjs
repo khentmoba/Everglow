@@ -305,8 +305,11 @@ test('Novels: advancing from the bottom of a chapter lands at the top of the nex
   });
 });
 
-test('Novels: production CSP allows live Divine Dao Library and NovelFull (Return of the Mount Hua Sect)', async (t) => {
+test('Novels: production CSP allows live Divine Dao Library and drops the retired reader proxy', async () => {
   assert.ok(PROD_CSP.includes('connect-src'), 'firebase.json must define a connect-src CSP directive');
+  assert.ok(PROD_CSP.includes('https://www.divinedaolibrary.com'), 'DDL must stay allowed');
+  assert.ok(PROD_CSP.includes('https://everglow-1c6db.web.app'), 'HTML proxy origin must be allowed');
+  assert.equal(PROD_CSP.includes('r.jina.ai'), false, 'retired reader proxy should not stay in CSP');
   await withDistServer(async (baseUrl, browser) => {
     const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
     const page = await context.newPage();
@@ -317,76 +320,206 @@ test('Novels: production CSP allows live Divine Dao Library and NovelFull (Retur
         window.__cspViolations.push({ directive: e.effectiveDirective, blockedURI: e.blockedURI });
       });
     });
-
     const results = await page.evaluate(async () => {
-      const fetchText = async (url, headers = { Accept: 'text/plain' }) => {
-        const resp = await fetch(url, { headers });
-        const text = resp.ok ? await resp.text() : '';
-        return { ok: resp.ok, status: resp.status, text };
-      };
-
-      const ddl = await fetchText(
+      const resp = await fetch(
         'https://www.divinedaolibrary.com/wp-json/wp/v2/fcn_story?per_page=1&_fields=id,slug,title',
-        { Accept: 'application/json' },
+        { headers: { Accept: 'application/json' } },
       );
+      return { ok: resp.ok, status: resp.status };
+    });
+    const violations = await page.evaluate(() => window.__cspViolations);
+    assert.deepEqual(violations, [], `Production CSP blocked DDL: ${JSON.stringify(violations)}`);
+    assert.equal(results.ok, true, `DDL fetch failed: ${JSON.stringify(results)}`);
+    await context.close();
+  });
+});
 
-      // Search NovelFull for "return of mount hua sect", load full chapter list, and read Chapter 1.
-      const search = await fetchText('https://r.jina.ai/https://novelfull.net/search?keyword=return+of+mount+hua+sect');
-      const slugMatch = /\(https:\/\/novelfull\.net\/([a-z0-9-]+)\.html(?:\s+"[^"]*")?\)/.exec(search.text);
-      const slug = slugMatch ? slugMatch[1] : '';
+test('Novels: NovelFull detail and chapters load through our HTML proxy, not the reader proxy', async () => {
+  const storyUrl = 'https://novelfull.net/return-of-the-mount-hua-sect.html';
+  const chaptersUrl = 'https://novelfull.net/ajax-chapter-option?novelId=5220';
+  const chapterUrl = 'https://novelfull.net/return-of-the-mount-hua-sect/chapter-1-first.html';
+  const storyHtml = `<!doctype html><html><head><title>Return of the Mount Hua Sect - NovelFull</title>
+    <meta property="og:image" content="https://novelfull.net/uploads/thumbs/mount.jpg"></head><body>
+    <div class="m-info"><div class="g-tit"><h3 class="tit">Return of the Mount Hua Sect</h3></div>
+      <div class="m-imgtxt"><div class="pic"><img src="/uploads/thumbs/mount.jpg"></div>
+        <div class="txt">
+          <div class="item"><a href="/author/Biga">Biga</a></div>
+          <div class="item"><a href="/genre/Action">Action</a><a href="/genre/Fantasy">Fantasy</a></div>
+          <div class="item"><span title="Status"></span><div class="right"><span class="s1 s2"><a href="/latest-release-novel">OnGoing</a></span></div></div>
+        </div></div>
+      <div class="m-desc hasmore"><h1 class="tit">Return of the Mount Hua Sect</h1>
+        <div class="txt"><div class="inner" id="novel-summary-inner"><p>The 13th disciple of the Mount Hua Sect.</p></div></div></div>
+    </div>
+    <div class="m-newest2" data-novel-id="5220" data-total-chapters="3">
+      <ul class="ul-list5" id="idData">
+        <li><a href="/return-of-the-mount-hua-sect/chapter-1-first.html" class="con" title="Chapter 1: First"><span class="chapter-text">Chapter 1: First</span></a></li>
+        <li><a href="/return-of-the-mount-hua-sect/chapter-2-second.html" class="con" title="Chapter 2: Second"><span class="chapter-text">Chapter 2: Second</span></a></li>
+        <li><a href="/return-of-the-mount-hua-sect/chapter-3-third.html" class="con" title="Chapter 3: Third"><span class="chapter-text">Chapter 3: Third</span></a></li>
+      </ul>
+    </div></body></html>`;
+  const chaptersHtml = `<select><option value="/return-of-the-mount-hua-sect/chapter-1-first.html">Chapter 1: First</option>
+    <option value="/return-of-the-mount-hua-sect/chapter-2-second.html">Chapter 2: Second</option>
+    <option value="/return-of-the-mount-hua-sect/chapter-3-third.html">Chapter 3: Third</option></select>`;
+  const chapterHtml = `<!doctype html><html><head><title>Chapter 1: First - NovelFull</title></head><body>
+    <div id="chapter" class="m-read"><div class="top"><h2 class="tit">Return of the Mount Hua Sect</h2>
+      <h1 class="chapter"><span class="chapter-title"><span class="chapter-heading-text">Chapter 1: First</span></span></h1></div>
+      <div id="chapter-content" class="chapter-c">
+        <p>Chung Myung climbed the Mount Hua Sect steps at dawn and felt the cold mountain wind cut through his robe.</p>
+        <p>He remembered the promise he made to the Plum Blossom Sword Saint before the last door opened.</p>
+        <script>window.ads = 1;</script>
+      </div></div></body></html>`;
+  const searchUrl = 'https://novelfull.net/search?keyword=mount%20hua';
+  const mostPopularUrl = 'https://novelfull.net/most-popular';
+  const searchHtml = `<!doctype html><html><body><div class="li-row"><div class="li"><div class="con">
+    <div class="pic"><a href="/completed-story.html"><img src="/uploads/thumbs/completed.jpg"></a></div>
+    <div class="txt"><h3 class="tit"><a href="/completed-story.html">The Completed Story</a></h3>
+      <div class="desc"><div class="item"><a href="/genre/Fantasy">Fantasy</a></div>
+      <div class="item"><a class="chapter" href="/completed-story/chapter-1498-end.html" title="1498 Chapters"><span class="s2">Full</span><span class="s1">1498 Chapters</span></a></div></div>
+    </div></div></div></div></body></html>`;
 
-      let novelId = '';
-      let chapterCount = 0;
-      let chapter1Path = '';
-      let chapter1Text = '';
-
-      if (slug) {
-        const bookHtml = await fetchText(`https://r.jina.ai/https://novelfull.net/${slug}.html`, {
-          Accept: 'text/plain',
-          'X-Return-Format': 'html',
-        });
-        novelId = /data-novel-id="(\d+)"/.exec(bookHtml.text)?.[1] ?? '';
-        if (novelId) {
-          const opts = await fetchText(
-            `https://r.jina.ai/https://novelfull.net/ajax-chapter-option?novelId=${novelId}`,
-            { Accept: 'text/plain', 'X-Return-Format': 'html' },
-          );
-          const matches = [...opts.text.matchAll(/<option[^>]*value="([^"]+)"[^>]*>([^<]+)<\/option>/gi)];
-          chapterCount = matches.length;
-          const ch1 = matches.find((m) => /chapter\s+1\b/i.test(m[2])) ?? matches[0];
-          chapter1Path = ch1 ? ch1[1].replace(/^\/+/, '') : '';
-          if (chapter1Path) {
-            const chResp = await fetchText(`https://r.jina.ai/https://novelfull.net/${chapter1Path}`);
-            chapter1Text = chResp.text;
-          }
-        }
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    const proxiedTargets = [];
+    let readerProxyCalls = 0;
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
+    await page.route('**/r.jina.ai/**', async (route) => {
+      readerProxyCalls += 1;
+      await route.fulfill({ status: 401, contentType: 'text/plain', body: 'AuthenticationRequiredError' });
+    });
+    await page.route('**divinedaolibrary.com/**', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await page.route('**/api/v2/proxyFetchHtml**', async (route) => {
+      const target = new URL(route.request().url()).searchParams.get('url') ?? '';
+      proxiedTargets.push(target);
+      let body = '';
+      if (target === storyUrl) body = storyHtml;
+      else if (target === chaptersUrl) body = chaptersHtml;
+      else if (target === chapterUrl) body = chapterHtml;
+      else if (target === searchUrl) body = searchHtml;
+      else if (target === mostPopularUrl) body = '<html><body></body></html>';
+      if (!body) {
+        await route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' });
+        return;
       }
-
-      return {
-        ddlOk: ddl.ok,
-        searchOk: search.ok,
-        searchStatus: search.status,
-        slug,
-        novelId,
-        chapterCount,
-        chapter1Path,
-        chapter1Len: chapter1Text.length,
-        hasProse: /Mount Hua Sect/i.test(chapter1Text) && /Chung Myung/i.test(chapter1Text),
-      };
+      await route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body });
     });
 
-    const violations = await page.evaluate(() => window.__cspViolations);
-    assert.deepEqual(violations, [], `Production CSP blocked novel sources: ${JSON.stringify(violations)}`);
-    assert.equal(results.ddlOk, true, `DDL fetch failed: ${JSON.stringify(results)}`);
-    if (!results.searchOk && [401, 403, 429, 451, 502, 503, 504].includes(results.searchStatus)) {
-      await context.close();
-      t.skip(`NovelFull via r.jina.ai returned HTTP ${results.searchStatus} on this IP (CSP still allowed it)`);
-      return;
-    }
-    assert.equal(results.searchOk, true, `NovelFull search failed: ${JSON.stringify(results)}`);
-    assert.equal(results.slug, 'return-of-the-mount-hua-sect', `Expected Return of the Mount Hua Sect slug: ${JSON.stringify(results)}`);
-    assert.ok(results.chapterCount > 1000, `Expected >1000 chapters, got ${results.chapterCount}`);
-    assert.equal(results.hasProse, true, `Expected readable Mount Hua Sect Chapter 1 prose: ${JSON.stringify(results)}`);
+    await page.goto(`${baseUrl}/novels/detail?key=nf:return-of-the-mount-hua-sect&agent=khentsgdz&live=1&hud=0`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.getByRole('heading', { name: 'Return of the Mount Hua Sect' }).waitFor({ timeout: 10_000 });
+    await page.getByText('The 13th disciple of the Mount Hua Sect.').waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Chapter 1: First/ }).waitFor({ timeout: 10_000 });
+    assert.equal(await page.getByText('3 chapters').isVisible(), true);
+    assert.equal(await page.getByText(/reader proxy paused/i).count(), 0);
+    await page.getByRole('button', { name: /Chapter 1: First/ }).click();
+    await page.getByText('Chung Myung climbed the Mount Hua Sect steps at dawn').waitFor({ timeout: 10_000 });
+    assert.equal(readerProxyCalls, 0, 'NovelFull must not call r.jina.ai');
+    assert.ok(proxiedTargets.includes(storyUrl), `expected story page fetch, got ${JSON.stringify(proxiedTargets)}`);
+    assert.ok(proxiedTargets.includes(chaptersUrl), `expected chapter list fetch, got ${JSON.stringify(proxiedTargets)}`);
+    assert.ok(proxiedTargets.includes(chapterUrl), `expected chapter text fetch, got ${JSON.stringify(proxiedTargets)}`);
+
+    // A live-style NF list row puts "Full" and "1498 Chapters" in adjacent spans with no space.
+    await page.goto(`${baseUrl}/novels?tab=search&q=mount%20hua&agent=khentsgdz&live=1&hud=0`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.getByRole('button', { name: 'The Completed Story' }).first().waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: 'The Completed Story' }).first().click();
+    await page.getByRole('heading', { name: 'The Completed Story' }).waitFor({ timeout: 10_000 });
+    await page.getByText('Completed', { exact: true }).waitFor({ timeout: 10_000 });
+    assert.ok(proxiedTargets.includes(searchUrl), `expected search fetch, got ${JSON.stringify(proxiedTargets)}`);
+    assert.deepEqual(pageErrors, []);
+    await context.close();
+  });
+});
+
+test('Novels: FreeWebNovel list, detail, and chapter load through our HTML proxy', async () => {
+  const nfPopularUrl = 'https://novelfull.net/most-popular';
+  const fwnPopularUrl = 'https://freewebnovel.com/sort/most-popular';
+  const fwnDetailUrl = 'https://freewebnovel.com/novel/free-mirror-story';
+  const fwnChapterUrl = 'https://freewebnovel.com/novel/free-mirror-story/chapter-1';
+  const fwnListHtml = `<!doctype html><html><body><div class="li-row"><div class="li"><div class="con">
+    <div class="pic"><a href="/novel/free-mirror-story"><img src="/files/article/image/0/1/1s.jpg"></a></div>
+    <div class="txt"><h3 class="tit"><a href="/novel/free-mirror-story">Free Mirror Story</a></h3>
+      <div class="desc"><div class="item"><a href="/genre/Fantasy">Fantasy</a></div>
+      <div class="item"><a class="chapter" href="/novel/free-mirror-story/chapter-12"><span class="s2">Full</span><span class="s1">120 Chapters</span></a></div></div>
+    </div></div></div></div></body></html>`;
+  const fwnDetailHtml = `<!doctype html><html><head><title>Free Mirror Story</title></head><body>
+    <div class="m-info"><div class="g-tit"><h3 class="tit">Free Mirror Story</h3></div>
+      <div class="m-imgtxt"><div class="pic"><img src="/files/article/image/0/1/1s.jpg"></div>
+        <div class="txt">
+          <div class="item"><span title="Author"></span><div class="right"><a href="/author/Writer">Writer</a></div></div>
+          <div class="item"><span title="Genre"></span><div class="right"><a href="/genre/Fantasy">Fantasy</a></div></div>
+          <div class="item"><span title="Status"></span><div class="right"><span class="s1 s2">Completed</span></div></div>
+        </div></div>
+      <div class="m-desc"><h1 class="tit">Free Mirror Story</h1>
+        <div class="txt"><div class="inner"><p>A quiet mirror story.</p></div></div></div>
+    </div>
+    <div class="main" id="indexListPage" data-total-chapters="2"><div class="m-newest2">
+      <ul class="ul-list5" id="idData">
+        <li><a href="/novel/free-mirror-story/chapter-1" class="con" title="Chapter 1: Start">Chapter 1: Start</a></li>
+        <li><a href="/novel/free-mirror-story/chapter-2" class="con" title="Chapter 2: Next">Chapter 2: Next</a></li>
+      </ul></div></div></body></html>`;
+  const fwnChapterHtml = `<!doctype html><html><head><title>Chapter 1: Start - Free Web Novel</title></head><body>
+    <div class="top"><span class="chapter">Chapter 1: Start</span></div>
+    <div class="txt"><div id="article">
+      <p>Mirra stepped through the quiet gate and heard the old bell answer from the far tower.</p>
+      <p>She carried the folded letter close and kept walking until the lanterns faded behind her.</p>
+      <div class="reader-ad-skip">Ad</div>
+    </div></div></body></html>`;
+
+  await withDistServer(async (baseUrl, browser) => {
+    const context = await browser.newContext({ viewport: { width: 430, height: 932 } });
+    const page = await context.newPage();
+    const pageErrors = [];
+    const proxiedTargets = [];
+    let readerProxyCalls = 0;
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
+    await page.route('**/r.jina.ai/**', async (route) => {
+      readerProxyCalls += 1;
+      await route.fulfill({ status: 401, contentType: 'text/plain', body: 'AuthenticationRequiredError' });
+    });
+    await page.route('**divinedaolibrary.com/**', async (route) => {
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
+    });
+    await page.route('**/api/v2/proxyFetchHtml**', async (route) => {
+      const target = new URL(route.request().url()).searchParams.get('url') ?? '';
+      proxiedTargets.push(target);
+      let body = '';
+      if (target === nfPopularUrl) body = '<html><body></body></html>';
+      else if (target === fwnPopularUrl) body = fwnListHtml;
+      else if (target === fwnDetailUrl) body = fwnDetailHtml;
+      else if (target === fwnChapterUrl) body = fwnChapterHtml;
+      if (!body) {
+        await route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body });
+    });
+
+    await page.goto(`${baseUrl}/novels?agent=khentsgdz&live=1&hud=0`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Free Mirror Story').first().waitFor({ timeout: 10_000 });
+    assert.equal(await page.getByText('120 chapters').first().isVisible(), true);
+    assert.equal(readerProxyCalls, 0);
+
+    await page.goto(`${baseUrl}/novels/detail?key=fwn:free-mirror-story&agent=khentsgdz&live=1&hud=0`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.getByRole('heading', { name: 'Free Mirror Story' }).waitFor({ timeout: 10_000 });
+    await page.getByText('by Writer').waitFor({ timeout: 10_000 });
+    await page.getByText('A quiet mirror story.').waitFor({ timeout: 10_000 });
+    await page.getByText('Completed', { exact: true }).waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Chapter 1: Start/ }).waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Chapter 1: Start/ }).click();
+    await page.getByText('Mirra stepped through the quiet gate').waitFor({ timeout: 10_000 });
+    assert.equal(readerProxyCalls, 0, 'FreeWebNovel must not call r.jina.ai');
+    assert.ok(proxiedTargets.includes(fwnPopularUrl), `expected FWN popular fetch, got ${JSON.stringify(proxiedTargets)}`);
+    assert.ok(proxiedTargets.includes(fwnDetailUrl), `expected FWN detail fetch, got ${JSON.stringify(proxiedTargets)}`);
+    assert.ok(proxiedTargets.includes(fwnChapterUrl), `expected FWN chapter fetch, got ${JSON.stringify(proxiedTargets)}`);
+    assert.deepEqual(pageErrors, []);
     await context.close();
   });
 });
