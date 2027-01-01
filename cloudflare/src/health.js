@@ -3,9 +3,34 @@ import { emptyProviderHealth, recordProviderHealth } from './reliability.js';
 
 const CANARY_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const CANARY_BASE = 'https://everglow-stream.khentplaysmoba.workers.dev/proxyMegavidHls';
+const NOVEL_CANARY_URL = 'https://r.jina.ai/https://novelfull.net/return-of-the-mount-hua-sect.html';
 const HEALTH_ORIGIN = 'https://health.everglow.internal';
 const DISCORD_ALARM_RED = 0xed4245;
 const DISCORD_CLEAR_GREEN = 0x23a55a;
+
+async function checkNovelCanary() {
+  const res = await fetchWithTimeout(
+    NOVEL_CANARY_URL,
+    { headers: { Accept: 'text/plain' } },
+    10000,
+  );
+  if (!res.ok) {
+    try {
+      await res.body?.cancel?.();
+    } catch {}
+    if (res.status === 401) throw new Error('novel proxy 401 (blocked)');
+    if (res.status === 429) throw new Error('novel proxy 429 (rate limit)');
+    throw new Error(`novel proxy ${res.status}`);
+  }
+  const text = await res.text();
+  if (/AuthenticationRequiredError|Just a moment/i.test(text.slice(0, 400))) {
+    throw new Error('novel proxy blocked');
+  }
+  if (text.trim().length < 200 || !/mount hua/i.test(text)) {
+    throw new Error('novel page empty');
+  }
+  return { src: NOVEL_CANARY_URL, server: 'novelfull' };
+}
 
 const CANARY_CASES = [
   {
@@ -35,6 +60,10 @@ const CANARY_CASES = [
   {
     name: 'anime 21 ep1',
     run: (base, key) => resolveEverglow(21, 0, 1, 'sub', '', base, key, { budgetMs: 12000 }),
+  },
+  {
+    name: 'novel mount hua',
+    run: () => checkNovelCanary(),
   },
 ];
 
