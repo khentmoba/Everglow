@@ -19,7 +19,6 @@ import {
   NovelError,
   getNovelChapter,
   getNovelChapters,
-  isReaderProxyPaused,
 } from './novelSources';
 import {
   type NovelChapter,
@@ -325,7 +324,11 @@ export async function loadChapterIndex(
           const savedAt = timestampMillis(data.savedAt);
           if (data.chapters && Date.now() - savedAt < INDEX_FRESH_MS) {
             const chapters = decodeIndex(data.chapters);
-            if (chapters.length > 0) {
+            // Cached WebNovel indexes from the retired reader proxy carry plain
+            // WebNovel ids and must re-resolve through the mirrors.
+            const staleWebNovelIndex =
+              novel.source === 'wn' && chapters.some((chapter) => !/^(?:nf|fwn):/.test(chapter.id));
+            if (chapters.length > 0 && !staleWebNovelIndex) {
               setBoundedCache(indexMemory, novel.key, chapters, INDEX_CACHE_LIMIT);
               return chapters;
             }
@@ -426,7 +429,6 @@ export async function loadChapterText(novel: NovelSummary, ref: NovelChapterRef)
 
 /** Silently warms the next chapter into local storage so turning the page is instant. */
 export function prefetchChapterText(novel: NovelSummary, ref: NovelChapterRef): void {
-  if (novel.source !== 'ddl' && isReaderProxyPaused()) return;
   if (readTextCache(novel.key, ref.id)) return;
   const cacheKey = textKey(novel.key, ref.id);
   if (textInFlight.has(cacheKey)) return;

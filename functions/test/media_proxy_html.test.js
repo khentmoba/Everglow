@@ -64,6 +64,56 @@ test('proxyFetchHtml rejects lookalike suffix bypass hosts', async (t) => {
   };
   assert.equal((await send('https://evileverglow-1c6db.web.app/')).code, 400);
   assert.equal((await send('https://verglow-1c6db.web.app/')).code, 400);
+  assert.equal((await send('https://notnovelfull.net/return-of-the-mount-hua-sect.html')).code, 400);
+  assert.equal((await send('https://novelfull.net.evil.example/return-of-the-mount-hua-sect.html')).code, 400);
+});
+
+test('proxyFetchHtml fetches novel source pages', async (t) => {
+  t.mock.method(common, 'requireAuth', async () => ({
+    uid: 'u-novel',
+    username: 'khentsgdz',
+    firebase: { sign_in_provider: 'custom' },
+  }));
+  t.mock.method(common, 'fetchPublicUrl', async (url) => ({
+    ok: true,
+    status: 200,
+    headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from(`<html><body data-source="${url}">novel</body></html>`));
+        controller.close();
+      },
+    }),
+  }));
+  const fetchPage = async (url) => {
+    const res = {
+      code: 200,
+      headers: {},
+      set(k, v) { this.headers[k] = v; return this; },
+      status(n) { this.code = n; return this; },
+      json(b) { this.body = b; },
+      send(b) { this.body = b; },
+    };
+    await html.proxyFetchHtml(
+      {
+        method: 'GET',
+        headers: { authorization: 'Bearer ok' },
+        get: (k) => (k === 'Authorization' ? 'Bearer ok' : ''),
+        ip: '8.8.8.8',
+        query: { url },
+      },
+      res,
+    );
+    return res;
+  };
+  for (const url of [
+    'https://novelfull.net/return-of-the-mount-hua-sect.html?test=1',
+    'https://freewebnovel.com/novel/return-of-the-mount-hua-sect-novel',
+  ]) {
+    const res = await fetchPage(url);
+    assert.equal(res.code, 200, `${url} should be allow-listed`);
+    assert.match(String(res.body), new RegExp(url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
 });
 
 test('only active HTML scraping and watch stream proxies are exported', () => {

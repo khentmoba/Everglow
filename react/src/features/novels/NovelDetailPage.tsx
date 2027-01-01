@@ -350,13 +350,7 @@ export function NovelDetailPage() {
                     className="bare-button"
                     disabled={!primaryChapter}
                     onClick={() =>
-                      primaryChapter &&
-                      startChapter(
-                        primaryChapter,
-                        savedProgress && primaryChapter.id === savedProgress.chapterId
-                          ? savedProgress.percent
-                          : undefined,
-                      )
+                      primaryChapter && startChapter(primaryChapter, savedProgress ? savedProgress.percent : undefined)
                     }
                     style={{
                       flex: 1,
@@ -565,7 +559,9 @@ export function NovelDetailPage() {
 
                     <div style={{ marginTop: 12, borderTop: `1px solid ${NovelColors.hairline}` }}>
                       {filtered.slice(0, visible).map((chapter) => {
-                        const isCurrent = savedProgress?.chapterId === chapter.id;
+                        const isCurrent =
+                          savedProgress?.chapterId === chapter.id ||
+                          (chapter.n > 0 && savedProgress?.chapterN === chapter.n);
                         const label = chapterDisplayTitle(chapter.title, chapter.n);
                         return (
                           <button

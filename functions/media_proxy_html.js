@@ -45,6 +45,7 @@ const HTML_SUFFIXES = [
   '.rivestream.us', '.fmov.my', '.asurascans.com', '.asuracomic.net',
   '.reaperscans.com', '.reapercomics.com', '.arcanescans.com', '.flamescans.org',
   '.flamecomics.com', '.luminousscans.com', '.void-scans.com', '.rizzcomic.com',
+  '.novelfull.net', '.freewebnovel.com',
 ];
 
 const isAllowedHtmlUrl = (u) =>

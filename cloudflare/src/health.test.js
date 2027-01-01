@@ -383,7 +383,7 @@ test('createHealthClient snapshots and records through the Durable Object bindin
   );
 });
 
-test('StreamHealth runs the novel mount hua canary case and reports 401 blocks', async () => {
+test('StreamHealth runs the novel mount hua canary case and reports blocked pages', async () => {
   const realFetch = globalThis.fetch;
   const state = fakeState();
   const health = new StreamHealth(state, { CDN_STAMP_KEY: 'k' });
@@ -397,19 +397,22 @@ test('StreamHealth runs the novel mount hua canary case and reports 401 blocks',
     );
   try {
     globalThis.fetch = async () =>
-      new Response('Title: Return of the Mount Hua Sect\n' + 'Mount Hua Sect story content. '.repeat(12), {
-        status: 200,
-      });
+      new Response(
+        '<html><head><title>Return of the Mount Hua Sect - NovelFull</title></head><body>' +
+          '<div data-novel-id="5220">Mount Hua Sect story content. '.repeat(12) +
+          '</div></body></html>',
+        { status: 200 },
+      );
     const okData = await (await runCase()).json();
     assert.equal(okData.result.name, 'novel mount hua');
     assert.equal(okData.result.ok, true);
     assert.equal(okData.result.server, 'novelfull');
 
-    globalThis.fetch = async () => new Response('AuthenticationRequiredError', { status: 401 });
+    globalThis.fetch = async () => new Response('Just a moment', { status: 403 });
     const failData = await (await runCase()).json();
     assert.equal(failData.result.name, 'novel mount hua');
     assert.equal(failData.result.ok, false);
-    assert.equal(failData.result.error, 'novel proxy 401 (blocked)');
+    assert.equal(failData.result.error, 'novel site blocked');
 
     const alarm = buildCanaryDiscordPayload({
       at: 1766600000000,
@@ -425,7 +428,7 @@ test('StreamHealth runs the novel mount hua canary case and reports 401 blocks',
       ],
     }, { event: true });
     assert.match(alarm.embeds[0].description, /05 NOVEL MOUNT HUA\s+FAIL/);
-    assert.match(alarm.embeds[0].description, /-> novel proxy 401 \(blocked\)/);
+    assert.match(alarm.embeds[0].description, /-> novel site blocked/);
   } finally {
     globalThis.fetch = realFetch;
   }
